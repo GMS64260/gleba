@@ -12,6 +12,7 @@ import { ErreurVerger } from './erreur'
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { exigerDateRecolteArbre } from './date-recolte-arbre'
 import { exigerLotEnPlace, type LotCloturable } from './lot-clos'
+import { lienTravailRecolte } from './recolte-operation'
 
 export function dateRecolteApi(valeur: unknown, champ: string, defaut?: Date): Date | null {
   const r = normaliserDateApi(valeur)
@@ -91,6 +92,7 @@ export async function creerRecolteFruit(userId: string, saisie: Record<string, u
     const source = await chargerSourceRecolte(tx, userId, cible)
     exigerDateRecolteArbre(date, source.datePlantation, source.genre)
     exigerLotEnPlace(source.lot, date)
+    const operationArbreId = await lienTravailRecolte(tx, userId, saisie.operationArbreId, cible)
     const effectifConcerne = source.effectif == null ? null : lireEffectifConcerne(saisie.effectifConcerne, source.effectif)
     const parcelleId = texte('parcelleId') ?? source.parcelleGeoId
     const parcelle = parcelleId ? await tx.parcelleGeo.findFirst({ where: { id: parcelleId, userId },
@@ -110,7 +112,7 @@ export async function creerRecolteFruit(userId: string, saisie: Record<string, u
     const saison = alerteSaisonRecolteArbre({ espece: source.espece, variete: periodes.get(source), date })
     const warnings = [...await avertissementsDarFruit(tx, userId, cible, parcelleId, date), ...(saison ? [saison.message] : [])]
     const numLot = numLotSaisi ?? await prochainNumeroLotVerger(tx, userId, { date, parcelleNom: parcelle?.nom ?? null, espece: source.espece })
-    const recolte = await tx.recolteArbre.create({ data: { userId, ...cible, effectifConcerne, quantite, date, prixKg, datePeremption,
+    const recolte = await tx.recolteArbre.create({ data: { userId, ...cible, operationArbreId, effectifConcerne, quantite, date, prixKg, datePeremption,
       qualite: texte('qualite'), notes: texte('notes'), statut: 'en_stock', parcelleId, numLot, statutBioSnapshot,
       categorieCommerciale: texte('categorieCommerciale'), destinationCommerce: texte('destinationCommerce'), conditionnement: texte('conditionnement'),
     }, include: { arbre: { select: { id: true, nom: true, type: true } }, lotArbres: { select: SELECT_LOT_CIBLE }, parcelle: { select: { id: true, nom: true } } } })

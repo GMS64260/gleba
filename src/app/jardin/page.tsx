@@ -131,6 +131,7 @@ import { varieteAConfirmer, varietesAProposer } from "@/lib/verger/variete-arbre
 import { VarieteAConfirmer } from "@/components/verger/VarieteAConfirmer"
 import { nomEspeceArbre, type EspeceCandidate } from "@/lib/verger/espece-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
+import { ChampsObtention } from "@/components/verger/ChampsObtention"
 import { MenuDuplicationArbre } from "@/components/verger/MenuDuplicationArbre"
 import { rangJourAnnee } from "@/lib/dates/jours-civils"
 import { actionnable } from "@/lib/clavier"
@@ -197,6 +198,8 @@ interface Arbre {
   portGreffe: string | null
   porteGreffeId: string | null
   porteGreffeRef?: { id: string; nom: string } | null
+  modeObtention?: string | null
+  situationPorteGreffe?: string | null
   formeTaille: string | null
   circonferenceCm: number | null
   fournisseur: string | null
@@ -328,6 +331,8 @@ const ARBRE_PERSISTE = champsPersistes<Arbre>([
   "variete",
   "portGreffe",
   "porteGreffeId",
+  "modeObtention",
+  "situationPorteGreffe",
   "formeTaille",
   "circonferenceCm",
   "fournisseur",
@@ -3757,6 +3762,15 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                           </Select>
                         </div>
                       </div>
+
+                      <ChampsObtention
+                        id="inspecteur"
+                        arbre={selectedArbreData}
+                        onChange={(valeurs) => {
+                          setArbres(prev => prev.map(a => a.id === selectedArbre ? { ...a, ...valeurs } : a))
+                          marquerChangement()
+                        }}
+                      />
 
                       {/* Parcelle du verger */}
                       <div>

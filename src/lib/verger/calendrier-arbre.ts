@@ -70,8 +70,13 @@ export async function recalculerCalendrierArbre(
   // QA Hélène 2026-05-15, bug #10 : la variété cale la date de récolte.
   const { annee, operations } = planCalendrierEntretien(profil, arbre, userId, { annee: anneeDemandee })
 
-  const soldes = await tx.operationArbre.findMany({ where: { arbreId, userId, notes: 'auto:calendrier',
-    OR: [{ fait: true }, { abandonneeLe: { not: null } }] },
+  // Une ligne du calendrier que la personne a annotée n'a plus la marque : sa
+  // fenêtre, que seul le calendrier pose, la reconnaît. Elle reste telle quelle.
+  const soldes = await tx.operationArbre.findMany({ where: { arbreId, userId,
+    OR: [
+      { notes: 'auto:calendrier', OR: [{ fait: true }, { abandonneeLe: { not: null } }] },
+      { fenetreDebut: { not: null }, OR: [{ notes: null }, { notes: { not: 'auto:calendrier' } }] },
+    ] },
     select: { type: true, description: true, date: true, fenetreDebut: true, dateLimite: true, datePrevue: true, saisonRecommandee: true } })
   const dejaSoldes = new Set<Operation>()
   for (const solde of soldes) {
@@ -134,7 +139,7 @@ export async function recalculerCalendrierArbre(
     orderBy: { id: 'asc' },
   })
   const { reconduits, retires, aCreer } = rapprocherGestes(anciennes, restantes)
-  const garder = saisiesPerdues === 'garder' ? retires.filter((op) => porteUneSaisie(op as AncienneSaisie)) : []
+  const garder = saisiesPerdues === 'garder' ? retires.filter((op) => porteUneSaisie(op)) : []
   const gardes = new Set(garder.map((op) => op.id))
   const coutsPerdus = retires.filter((op) => op.cout && !gardes.has(op.id)).map((op) => ({
     libelle: libelleGeste(op.description) ?? op.type, date: op.datePrevue ?? op.date, cout: op.cout!,

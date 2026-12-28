@@ -6,17 +6,21 @@
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import * as React from "react"
-import { urlApercu } from "@/lib/apercu-document"
 import { comparerTexte } from "@/lib/recherche/texte"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
-import { Apple, Wrench, TreeDeciduous, Leaf, Cherry, Fence, Flower2, Shrub, Grape, CalendarPlus, Copy, Map as MapIcon, MapPin, type LucideIcon } from "lucide-react"
+import { Apple, Wrench, TreeDeciduous, Leaf, Cherry, Fence, Flower2, Shrub, Grape, CalendarPlus, CalendarRange, Copy, ListOrdered, Map as MapIcon, type LucideIcon } from "lucide-react"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { MenuDuplicationArbre } from "@/components/verger/MenuDuplicationArbre"
 import { CloreLot, LotsClos } from "@/components/verger/CloreLot"
+import { SuiviLot } from "@/components/verger/SuiviLot"
+import { ActionsListeArbres } from "@/components/verger/ActionsListeArbres"
+import { ChampsObtention } from "@/components/verger/ChampsObtention"
+import { NumeroterRangDialog } from "@/components/verger/NumeroterRangDialog"
+import { PreparerSaisonDialog } from "@/components/verger/PreparerSaisonDialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -60,6 +64,11 @@ import type { ZoneClimat } from "@/lib/terroir"
 import { Snowflake } from "lucide-react"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { formatNombre } from "@/lib/format-utils"
+import { SelectNatif } from "@/components/ui/select-natif"
+import { phraseBilanLot, type BilanLot } from "@/lib/verger/mouvements-lot"
+import { libellePorteGreffe, situationPorteGreffe } from "@/lib/verger/porte-greffe-situation"
+import { aUnePosition } from "@/lib/verger/portee-action"
+import { RANG_MAX, repereCourt } from "@/lib/verger/repere"
 
 // Ticket cmvnopnsu (2026-10-25) : le calendrier d'entretien est généré à la
 // création (`genererCalendrierEntretien`), ce que le formulaire ne disait pas.
@@ -113,6 +122,11 @@ interface Arbre {
   portGreffe?: string | null
   porteGreffeId?: string | null
   porteGreffeRef?: { id: string; nom: string; vigueur?: number | null } | null
+  modeObtention?: string | null
+  situationPorteGreffe?: string | null
+  // Repère de terrain : parcelle, rang, place (src/lib/verger/repere.ts).
+  rang?: string | null
+  place?: number | null
   gpsLat?: number | null
   gpsLng?: number | null
   // Retour utilisateur 2026-07-27 — rattachement parcellaire visible et
@@ -147,6 +161,24 @@ interface LotArbres {
   notes?: string | null
   /** Dernier jour en place d'un lot clos ; null tant qu'il est sur le terrain. */
   closLe?: string | null
+  bilan?: BilanLot
+}
+
+/** Place sans arbre vivant, avec son dernier occupant (GET /api/arbres/places-vacantes). */
+interface PlaceVacante {
+  id: number
+  nom: string
+  type: string
+  espece: string | null
+  rang: string | null
+  place: number
+  repere: string
+  parcelleGeoId: string | null
+  parcelleGeo: { id: string; nom: string } | null
+  posX: number
+  posY: number
+  gpsLat: number | null
+  gpsLng: number | null
 }
 
 interface EspeceRef {
@@ -256,11 +288,22 @@ function makeColumns(
           <span className="block text-xs text-muted-foreground md:hidden">
             {[row.original.espece, row.original.variete].filter(Boolean).join(" · ") || "—"}
           </span>
+          <span className="block text-xs text-muted-foreground md:hidden">
+            {[repereCourt(row.original), row.original.parcelleGeo?.nom].filter(Boolean).join(", ")}
+          </span>
           <div className="md:hidden">
             <ActionsArbre arbre={row.original} mobile onGenererCalendrier={onGenererCalendrier} onDupliquer={onDupliquer} />
           </div>
         </div>
       ),
+    },
+    {
+      // Cherché tel qu'il se dit : « B-08 ».
+      id: "repere",
+      accessorFn: (arbre) => repereCourt(arbre),
+      header: "Repère",
+      meta: { className: "hidden md:table-cell" },
+      cell: ({ getValue }) => <span className="whitespace-nowrap">{(getValue() as string | null) ?? "-"}</span>,
     },
     {
       accessorKey: "type",
@@ -294,10 +337,12 @@ function makeColumns(
       // QA 2026-07-30 — On lit d'abord le référentiel (seul renseigné depuis la
       // refonte), puis le texte libre historique pour les arbres anciens.
       id: "portGreffe",
-      accessorFn: (arbre) => arbre.porteGreffeRef?.nom ?? arbre.portGreffe ?? null,
+      accessorFn: (arbre) => libellePorteGreffe(arbre),
       header: "Porte-greffe",
       meta: { className: "hidden md:table-cell" },
-      cell: ({ getValue }) => (getValue() as string | null) || "-",
+      cell: ({ row, getValue }) => (
+        <span className={situationPorteGreffe(row.original) === "identifie" ? undefined : "text-muted-foreground"}>{getValue() as string}</span>
+      ),
     },
     {
       accessorKey: "datePlantation",
@@ -406,7 +451,13 @@ export function ArbresTab() {
   const [bulkSaving, setBulkSaving] = React.useState(false)
   // Feedback LVBB40430 — saisie GPS assistée (géoloc, carte, relevé en série)
   const [mapPickerOpen, setMapPickerOpen] = React.useState(false)
-  const [releveGpsOpen, setReleveGpsOpen] = React.useState(false)
+  // File du relevé, dans l'ordre visible de la liste ; `null` = fermé.
+  const [releveGps, setReleveGps] = React.useState<Arbre[] | null>(null)
+  const [coches, setCoches] = React.useState<Arbre[]>([])
+  const [aNumeroter, setANumeroter] = React.useState<Arbre[] | null>(null)
+  const [saisonPour, setSaisonPour] = React.useState<number[] | null>(null)
+  const [placesVacantes, setPlacesVacantes] = React.useState<PlaceVacante[]>([])
+  const [placeReprise, setPlaceReprise] = React.useState<PlaceVacante | null>(null)
   const [newArbreGpsAccuracy, setNewArbreGpsAccuracy] = React.useState<number | null>(null)
   const [newArbre, setNewArbre] = React.useState({
     nom: "",
@@ -430,6 +481,10 @@ export function ArbresTab() {
     gpsLat: "",
     gpsLng: "",
     parcelleGeoId: "",
+    rang: "",
+    place: "",
+    modeObtention: null as string | null,
+    situationPorteGreffe: null as string | null,
   })
   // PROMPT 10 — mode batch "N arbres identiques"
   const [batchMode, setBatchMode] = React.useState(false)
@@ -651,9 +706,9 @@ export function ArbresTab() {
     }
     // PROMPT 10 — filtres complétude
     if (filtreCompletude === "sansPorteGreffe") {
-      filtered = filtered.filter((a) => !a.porteGreffeId && !a.portGreffe)
+      filtered = filtered.filter((a) => situationPorteGreffe(a) === "a_renseigner")
     } else if (filtreCompletude === "sansGps") {
-      filtered = filtered.filter((a) => a.gpsLat == null || a.gpsLng == null)
+      filtered = filtered.filter((a) => !aUnePosition(a))
     } else if (filtreCompletude === "sansParcelle") {
       filtered = filtered.filter((a) => !a.parcelleGeoId)
     } else if (filtreCompletude === "sansEspece") {
@@ -666,9 +721,6 @@ export function ArbresTab() {
   // La planche d'étiquettes partait de `filteredData` et imprimait donc tous
   // les arbres de l'onglet, quelle que soit la recherche.
   const [arbresAffiches, setArbresAffiches] = React.useState<Arbre[] | null>(null)
-  const arbresEtiquettes = arbresAffiches ?? filteredData
-  // Pendant le chargement d'un autre filtre d'état, la liste affichée est encore l'ancienne : pas de planche sur elle.
-  const etiquettesImprimables = !isLoading && (arbresEtiquettes.length > 0 && arbresEtiquettes.length <= 60)
 
   // QA cmvgddn3l (2026-10-20) — « prunier » en minuscules n'ouvrait que
   // « Aucun » porte-greffe : la liste, les variétés et l'avertissement de zone
@@ -768,15 +820,6 @@ export function ArbresTab() {
     [data]
   )
 
-  // File du relevé en série : arbres sans coordonnées parmi ceux que le tableau
-  // AFFICHE, recherche et filtres compris, comme la planche d'étiquettes. Elle
-  // partait de tout l'onglet : une position pouvait aller au mauvais arbre (FB-ERMKU2).
-  const arbresSansGps = React.useMemo(() => (arbresAffiches ?? filteredData)
-    .filter((a) => a.gpsLat == null || a.gpsLng == null)
-    .sort((a, b) => a.nom.localeCompare(b.nom, "fr"))
-    .map((a) => ({ id: a.id, nom: a.nom, espece: a.espece, variete: a.variete })),
-  [arbresAffiches, filteredData])
-
   // La position a pu rattacher l'arbre à une parcelle : la ligne et le compteur
   // « Sans parcelle » prennent la fiche enregistrée, pas la seule position.
   const handleGpsSaved = React.useCallback((arbreId: number, fiche: FicheReleve) => {
@@ -805,7 +848,12 @@ export function ArbresTab() {
       gpsLat: "",
       gpsLng: "",
       parcelleGeoId: "",
+      rang: "",
+      place: "",
+      modeObtention: null,
+      situationPorteGreffe: null,
     })
+    setPlaceReprise(null)
     setBatchMode(false)
     setVarieteChoisiePour("")
     setBatchPrefix("")
@@ -857,6 +905,12 @@ export function ArbresTab() {
     gpsLat: newArbre.gpsLat ? parseFloat(newArbre.gpsLat) : null,
     gpsLng: newArbre.gpsLng ? parseFloat(newArbre.gpsLng) : null,
     parcelleGeoId: parcelleChoisie || null,
+    rang: newArbre.rang.trim() || null,
+    place: newArbre.place || null,
+    modeObtention: newArbre.modeObtention,
+    situationPorteGreffe: porteGreffeChoisi ? null : newArbre.situationPorteGreffe,
+    // Le remplaçant prend le point du plan de l'arbre qui était là, rien d'autre.
+    ...(placeReprise ? { posX: placeReprise.posX, posY: placeReprise.posY } : {}),
     // « Aucune parcelle » choisi exprès : le serveur n'en attribue pas une à la place.
     ...(newArbre.parcelleGeoId === SANS_PARCELLE ? { sansParcelle: true } : {}),
   })
@@ -973,6 +1027,7 @@ export function ArbresTab() {
               ? `« ${created.espece} » n'est pas au catalogue : pas de calendrier d'entretien ni de contrôle climatique automatiques.`
               : null,
             created.parcelleAttribueeAuto ? "Rattaché à votre parcelle." : null,
+            created.avertissementPlace,
           ].filter(Boolean).join(" ") || undefined,
         })
         fetchData()
@@ -988,6 +1043,51 @@ export function ArbresTab() {
       setIsSubmitting(false)
     }
   }
+
+  const reprendrePlace = React.useCallback((place: PlaceVacante) => {
+    setPlaceReprise(place)
+    setNewArbre((courant) => ({
+      ...courant,
+      type: courant.espece ? courant.type : place.type,
+      espece: courant.espece || place.espece || "",
+      parcelleGeoId: place.parcelleGeoId ?? SANS_PARCELLE,
+      rang: place.rang ?? "", place: String(place.place),
+      gpsLat: place.gpsLat == null ? "" : String(place.gpsLat), gpsLng: place.gpsLng == null ? "" : String(place.gpsLng),
+    }))
+  }, [])
+
+  // Places à replanter : relues à chaque ouverture du formulaire.
+  React.useEffect(() => {
+    if (!showDialog) return
+    let perimee = false
+    fetch("/api/arbres/places-vacantes")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((lues) => { if (!perimee && Array.isArray(lues)) setPlacesVacantes(lues) })
+      .catch(() => {})
+    return () => { perimee = true }
+  }, [showDialog])
+
+  // « Replanter ici » depuis la fiche d'un arbre mort : sa place est reprise d'office.
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const demande = params.get("replanter")
+    if (demande === null) return
+    params.delete("replanter")
+    updateDashboardSearchParams(params, "replace")
+    if (!peutEcrire) return
+    fetch("/api/arbres/places-vacantes")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((lues: PlaceVacante[]) => {
+        const place = lues.find((p) => String(p.id) === demande)
+        if (place) {
+          reprendrePlace(place)
+          setShowDialog(true)
+        } else toast({ variant: "destructive", title: "Cette place n’est plus vacante", description: "Un arbre vivant l’occupe déjà." })
+      })
+      .catch(() => toast({ variant: "destructive", title: "Place non lue", description: "Réessayez depuis la fiche de l’arbre." }))
+    // Une seule fois, à l'ouverture de l'onglet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const parcellesVerger = parcelles.filter(estParcelleVerger)
   const champParcelle = (
@@ -1066,7 +1166,7 @@ export function ArbresTab() {
           size="sm"
           onClick={() => setFiltreCompletude("sansPorteGreffe")}
         >
-          Sans porte-greffe
+          Porte-greffe à renseigner
         </Button>
         <Button
           variant={filtreCompletude === "sansGps" ? "default" : "outline"}
@@ -1104,56 +1204,24 @@ export function ArbresTab() {
             </Button>
           )
         })()}
-        {/* Feedback LVBB40430 — géolocaliser les arbres en enchaînant, sans
-            recopier de coordonnées depuis une autre application. */}
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setReleveGpsOpen(true)}
-          disabled={!peutEcrire || isLoading || arbresSansGps.length === 0}
-          className="text-lime-700 border-lime-300 hover:bg-lime-50 hover:text-lime-800"
-          title={
-            arbresSansGps.length > 0
-              ? "Enchaîner la géolocalisation des arbres affichés sans coordonnées, arbre par arbre"
-              : arbresEtiquettes.length === 0
-                ? "Aucun arbre affiché : effacez la recherche ou les filtres"
-                : "Tous les arbres affichés ont déjà des coordonnées GPS"
-          }
-        >
-          <MapPin className="h-4 w-4 mr-1" />
-          Relevé GPS en série{arbresSansGps.length > 0 ? ` (${arbresSansGps.length})` : ""}
-        </Button>
-        {/* Bug #8 — Planche A4 QR codes pour étiqueter les arbres.
-            Lien désactivé si sélection vide ou > 60 arbres (limite de la
-            planche) plutôt que d'imprimer silencieusement TOUS les arbres. 
-            FB-AJYAIU : la planche suit les lignes affichées par le tableau,
-            recherche comprise, et non la liste d'avant la recherche. */}
-        <a
-          // Sans cible valable, pas de href : le lien n'est plus activable au clavier.
-          href={etiquettesImprimables
-            ? urlApercu(
-                `/api/verger/etiquettes-planche?ids=${arbresEtiquettes.map((a) => a.id).join(",")}`,
-                `Étiquettes QR — ${arbresEtiquettes.length} arbre${arbresEtiquettes.length > 1 ? "s" : ""}`,
-              )
-            : undefined}
-          target="_blank"
-          rel="noreferrer"
-          aria-disabled={!etiquettesImprimables}
-          className={`ml-auto inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 ${
-            !etiquettesImprimables
-              ? "pointer-events-none opacity-50"
-              : ""
-          }`}
-          title={
-            arbresEtiquettes.length === 0
-              ? "Aucun arbre dans la sélection filtrée"
-              : arbresEtiquettes.length > 60
-                ? "Planche limitée à 60 arbres : affinez la recherche ou les filtres pour réduire la sélection"
-                : "Imprimer une planche A4 d'étiquettes QR codes (6 par page)"
-          }
-        >
-          📥 Planche QR codes
-        </a>
+      </div>
+
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        {/* Relevé GPS (feedback LVBB40430) et étiquettes : sur les arbres cochés
+            ou affichés, dans l'ordre visible de la liste. */}
+        <ActionsListeArbres
+          coches={coches}
+          affiches={arbresAffiches ?? filteredData}
+          enChargement={isLoading}
+          peutEcrire={peutEcrire}
+          onReleve={setReleveGps}
+        />
+        {peutEcrire && (
+          <Button variant="outline" size="sm" className="min-h-11 sm:min-h-9" onClick={() => setSaisonPour(coches.map((a) => a.id))}>
+            <CalendarRange className="mr-1 h-4 w-4" aria-hidden="true" />
+            Préparer la saison
+          </Button>
+        )}
       </div>
 
       {(nonLus.arbres || nonLus.lots) && (
@@ -1170,6 +1238,7 @@ export function ArbresTab() {
         getRowId={(arbre) => String(arbre.id)}
         isLoading={isLoading}
         onFilteredRowsChange={setArbresAffiches}
+        onSelectionChange={setCoches}
         showPagination={true}
         pageSize={50}
         // QA cmsp5yry4 — largeur forcée seulement à partir de md : en mobile les
@@ -1212,6 +1281,10 @@ export function ArbresTab() {
             >
               {bulkSaving ? "Rattachement…" : "Rattacher"}
             </Button>
+            <Button size="sm" variant="outline" disabled={!peutEcrire} onClick={() => setANumeroter(rows)}>
+              <ListOrdered className="mr-1 h-4 w-4" aria-hidden="true" />
+              Numéroter le rang
+            </Button>
           </div>
         )}
       />
@@ -1233,6 +1306,7 @@ export function ArbresTab() {
                   <Button size="sm" variant="outline" className="min-h-11" aria-label={`Noter un travail sur le lot ${lot.nom}`} onClick={() => noterSurLot("operations", lot.id)}><Wrench className="mr-1 h-4 w-4" aria-hidden="true" />Noter un travail</Button>
                 </div>}
                 {lot.notes && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{lot.notes}</p>}
+                {lot.bilan && lot.bilan.depart !== lot.bilan.solde && <p className="text-xs text-muted-foreground">{phraseBilanLot(lot.bilan)}</p>}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <ChampNombre entier aria-label={`Effectif ${lot.nom}`} disabled={!peutEcrire} min="1" step="1" value={draft.effectif} onChange={(e) => noter({ effectif: e.target.value })} />
                   <Select value={draft.parcelleGeoId} disabled={!peutEcrire} onValueChange={(value) => noter({ parcelleGeoId: value })}>
@@ -1249,7 +1323,7 @@ export function ArbresTab() {
                     // même modifiée ailleurs entre-temps.
                     const corps = {
                       id: lot.id,
-                      ...(draft.effectif !== String(lot.effectif) ? { effectif: Number(draft.effectif) } : {}),
+                      ...(draft.effectif !== String(lot.effectif) ? { effectif: Number(draft.effectif), effectifVu: lot.effectif } : {}),
                       ...(draft.parcelleGeoId !== lot.parcelleGeoId ? { parcelleGeoId: draft.parcelleGeoId } : {}),
                     }
                     if (Object.keys(corps).length === 1) { toast({ title: "Aucune modification à enregistrer" }); return }
@@ -1263,6 +1337,7 @@ export function ArbresTab() {
                     toast({ title: "Modification impossible", description: "Vérifiez votre connexion puis réessayez. Votre saisie est conservée.", variant: "destructive" })
                   } finally { setLotEnCours(null) }
                 }}>{lotEnCours === lot.id ? "Enregistrement…" : "Enregistrer le lot"}</Button>
+                <SuiviLot lot={lot} peutEcrire={peutEcrire} onFait={() => fetchData()} />
                 {peutEcrire && <CloreLot lot={lot} onFait={() => fetchData()} />}
                 </div>
               </div>
@@ -1587,7 +1662,7 @@ export function ArbresTab() {
                       } />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="_none">— Aucun</SelectItem>
+                      <SelectItem value="_none">— Aucun de la liste</SelectItem>
                       {portesGreffeOptions.map((pg) => (
                         <SelectItem key={pg.id} value={pg.id}>
                           {pg.nom} (V{pg.vigueur}/P{pg.precocite})
@@ -1611,6 +1686,13 @@ export function ArbresTab() {
                     </SelectContent>
                   </Select>
                 </div>
+                {!batchMode && (
+                  <ChampsObtention
+                    id="nouvel-arbre"
+                    arbre={{ ...newArbre, porteGreffeId: porteGreffeChoisi?.id ?? null }}
+                    onChange={(valeurs) => setNewArbre((current) => ({ ...current, ...valeurs }))}
+                  />
+                )}
                 {!batchMode && (
                   <div>
                     <Label htmlFor="arbre-pollinisateur" className="text-xs">Variété pollinisatrice</Label>
@@ -1729,6 +1811,40 @@ export function ArbresTab() {
                   </div>
                 </div>
                 {champParcelle}
+                {placesVacantes.length > 0 && (
+                  <div>
+                    <Label htmlFor="arbre-place-vacante">Reprendre une place vacante</Label>
+                    <SelectNatif
+                      id="arbre-place-vacante"
+                      value={placeReprise ? String(placeReprise.id) : ""}
+                      onChange={(e) => {
+                        const place = placesVacantes.find((p) => String(p.id) === e.target.value)
+                        if (place) reprendrePlace(place)
+                        else setPlaceReprise(null)
+                      }}
+                    >
+                      <option value="">— Aucune, nouvelle place —</option>
+                      {placesVacantes.map((p) => (
+                        <option key={p.id} value={String(p.id)}>{[p.repere, p.parcelleGeo?.nom, `était « ${p.nom} »`].filter(Boolean).join(", ")}</option>
+                      ))}
+                    </SelectNatif>
+                    {placeReprise && (
+                      <p className="mt-1.5 text-xs text-muted-foreground">
+                        Seule la place est reprise : les récoltes, traitements et greffes de « {placeReprise.nom} » restent sur sa fiche.
+                      </p>
+                    )}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="arbre-rang">Rang</Label>
+                    <Input id="arbre-rang" maxLength={RANG_MAX} value={newArbre.rang} onChange={(e) => { const rang = e.target.value; setNewArbre((current) => ({ ...current, rang })) }} placeholder="B" />
+                  </div>
+                  <div>
+                    <Label htmlFor="arbre-place">Place dans le rang</Label>
+                    <ChampNombre entier id="arbre-place" min="1" value={newArbre.place} onChange={(e) => { const place = e.target.value; setNewArbre((current) => ({ ...current, place })) }} placeholder="8" />
+                  </div>
+                </div>
               </>
             )}
 
@@ -1758,11 +1874,13 @@ export function ArbresTab() {
 
       {/* Feedback LVBB40430 — relevé GPS en série des arbres sans coordonnées */}
       <ReleveGpsDialog
-        open={releveGpsOpen}
-        onOpenChange={setReleveGpsOpen}
-        arbres={arbresSansGps}
+        open={releveGps !== null}
+        onOpenChange={(ouvert) => { if (!ouvert) setReleveGps(null) }}
+        arbres={releveGps ?? []}
         onSaved={handleGpsSaved}
       />
+      <NumeroterRangDialog arbres={aNumeroter} onClose={() => setANumeroter(null)} onFait={() => void fetchData()} />
+      <PreparerSaisonDialog ouvert={saisonPour !== null} arbreIds={saisonPour ?? []} onClose={() => setSaisonPour(null)} onFait={() => void fetchData()} />
     </div>
   )
 }

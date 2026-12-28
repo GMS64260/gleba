@@ -51,7 +51,7 @@ export function situationPorteGreffe(arbre: ArbreObtenu): SituationPorteGreffe {
 
 /** Texte de la colonne et de la fiche : le nom quand il est connu, la situation sinon. */
 export function libellePorteGreffe(arbre: ArbreObtenu): string {
-  return arbre.porteGreffeRef?.nom ?? arbre.portGreffe?.trim() ?? LIBELLES_SITUATION[situationPorteGreffe(arbre)]
+  return arbre.porteGreffeRef?.nom || arbre.portGreffe?.trim() || LIBELLES_SITUATION[situationPorteGreffe(arbre)]
 }
 
 export const libelleModeObtention = (mode: string | null | undefined): string | null =>

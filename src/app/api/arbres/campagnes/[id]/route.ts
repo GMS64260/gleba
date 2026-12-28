@@ -47,6 +47,7 @@ export async function GET(_request: NextRequest, { params }: Params) {
         productionBois: { include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } },
         etapes: { orderBy: [{ ordre: "asc" }, { datePrevue: "asc" }] },
         observations: { orderBy: { date: "desc" } },
+        lignes: { include: { porteGreffeRef: { select: { nom: true } } }, orderBy: [{ ordre: "asc" }, { id: "asc" }] },
       },
     })
 

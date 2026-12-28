@@ -1,16 +1,19 @@
 import type { Prisma, PrismaClient } from "@prisma/client"
+import { jourCivilStocke } from "@/lib/jour-civil"
 import { ErreurVerger } from "./erreur"
 
 type ObservationReprise = { id: number; date: Date; tauxReprise: number | null }
 
-/** La date prime ; à date égale, le plus grand identifiant fait foi. */
+/** Le jour prime ; le même jour, le plus grand identifiant fait foi (les anciens relevés portent aussi une heure). */
 export function calculerResumeReprise(observations: readonly ObservationReprise[]) {
   let derniere: ObservationReprise | null = null
+  let dernierJour = ""
   for (const observation of observations) {
     if (observation.tauxReprise === null) continue
-    if (!derniere || observation.date.getTime() > derniere.date.getTime()
-      || (observation.date.getTime() === derniere.date.getTime() && observation.id > derniere.id)) {
+    const jour = jourCivilStocke(observation.date) ?? ""
+    if (!derniere || jour > dernierJour || (jour === dernierJour && observation.id > derniere.id)) {
       derniere = observation
+      dernierJour = jour
     }
   }
   return {

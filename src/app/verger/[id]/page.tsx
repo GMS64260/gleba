@@ -31,8 +31,13 @@ import { nomEspeceArbre } from "@/lib/verger/espece-arbre"
 import { EchecChargement } from "@/components/verger/EchecChargement"
 import { varieteAConfirmer, varietesAProposer } from "@/lib/verger/variete-arbre"
 import { VarieteAConfirmer } from "@/components/verger/VarieteAConfirmer"
-import { lienOperationsArbre } from "@/lib/verger/lien-operations-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
+import { ChampsObtention } from "@/components/verger/ChampsObtention"
+import { GreffesDeLArbre } from "@/components/verger/GreffesDeLArbre"
+import { OperationsDeLArbre } from "@/components/verger/OperationsDeLArbre"
+import { RepereArbre, type ArbreALaPlace } from "@/components/verger/RepereArbre"
+import { libellePorteGreffe } from "@/lib/verger/porte-greffe-situation"
+import { RANG_MAX } from "@/lib/verger/repere"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
@@ -66,6 +71,17 @@ interface Arbre {
   pollinisateur: string | null
   couleur: string | null
   parcelleGeoId: string | null
+  parcelleGeo?: { id: string; nom: string } | null
+  modeObtention?: string | null
+  situationPorteGreffe?: string | null
+  rang?: string | null
+  place?: number | null
+  dateSuppression?: string | null
+  /** Autres arbres passés par la même place, et ce dont celui-ci est issu. */
+  memePlace?: ArbreALaPlace[]
+  lotOrigine?: { id: number; nom: string } | null
+  materielOrigine?: { id: number; nom: string } | null
+  ligneCampagne?: { campagne: { id: string; nom: string } } | null
   notes: string | null
   productif: boolean
   anneeProduction: number | null
@@ -117,7 +133,9 @@ function optionsTypesArbre(typeCourant: string | null | undefined) {
 
 
 /** Champs rendus par le serveur que la fiche ne modifie pas. */
-const CHAMPS_LECTURE_ARBRE = new Set(["id", "userId", "createdAt", "updatedAt", "_count", "porteGreffeRef", "zone", "parcelleGeo"])
+const CHAMPS_LECTURE_ARBRE = new Set(["id", "userId", "createdAt", "updatedAt", "_count", "porteGreffeRef", "zone", "parcelleGeo", "memePlace", "lotOrigine", "materielOrigine", "ligneCampagne", "avertissementPlace"])
+
+const ONGLETS = ["fiche", "recoltes", "operations", "greffes"]
 
 export default function DetailArbrePage() {
   const peutEcrire = usePeutEcrire()
@@ -129,6 +147,14 @@ export default function DetailArbrePage() {
   const connecte = Boolean(session?.user)
   const { toast } = useToast()
   const [arbre, setArbre] = React.useState<Arbre | null>(null)
+  // Un rappel ou un QR peut mener droit à un onglet : `/verger/12#greffes`.
+  const [onglet, setOnglet] = React.useState("fiche")
+  const [greffer, setGreffer] = React.useState(false)
+  const saisieGreffeOuverte = React.useCallback(() => setGreffer(false), [])
+  React.useEffect(() => {
+    const demande = window.location.hash.slice(1)
+    if (ONGLETS.includes(demande)) setOnglet(demande)
+  }, [id])
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
   const [suggestions, setSuggestions] = React.useState<{especes: string[], fournisseurs: string[], portGreffes: string[]}>({especes: [], fournisseurs: [], portGreffes: []})
@@ -339,7 +365,13 @@ export default function DetailArbrePage() {
         arbreLu.current = { ...arbre, ...updated }
         setArbre((current) => current ? { ...current, ...updated } : current)
         setVarieteChoisiePour(updated.espece ?? "")
-        toast({ title: "Arbre mis à jour" })
+        toast({ title: "Arbre mis à jour", description: updated.avertissementPlace ?? undefined })
+        // Repère, parcelle ou état changés : ses voisins de place aussi.
+        if (["rang", "place", "parcelleGeoId", "etat"].some((champ) => champ in modifies)) {
+          void fetch(`/api/arbres/${id}`).then((r) => (r.ok ? r.json() : null)).then((relu) => {
+            if (relu) setArbre((courant) => courant && { ...courant, memePlace: relu.memePlace, parcelleGeo: relu.parcelleGeo })
+          }).catch(() => {})
+        }
         if (lu?.etat === "mort" && updated.etat !== "mort" && updated.espece) proposerRecalcul = true
       } else {
         const data = await res.json().catch(() => null)
@@ -430,7 +462,10 @@ export default function DetailArbrePage() {
               <h1 className="text-xl font-semibold">{arbre.nom}</h1>
             </div>
           </div>
-          {peutEcrire && <div className="flex gap-2">
+          {peutEcrire && <div className="flex flex-wrap gap-2">
+            {arbre.etat !== "mort" && (
+              <Button variant="outline" onClick={() => { setOnglet("greffes"); setGreffer(true) }}>Greffer</Button>
+            )}
             <Button
               variant="outline"
               onClick={handleDelete}
@@ -446,12 +481,22 @@ export default function DetailArbrePage() {
           </div>}
         </div>
 
+        <RepereArbre arbre={arbre} peutEcrire={peutEcrire} />
+        {(arbre.lotOrigine || arbre.materielOrigine || arbre.ligneCampagne) && (
+          <p className="mb-4 flex flex-wrap gap-x-3 text-sm text-muted-foreground">
+            {arbre.lotOrigine && <span>Issu du lot <Link className="underline" href={`/verger?tab=arbres#lot-${arbre.lotOrigine.id}`}>{arbre.lotOrigine.nom}</Link></span>}
+            {arbre.materielOrigine && <span>Multiplié à partir de <Link className="underline" href={`/verger?tab=plantations#materiel-${arbre.materielOrigine.id}`}>{arbre.materielOrigine.nom}</Link></span>}
+            {arbre.ligneCampagne && <span>Planté dans la campagne « {arbre.ligneCampagne.campagne.nom} »</span>}
+          </p>
+        )}
+
         {/* Contenu */}
-        <Tabs defaultValue="fiche">
-          <TabsList className="mb-4">
+        <Tabs value={onglet} onValueChange={setOnglet}>
+          <TabsList className="mb-4 h-auto flex-wrap">
             <TabsTrigger value="fiche">Fiche</TabsTrigger>
             <TabsTrigger value="recoltes">Récoltes</TabsTrigger>
             <TabsTrigger value="operations">Opérations</TabsTrigger>
+            <TabsTrigger value="greffes">Greffes</TabsTrigger>
           </TabsList>
 
           <TabsContent value="fiche" className="space-y-4">
@@ -546,6 +591,8 @@ export default function DetailArbrePage() {
                   </div>
                 </div>
 
+                <ChampsObtention id="arbre" arbre={arbre} onChange={(valeurs) => setArbre({ ...arbre, ...valeurs })} />
+
                 <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
                   <Label htmlFor="arbre-parcelle-du-verger">Parcelle du verger</Label>
                   <Select
@@ -577,6 +624,16 @@ export default function DetailArbrePage() {
                     Vous pouvez rattacher, déplacer ou retirer cet arbre d’une parcelle,
                     puis enregistrer avec « Sauvegarder ».
                   </p>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <Label htmlFor="arbre-rang">Rang</Label>
+                      <Input id="arbre-rang" maxLength={RANG_MAX} value={arbre.rang ?? ""} onChange={(e) => setArbre({ ...arbre, rang: e.target.value || null })} placeholder="B" />
+                    </div>
+                    <div>
+                      <Label htmlFor="arbre-place">Place dans le rang</Label>
+                      <ChampNombre id="arbre-place" entier min="1" value={arbre.place ?? ""} onChange={(e) => setArbre({ ...arbre, place: e.target.value ? parseInt(e.target.value) : null })} placeholder="8" />
+                    </div>
+                  </div>
                   {!parcellesLoading && parcellesVerger.length === 0 && (
                     <p className="text-xs text-amber-700">
                       Aucune parcelle catégorisée Verger n’est disponible dans votre plan.
@@ -942,15 +999,22 @@ export default function DetailArbrePage() {
                 <CardTitle className="text-base">Opérations sur cet arbre</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-muted-foreground mb-4">
-                  Consultez les opérations de cet arbre dans la page dédiée.
-                </p>
-                {/* QA cmvnorxov — le lien porte l'identifiant de l'arbre : l'onglet
-                    Opérations s'ouvre filtré sur lui, et non sur tout le verger,
-                    sur l'année civile en cours (pas l'année mémorisée). */}
-                <Link href={lienOperationsArbre(arbre.id, new Date().getFullYear())}>
-                  <Button variant="outline">Voir les opérations</Button>
-                </Link>
+                <OperationsDeLArbre arbreId={arbre.id} />
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="greffes">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Greffes</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <GreffesDeLArbre
+                  arbre={{ id: arbre.id, nom: arbre.nom, espece: arbre.espece, variete: arbre.variete, porteGreffe: libellePorteGreffe(arbre), retire: arbre.etat === "mort" || Boolean(arbre.dateSuppression) }}
+                  ouvrirSaisie={greffer}
+                  onSaisieOuverte={saisieGreffeOuverte}
+                />
               </CardContent>
             </Card>
           </TabsContent>

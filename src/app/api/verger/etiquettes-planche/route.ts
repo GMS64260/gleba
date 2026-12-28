@@ -21,13 +21,10 @@ import { dispositionDocument } from "@/lib/http/disposition-fichier"
 import { origineInstance } from "@/lib/http/origine"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
-import PDFDocument from "pdfkit"
-import QRCode from "qrcode"
 import { TYPES_ARBRE_FRUITIERS } from "@/lib/verger/types-arbre"
-import { composerEtiquette } from "@/lib/verger/etiquette-arbre"
+import { dessinerPlanche } from "@/lib/verger/planche-etiquettes"
+import { repereCourt } from "@/lib/verger/repere"
 
-const ROWS = 3
-const COLS = 2
 const MAX_ARBRES = 60 // 10 pages d'étiquettes max
 
 export async function GET(request: NextRequest) {
@@ -70,10 +67,18 @@ export async function GET(request: NextRequest) {
       espece: true,
       variete: true,
       datePlantation: true,
+      rang: true,
+      place: true,
+      parcelleGeo: { select: { nom: true } },
     },
     orderBy: { id: "asc" },
     take: MAX_ARBRES,
   })
+  // La planche suit l'ordre de la liste envoyée : c'est l'ordre de passage dans le rang.
+  if (ids.length > 0) {
+    const rang = new Map(ids.map((id, i) => [id, i]))
+    arbres.sort((a, b) => rang.get(a.id)! - rang.get(b.id)!)
+  }
 
   if (arbres.length === 0) {
     return NextResponse.json({ error: "Aucun arbre à étiqueter" }, { status: 404 })
@@ -81,68 +86,11 @@ export async function GET(request: NextRequest) {
 
   const origin = origineInstance(request)
 
-  // Pré-générer les QR codes en parallèle.
-  const qrBuffers = await Promise.all(
-    arbres.map((a) =>
-      QRCode.toBuffer(`${origin}/verger/${a.id}`, {
-        type: "png",
-        margin: 1,
-        width: 200,
-        color: { dark: "#0f172a", light: "#ffffff" },
-      })
-    )
-  )
-
-  const buffer = await new Promise<Buffer>((resolve, reject) => {
-    const doc = new PDFDocument({ size: "A4", margin: 24 })
-    const chunks: Buffer[] = []
-    doc.on("data", (c: Buffer) => chunks.push(c))
-    doc.on("end", () => resolve(Buffer.concat(chunks)))
-    doc.on("error", reject)
-
-    const pageW = doc.page.width - 48
-    const pageH = doc.page.height - 48
-    const cellW = pageW / COLS
-    const cellH = pageH / ROWS
-    const PER_PAGE = ROWS * COLS
-
-    arbres.forEach((a, idx) => {
-      const idxOnPage = idx % PER_PAGE
-      if (idx > 0 && idxOnPage === 0) doc.addPage()
-      const col = idxOnPage % COLS
-      const row = Math.floor(idxOnPage / COLS)
-      const x0 = 24 + col * cellW
-      const y0 = 24 + row * cellH
-
-      // Bordure (pointillés pour découpe).
-      doc
-        .rect(x0 + 4, y0 + 4, cellW - 8, cellH - 8)
-        .dash(2, { space: 2 })
-        .strokeColor("#cbd5e1")
-        .lineWidth(0.5)
-        .stroke()
-        .undash()
-
-      // Texte à gauche, chaque bloc sous le précédent.
-      const largeur = cellW / 2 - 20
-      for (const bloc of composerEtiquette(doc, a, { largeur, hauteur: cellH - 32 })) {
-        doc.font(bloc.police).fontSize(bloc.taille).fillColor(bloc.couleur)
-        doc.text(bloc.texte, x0 + 14, y0 + 16 + bloc.y, { width: largeur, height: bloc.hauteur + 1, ellipsis: true })
-      }
-
-      // QR à droite (carré centré dans la moitié droite).
-      const qrSize = Math.min(cellW / 2 - 24, cellH - 40)
-      const qrX = x0 + cellW / 2 + (cellW / 2 - qrSize) / 2
-      const qrY = y0 + (cellH - qrSize) / 2
-      doc.image(qrBuffers[idx], qrX, qrY, { width: qrSize, height: qrSize })
-
-      // URL sous le QR (très petite).
-      doc.font("Helvetica").fontSize(6).fillColor("#94a3b8")
-      doc.text(`/verger/${a.id}`, qrX, qrY + qrSize + 2, { width: qrSize, align: "center" })
-    })
-
-    doc.end()
-  })
+  const buffer = await dessinerPlanche(arbres.map((a) => ({
+    ...a,
+    repere: [repereCourt(a), a.parcelleGeo?.nom].filter(Boolean).join(", ") || null,
+    chemin: `/verger/${a.id}`,
+  })), origin)
 
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,

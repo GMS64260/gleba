@@ -17,6 +17,8 @@ let refuserRecalcul = false
 let etatPendantEchec: unknown
 const ancienne = "2026-03-01T12:00:00.000Z"
 const recente = "2026-06-01T12:00:00.000Z"
+/** Un relevé porte un jour, sans heure. */
+const leJour = (instant: string) => new Date(`${instant.slice(0, 10)}T00:00:00.000Z`)
 const poster = (date: string, tauxReprise?: number) => POST(
   { json: async () => ({ date, tauxReprise }) } as never,
   { params: Promise.resolve({ id: String(campagneId) }) },
@@ -62,7 +64,7 @@ describe.skipIf(!active)("Chronologie de reprise sur PostgreSQL", () => {
   it("conserve le résumé récent après une saisie rétroactive et garde les deux observations", async () => {
     expect((await poster(recente, 80)).status).toBe(201)
     expect((await poster(ancienne, 60)).status).toBe(201)
-    expect(await resume()).toEqual({ tauxReprise: 80, dateDernObservation: new Date(recente) })
+    expect(await resume()).toEqual({ tauxReprise: 80, dateDernObservation: leJour(recente) })
     expect(await prisma.observationCampagne.count({ where: { userId: auth.id, campagneId } })).toBe(2)
   })
 
@@ -71,7 +73,7 @@ describe.skipIf(!active)("Chronologie de reprise sur PostgreSQL", () => {
     await poster(recente, 0)
     await poster(ancienne, 90)
     await poster("2026-07-01T12:00:00.000Z")
-    expect(await resume()).toEqual({ tauxReprise: 0, dateDernObservation: new Date(recente) })
+    expect(await resume()).toEqual({ tauxReprise: 0, dateDernObservation: leJour(recente) })
     expect(await prisma.observationCampagne.count({ where: { userId: auth.id, campagneId } })).toBe(4)
   })
 
@@ -88,15 +90,21 @@ describe.skipIf(!active)("Chronologie de reprise sur PostgreSQL", () => {
     const sansTaux = await (await poster(recente)).json()
     expect(dernier.id).toBeGreaterThan(premier.id)
     expect(sansTaux.id).toBeGreaterThan(dernier.id)
-    expect(await resume()).toEqual({ tauxReprise: 0, dateDernObservation: new Date(recente) })
+    expect(await resume()).toEqual({ tauxReprise: 0, dateDernObservation: leJour(recente) })
   })
 
   it.each([false, true])("sérialise deux saisies concurrentes, récente en premier=%s", async (recentEnPremier) => {
     const saisies = recentEnPremier ? [[recente, 80], [ancienne, 60]] as const : [[ancienne, 60], [recente, 80]] as const
     const reponses = await Promise.all(saisies.map(([date, taux]) => poster(date, taux)))
     expect(reponses.map((r) => r.status)).toEqual([201, 201])
-    expect(await resume()).toEqual({ tauxReprise: 80, dateDernObservation: new Date(recente) })
+    expect(await resume()).toEqual({ tauxReprise: 80, dateDernObservation: leJour(recente) })
     expect(await prisma.observationCampagne.count({ where: { userId: auth.id, campagneId } })).toBe(2)
+  })
+
+  it("un relevé d'avant, encore daté à l'heure près, cède au suivant noté le même jour", async () => {
+    await prisma.observationCampagne.create({ data: { userId: auth.id, campagneId, date: new Date("2026-06-01T15:42:00.000Z"), tauxReprise: 90 } })
+    await poster("2026-06-01", 70)
+    expect(await resume()).toEqual({ tauxReprise: 70, dateDernObservation: leJour(recente) })
   })
 
   it("annule la création si le recalcul échoue et ne publie aucun état intermédiaire", async () => {
@@ -107,7 +115,7 @@ describe.skipIf(!active)("Chronologie de reprise sur PostgreSQL", () => {
     } finally {
       refuserRecalcul = false
     }
-    const attendu = { resume: { tauxReprise: 60, dateDernObservation: new Date(ancienne) }, nombre: 1 }
+    const attendu = { resume: { tauxReprise: 60, dateDernObservation: leJour(ancienne) }, nombre: 1 }
     expect(etatPendantEchec).toEqual(attendu)
     expect(await resume()).toEqual(attendu.resume)
     expect(await prisma.observationCampagne.count({ where: { userId: auth.id, campagneId } })).toBe(1)

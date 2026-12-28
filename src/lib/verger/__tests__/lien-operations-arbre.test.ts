@@ -42,7 +42,8 @@ describe("opérations d'un arbre depuis sa fiche", () => {
 
   it("la fiche et l'onglet passent par ce module, le nettoyage par l'API History", () => {
     const fiche = lireSource("app/verger/[id]/page.tsx")
-    expect(fiche).toMatch(/lienOperationsArbre\(\s*arbre\.id\s*,/)
+    expect(fiche).toMatch(/<OperationsDeLArbre arbreId=\{arbre\.id\} \/>/)
+    expect(lireSource("components/verger/OperationsDeLArbre.tsx")).toMatch(/lienOperationsArbre\(\s*arbreId\s*,/)
     expect(fiche).not.toMatch(/href="\/verger\?tab=operations"/)
 
     const onglet = lireSource("components/verger/OperationsTab.tsx")

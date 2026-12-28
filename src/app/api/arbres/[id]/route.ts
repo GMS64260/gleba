@@ -1,6 +1,9 @@
 import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
 import { ErreurVerger } from '@/lib/verger/erreur'
 import { lireMesures, MESURES_ARBRE } from '@/lib/verger/mesures'
+import { lireRepere } from '@/lib/verger/repere'
+import { autresALaPlace, avertissementPlace } from '@/lib/verger/repere.server'
+import { lireObtention } from '@/lib/verger/porte-greffe-situation'
 import { normalizeReferentielKey } from '@/lib/normalize'
 import { exigerPlantationAvantRecoltes } from '@/lib/verger/date-recolte-arbre'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
@@ -77,6 +80,9 @@ export async function GET(request: NextRequest, { params }: Params) {
             observationsSante: true,
           },
         },
+        lotOrigine: { select: { id: true, nom: true } },
+        materielOrigine: { select: { id: true, nom: true, nature: true } },
+        ligneCampagne: { select: { campagne: { select: { id: true, nom: true } } } },
       },
     })
 
@@ -85,7 +91,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     }
 
     const [visible] = await chargerPorteGreffesArbres(prisma, session!.user.id, [arbre])
-    return NextResponse.json(visible)
+    return NextResponse.json({ ...visible, memePlace: await autresALaPlace(prisma, session!.user.id, arbre) })
   } catch (err) {
     console.error("GET /api/arbres/[id] error:", err)
     return NextResponse.json(
@@ -192,6 +198,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const avant = await tx.arbre.findUnique({ where: { id: arbreId, userId: session!.user.id } })
       if (!avant) throw new ErreurVerger("Arbre non trouvé", 404)
       const mesures = lireMesures(body, MESURES_ARBRE, avant)
+      const repere = lireRepere(body)
+      const obtention = lireObtention(body)
       await exigerPlantationAvantRecoltes(tx, session!.user.id, [avant], datePlantation.value)
       const gpsLat =
         body.gpsLat !== undefined
@@ -248,7 +256,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // qu'il le reste, tout à recontrôler quand il redevient vivant.
       const mortApres = (body.etat !== undefined ? body.etat : avant.etat) === "mort"
       const redevientVivant = avant.etat === "mort" && !mortApres
-      if (!mortApres && (rattachementChange || redevientVivant) && espece) await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [espece])
+      if (!mortApres && (rattachementChange || redevientVivant) && espece) await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [espece], avant.lotOrigineId)
       const arbre = await tx.arbre.update({
       where: { id: arbreId },
       data: {
@@ -264,6 +272,10 @@ export async function PUT(request: NextRequest, { params }: Params) {
         // Bug #1 — Le PUT ignorait porte-greffe structuré + circonférence + GPS,
         // d'où le bug "fiche détail vide" alors que la création persistait bien.
         porteGreffeId: body.porteGreffeId !== undefined ? (body.porteGreffeId || null) : undefined,
+        modeObtention: obtention.modeObtention,
+        situationPorteGreffe: obtention.situationPorteGreffe,
+        rang: repere.rang,
+        place: repere.place,
         circonferenceCm: mesures.circonferenceCm,
         gpsLat: body.gpsLat !== undefined ? gpsLat : undefined,
         gpsLng: body.gpsLng !== undefined ? gpsLng : undefined,
@@ -318,7 +330,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
     })
 
       if (empreinteAchat(avant) !== empreinteAchat(arbre)) await createDepenseFromAchatArbre(session!.user.id, arbre, tx)
-      return arbre
+      // Seule une saisie qui touche au repère, à la parcelle ou à l'état fait relire la place.
+      const placeEnJeu = [body.rang, body.place, body.parcelleGeoId, body.etat].some((v) => v !== undefined)
+      return { ...arbre, avertissementPlace: placeEnJeu ? await avertissementPlace(tx, session!.user.id, arbre) : null }
     })
     invalidateKpi(session!.user.id)
     return NextResponse.json(arbre)

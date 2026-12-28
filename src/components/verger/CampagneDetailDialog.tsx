@@ -44,7 +44,8 @@ import { cibleDe, type ArbreCible, type LotCible } from "@/lib/verger/cible"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { jourLocalISO, jourAffiche } from "@/lib/jour-civil"
+import { jourLocalISO, jourAffiche, jourCivilStocke } from "@/lib/jour-civil"
+import { InventaireCampagne } from "@/components/verger/InventaireCampagne"
 import { NATURE_LIBELLES, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
 import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
@@ -178,6 +179,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
   // Nouvelle observation
   const [isSubmittingObs, setIsSubmittingObs] = React.useState(false)
   const [obsForm, setObsForm] = React.useState({
+    date: jourLocalISO(new Date()),
     nbVivants: "",
     nbMorts: "",
     nbManquants: "",
@@ -304,7 +306,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
     try {
       if (await ecrire("/observations", enJson("POST", obsForm), "Observation non enregistrée")) {
         toast({ title: "Observation enregistrée" })
-        setObsForm({ nbVivants: "", nbMorts: "", nbManquants: "", hauteurMoyenneCm: "", vigueur: "", problemes: "", notes: "" })
+        setObsForm({ date: jourLocalISO(new Date()), nbVivants: "", nbMorts: "", nbManquants: "", hauteurMoyenneCm: "", vigueur: "", problemes: "", notes: "" })
       }
     } finally {
       setIsSubmittingObs(false)
@@ -347,10 +349,11 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
           <div className="text-center py-8 text-muted-foreground">Chargement...</div>
         ) : campagne ? (
           <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-            <TabsList className="flex h-auto w-full flex-wrap gap-y-1 sm:grid sm:grid-cols-4">
+            <TabsList className="flex h-auto w-full flex-wrap gap-y-1 sm:grid sm:grid-cols-5">
               <TabsTrigger value="apercu">Aperçu</TabsTrigger>
               <TabsTrigger value="etapes">Étapes ({campagne.etapes.length})</TabsTrigger>
               <TabsTrigger value="suivi">Suivi reprise ({campagne.observations.length})</TabsTrigger>
+              <TabsTrigger value="inventaire">Inventaire</TabsTrigger>
               <TabsTrigger value="aides">Aides ({aides.length})</TabsTrigger>
             </TabsList>
 
@@ -609,6 +612,12 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                         Cette campagne compte 0 plant : corrigez « Plants prévus » dans l&apos;aperçu avant de noter un comptage.
                       </p>
                     )}
+                    <div>
+                      <Label htmlFor="campagne-jour-releve" className="text-xs">Date du relevé *</Label>
+                      <Input id="campagne-jour-releve" type="date" required className="h-11 sm:w-48"
+                        min={jourCivilStocke(campagne.datePlantationReelle) ?? undefined} max={jourLocalISO(new Date())}
+                        value={obsForm.date} onChange={(e) => setObsForm({ ...obsForm, date: e.target.value })} />
+                    </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <div>
                         <Label htmlFor="campagne-plants-vivants" className="text-xs">Plants vivants</Label>
@@ -696,6 +705,11 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                   ))}
                 </div>
               )}
+            </TabsContent>
+
+            {/* Rangs plantés et passage aux fiches ou aux lots du verger */}
+            <TabsContent value="inventaire">
+              <InventaireCampagne key={campagne.datePlantationReelle ?? "prevue"} campagneId={campagne.id} />
             </TabsContent>
 
             {/* Aides */}

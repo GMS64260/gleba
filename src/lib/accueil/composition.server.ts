@@ -1,5 +1,7 @@
 import { filtreArbresVivants, filtreCiblesVivantes } from "@/lib/verger/arbres-vivants"
 import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
+import { controlesVerger } from "@/lib/verger/greffes.server"
+import { jourCivilStocke } from "@/lib/jour-civil"
 /**
  * Composition serveur de l'accueil v2 (« La ferme d'abord », bento) : la
  * liste Aujourd'hui classée par urgence, l'état du jour des planches pour la
@@ -243,6 +245,9 @@ export async function composerAujourdhui(
       // 500 € affichaient encore 500 € (revue du 2026-11-04).
       comptaActif ? lire("factures", () => chargerEncoursCompta(userId, null, finJour, devise), null) : null,
     ])
+  const controles = modules.includes("verger") && accesService.ateliers.includes("verger")
+    ? await lire("verger", () => controlesVerger(userId, finJour, maintenant), [])
+    : []
   const resteDuParFacture = new Map(
     (encours?.creances.items ?? []).filter((i) => i.source === "Facture").map((i) => [i.id, i.montant]),
   )
@@ -397,6 +402,22 @@ export async function composerAujourdhui(
         plancheIds: [],
       })
     }
+  }
+
+  // ── Verger : greffes et lots en pépinière à contrôler ─────────────────
+  for (const c of controles) {
+    const retard = joursDepuis(jourCivilStocke(c.date) ?? "")
+    elements.push({
+      id: `controle-${c.genre}:${c.id}`,
+      source: "verger",
+      module: "verger",
+      etat: etatPourRetard(retard, { critiqueApres: 30 }),
+      titre: c.titre,
+      meta: [c.detail ?? "", retard > 0 ? `attendu depuis ${retard} j` : ""].filter(Boolean),
+      action: { libelle: "Ouvrir", href: c.href },
+      retardJours: retard,
+      plancheIds: [],
+    })
   }
 
   // ── Déclarations réglementaires sous délai ────────────────────────────

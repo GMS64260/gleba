@@ -104,7 +104,7 @@ export const UNITES_DOSE = ["L/ha", "kg/ha", "g/L", "mL/L"] as const
 
 /** Traitement d'un lot fait ce jour-là : ce qu'Opérations en sait, prêt pour le formulaire du registre. */
 export function traitementPourRegistre(
-  op: { id?: number; description: string | null; produit: string | null; quantite: number | string | null; unite: string | null; dar?: number | string | null; notes: string | null; effectifConcerne?: number | string | null; operateur?: string },
+  op: { id?: number; description: string | null; produit: string | null; quantite: number | string | null; unite: string | null; dar?: number | string | null; notes: string | null; effectifConcerne?: number | string | null; operateur?: string | { name: string | null } | null },
   date: string,
 ): TraitementRegistre {
   const lues: TraitementRegistre = {}
@@ -130,7 +130,7 @@ export function traitementPourRegistre(
     // Sans cible nommée, la tâche porte le nom de l'action : ce n'est pas un diagnostic.
     diagnostic: op.description && op.description !== lues.traitement ? op.description : "", produit: op.produit ?? "",
     doseAppliquee: dose ? quantite : "", uniteDose: dose ? op.unite! : "", dar: op.dar == null ? "" : String(op.dar),
-    operateurNom: op.operateur?.trim() || operateurDansNotes(op.notes) || "", effectifConcerne: op.effectifConcerne == null ? "" : String(op.effectifConcerne),
+    operateurNom: (typeof op.operateur === "string" ? op.operateur : op.operateur?.name)?.trim() || operateurDansNotes(op.notes) || "", effectifConcerne: op.effectifConcerne == null ? "" : String(op.effectifConcerne),
     // Hors dose, la quantité reste dite : elle ne disparaît pas du registre.
     notes: [...restantes, !dose && quantite && `Quantité : ${quantite.replace(".", ",")} ${op.unite ?? ""}`.trim()].filter(Boolean).join("\n").trim(),
     operationPrevueId: op.id ? String(op.id) : "",

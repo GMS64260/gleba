@@ -147,8 +147,7 @@ describe("ArbresTab : actions communes au téléphone et à l’ordinateur", () 
 describe("ArbresTab : la planche d'étiquettes suit la recherche", () => {
   const poirier = { ...arbre, id: 72, nom: "Poirier témoin", espece: "Poirier" }
   const idsPlanche = () => {
-    const lien = screen.getByText(/Planche QR codes/).closest("a")!
-    const href = lien.getAttribute("href")
+    const href = screen.getByText(/Étiquettes QR/).closest("a")?.getAttribute("href")
     return href ? decodeURIComponent(href).match(/ids=([0-9,]*)/)?.[1] ?? "" : null
   }
 
@@ -175,7 +174,7 @@ describe("ArbresTab : la planche d'étiquettes suit la recherche", () => {
     await afficher()
     fireEvent.change(screen.getByPlaceholderText("Rechercher un arbre..."), { target: { value: "introuvable" } })
     await waitFor(() => expect(idsPlanche()).toBeNull())
-    expect(screen.getByText(/Planche QR codes/).closest("a")!.getAttribute("aria-disabled")).toBe("true")
+    expect((screen.getByRole("button", { name: /Étiquettes QR/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
 
@@ -191,20 +190,40 @@ it("le relevé GPS en série suit la recherche, comme la planche d'étiquettes (
   })
   await afficher()
   const bouton = () => screen.getByRole("button", { name: /Relevé GPS en série/ }) as HTMLButtonElement
-  await waitFor(() => expect(releve.noms).toEqual(["Cerisier du fond", "Pommier témoin"]))
-  expect(bouton().textContent).toContain("(2)")
+  await waitFor(() => expect(bouton().textContent).toContain("(2)"))
+  expect(screen.getByText("1 arbre a déjà une position : le relevé le saute.")).toBeTruthy()
 
   const recherche = screen.getByPlaceholderText("Rechercher un arbre...")
   fireEvent.change(recherche, { target: { value: "burlat" } })
+  await waitFor(() => expect(bouton().textContent).toContain("(1)"))
+  fireEvent.click(bouton())
   await waitFor(() => expect(releve.noms).toEqual(["Cerisier du fond"]))
-  expect(bouton().disabled).toBe(false)
-  fireEvent.change(recherche, { target: { value: "introuvable" } })
-  await waitFor(() => expect(bouton().disabled).toBe(true))
-  expect(bouton().title).toBe("Aucun arbre affiché : effacez la recherche ou les filtres")
-  fireEvent.change(recherche, { target: { value: "relevé" } })
-  await waitFor(() => expect(bouton().title).toBe("Tous les arbres affichés ont déjà des coordonnées GPS"))
-  fireEvent.change(recherche, { target: { value: "" } })
-  await waitFor(() => expect(releve.noms).toHaveLength(2))
+  // Rien de trouvé, ou seulement des arbres déjà relevés : rien à relever.
+  for (const mot of ["introuvable", "relevé"]) {
+    fireEvent.change(recherche, { target: { value: mot } })
+    await waitFor(() => expect(bouton().disabled).toBe(true))
+  }
+})
+
+it("relevé et étiquettes portent sur les arbres cochés, gardés sous la recherche, ou sur les affichés", async () => {
+  const autres = [72, 73, 74].map((id) => ({ ...arbre, id, nom: `Cerisier ${id}`, espece: "Cerisier" }))
+  fetchMock.mockImplementation(async (url) => {
+    if (String(url).startsWith("/api/arbres?")) return Response.json([arbre, ...autres])
+    if (String(url).startsWith("/api/arbres/lots") || String(url) === "/api/carte") return Response.json([])
+    return Response.json({ data: [] })
+  })
+  await afficher()
+  const ids = () => decodeURIComponent(screen.getByText(/Étiquettes QR/).closest("a")!.getAttribute("href")!).match(/ids=([0-9,]*)/)![1].split(",").map(Number).sort()
+  const cocher = (nom: string) => fireEvent.click(within(screen.getByText(nom).closest("tr")!).getByRole("checkbox"))
+  await waitFor(() => expect(ids()).toEqual([71, 72, 73, 74]))
+  cocher("Cerisier 72")
+  cocher("Cerisier 74")
+  await waitFor(() => expect(ids()).toEqual([72, 74]))
+  fireEvent.change(screen.getByPlaceholderText("Rechercher un arbre..."), { target: { value: "Pommier" } })
+  await screen.findByText(/dont 2 hors de la liste affichée/)
+  expect(ids()).toEqual([72, 74])
+  fireEvent.click(screen.getByRole("radio", { name: "L’arbre affiché" }))
+  await waitFor(() => expect(ids()).toEqual([71]))
 })
 
 // Une espèce personnelle a un identifiant technique : la liste proposait ce code au lieu de son nom.

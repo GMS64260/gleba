@@ -28,12 +28,12 @@ const REGLES: ((a: GesteAncien, n: GesteNouveau) => boolean)[] = [
   (a, n) => a.fenetreDebut?.getTime() === n.fenetreDebut.getTime() && a.dateLimite?.getTime() === n.dateLimite.getTime(),
 ]
 
-export function rapprocherGestes<N extends GesteNouveau>(anciens: GesteAncien[], nouveaux: N[]) {
-  const reconduits: { ancien: GesteAncien; nouveau: N }[] = []
+export function rapprocherGestes<A extends GesteAncien, N extends GesteNouveau>(anciens: A[], nouveaux: N[]) {
+  const reconduits: { ancien: A; nouveau: N }[] = []
   let aPlacer = [...anciens]
   let aCreer = [...nouveaux]
   for (const regle of REGLES) {
-    const relie = (a: GesteAncien, n: N) => a.type === n.type && regle(a, n)
+    const relie = (a: A, n: N) => a.type === n.type && regle(a, n)
     const paires = aPlacer.flatMap((ancien) => {
       const candidats = aCreer.filter((n) => relie(ancien, n))
       return candidats.length === 1 && aPlacer.filter((a) => relie(a, candidats[0])).length === 1

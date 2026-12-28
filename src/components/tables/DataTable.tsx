@@ -61,6 +61,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FOCUS_INTERIEUR, surActivation } from "@/lib/clavier"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { useTelephone } from "@/hooks/use-telephone"
 
 /** Sens de tri annoncé par l'en-tête de colonne. */
 const SENS_TRI = { asc: "ascending", desc: "descending", aucun: undefined } as const
@@ -140,9 +141,17 @@ interface DataTableProps<TData, TValue> {
    */
   getRowId?: (row: TData, index: number) => string
   bulkActions?: (selectedRows: TData[], clearSelection: () => void) => React.ReactNode
-  // Lignes réellement affichables après la recherche et les filtres du tableau
-  // (toutes pages confondues). Sert aux actions calculées hors du tableau, qui
-  // sinon ignorent la recherche (FB-AJYAIU). Passer un rappel stable (setState).
+  /** Reçoit les lignes cochées, dans l'ordre visible : une action hors du tableau peut porter sur elles. */
+  onSelectionChange?: (rows: TData[]) => void
+  /**
+   * Au téléphone (sous 640 px), une carte par ligne à la place du tableau : la
+   * consigne et son bouton tiennent ensemble, sans défilement horizontal.
+   */
+  renderCarte?: (row: TData) => React.ReactNode
+  // Lignes réellement affichables après la recherche et les filtres du tableau,
+  // dans l'ordre du tri visible (toutes pages confondues). Sert aux actions
+  // calculées hors du tableau, qui sinon ignorent la recherche (FB-AJYAIU) ou
+  // l'ordre du rang. Passer un rappel stable (setState).
   onFilteredRowsChange?: (rows: TData[]) => void
 }
 
@@ -174,8 +183,11 @@ export function DataTable<TData, TValue>({
   enableRowSelection = false,
   getRowId,
   bulkActions,
+  onSelectionChange,
+  renderCarte,
   onFilteredRowsChange,
 }: DataTableProps<TData, TValue>) {
+  const enCartes = useTelephone() && renderCarte !== undefined
   // En consultation (FB-MEN7W7) : ni ajout, ni suppression, ni action groupée ; la fiche s'ouvre pour être lue.
   const peutEcrire = usePeutEcrire()
   if (!peutEcrire) {
@@ -328,10 +340,33 @@ export function DataTable<TData, TValue>({
     manualSorting: !!onTriServeur,
   })
 
-  const lignesFiltrees = table.getFilteredRowModel().rows
+  const lignesTriees = table.getSortedRowModel().rows
   React.useEffect(() => {
-    onFilteredRowsChange?.(lignesFiltrees.map((row) => row.original))
-  }, [lignesFiltrees, onFilteredRowsChange])
+    onFilteredRowsChange?.(lignesTriees.map((row) => row.original))
+  }, [lignesTriees, onFilteredRowsChange])
+
+  // Cochées dans l'ordre visible, puis celles que la recherche masque : elles
+  // restent cochées, et la barre d'actions dit combien ne se voient pas.
+  const cochees = table.getSelectedRowModel().rows
+  const { selection, masquees } = React.useMemo(() => {
+    const choisies = new Set(cochees.map((row) => row.id))
+    const visibles = lignesTriees.filter((row) => choisies.has(row.id))
+    const vues = new Set(visibles.map((row) => row.id))
+    const cachees = cochees.filter((row) => !vues.has(row.id))
+    return { selection: [...visibles, ...cachees].map((row) => row.original), masquees: cachees.length }
+  }, [cochees, lignesTriees])
+  React.useEffect(() => {
+    onSelectionChange?.(selection)
+  }, [selection, onSelectionChange])
+
+  const rienAAfficher = rechercheSansResultat ? (
+    <span className="inline-flex flex-wrap items-center justify-center gap-2">
+      Aucune ligne ne correspond à cette recherche.
+      <Button variant="outline" size="sm" onClick={() => setGlobalFilter("")}>
+        Effacer la recherche
+      </Button>
+    </span>
+  ) : emptyMessage
 
   return (
     <div className="space-y-4">
@@ -423,20 +458,34 @@ export function DataTable<TData, TValue>({
       {/* Barre d'actions groupées (sélection multiple) */}
       {enableRowSelection &&
         bulkActions &&
-        table.getSelectedRowModel().rows.length > 0 && (
+        selection.length > 0 && (
           <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/50 px-3 py-2">
             <span className="text-sm font-medium">
-              {table.getSelectedRowModel().rows.length}{" "}
-              {table.getSelectedRowModel().rows.length > 1 ? "sélectionnés" : "sélectionné"}
+              {selection.length} {selection.length > 1 ? "sélectionnés" : "sélectionné"}
+              {masquees > 0 && <span className="font-normal text-muted-foreground">, dont {masquees} hors de la liste affichée</span>}
             </span>
-            {bulkActions(
-              table.getSelectedRowModel().rows.map((row) => row.original),
-              () => table.resetRowSelection(),
-            )}
+            {bulkActions(selection, () => table.resetRowSelection())}
           </div>
         )}
 
-      {/* Table */}
+      {enCartes && renderCarte ? (
+        <ul className="space-y-2" aria-busy={isLoading}>
+          {isLoading ? (
+            Array.from({ length: 4 }, (_, i) => <li key={i}><Skeleton className="h-28 w-full" /></li>)
+          ) : table.getRowModel().rows.length ? (
+            table.getRowModel().rows.map((row) => (
+              <li key={row.id} className="flex items-start gap-3 rounded-md border bg-craie p-3">
+                {enableRowSelection && (
+                  <Checkbox className="mt-1" checked={row.getIsSelected()} onCheckedChange={(value) => row.toggleSelected(!!value)} aria-label="Sélectionner la ligne" />
+                )}
+                <div className="min-w-0 flex-1">{renderCarte(row.original)}</div>
+              </li>
+            ))
+          ) : (
+            <li className="rounded-md border p-6 text-center text-sm">{rienAAfficher}</li>
+          )}
+        </ul>
+      ) : (
       <div className="rounded-md border">
         <Table className={tableClassName}>
           <TableHeader>
@@ -506,20 +555,14 @@ export function DataTable<TData, TValue>({
                   colSpan={columnsWithActions.length}
                   className="h-24 text-center"
                 >
-                  {rechercheSansResultat ? (
-                    <span className="inline-flex flex-wrap items-center justify-center gap-2">
-                      Aucune ligne ne correspond à cette recherche.
-                      <Button variant="outline" size="sm" onClick={() => setGlobalFilter("")}>
-                        Effacer la recherche
-                      </Button>
-                    </span>
-                  ) : emptyMessage}
+                  {rienAAfficher}
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
       </div>
+      )}
 
       {/* Pagination — masquée pendant le chargement : sinon le compteur
           « 0 résultat(s) » et « Aucun résultat » s'affichaient en même temps
