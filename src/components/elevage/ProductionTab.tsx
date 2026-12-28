@@ -64,6 +64,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { AnimalCombobox, type AnimalOption } from "@/components/elevage/AnimalCombobox"
 import { useToast } from "@/hooks/use-toast"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
@@ -1359,15 +1360,11 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   // Ticket cmsog7lrc — animaux actifs pour le sélecteur « Animal vendu »,
   // chargés au premier passage sur le type animal_vivant (création uniquement).
   const [animauxActifs, setAnimauxActifs] = React.useState<AnimalOption[]>([])
-  const animauxChargesRef = React.useRef(false)
-  React.useEffect(() => {
-    if (formData.type !== 'animal_vivant' || editingId !== null || animauxChargesRef.current) return
-    animauxChargesRef.current = true
-    fetch('/api/elevage/animaux?statut=actif')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (j?.data) setAnimauxActifs(j.data) })
-      .catch(() => { animauxChargesRef.current = false })
-  }, [formData.type, editingId])
+  const [animauxDemandes, setAnimauxDemandes] = React.useState(false)
+  React.useEffect(() => { if (formData.type === 'animal_vivant' && editingId === null) setAnimauxDemandes(true) }, [formData.type, editingId])
+  const animauxLus = useListesDeChoix(React.useCallback(async () => (animauxDemandes ? lireListesDeChoix({
+    animaux: { url: '/api/elevage/animaux?statut=actif', recevoir: (json) => setAnimauxActifs(lignesDe<AnimalOption>(json)) },
+  }) : []), [animauxDemandes]))
 
   // Fromage vendu depuis la cave : la sortie de stock suit la vente d'origine.
   const venteDeCave = editingId !== null && formData.type === "fromage" && lotFromageId !== null
@@ -1566,7 +1563,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         ...(json?.warning ? { variant: "destructive" as const, duration: 30_000 } : {}),
       })
       // Ticket cmsog7lrc — l'animal vendu n'est plus actif : la liste sera rechargée.
-      if (!isEdit && formData.type === 'animal_vivant') animauxChargesRef.current = false
+      if (!isEdit && formData.type === 'animal_vivant') setAnimauxDemandes(false)
       setIsDialogOpen(false)
       resetForm()
       fetchData()
@@ -1729,6 +1726,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
               {formData.type === 'animal_vivant' && editingId === null && (
                 <div className="space-y-2">
                   <Label>Animal vendu *</Label>
+                  <ListesNonLues listes={animauxLus} suite="" />
                   <AnimalCombobox
                     animaux={animauxActifs}
                     value={formData.animalId}

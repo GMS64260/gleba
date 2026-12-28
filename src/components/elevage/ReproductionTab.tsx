@@ -74,6 +74,7 @@ import { SuiteListe } from "@/components/ui/suite-liste"
 import { exigerReponse, LISTE_NON_CHARGEE, listeVide } from "@/lib/elevage/liste-non-chargee"
 import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
+import { EchecChargement } from "@/components/verger/EchecChargement"
 
 // ============================================================
 // Types
@@ -624,6 +625,7 @@ function IndicateursSubTab({ year }: { year?: number }) {
   // l'année en cours sous un en-tête resté sur l'année précédente). Le
   // sélecteur local reste une surcharge, réalignée dès que l'en-tête change.
   const { annee, setAnnee, annees: anneesProposees } = useAnneeSousOnglet(year)
+  const [essai, setEssai] = React.useState(0)
 
   React.useEffect(() => {
     let annule = false
@@ -635,19 +637,16 @@ function IndicateursSubTab({ year }: { year?: number }) {
       .catch(() => { if (!annule) setData(null) })
       .finally(() => { if (!annule) setLoading(false) })
     return () => { annule = true }
-  }, [annee, filiereSel])
+  }, [annee, filiereSel, essai])
 
-  React.useEffect(() => {
-    let annule = false
+  const etatLu = useListesDeChoix(React.useCallback((encoreUtile) => {
     // Le bloc de la filière quittée ne reste pas sous la nouvelle.
     setEtat(null)
     const fp = filiereSel !== "toutes" ? `?filiere=${filiereSel}` : ""
-    fetch(`/api/elevage/etat-physiologique${fp}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (!annule && j?.data) setEtat(j) })
-      .catch(() => {})
-    return () => { annule = true }
-  }, [filiereSel])
+    return lireListesDeChoix({
+      "état physiologique du troupeau": { url: `/api/elevage/etat-physiologique${fp}`, recevoir: (json) => { lignesDe(json); setEtat(json as NonNullable<typeof etat>) } },
+    }, encoreUtile)
+  }, [filiereSel]))
 
   const p = data?.periode
   const h = data?.historique
@@ -683,7 +682,7 @@ function IndicateursSubTab({ year }: { year?: number }) {
         {loading ? (
           <div className="text-sm text-slate-500">Chargement…</div>
         ) : !p || !h ? (
-          <div className="text-sm text-slate-500">Données indisponibles.</div>
+          <EchecChargement message="Les indicateurs n’ont pas pu être lus." onReessayer={() => setEssai((n) => n + 1)} />
         ) : (
           <>
             <div>
@@ -723,6 +722,7 @@ function IndicateursSubTab({ year }: { year?: number }) {
                 />
               </div>
             </div>
+            <ListesNonLues listes={etatLu} intro="Non lu" suite="" />
             {etat && etat.data.length > 0 && (
               <div>
                 <div className="text-xs font-semibold text-slate-500 uppercase mb-2">État physiologique du troupeau</div>
@@ -1867,12 +1867,9 @@ function CalculateurSubTab() {
   const [selectedEspece, setSelectedEspece] = React.useState<string>("")
   const [dateAccouplement, setDateAccouplement] = React.useState(todayLocalISO())
 
-  React.useEffect(() => {
-    fetch('/api/elevage/especes-animales')
-      .then(res => res.ok ? res.json() : null)
-      .then(result => { if (result?.data) setEspeces(result.data) })
-      .catch(() => {})
-  }, [])
+  const especesLues = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "espèces": { url: "/api/elevage/especes-animales", recevoir: (json) => setEspeces(lignesDe(json)) },
+  }), []))
 
   const espece = especes.find(e => e.id === selectedEspece)
   const duree = espece?.type === 'volaille' ? espece.dureeCouvaison : espece?.dureeGestation
@@ -1896,6 +1893,7 @@ function CalculateurSubTab() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <ListesNonLues listes={especesLues} suite="" />
           <div className="space-y-2">
             <Label>Espèce</Label>
             <Select value={selectedEspece} onValueChange={setSelectedEspece}>

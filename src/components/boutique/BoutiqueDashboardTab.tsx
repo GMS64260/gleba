@@ -8,6 +8,7 @@ import * as React from "react"
 import Link from "next/link"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { EchecChargement } from "@/components/verger/EchecChargement"
 import { useDevise } from "@/hooks/use-devise"
 import { formatNombre, formatMontantDevise } from "@/lib/format-utils"
 import {
@@ -52,18 +53,21 @@ export function BoutiqueDashboardTab() {
   const [stats, setStats] = React.useState<Stats | null>(null)
   const [loading, setLoading] = React.useState(true)
 
-  React.useEffect(() => {
+  const lire = React.useCallback(() => {
+    setLoading(true)
     fetch("/api/boutique/stats")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setStats(d))
+      .catch(() => setStats(null))
       .finally(() => setLoading(false))
   }, [])
+  React.useEffect(lire, [lire])
 
   if (loading) {
     return <div className="text-center py-12 text-muted-foreground">Chargement...</div>
   }
   if (!stats) {
-    return <div className="text-center py-12 text-muted-foreground">Erreur de chargement</div>
+    return <EchecChargement message="Les chiffres de la boutique n’ont pas pu être lus." onReessayer={lire} />
   }
 
   const montant = (n: number) => (devise === null ? "—" : formatMontantDevise(n, devise))

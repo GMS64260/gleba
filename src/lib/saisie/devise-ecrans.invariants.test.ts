@@ -30,7 +30,6 @@ const ADMIS: Record<string, string> = {
   ...(existsSync(COMPLEMENT) ? JSON.parse(readFileSync(COMPLEMENT, "utf8")) as Record<string, string> : {}),
   "app/comptabilite/rapports/page.tsx": "choisi selon la monnaie de chaque groupe de montants",
   "app/parametres/exploitation/page.tsx": "nomme la monnaie du territoire, et cite les 40 € du code de commerce",
-  "app/parametres/page.tsx": "nomme les monnaies possibles",
   "components/etiquettes/EtiquettesCaisses.tsx": "choisi selon la monnaie du lot",
   "components/tours/tour-comptabilite.tsx": "cite les 40 € du code de commerce",
 }

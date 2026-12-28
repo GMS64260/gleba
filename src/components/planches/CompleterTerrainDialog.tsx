@@ -12,6 +12,7 @@
 import * as React from "react"
 import { Wand2, Save } from "lucide-react"
 
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -40,6 +41,7 @@ type Props = {
   onOpenChange: (open: boolean) => void
   planches: Planche[]
   rotations: Rotation[]
+  rotationsLues?: { nonLues: string[]; enCours: boolean; reessayer: () => void }
   onComplete: () => void
 }
 
@@ -70,6 +72,7 @@ export function CompleterTerrainDialog({
   onOpenChange,
   planches,
   rotations,
+  rotationsLues,
   onComplete,
 }: Props) {
   const { toast } = useToast()
@@ -197,6 +200,7 @@ export function CompleterTerrainDialog({
             Les valeurs par défaut sont des points de départ raisonnables : ajustez par planche si besoin.
           </DialogDescription>
         </DialogHeader>
+        {rotationsLues && <ListesNonLues listes={rotationsLues} />}
 
         <div className="flex flex-wrap items-center gap-2 py-2">
           <Button type="button" variant="outline" size="sm" onClick={applyDefaultsToAll}>
@@ -282,6 +286,7 @@ export function CompleterTerrainDialog({
                       onChange={(e) => updateCell(row.id, "rotationId", e.target.value)}
                     >
                       <option value="">—</option>
+                      {row.rotationId && !rotationsActives.some((r) => r.id === row.rotationId) && <option value={row.rotationId}>{row.rotationId}</option>}
                       {rotationsActives.map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.id}

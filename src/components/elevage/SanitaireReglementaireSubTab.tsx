@@ -31,6 +31,8 @@ import {
 } from "@/lib/elevage/justificatifs-equarrissage"
 import { confirmDialog } from "@/lib/global-dialog"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
+import { lectureRatee, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { exigerReponse } from "@/lib/elevage/liste-non-chargee"
 import { CANAL_HORS_GLEBA, declarationATraiter } from "@/lib/elevage/declarations-constantes"
 import { SyntheseSanitaireCheptel } from "@/components/elevage/SyntheseSanitaireCheptel"
@@ -333,12 +335,12 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
   const [numeroEde, setNumeroEde] = React.useState("")
   const [numeroEdeSaving, setNumeroEdeSaving] = React.useState(false)
 
-  React.useEffect(() => {
-    fetch("/api/exploitation")
-      .then((response) => response.ok ? response.json() : null)
-      .then((payload) => setNumeroEde(payload?.data?.numeroEde ?? ""))
-      .catch(() => {})
-  }, [])
+  // Un numéro non lu ne se montre pas vide : on le retaperait, parfois faux.
+  const exploitationLue = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "numéro EDE": { url: "/api/exploitation", recevoir: (json) => setNumeroEde((json as { data?: { numeroEde?: string | null } } | null)?.data?.numeroEde ?? "") },
+  }), []))
+  /** Registres que la dernière lecture n'a pas pu rendre. */
+  const [registresNonLus, setRegistresNonLus] = React.useState<string[]>([])
 
   async function enregistrerNumeroEde() {
     if (!numeroEde.trim()) {
@@ -375,20 +377,26 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
   const { recharger: reload } = useLecture(
     `sanitaire:${annee}:${filiereSel}`,
     async (signal) => {
-      const lire = (url: string) => fetch(url, { signal }).then((r) => (r.ok ? r.json() : null))
+      const nonLus: string[] = []
+      const lire = async (nom: string, url: string) => {
+        const reponse = await fetch(url, { signal })
+        if (reponse.ok) return reponse.json()
+        if (lectureRatee(reponse)) nonLus.push(nom)
+        return null
+      }
       const [s, p, produitsLus, declarationsLues, alimentsLus, justificatifsLus, mortalitesLues, equarrissageLu, archivesLues] = await Promise.all([
-        lire('/api/elevage/stock-medicaments'),
-        lire('/api/elevage/prophylaxies'),
-        lire('/api/elevage/produits-veterinaires'),
-        lire(`/api/elevage/declarations-reglementaires?year=${annee}`),
-        lire('/api/elevage/aliments'),
-        lire(`/api/elevage/justificatifs-aliments?year=${annee}`),
+        lire('pharmacie', '/api/elevage/stock-medicaments'),
+        lire('prophylaxies', '/api/elevage/prophylaxies'),
+        lire('médicaments du catalogue', '/api/elevage/produits-veterinaires'),
+        lire('déclarations', `/api/elevage/declarations-reglementaires?year=${annee}`),
+        lire('aliments', '/api/elevage/aliments'),
+        lire('justificatifs d’aliments', `/api/elevage/justificatifs-aliments?year=${annee}`),
         // Équarrissage : animaux de rente seulement, comme le registre.
-        lire(`/api/elevage/mortalites?annee=${annee}&filiere=${filiereSel === "toutes" ? "rente" : filiereSel}`),
-        lire(`/api/elevage/justificatifs-equarrissage?year=${annee}`),
-        lire(`/api/elevage/registres-archives?year=${annee}`),
+        lire('mortalités', `/api/elevage/mortalites?annee=${annee}&filiere=${filiereSel === "toutes" ? "rente" : filiereSel}`),
+        lire('bons d’enlèvement', `/api/elevage/justificatifs-equarrissage?year=${annee}`),
+        lire('archives', `/api/elevage/registres-archives?year=${annee}`),
       ])
-      return { s, p, produitsLus, declarationsLues, alimentsLus, justificatifsLus, mortalitesLues, equarrissageLu, archivesLues }
+      return { s, p, produitsLus, declarationsLues, alimentsLus, justificatifsLus, mortalitesLues, equarrissageLu, archivesLues, nonLus }
     },
     (reponse) => {
       if (reponse.etat === "chargement") {
@@ -403,8 +411,9 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
         return
       }
       setDeclarationsLoading(false)
-      if (reponse.etat === "erreur") return
+      if (reponse.etat === "erreur") { setRegistresNonLus(["registres sanitaires"]); return }
       const lu = reponse.donnees
+      setRegistresNonLus(lu.nonLus)
       if (lu.s) setStocks(lu.s.data)
       if (lu.p) setProphylaxies(lu.p.data)
       if (lu.produitsLus) setProduits(lu.produitsLus.data)
@@ -1083,7 +1092,12 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
     (mortalite) => !mortaliteIdsCouvertes.has(mortalite.id),
   )
 
+  const rienLu = registresNonLus.includes("registres sanitaires")
+  /** « Aucun… » ne se dit que d'un registre lu. */
+  const videDe = (nom: string, texte: React.ReactNode) => rienLu || registresNonLus.includes(nom) ? "Ce registre n’a pas pu être lu." : texte
+
   return <div className="space-y-4">
+    <ListesNonLues listes={{ nonLues: registresNonLus, enCours: declarationsLoading, reessayer: () => void reload() }} intro="Registres non lus" suite="Ne concluez rien de leur absence." />
     {caps.productionRente && (
       <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-white p-3">
         <Label htmlFor="exercice-registre" className="text-sm font-medium">Exercice</Label>
@@ -1201,9 +1215,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
         <CardContent className="space-y-3">
           {archivesRegistre.length === 0 && (
             <div className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">
-              Aucune archive figée pour {annee}. Le PDF seul n’incorpore pas
-              les justificatifs : utilisez « Archiver le dossier ZIP » pour créer
-              une copie durable.
+              {videDe("archives", `Aucune archive figée pour ${annee}. Le PDF seul n’incorpore pas les justificatifs : utilisez « Archiver le dossier ZIP » pour créer une copie durable.`)}
             </div>
           )}
           {archivesRegistre.map((archive) => (
@@ -1292,6 +1304,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                 Corrigez ce prérequis ici : les événements sont recalculés sans quitter le registre.
               </div>
             </div>
+            <ListesNonLues listes={exploitationLue} intro="Non lu" suite="Relisez-le avant d’en saisir un." />
             <ZoneSaisie classeAvis="mb-2">
               <div className="flex flex-col gap-2 sm:flex-row">
                 <Input
@@ -1306,7 +1319,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
                   type="button"
                   size="sm"
                   onClick={() => void enregistrerNumeroEde()}
-                  disabled={numeroEdeSaving || !numeroEde.trim()}
+                  disabled={numeroEdeSaving || !numeroEde.trim() || exploitationLue.nonLues.length > 0}
                 >
                   {numeroEdeSaving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Check className="mr-1 h-4 w-4" />}
                   Enregistrer
@@ -1322,7 +1335,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
           )}
           {!declarationsLoading && declarations.length === 0 && (
             <div className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">
-              Aucune naissance, entrée, sortie ou mortalité couverte sur {annee}.
+              {videDe("déclarations", `Aucune naissance, entrée, sortie ou mortalité couverte sur ${annee}.`)}
             </div>
           )}
           {!declarationsLoading && declarations.map((declaration) => {
@@ -1703,7 +1716,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
           )}
           {justificatifsEquarrissage.length === 0 && (
             <div className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">
-              Aucun bon d’enlèvement référencé pour {annee}.
+              {videDe("bons d’enlèvement", `Aucun bon d’enlèvement référencé pour ${annee}.`)}
             </div>
           )}
           {justificatifsEquarrissage.map((justificatif) => {
@@ -1870,7 +1883,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
             <div className="max-h-52 space-y-2 overflow-y-auto rounded-lg border p-3">
               {optionsMortalites.length === 0 && (
                 <p className="text-sm text-muted-foreground">
-                  Aucune mortalité individuelle enregistrée cette année.
+                  {videDe("mortalités", "Aucune mortalité individuelle enregistrée cette année.")}
                 </p>
               )}
               {optionsMortalites.map((mortalite) => {
@@ -2000,7 +2013,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
         <CardContent className="space-y-3">
           {justificatifsAliments.length === 0 && (
             <div className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">
-              Aucun justificatif d’aliment référencé pour {annee}.
+              {videDe("justificatifs d’aliments", `Aucun justificatif d’aliment référencé pour ${annee}.`)}
             </div>
           )}
           {justificatifsAliments.map((justificatif) => (
@@ -2254,7 +2267,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
       </CardHeader>
       <CardContent><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Produit</TableHead><TableHead>Lot</TableHead><TableHead>Stock</TableHead><TableHead>Péremption</TableHead><TableHead>Ordonnance</TableHead><TableHead /></TableRow></TableHeader><TableBody>
         {stocks.map(s => { const expire = s.quantite > 0 && lotMedicamentPerime(s.datePeremption, todayLocalISO()); /* lot au rebut (stock à zéro) : plus d'alerte de péremption */ return <TableRow key={s.id}><TableCell>{s.produit?.nom || s.produitId}</TableCell><TableCell>{s.numeroLot}</TableCell><TableCell>{formatNombre(s.quantite, 3)} {s.unite}</TableCell><TableCell className={expire ? 'text-red-700 font-medium' : ''}>{s.datePeremption ? jourAffiche(s.datePeremption) : '—'} {expire && <AlertTriangle className="inline h-4 w-4" />}</TableCell><TableCell>{s.ordonnanceUrl ? <a className="underline" href={s.ordonnanceUrl} target="_blank" rel="noreferrer">Ouvrir</a> : '—'}</TableCell><TableCell className="whitespace-nowrap"><Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => ouvrirCorrection(s)} aria-label={`Corriger le lot ${s.numeroLot}`} title="Corriger la quantité ou la péremption"><Pencil className="h-4 w-4" /></Button>{s.quantite > 0 && <Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => mettreAuRebut(s)} aria-label={`Mettre au rebut le lot ${s.numeroLot} (stock à zéro)`} title="Mettre au rebut (stock à zéro)"><Archive className="h-4 w-4" /></Button>}<Button size="icon" variant="ghost" disabled={!peutEcrire} onClick={() => supprimerStock(s)} aria-label={`Supprimer le lot ${s.numeroLot}`} title="Supprimer"><Trash2 className="h-4 w-4" /></Button></TableCell></TableRow> })}
-        {!stocks.length && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Pharmacie non inventoriée</TableCell></TableRow>}
+        {!stocks.length && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">{videDe("pharmacie", "Pharmacie non inventoriée")}</TableCell></TableRow>}
       </TableBody></Table></div></CardContent>
     </Card>
     <Dialog open={correction !== null} onOpenChange={(ouvert) => { if (!ouvert && !correctionEnCours) setCorrection(null) }}>
@@ -2277,6 +2290,6 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
 
     <Card><CardHeader className="flex-row items-start justify-between gap-3"><div><CardTitle>{caps.productionRente ? "Prophylaxies et contrôles" : "Rappels sanitaires & contrôles"}</CardTitle><CardDescription>{caps.productionRente ? "Échéances réglementaires, visites et dépistages." : "Rappels de vaccination, vermifuge et visites vétérinaires."}</CardDescription></div>
       <Dialog open={proOpen} onOpenChange={setProOpen}><DialogTrigger asChild><Button size="sm"><Plus className="h-4 w-4 mr-1" />Échéance</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>Planifier une prophylaxie</DialogTitle></DialogHeader><form onSubmit={savePro} className="space-y-3"><div><Label>Type</Label><Input required value={proForm.type} onChange={e => setProForm(f => ({ ...f, type: e.target.value }))} placeholder={caps.productionRente ? "Brucellose, visite sanitaire…" : "Vaccination, vermifuge, visite véto…"} /></div><div><Label>Date prévue</Label><Input required type="date" value={proForm.datePrevue} onChange={e => setProForm(f => ({ ...f, datePrevue: e.target.value }))} /></div><div><Label>Organisme / vétérinaire</Label><Input value={proForm.organisme} onChange={e => setProForm(f => ({ ...f, organisme: e.target.value }))} /></div><div><Label>Notes</Label><Textarea value={proForm.notes} onChange={e => setProForm(f => ({ ...f, notes: e.target.value }))} /></div><Button type="submit" disabled={isSavingPro}>{isSavingPro ? "Enregistrement..." : "Planifier"}</Button></form></DialogContent></Dialog>
-    </CardHeader><CardContent className="space-y-2">{prophylaxies.map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><div className="font-medium">{p.type}</div><div className="text-sm text-muted-foreground">{jourAffiche(p.datePrevue)} · {p.organisme || 'organisme à préciser'}</div></div><div className="flex items-center gap-2"><Badge variant={p.statut === 'realisee' ? 'default' : 'secondary'}>{p.statut === 'realisee' ? 'Réalisée' : 'À faire'}</Badge>{p.statut !== 'realisee' && <Button size="sm" variant="outline" disabled={!peutEcrire} onClick={() => realisee(p)}><Check className="h-4 w-4 mr-1" />Réalisée</Button>}</div></div>)}{!prophylaxies.length && <p className="text-center text-muted-foreground py-8">Aucune prophylaxie planifiée</p>}</CardContent></Card>
+    </CardHeader><CardContent className="space-y-2">{prophylaxies.map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><div className="font-medium">{p.type}</div><div className="text-sm text-muted-foreground">{jourAffiche(p.datePrevue)} · {p.organisme || 'organisme à préciser'}</div></div><div className="flex items-center gap-2"><Badge variant={p.statut === 'realisee' ? 'default' : 'secondary'}>{p.statut === 'realisee' ? 'Réalisée' : 'À faire'}</Badge>{p.statut !== 'realisee' && <Button size="sm" variant="outline" disabled={!peutEcrire} onClick={() => realisee(p)}><Check className="h-4 w-4 mr-1" />Réalisée</Button>}</div></div>)}{!prophylaxies.length && <p className="text-center text-muted-foreground py-8">{videDe("prophylaxies", "Aucune prophylaxie planifiée")}</p>}</CardContent></Card>
   </div>
 }
