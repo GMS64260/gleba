@@ -9,10 +9,13 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { enrichirLignesReglements } from '@/lib/comptabilite/projection-reglements'
-import { MODULES_COMPTA, bucketModuleCompta, ventilerParModule } from '@/lib/comptabilite/modules'
+import { MODULES_COMPTA, bucketModuleCompta, ventilerParModule, type ModuleCompta } from '@/lib/comptabilite/modules'
+import { decimalesMontant } from '@/lib/comptabilite/prix-unitaire'
+import { lignesParAtelier } from '@/lib/comptabilite/repartition-charges'
+import { chargerCles } from '@/lib/comptabilite/repartition-charges.server'
 import { chargerSuiviDesDepenses, MIROIR_DEPENSE_PAR_SOURCE } from '@/lib/comptabilite/suivi-ecriture'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
-import { chargerDevisesDossiers, cleDossierDepense, cleDossierDepenseSource } from '@/lib/comptabilite/devise-ecritures'
+import { chargerDevisesDossiers, chargerMonnaiesDepenses, cleDossierDepense, cleDossierDepenseSource, SELECT_IDENTITE_DEPENSE } from '@/lib/comptabilite/devise-ecritures'
 import { sommerParDevise } from '@/lib/comptabilite/totaux-devise'
 import { libelleCategorieDepense } from '@/lib/comptabilite/stats-exercice'
 import { tauxDepensePresume } from '@/lib/comptabilite/ecriture-derivee'
@@ -297,6 +300,10 @@ export async function GET(request: NextRequest) {
       pjUrl?: string | null
       /** Comptée dans les totaux. Pour une ligne d'atelier, réglé plus bas d'après son écriture. */
       comptable: boolean
+      /** Charge partagée : la part de chaque atelier. */
+      ateliers?: { module: ModuleCompta; montant: number }[]
+      /** Sous un filtre d'atelier : la seule part de cette ligne qui lui revient. */
+      montantAtelier?: number
     }
 
     const expenses: UnifiedExpense[] = []
@@ -544,13 +551,27 @@ export async function GET(request: NextRequest) {
     // écritures imputées à un module hors liste (`general`), sans quoi la
     // carte annoncerait un montant que le filtre ne sait pas montrer. Un
     // module hors des quatre postes (ex. `boutique`) reste filtré à l'exact.
-    let filtered = lignesAuCentime(expenses, 'montant') // avant toute somme, comme au FEC (FB-88N2JL)
+    const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true, regimeTva: true } })
+    const devise = deviseCouranteExploitation(exploitation), cles = await chargerCles(userId)
+    const partagees = cles.size ? await prisma.depenseManuelle.findMany({ where: { userId, id: { in: [...cles.keys()] } }, select: SELECT_IDENTITE_DEPENSE }) : []
+    const monnaies = await chargerMonnaiesDepenses(userId, partagees, devise)
+    let filtered = lignesAuCentime(expenses, 'montant').map((e) => { // avant toute somme, comme au FEC (FB-88N2JL)
+      const cle = e.source === 'DepenseManuelle' ? cles.get(e.sourceId) : undefined
+      return cle ? { ...e, ateliers: lignesParAtelier({ montant: e.montant }, bucketModuleCompta(e.module), cle, decimalesMontant(monnaies.get(e.sourceId) ?? devise)).map((p) => ({ module: p.atelier, montant: p.montant })) } : e
+    })
     if (moduleDemande) {
       const demande = moduleDemande.trim().toLowerCase()
       filtered = (MODULES_COMPTA as readonly string[]).includes(demande)
-        ? filtered.filter(e => bucketModuleCompta(e.module) === demande)
+        ? filtered.flatMap((e) => {
+          if (!e.ateliers) return bucketModuleCompta(e.module) === demande ? [e] : []
+          const part = e.ateliers.find((a) => a.module === demande)
+          return part ? [{ ...e, montantAtelier: part.montant }] : []
+        })
         : filtered.filter(e => e.module === moduleDemande)
     }
+    /** Ce qu'une ligne pèse dans les totaux de cette liste, et la part de chaque atelier. */
+    const pese = (e: UnifiedExpense) => e.montantAtelier ?? e.montant
+    const parts = (e: UnifiedExpense): { module: string; montant: number }[] => (e.montantAtelier !== undefined ? [{ module: moduleDemande!.trim().toLowerCase(), montant: e.montantAtelier }] : e.ateliers ?? [{ module: e.module, montant: e.montant }])
 
     // Trier par date décroissante
     filtered.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
@@ -560,8 +581,6 @@ export async function GET(request: NextRequest) {
     // dossier n'a pas de devise figée : pas de `monnaie`, la devise courante
     // s'applique. Les coûts analytiques (soins, aliments, fertilisations sans
     // miroir comptable) n'ont jamais de règlement.
-    const exploitation = await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true, regimeTva: true } })
-    const devise = deviseCouranteExploitation(exploitation)
     const identitesManuelles = new Map(depensesManuelles.map((d) => [d.id, d]))
     const cleDossier = (e: UnifiedExpense): string | null =>
       e.source === 'DepenseManuelle'
@@ -606,9 +625,9 @@ export async function GET(request: NextRequest) {
       return {
         monnaie,
         count: filtered.filter((e) => monnaieLigne(e) === monnaie).length,
-        total: Math.round(lignes.reduce((sum, e) => sum + e.montant, 0) * 100) / 100,
-        totalAnalytique: Math.round(filtered.filter((e) => !e.comptable && monnaieLigne(e) === monnaie).reduce((sum, e) => sum + e.montant, 0) * 100) / 100,
-        parModule: ventilerParModule(lignes, (e) => e.montant, (e) => e.module),
+        total: Math.round(lignes.reduce((sum, e) => sum + pese(e), 0) * 100) / 100,
+        totalAnalytique: Math.round(filtered.filter((e) => !e.comptable && monnaieLigne(e) === monnaie).reduce((sum, e) => sum + pese(e), 0) * 100) / 100,
+        parModule: ventilerParModule(lignes.flatMap(parts), (p) => p.montant, (p) => p.module),
       }
     })
     const multiDevise = parDevise.length > 1
@@ -618,21 +637,21 @@ export async function GET(request: NextRequest) {
       // jamais ajoutées à la facture d'achat qui a approvisionné le stock. Une
       // fertilisation ne l'est pas non plus, sauf miroir resté comptable (dossier
       // de règlement, sauvegarde antérieure restaurée).
-      total: multiDevise ? null : arrondiEuros(comptables.reduce((sum, e) => sum + e.montant, 0)),
-      totalComptable: multiDevise ? null : arrondiEuros(comptables.reduce((sum, e) => sum + e.montant, 0)),
-      totalAnalytique: multiDevise ? null : arrondiEuros(filtered.filter((e) => !e.comptable).reduce((sum, e) => sum + e.montant, 0)),
+      total: multiDevise ? null : arrondiEuros(comptables.reduce((sum, e) => sum + pese(e), 0)),
+      totalComptable: multiDevise ? null : arrondiEuros(comptables.reduce((sum, e) => sum + pese(e), 0)),
+      totalAnalytique: multiDevise ? null : arrondiEuros(filtered.filter((e) => !e.comptable).reduce((sum, e) => sum + pese(e), 0)),
       parDevise,
       count: filtered.length,
       // Ticket cmsx69cuc — la somme des quatre postes est désormais EGALE au
       // total comptable : les modules hors liste (`general`, `boutique`) sont
       // rangés en « Autre » au lieu d'être ignorés par les quatre filtres.
-      parModule: multiDevise ? null : ventilerParModule(comptables, (e) => e.montant, (e) => e.module),
+      parModule: multiDevise ? null : ventilerParModule(comptables.flatMap(parts), (p) => p.montant, (p) => p.module),
       // Une part par catégorie ET par devise (`monnaie`) : jamais de somme.
       parCategorie: [...comptables.reduce((acc, e) => {
         const monnaie = monnaieLigne(e)
         const cle = JSON.stringify([e.categorie, monnaie])
         const part = acc.get(cle) ?? { categorie: e.categorie, monnaie, montant: 0 }
-        part.montant += e.montant
+        part.montant += pese(e)
         return acc.set(cle, part)
       }, new Map<string, { categorie: string; monnaie: ReturnType<typeof monnaieLigne>; montant: number }>()).values()],
     }

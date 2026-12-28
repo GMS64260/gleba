@@ -7,13 +7,11 @@ const mocks = vi.hoisted(() => ({
   soinFindMany: vi.fn(),
   consommationFindMany: vi.fn(),
   abattageFindMany: vi.fn(),
-  venteFindMany: vi.fn(),
   productionOeufFindMany: vi.fn(),
   productionRucheFindMany: vi.fn(),
   livraisonFindMany: vi.fn(),
   paieFindMany: vi.fn(),
-  miroirsFindMany: vi.fn(),
-  exploitationFindUnique: vi.fn(),
+  chargerLignes: vi.fn(),
   reconstituerEffectifsLots: vi.fn(),
 }))
 
@@ -22,11 +20,8 @@ vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 // (naissances, abattages, nominatifs) ; ici sans base, la route retombe sur
 // `quantiteActuelle` quand le lot n'est pas dans la Map.
 vi.mock("@/lib/elevage/effectif", () => ({ reconstituerEffectifsLots: mocks.reconstituerEffectifsLots }))
-// La devise figée d'une vente se lit par ce module : le code public n'a pas sa colonne.
-vi.mock("@/lib/comptabilite/devise-vente", () => ({
-  SELECT_CONTEXTE_FISCAL_VENTE: { deviseFigee: true },
-  monnaieVente: (vente: { deviseFigee?: string }, courante: string) => vente.deviseFigee ?? courante,
-}))
+// Le rattachement des recettes a ses tests (`marge-atelier`) ; ici, ce que la route en fait.
+vi.mock("@/lib/elevage/marge-atelier.server", () => ({ chargerLignesElevage: mocks.chargerLignes }))
 vi.mock("@/lib/prisma", () => ({
   default: {
     lotAnimaux: { findMany: mocks.lotFindMany },
@@ -34,15 +29,11 @@ vi.mock("@/lib/prisma", () => ({
     soinAnimal: { findMany: mocks.soinFindMany },
     consommationAliment: { findMany: mocks.consommationFindMany },
     abattage: { findMany: mocks.abattageFindMany },
-    venteProduit: { findMany: mocks.venteFindMany },
     productionOeuf: { findMany: mocks.productionOeufFindMany },
     productionRuche: { findMany: mocks.productionRucheFindMany },
     livraisonLait: { findMany: mocks.livraisonFindMany },
     paieLait: { findMany: mocks.paieFindMany },
-    venteManuelle: { findMany: mocks.miroirsFindMany },
-    exploitation: { findUnique: mocks.exploitationFindUnique },
     depenseManuelle: { findMany: vi.fn(async () => []) },
-    cibleReglement: { findMany: async () => [] },
   },
 }))
 
@@ -65,6 +56,12 @@ type AtelierPayload = {
 const atelierDe = (payload: { ateliers: AtelierPayload[] }, fragment: string) =>
   payload.ateliers.find(a => a.code.includes(fragment))
 
+const lecture = (lignes: object[]) => ({
+  lignes, devise: "EUR", decimales: 2, autreDevise: false,
+  especes: [{ id: "poule", nom: "Poule" }, { id: "vache", nom: "Vache" }, { id: "cane", nom: "Cane" }],
+  productions: { oeufs: [], lait: [], fromage: [], ruche: [], viande: [] },
+})
+
 describe("GET /api/elevage/analyse-couts — coûts unitaires par atelier", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -77,12 +74,11 @@ describe("GET /api/elevage/analyse-couts — coûts unitaires par atelier", () =
     mocks.soinFindMany.mockResolvedValue([{ lotId: 1, animalId: null, cout: 40 }])
     mocks.consommationFindMany.mockResolvedValue([])
     mocks.abattageFindMany.mockResolvedValue([])
-    mocks.venteFindMany.mockResolvedValue([])
     mocks.productionOeufFindMany.mockResolvedValue([{ lotId: 1, animalId: null, quantite: 200 }])
     mocks.productionRucheFindMany.mockResolvedValue([])
     mocks.livraisonFindMany.mockResolvedValue([])
     mocks.paieFindMany.mockResolvedValue([])
-    mocks.miroirsFindMany.mockResolvedValue([])
+    mocks.chargerLignes.mockResolvedValue(lecture([]))
   })
 
   it("expose un coût par œuf à partir des coûts et de la production de l'atelier", async () => {
@@ -95,64 +91,53 @@ describe("GET /api/elevage/analyse-couts — coûts unitaires par atelier", () =
     expect(poule?.metriques.coutParKgCarcasse).toBeNull()
   })
 
-  it("reprend la paie du lait au montant de son écriture et compte les cessions réservées", async () => {
-    // Exploitation en franchise : la paie de 9 000 € n'est pas majorée de 5,5 %.
-    mocks.paieFindMany.mockResolvedValue([{ mois: 10, litres: 20000, montantHT: 9000, laiterie: null }])
-    mocks.miroirsFindMany.mockResolvedValue([
-      { sourceType: "paie_lait", montant: 9000 },
-      { sourceType: "reservation_elevage", montant: 300 },
-      { sourceType: "reservation_elevage", montant: 1200 },
-    ])
-    const json = await (await GET(request())).json()
-    const atelier = (code: string) => json.ateliers.find((a: { code: string }) => a.code === code)
-
-    expect(atelier("lait_non_ventile").revenus.paiesLait).toBe(9000)
-    expect(atelier("reservations").revenus).toMatchObject({ ventes: 1500, total: 1500 })
+  const ligne = (montant: number, rattachement: { lien: string; parts: object[] }, plus: object = {}) => ({
+    cle: `vente:${montant}`, sens: "recette", jour: "2026-06-01", canal: "Vente directe", famille: "Œufs", libelle: "Vente", montant, valide: null, rattachement: { raison: "", ...rattachement }, ...plus,
   })
+  const entier = (especeId: string | null, lotId: number | null = null) => [{ especeId, lotId, part: 100 }]
+  const analyser = async (...lignes: object[]) => { mocks.chargerLignes.mockResolvedValue(lecture(lignes)); return (await GET(request())).json() }
 
-  it("compte l’annulation d’une réservation d’un exercice passé, comme la comptabilité (FB-IPJG9E)", async () => {
-    mocks.miroirsFindMany.mockResolvedValue([{ sourceType: "reservation_elevage", montant: -105.5 }])
-    const json = await (await GET(request())).json()
-    expect(json.ateliers.find((a: { code: string }) => a.code === "reservations").revenus.ventes).toBe(-105.5)
-  })
+  it("range chaque recette dans son atelier, et ce qui attend une décision dans « À répartir »", async () => {
+    const json = await analyser(
+      ligne(48, { lien: "deduit", parts: entier("poule", 1) }),
+      ligne(9000, { lien: "direct", parts: entier("vache") }, { canal: "Laiterie" }),
+      ligne(300, { lien: "valide", parts: entier(null) }),
+      ligne(40, { lien: "propose", parts: [{ especeId: "poule", lotId: null, part: 75 }, { especeId: "cane", lotId: null, part: 25 }] }),
+      ligne(-10, { lien: "inconnu", parts: [] }),
+    )
+    const revenus = Object.fromEntries(json.ateliers.map((a: { libelle: string; revenus: { total: number }; aValider: number }) => [a.libelle, [a.revenus.total, a.aValider]]))
 
-  // Suite de FB-LW35SX : ces ventes n'ont pas d'autre trace que leur écriture, l'écran les oubliait.
-  it("compte la part de l'élevage dans les ventes en ligne et au marché, sur une ligne à part", async () => {
-    const vendu = (montant: number, atelier: string) => ({ atelier, montantTTC: montant, recolteId: null, quantite: Math.sign(montant), unite: "pièce" })
-    mocks.miroirsFindMany.mockResolvedValue([
-      { id: 1, auto: true, sourceType: "caisse", sourceRef: "ticket-1", montant: 13, lignes: [vendu(8, "elevage"), vendu(5, "verger")] },
-      { id: 2, auto: true, sourceType: "caisse_avoir", sourceRef: "remboursement-1", montant: -2, lignes: [vendu(-2, "elevage")] },
-      { id: 3, auto: true, sourceType: "commande_boutique", sourceId: 7, montant: 4.4, lignes: [vendu(4.4, "elevage")] },
-      { id: 4, auto: true, sourceType: "reservation_elevage", sourceRef: "r1:solde", montant: 300, lignes: [] },
-    ])
-    const json = await (await GET(request())).json()
-    const revenus = Object.fromEntries(json.ateliers.map((a: { libelle: string; revenus: { total: number } }) => [a.libelle, a.revenus.total]))
-
-    expect(revenus).toEqual({ Poule: 0, "Cessions réservées": 300, "Boutique et marché": 10.4 })
-    expect(json.data[0].revenus.ventes).toBe(0)
-    expect(json.stats.totalRevenus).toBe(310.4)
-    expect(json.methode.boutiqueMarche).toContain("sans partage entre les lots")
+    expect(revenus).toEqual({ Poule: [48, 30], Vache: [9000, 0], "Commun à l’élevage": [300, 0], "À répartir": [30, 0], Cane: [0, 10] })
+    expect(json.ateliers.find((a: { code: string }) => a.code === "vache").revenus.paiesLait).toBe(9000)
+    // Une recette n'est comptée qu'une fois : le total est celui des lignes.
+    expect(json.stats.totalRevenus).toBe(9378)
+    expect(json.data[0].revenus.ventes).toBe(48)
+    expect(json.aRattacher.map((g: { montant: number }) => g.montant)).toEqual([40, -10])
     expect(json.methode.autreDevise).toBeUndefined()
   })
 
-  it("laisse de côté une vente faite dans une autre devise que celle de la ferme, et le dit", async () => {
-    mocks.exploitationFindUnique.mockResolvedValue({ devise: "XPF", territoire: "NOUVELLE_CALEDONIE" })
-    const vendu = (id: number, montant: number, deviseFigee: string) => ({
-      id, auto: true, sourceType: "commande_boutique", sourceId: id, montant, deviseFigee,
-      lignes: [{ atelier: "elevage", montantTTC: montant, recolteId: null, quantite: 1, unite: "pièce" }],
-    })
-    mocks.miroirsFindMany.mockResolvedValue([vendu(1, 2500, "XPF"), vendu(2, 18, "EUR")])
-    const json = await (await GET(request())).json()
-
-    expect(mocks.miroirsFindMany.mock.calls[0][0].select).toMatchObject({ deviseFigee: true })
-    expect(json.stats.totalRevenus).toBe(2500)
-    expect(json.methode.autreDevise).toContain("autre devise")
+  it("ajoute les autres charges de l'atelier et du lot, sans celles que les soins et rations comptent déjà", async () => {
+    const json = await analyser(ligne(70, { lien: "valide", parts: [{ especeId: "poule", lotId: 1, part: 100 }] }, { sens: "charge" }))
+    expect(json.ateliers.find((a: { code: string }) => a.code === "poule").couts).toMatchObject({ soins: 40, autres: 70, total: 110 })
+    expect(json.data[0].couts).toMatchObject({ soins: 40, autres: 70, total: 110 })
+    expect(mocks.chargerLignes).toHaveBeenCalledWith("user-1", 2026, { soins: 40, alimentation: 0 })
   })
 
-  it("arrondit chaque paie au centime, comme Économie du lait et le FEC", async () => {
-    mocks.miroirsFindMany.mockResolvedValue([{ sourceType: "paie_lait", montant: 528.555 }, { sourceType: "paie_lait", montant: 528.555 }])
-    const json = await (await GET(request())).json()
-    expect(json.ateliers.find((a: { code: string }) => a.code === "lait_non_ventile").revenus.paiesLait).toBe(1057.12)
+  it("dit qu'une vente faite dans une autre devise est laissée de côté", async () => {
+    mocks.chargerLignes.mockResolvedValue({ ...lecture([]), autreDevise: true })
+    expect((await (await GET(request())).json()).methode.autreDevise).toContain("autre devise")
+  })
+
+  it("donne le lait livré à la seule espèce qui en produit, sinon le garde à part", async () => {
+    mocks.livraisonFindMany.mockResolvedValue([{ date: new Date("2026-06-10"), litres: 200, laiterie: null }])
+    const traite = (especeId: string) => ({ jour: Math.floor(Date.parse("2026-06-09") / 86_400_000), especeId, lotId: null, quantite: 100 })
+    const litres = async (...traites: object[]) => {
+      mocks.chargerLignes.mockResolvedValue({ ...lecture([]), productions: { oeufs: [], lait: traites, fromage: [], ruche: [], viande: [] } })
+      const json = await (await GET(request())).json()
+      return Object.fromEntries(json.ateliers.map((a: { libelle: string; production: { litresLivres: number } }) => [a.libelle, a.production.litresLivres]).filter((x: [string, number]) => x[1]))
+    }
+    expect(await litres(traite("vache"))).toEqual({ Vache: 200 })
+    expect(await litres(traite("vache"), traite("cane"))).toEqual({ "Lait livré, espèce non notée": 200 })
   })
 
   it.each([0.3, 0])("valorise l'aliment au prix de la ferme (%s €), dans l'atelier comme dans le lot", async (prix) => {
@@ -243,7 +228,7 @@ describe("GET /api/elevage/analyse-couts — coûts unitaires par atelier", () =
   })
 
   // Une récolte de miel sans ruche désignée ne relève pas du fourre-tout
-  // « Non affecté » : le produit désigne l'atelier, comme pour le lait livré
+  // « À répartir » : le produit désigne l'atelier, comme pour le lait livré
   // sans espèce renseignée.
   it("ventile à part le miel récolté sans ruche désignée", async () => {
     mocks.productionOeufFindMany.mockResolvedValue([])
@@ -268,8 +253,8 @@ describe("GET /api/elevage/analyse-couts — coûts unitaires par atelier", () =
   })
 
   // QA cmv2evlla — la saisie rapide annonçait une ventilation par effectif :
-  // le calcul garde la saisie globale dans « Non affecté », la méthode le dit.
-  it("compte une consommation globale dans « Non affecté », sans la répartir", async () => {
+  // le calcul garde la saisie globale dans « À répartir », la méthode le dit.
+  it("compte une consommation globale dans « À répartir », sans la répartir d'office", async () => {
     mocks.consommationFindMany.mockResolvedValue([
       { lotId: null, animalId: null, lot: null, animal: null, quantite: 1, aliment: { prix: 0.5, userStocks: [{ coutUnitaire: 0.39, prix: null }] } },
     ])
@@ -280,8 +265,8 @@ describe("GET /api/elevage/analyse-couts — coûts unitaires par atelier", () =
 
     expect(nonAffecte?.couts.alimentation).toBe(0.39)
     expect(poule?.couts.alimentation).toBe(0)
-    expect(payload.methode.affectation).toContain("« Non affecté », sans répartition")
-    expect(payload.methode.affectation).toContain("« Ventes <type> » par type")
+    expect(nonAffecte?.libelle).toBe("À répartir")
+    expect(payload.methode.affectation).toContain("il reste dans « À répartir » jusqu'à votre validation")
   })
 
   // Revue 2026-10-20 — la ligne par lot servait le compteur stocké (5) et en

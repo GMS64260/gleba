@@ -335,10 +335,15 @@ export async function annulerReglement(
     // saisie ouvrira un dossier neuf, jugé sur l'état de la pièce à ce
     // moment-là. Les saisies annulées restent en base, hors journal
     // (`chargerFecReglements`).
+    // Un paiement rejeté dément le pointage : l'argent est venu puis reparti, la
+    // pièce est due de nouveau et garde son dossier, versement et rejet compris.
     const actifsRestants = await db.reglement.count({
       where: { userId, dossierId: r.dossierId, annuleLe: null },
     })
-    if (r.dossier.historiqueDeclarePaye && actifsRestants === 0) {
+    if (r.dossier.historiqueDeclarePaye && nature === 'rejet') {
+      await db.dossierReglement.update({ where: { id: r.dossierId, userId }, data: { historiqueDeclarePaye: false, datePaiementDeclaree: null, modePaiementDeclare: null } })
+      await projeterEtatReglement(db, userId, cible, r.dossierId)
+    } else if (r.dossier.historiqueDeclarePaye && actifsRestants === 0) {
       await rendrePointage(db, userId, cible, r.dossier)
       await db.cibleReglement.deleteMany({ where: { userId, dossierId: r.dossierId } })
     } else await projeterEtatReglement(db, userId, cible, r.dossierId, r.dossier.modePaiementDeclare)

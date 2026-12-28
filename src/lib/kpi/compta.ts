@@ -324,7 +324,7 @@ const VENTES_PORTEES = {
 
 /** Ce qui range chaque ligne d'une facture dans son atelier, et sa part ; dans l'ordre de la pièce, qui départage un centime. */
 const LIGNES_PAR_ATELIER = {
-  select: { articleStockType: true, articleStockId: true, atelier: true, categorieComptable: true, tauxTVA: true, montantTTC: true },
+  select: { id: true, description: true, articleStockType: true, articleStockId: true, atelier: true, categorieComptable: true, tauxTVA: true, montantTVA: true, montantTTC: true },
   orderBy: [{ ordre: 'asc' as const }, { id: 'asc' as const }],
 }
 
@@ -334,9 +334,17 @@ const LIGNES_PAR_ATELIER = {
  * atelier, une ligne libre à la vente métier que porte la pièce, sinon à
  * « Autre ». Un avoir suit sa facture d'origine.
  */
-export async function chargerFacturesRevenus(userId: string, debut: Date, fin: Date) {
+export const chargerFacturesRevenus = (userId: string, debut: Date, fin: Date) =>
+  rangerFactures(userId, whereFacturesRevenus(userId, debut, fin))
+
+/** Les mêmes, choisies une à une : pièces réglées dans une période, quelle que soit leur date (journal des encaissements). */
+export async function chargerFacturesParId(userId: string, ids: readonly number[]) {
+  return ids.length ? rangerFactures(userId, { userId, id: { in: [...new Set(ids)] } }) : []
+}
+
+async function rangerFactures(userId: string, where: Prisma.FactureWhereInput) {
   const factures = lignesAuCentime(await prisma.facture.findMany({
-    where: whereFacturesRevenus(userId, debut, fin),
+    where,
     select: { id: true, numero: true, type: true, statut: true, date: true, clientNom: true, objet: true,
       totalTTC: true, factureOrigineId: true, modePaiement: true, emetteurSnapshot: true,
       lignes: LIGNES_PAR_ATELIER, _count: { select: VENTES_PORTEES } },
@@ -379,7 +387,7 @@ export async function chargerFacturesRevenus(userId: string, debut: Date, fin: D
     const ventePortee = moduleDesVentesPortees({ ...f._count, recoltes: recoltesParFacture.get(f.id) ?? 0 })
     const lignes = f.lignes.map((l) => {
       const atelier: ModuleCompta = atelierLienStock(l, produitsBoutique) ?? ventePortee ?? 'autre'
-      return { atelier, tauxTVA: l.tauxTVA, montantTTC: l.montantTTC }
+      return { ...l, atelier }
     })
     // Atelier de toute la pièce quand ses lignes n'en mêlent pas plusieurs.
     const unique: ModuleCompta | null = new Set(lignes.map((l) => l.atelier)).size > 1 ? 'autre' : lignes[0]?.atelier ?? ventePortee
@@ -404,6 +412,8 @@ export async function chargerFacturesRevenus(userId: string, debut: Date, fin: D
     return {
       ...f,
       ateliers,
+      /** Lignes de la pièce, de celle d'origine pour un avoir, chacune dans son atelier. */
+      lignesRangees: rangement?.lignes ?? [],
       moduleSource: atelierPrincipal(ateliers) ?? rangement?.module ?? null,
       stockSansVente: rangement?.stockSansVente ?? null,
       categorieGardee: rangement?.categorieGardee ?? null,

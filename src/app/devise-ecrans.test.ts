@@ -29,6 +29,7 @@ vi.mock("lucide-react", () => import("@/lib/phosphor-icons"))
 
 import Recoltes from "./maraichage/recoltes/page"
 import { ProductionTab } from "@/components/elevage/ProductionTab"
+import { MargesAteliers } from "@/components/elevage/MargesAteliers"
 import { TableRow } from "@/components/ui/table"
 import Economie from "./elevage/economie/page"
 import { OperationsTab } from "@/components/verger/OperationsTab"
@@ -109,7 +110,8 @@ it("préserve les millièmes des coûts unitaires en EUR", () => {
   m.devise = "EUR"
   m.etats = [2026, analyse, false]
   m.index = 0
-  expect(normaliser(texte(Economie()))).toContain("0,123 € / œuf")
+  const marges = elements(Economie()).find((e) => e.type === MargesAteliers)!
+  expect(normaliser((marges.props.coutUnitaire as (code: string) => string)("ponte"))).toContain("0,123 € / œuf")
 })
 
 it.each([["XPF", "1 235 F"], ["EUR", "1 234,56 €"], [null, "—"]])("formate la colonne des opérations en %s", (devise, attendu) => {

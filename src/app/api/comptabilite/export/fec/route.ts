@@ -26,7 +26,7 @@ import { formatMontantFec } from '@/lib/comptabilite/fec-affichage'
 import { chargerSoldesReglements } from '@/lib/comptabilite/reglements'
 import { cleMiroirReglement, cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
 import { chargerFecReglements, verifierDeviseFec } from '@/lib/comptabilite/banque/fec-reglements'
-import { deviseFactureReglement } from '@/lib/comptabilite/devise-reglement'
+import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
 import { deviseDuTerritoire } from '@/lib/territoires'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { chargerAvoirsPrecedents } from '@/lib/comptabilite/avoirs-precedents.server'
@@ -201,7 +201,7 @@ async function exporterFec(request: NextRequest) {
    * La référence de la source reste lisible dans le libellé.
    */
   const deviseComptable = exploitation?.devise || deviseDuTerritoire(exploitation?.territoire)
-  for (const f of factures) verifierDeviseFec(deviseFactureReglement(f.emetteurSnapshot, deviseComptable), deviseComptable)
+  for (const f of factures) verifierDeviseFec(monnaieFacture(f.emetteurSnapshot, f.date) ?? 'devise historique inconnue', deviseComptable)
   const [soldesDetail, journalReglements] = await Promise.all([
     chargerSoldesReglements(userId, [
       ...ventes.map((v) => cleMiroirReglement('vente', v)),

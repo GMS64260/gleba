@@ -23,15 +23,6 @@ export function monnaieFacture(snapshot: unknown, date?: Date | string | null): 
   return Number.isFinite(emission) && emission < Date.UTC(2026, 5, 29) ? 'EUR' : null
 }
 
-/**
- * Compatibilité avec les lecteurs d'origin/main conservés par la zone privée.
- * Le défaut historique est ignoré : il ne prouve pas la devise de la pièce.
- * Les lecteurs de cette branche utilisent `monnaieFacture` avec leur date.
- */
-export function deviseFactureReglement(snapshot: unknown, _defaut: string, date?: Date | string | null): string {
-  return monnaieFacture(snapshot, date) ?? ''
-}
-
 /*
  * Frontière public/privé : ce module est PUBLIC et ne dépend que de modules
  * publics. La devise d'une vente manuelle (contexte fiscal figé, colonne de

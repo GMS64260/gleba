@@ -8,21 +8,23 @@ import Link from "next/link"
 import { ArrowLeft, AlertTriangle, CheckCircle2 } from "lucide-react"
 import { AppHeader } from "@/components/shell/AppHeader"
 import { EcheancesAdministratives, type EcheanceVue } from "@/components/elevage/EcheancesAdministratives"
+import { MargesAteliers, type AtelierVu, type EspeceVue } from "@/components/elevage/MargesAteliers"
 import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import type { GroupeARattacher } from "@/lib/elevage/marge-atelier"
 import { jourCivilStocke } from "@/lib/jour-civil"
 import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { getAvailableYears } from "@/components/year-selector"
 import { resolveDashboardYear } from "@/lib/dashboard-year"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 
-type Atelier = { code: string; libelle: string; effectif: number; couts: { total: number }; revenus: { total: number }; marge: number; production: { oeufs: number; litresLivres: number; kgCarcasse: number; kgMiel?: number }; metriques: { coutParOeuf: number | null; coutParKgCarcasse: number | null; coutParLitre: number | null; coutParKgMiel?: number | null } }
+type Atelier = AtelierVu & { production: { oeufs: number; litresLivres: number; kgCarcasse: number; kgMiel?: number }; metriques: { coutParOeuf: number | null; coutParKgCarcasse: number | null; coutParLitre: number | null; coutParKgMiel?: number | null } }
 type Rapprochement = { mois: number; litresLivres: number; litresPayes: number; ecartLitres: number; montantHT: number; statut: string }
-type Analyse = { ateliers: Atelier[]; rapprochementLait: Rapprochement[]; stats: { totalCouts: number; totalRevenus: number; margeGlobale: number }; methode: Record<string, string> }
+type Analyse = { ateliers: Atelier[]; aRattacher: GroupeARattacher[]; especes: EspeceVue[]; rapprochementLait: Rapprochement[]; stats: { totalCouts: number; totalRevenus: number; margeGlobale: number }; methode: Record<string, string> }
 type Administration = { contrats: { id: string; client: string; production: string; dateDebut: string; dateFin: string | null; prix: string | null; notes: string | null; actif: boolean }[]; echeances: EcheanceVue[] }
 const coutUnitaire = (atelier: Atelier, formatUnitaire: (value: number) => string) => {
   const { coutParOeuf, coutParKgCarcasse, coutParLitre, coutParKgMiel } = atelier.metriques
@@ -84,10 +86,14 @@ export default function EconomieElevagePage() {
     params.set("annee", String(valeur))
     updateDashboardSearchParams(params, "replace")
   }
+  const [relecture, setRelecture] = React.useState(0)
+  const relire = React.useCallback(() => setRelecture((n) => n + 1), [])
+  const anneeAffichee = React.useRef<number | null>(null)
   React.useEffect(() => {
     if (!anneeLue) return
     const controller = new AbortController()
-    setLoading(true)
+    // Relue après un rattachement, la page garde ses chiffres et sa place à l'écran.
+    if (anneeAffichee.current !== annee) setLoading(true)
     setErreurAdmin(erreur => (erreur?.entity === 'analyse' ? null : erreur))
     fetch(`/api/elevage/analyse-couts?annee=${annee}`, { signal: controller.signal })
       .then(async r => {
@@ -95,7 +101,7 @@ export default function EconomieElevagePage() {
         if (!r.ok) throw new Error(lu?.error || "Chargement impossible")
         return lu
       })
-      .then(lu => { if (!controller.signal.aborted) setAnalyse(lu) })
+      .then(lu => { if (!controller.signal.aborted) { setAnalyse(lu); anneeAffichee.current = annee } })
       // Une année refusée n'affiche plus les chiffres du dernier exercice
       // consulté sous l'année saisie (équipe debug, D246).
       .catch(e => {
@@ -105,7 +111,7 @@ export default function EconomieElevagePage() {
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [annee, anneeLue])
+  }, [annee, anneeLue, relecture])
   // Un refus s'affiche et laisse la saisie en place : il était avalé et le
   // formulaire vidé (D174). Un seul envoi à la fois : un double clic créait
   // deux fois la même échéance (D175).
@@ -144,7 +150,7 @@ export default function EconomieElevagePage() {
   return <div className="min-h-screen bg-slate-50">
     <AppHeader current="elevage" />
     <main className="mx-auto max-w-7xl p-4 space-y-4">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h1 className="text-2xl font-bold">Économie de l’élevage</h1><p className="text-sm text-muted-foreground">Marges par atelier et contrôle de la paie du lait.</p></div>
         <div className="flex gap-2"><ChampNombre entier aria-label="Année" className="w-24" value={annee} onChange={e => changerAnnee(Number(e.target.value))} /><Button asChild variant="outline"><Link href="/elevage"><ArrowLeft className="h-4 w-4 mr-1" />Retour</Link></Button></div>
       </div>
@@ -154,7 +160,7 @@ export default function EconomieElevagePage() {
           <Card><CardHeader><CardTitle className="text-sm">Revenus</CardTitle></CardHeader><CardContent className="text-2xl font-bold">{formatMontant(analyse.stats.totalRevenus)}</CardContent></Card>
           <Card><CardHeader><CardTitle className="text-sm">Marge</CardTitle></CardHeader><CardContent className={`text-2xl font-bold ${analyse.stats.margeGlobale < 0 ? "text-red-600" : "text-emerald-700"}`}>{formatMontant(analyse.stats.margeGlobale)}</CardContent></Card>
         </div>
-        <Card><CardHeader><CardTitle>Ateliers</CardTitle></CardHeader><CardContent className="p-0"><Table><TableHeader><TableRow><TableHead>Atelier</TableHead><TableHead className="text-right">Effectif</TableHead><TableHead className="text-right">Coûts</TableHead><TableHead className="text-right">Revenus</TableHead><TableHead className="text-right">Marge</TableHead><TableHead className="text-right">Coût unitaire</TableHead></TableRow></TableHeader><TableBody>{analyse.ateliers.map(a => <TableRow key={a.code}><TableCell className="font-medium">{a.libelle}</TableCell><TableCell className="text-right">{a.effectif || "—"}</TableCell><TableCell className="text-right">{formatMontant(a.couts.total)}</TableCell><TableCell className="text-right">{formatMontant(a.revenus.total)}</TableCell><TableCell className={`text-right font-semibold ${a.marge < 0 ? "text-red-600" : "text-emerald-700"}`}>{formatMontant(a.marge)}</TableCell><TableCell className="text-right whitespace-nowrap text-sm text-muted-foreground">{coutUnitaire(a, formatUnitaire)}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
+        <MargesAteliers annee={annee} ateliers={analyse.ateliers} groupes={analyse.aRattacher} especes={analyse.especes} coutUnitaire={(code) => coutUnitaire(analyse.ateliers.find((a) => a.code === code)!, formatUnitaire)} formatMontant={formatMontant} onChange={relire} />
         <Card><CardHeader><CardTitle>Rapprochement livraisons / paies du lait</CardTitle></CardHeader><CardContent className="p-0"><Table><TableHeader><TableRow><TableHead>Mois</TableHead><TableHead className="text-right">Livré</TableHead><TableHead className="text-right">Payé</TableHead><TableHead className="text-right">Écart</TableHead><TableHead className="text-right">Montant HT</TableHead><TableHead>Contrôle</TableHead></TableRow></TableHeader><TableBody>{analyse.rapprochementLait.filter(r => r.litresLivres || r.litresPayes).map(r => <TableRow key={r.mois}><TableCell>{mois[r.mois - 1]}</TableCell><TableCell className="text-right">{formatNombre(r.litresLivres, 3)} L</TableCell><TableCell className="text-right">{formatNombre(r.litresPayes, 3)} L</TableCell><TableCell className="text-right">{formatNombre(r.ecartLitres, 3)} L</TableCell><TableCell className="text-right">{formatMontant(r.montantHT)}</TableCell><TableCell>{r.statut === "ok" ? <span className="text-emerald-700 flex gap-1"><CheckCircle2 className="h-4 w-4" />OK</span> : <span className="text-amber-700 flex gap-1"><AlertTriangle className="h-4 w-4" />À vérifier</span>}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
         <Card><CardHeader><CardTitle>Méthode de calcul</CardTitle></CardHeader><CardContent className="space-y-1 text-sm text-muted-foreground">{Object.values(analyse.methode).map(text => <p key={text}>• {text}</p>)}</CardContent></Card>
         <ZoneSaisie espace="space-y-4">
