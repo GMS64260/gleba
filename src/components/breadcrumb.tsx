@@ -58,6 +58,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   clients: "Clients",
   fournisseurs: "Fournisseurs",
   rapports: "Rapports",
+  encaissements: "Encaissements",
   export: "Export",
   "couts-production": "Coûts de production",
   "ventes-manuelles": "Ventes manuelles",

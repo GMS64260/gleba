@@ -7,8 +7,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { computeCoutsProduction } from '@/lib/comptabilite/couts-production'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { MODULES_COMPTA, type ModuleCompta } from '@/lib/comptabilite/modules'
 import { ErreurDevisesIncompatibles } from '@/lib/comptabilite/totaux-devise'
 
 export async function GET(request: NextRequest) {
@@ -20,7 +24,13 @@ export async function GET(request: NextRequest) {
     const year = parseInt(searchParams.get('annee') || new Date().getFullYear().toString())
     const moduleDemande = searchParams.get('module') || 'all'
 
-    const couts = await computeCoutsProduction(session.user.id, year)
+    const { detail, ...couts } = await computeCoutsProduction(session.user.id, year)
+    const demande = searchParams.get('detail')
+    if (demande !== null) {
+      if (!(MODULES_COMPTA as readonly string[]).includes(demande)) return NextResponse.json({ error: 'Atelier inconnu.' }, { status: 400 })
+      const lignes = detail[demande as ModuleCompta].sort((a, b) => (a.date ?? '') < (b.date ?? '') ? 1 : -1)
+      return NextResponse.json({ data: lignes, total: arrondiEuros(lignes.reduce((s, l) => s + l.montant, 0)) })
+    }
 
     return NextResponse.json({
       ...couts,
@@ -38,4 +48,15 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     )
   }
+}
+
+/** Prix que l'exploitant donne à une heure de son temps : un repère de comparaison, jamais une charge. */
+export async function PATCH(request: NextRequest) {
+  const { session, error } = await requireAuthApi(request)
+  if (error) return error
+  const lu = z.object({ tauxHoraireFamilial: z.number().min(0).max(10_000).nullable() }).safeParse(await request.json().catch(() => null))
+  if (!lu.success) return NextResponse.json({ error: 'Indiquez un montant par heure.' }, { status: 400 })
+  const { count } = await prisma.exploitation.updateMany({ where: { userId: session.user.id }, data: { tauxHoraireFamilial: lu.data.tauxHoraireFamilial || null } })
+  if (count === 0) return NextResponse.json({ error: 'Renseignez d’abord votre exploitation dans Paramètres.' }, { status: 409 })
+  return NextResponse.json({ data: { tauxHoraireFamilial: lu.data.tauxHoraireFamilial || null } })
 }

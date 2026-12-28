@@ -1033,7 +1033,7 @@ export async function importAccount(
           Object.assign(createData, { jetonChiffre: '', actif: false, verrouSynchroJusqua: null })
           delete createData[meta.pkField]
         }
-        if (meta.name === 'CibleReglement') createData.cle = 'transfert:' + String(row.id)
+        if (meta.name === 'CibleReglement' || meta.name === 'AffectationElevage') createData.cle = 'transfert:' + String(row.id)
         // Fuseau recopié dans `AT TIME ZONE` par l'agrégation nocturne : seule
         // la liste fermée de l'écran est acceptée, comme par la route du connecteur.
         if (meta.name === 'ConnecteurCapteurs' && !FUSEAUX_PROPOSES.includes(String(createData.fuseau))) {
@@ -1246,6 +1246,16 @@ export async function importAccount(
     // Libérer les anciennes clés avant d'appliquer une permutation d'IDs.
     for (const m of miroirsRemappes) await delegue(tx, m.delegate).update({ where: { id: m.pk }, data: { sourceId: null } })
     for (const m of miroirsRemappes) await delegue(tx, m.delegate).update({ where: { id: m.pk }, data: { sourceId: m.sourceId } })
+    // Une décision de l'Économie de l'élevage suit sa vente ou sa dépense ; sans elle, elle
+    // tomberait sur la pièce qui prend l'ancien numéro. Les autres clés gardent leur repère.
+    const piecesAffectees: Record<string, string> = { vente_produit: 'VenteProduit', abattage: 'Abattage', vente: 'VenteManuelle', ligne_facture: 'LigneFacture', facture: 'Facture', depense: 'DepenseManuelle' }
+    for (const row of data.AffectationElevage ?? []) {
+      const pk = idMap.get('AffectationElevage')?.get(row.id), [type, ancien, ...suite] = String(row.cle).split(':')
+      if (pk === undefined) continue
+      const nouveau = Object.hasOwn(piecesAffectees, type) ? idMap.get(piecesAffectees[type])?.get(Number(ancien)) : ancien
+      if (nouveau === undefined) await tx.affectationElevage.deleteMany({ where: { id: String(pk), userId } })
+      else await delegue(tx, 'affectationElevage').update({ where: { id: pk }, data: { cle: [type, nouveau, ...suite].join(':') } })
+    }
     const piecesDossiers = new Map((data.DossierReglement ?? []).map((d) => [d.id, String(d.referencePiece)]))
     for (const row of data.CibleReglement ?? []) {
       const pk = idMap.get('CibleReglement')?.get(row.id)

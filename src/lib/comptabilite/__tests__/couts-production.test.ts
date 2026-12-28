@@ -41,6 +41,8 @@ vi.mock('@/lib/prisma', () => ({
     intervention: { findMany: mocks.interventionFindMany },
     fertilisation: { findMany: mocks.fertilisationFindMany },
     depenseManuelle: { findMany: mocks.depenseManuelleFindMany },
+    repartitionCharge: { findMany: async () => [] },
+    exploitation: { findUnique: async () => null },
     recolteArbre: { findMany: mocks.recolteArbreFindMany },
     operationArbre: { findMany: mocks.operationArbreFindMany },
     productionBois: { findMany: mocks.productionBoisFindMany },
