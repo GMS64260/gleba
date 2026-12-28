@@ -25,8 +25,12 @@ function refusAuCommit(e: unknown): unknown {
  * tait toute autre erreur : un contrôle différé écrit dans la base (stock réservé au marché,
  * taxes d'une commande…) annulait tout, et l'appelant recevait sa réponse de succès
  * (mesuré le 2026-12-28). Les contrôles différés passent donc juste avant la validation.
+ *
+ * Le contrôle d'accès (`middleware.ts`) charge ce fichier dans l'environnement « edge », où
+ * lire la moindre propriété du client lève une erreur : toutes les pages répondraient 500.
  */
 function refusVisibles(client: PrismaClient): PrismaClient {
+  if (process.env.NEXT_RUNTIME === 'edge') return client
   const transaction = client.$transaction.bind(client) as (...args: unknown[]) => Promise<unknown>
   client.$transaction = ((geste: unknown, options?: unknown) => {
     if (typeof geste !== 'function') return transaction(geste, options)
