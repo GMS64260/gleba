@@ -61,7 +61,7 @@ import { TYPES_ARBRE } from '@/lib/verger/types-arbre'
 import { cibleDe, cleCible, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
 import { LOT_EN_PLACE } from '@/lib/verger/lot-clos'
 import { chargerCheptelEnStock } from '@/lib/elevage/stock-cheptel'
-import { accorderGraines } from '@/lib/stocks/affichage-stock-variete'
+import { accorderGraines, estSousSeuil } from '@/lib/stocks/affichage-stock-variete'
 
 export interface StockUnifieItem {
   id: string
@@ -386,7 +386,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         stock: uv.stockNbGraines,
         unite: accorderGraines(uv.stockNbGraines),
         stockMin: seuilGraines,
-        alerteBas: seuilGraines !== null && uv.stockNbGraines < seuilGraines,
+        alerteBas: estSousSeuil(uv.stockNbGraines, seuilGraines),
         valeur: valeurs.nombre.valeur,
         valeurMethode: valeurs.nombre.methode,
       })
