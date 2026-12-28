@@ -28,9 +28,10 @@ function refusAuCommit(e: unknown): unknown {
  *
  * Le contrôle d'accès (`middleware.ts`) charge ce fichier dans l'environnement « edge », où
  * lire la moindre propriété du client lève une erreur : toutes les pages répondraient 500.
+ * De même dans un navigateur, où aucun écran ne doit le charger (`navigateur-sans-base.invariants.test.ts`).
  */
 function refusVisibles(client: PrismaClient): PrismaClient {
-  if (process.env.NEXT_RUNTIME === 'edge') return client
+  if (process.env.NEXT_RUNTIME === 'edge' || typeof window !== 'undefined') return client
   const transaction = client.$transaction.bind(client) as (...args: unknown[]) => Promise<unknown>
   client.$transaction = ((geste: unknown, options?: unknown) => {
     if (typeof geste !== 'function') return transaction(geste, options)

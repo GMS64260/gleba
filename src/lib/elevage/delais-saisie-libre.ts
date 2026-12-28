@@ -16,7 +16,7 @@
  * scopée par propriétaire.
  */
 import { estProductionLaitiere } from '@/lib/elevage/cibles-collecte-lait'
-import { estEspecePondeuse } from '@/lib/elevage/pondeuses'
+import { estEspecePondeuse } from '@/lib/elevage/espece-pondeuse'
 import { cleTypeSoin, TYPES_SOIN_MEDICAMENTEUX } from '@/lib/elevage/types-soin'
 
 export type DelaiAttente = 'viande' | 'lait' | 'oeufs'

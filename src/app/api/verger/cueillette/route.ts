@@ -4,7 +4,7 @@ import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { getUserId } from '@/lib/exploitation/garde-session'
 import { todayLocalISO } from '@/lib/format-utils'
-import { chargerPassageCueillette } from '@/lib/verger/passage-cueillette'
+import { chargerPassageCueillette } from '@/lib/verger/passage-cueillette.server'
 
 const jourValide = (v: string) => /^20\d{2}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v)
 
