@@ -41,6 +41,15 @@ export type CultureVoisinage = {
   semainesRecolte: number | null
 }
 
+/** Culture d'une autre saison encore en place : voisine possible, jamais une ligne de l'écran. */
+export type CultureAutreSaison = {
+  plancheId: string
+  especeId: string | null
+  saison: number | null
+  /** Semaines comptées depuis la semaine 1 de l'année affichée : -6 pour une plantation de novembre. */
+  periode: [number, number]
+}
+
 export const SEUIL_VOISINAGE_M = 2
 
 type Point = { x: number; y: number }
@@ -183,7 +192,8 @@ export function assemblerAssociations(
   cultures: CultureVoisinage[],
   planches: PlancheGeo[],
   alertes: AlerteAssociation[],
-  noms: Map<string, string | null | undefined> = new Map()
+  noms: Map<string, string | null | undefined> = new Map(),
+  autresSaisons: CultureAutreSaison[] = []
 ): AssociationCulture[] {
   const plancheParNom = new Map(planches.filter((p) => p.nom).map((p) => [p.nom as string, p]))
   const culturesParPlanche = new Map<string, CultureVoisinage[]>()
@@ -191,6 +201,13 @@ export function assemblerAssociations(
     const liste = culturesParPlanche.get(c.plancheId)
     if (liste) liste.push(c)
     else culturesParPlanche.set(c.plancheId, [c])
+  }
+
+  // QA cmy7tbq7l — l'ail planté en novembre dernier voisine les cultures de ce printemps.
+  // Durée de récolte inconnue : la culture est au moins là jusqu'au début de sa récolte.
+  const enPlaceAvec = (culture: CultureVoisinage, planche: string) => {
+    const periode = periodeOccupation({ ...culture, semainesRecolte: culture.semainesRecolte ?? 0 })
+    return periode ? autresSaisons.filter((a) => a.plancheId === planche && a.periode[0] <= periode[1] && periode[0] <= a.periode[1]) : []
   }
 
   const coins = new Map(planches.map((p) => [p.id, coinsPlanche(p)]))
@@ -226,7 +243,7 @@ export function assemblerAssociations(
     if (!planche) continue
     const planchesVoisines = voisinesDe(planche)
 
-    const evaluer = (cv: CultureVoisinage, memePlanche: boolean) => {
+    const evaluer = (cv: Pick<CultureVoisinage, "plancheId" | "especeId"> & { saison?: number | null }, memePlanche: boolean) => {
       const alerte =
         culture.especeId && cv.especeId ? alerteParPaire.get(cle(culture.especeId, cv.especeId)) : undefined
       return {
@@ -236,6 +253,7 @@ export function assemblerAssociations(
         eval: (alerte?.type ?? "neutre") as "favorable" | "defavorable" | "neutre",
         evalMessage: alerte?.message ?? null,
         ...(memePlanche ? { memePlanche: true } : {}),
+        ...(cv.saison !== undefined ? { saison: cv.saison } : {}),
       }
     }
 
@@ -243,10 +261,12 @@ export function assemblerAssociations(
       ...(culturesParPlanche.get(culture.plancheId) ?? [])
         .filter((cv) => cv !== culture && cohabitent(culture, cv) === true)
         .map((cv) => evaluer(cv, true)),
+      ...enPlaceAvec(culture, culture.plancheId).map((cv) => evaluer(cv, true)),
       ...planchesVoisines.flatMap((pv) =>
         (culturesParPlanche.get(pv) ?? [])
           .filter((cv) => cohabitent(culture, cv) !== false)
           .map((cv) => evaluer(cv, false))
+          .concat(enPlaceAvec(culture, pv).map((cv) => evaluer(cv, false)))
       ),
     ]
 

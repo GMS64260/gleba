@@ -21,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { lienPlanche } from "@/lib/planches/lien"
 import { useToast } from "@/hooks/use-toast"
 import { telechargerCsv } from "@/app/maraichage/planification/export-csv"
-import { libelleBilan, lignesCsvVoisinage, texteCulturesVoisines } from "./texte-voisinage"
+import { libelleBilan, lignesCsvVoisinage, nommerVoisine, texteCulturesVoisines } from "./texte-voisinage"
 
 interface AssociationCulture {
   plancheId: string
@@ -38,6 +38,7 @@ interface AssociationCulture {
     especeId: string | null
     especeNom?: string | null
     memePlanche?: boolean
+    saison?: number | null
     eval: "favorable" | "defavorable" | "neutre"
     evalMessage: string | null
   }[]
@@ -130,7 +131,7 @@ const columns: ColumnDef<AssociationCulture>[] = [
               className={`text-xs ${colorByEval[cv.eval]}`}
               title={cv.evalMessage || undefined}
             >
-              {iconByEval[cv.eval]} {cv.memePlanche ? "même planche" : cv.plancheId}: {cv.especeNom || cv.especeId || "?"}
+              {iconByEval[cv.eval]} {cv.memePlanche ? "même planche" : cv.plancheId}: {nommerVoisine(cv)}
             </Badge>
           ))}
         </div>
@@ -243,7 +244,8 @@ function AssociationsContent() {
             de la <Link href="/jardin" className="underline">cartographie du jardin</Link> :
             deux planches sont considérées voisines si elles partagent un côté ou
             se trouvent à moins de 2 m l&apos;une de l&apos;autre. Seules les cultures
-            en place en même temps sont comparées, y compris sur une même planche.
+            en place en même temps sont comparées, y compris sur une même planche
+            et depuis une autre saison.
             Cela permet de vérifier les associations bénéfiques ou néfastes entre cultures.
           </p>
         </div>

@@ -50,9 +50,11 @@ ARG GLEBA_BUILD_NODE_HEAP_MB=3072
 # Exécuter le contrôle avant Turbopack : leurs mémoires ne se cumulent plus.
 # Un échec de typegen ou tsc interdit la compilation de l'image. Il porte sur
 # tout ce qui est livré, sans les fichiers de test (tsconfig.image.json) : avec
-# eux, le contrôle dépassait 3 Go et l'image ne se construisait plus.
+# eux, le contrôle dépassait 3 Go et l'image ne se construisait plus. Le
+# 2026-12-28, le code livré les dépassait à lui seul : trois processus
+# successifs se partagent désormais les fichiers, avec la même exigence.
 RUN NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/next/dist/bin/next typegen \
-    && NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/typescript/bin/tsc --noEmit -p tsconfig.image.json
+    && NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node scripts/verifier-types-par-lots.mjs tsconfig.image.json 3
 RUN GLEBA_TYPECHECK_PREALABLE=1 NODE_OPTIONS="--max-old-space-size=${GLEBA_BUILD_NODE_HEAP_MB}" node node_modules/next/dist/bin/next build
 
 # ==========================================

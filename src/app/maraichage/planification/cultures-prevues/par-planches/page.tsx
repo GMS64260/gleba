@@ -22,7 +22,7 @@ import {
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
 import { telechargerCsv, uneDecimale } from "../../export-csv"
-import { statutsAgro, type StatutAgro, LIBELLE_STATUT_AGRO } from "./statut-agro"
+import { detaillerGenantes, LIBELLE_STATUT_AGRO, nommerGenantes, statutAgro, type CultureGenante, type StatutAgro } from "./statut-agro"
 import { formatNombre } from "@/lib/format-utils"
 
 interface CulturePrevue {
@@ -45,10 +45,12 @@ interface CulturePrevue {
   semaineFinRecolte?: number | null
   surface: number
   existante: boolean
+  /** Cultures qui prennent la planche en même temps, de cette saison ou d'une autre. */
+  chevauche?: CultureGenante[]
 }
 
-/** Ligne du tableau : la culture et son statut, calculé une fois par jeu de données. */
-type LigneCulture = CulturePrevue & { statut: StatutAgro }
+/** Ligne du tableau : la culture, son statut et la saison affichée. */
+type LigneCulture = CulturePrevue & { statut: StatutAgro; saisonAffichee: number }
 
 const columns: ColumnDef<LigneCulture>[] = [
   {
@@ -154,9 +156,12 @@ const columns: ColumnDef<LigneCulture>[] = [
       const statut = row.original.statut
       if (statut === 'overlap') {
         return (
-          <span className="inline-flex items-center gap-1 text-amber-700" title="Chevauchement avec une autre culture sur cette planche">
-            <AlertTriangle className="h-4 w-4" />
-            <span className="text-xs">{LIBELLE_STATUT_AGRO.overlap}</span>
+          <span className="inline-flex items-start gap-1 text-amber-800" title={detaillerGenantes(row.original.chevauche ?? [], row.original.saisonAffichee)}>
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span className="text-xs">
+              {LIBELLE_STATUT_AGRO.overlap}
+              <span className="block text-ardoise">avec {nommerGenantes(row.original.chevauche ?? [], row.original.saisonAffichee)}</span>
+            </span>
           </span>
         )
       }
@@ -203,14 +208,14 @@ function CulturesPrevuesParPlanchesContent() {
   )
   const cultures = resultat?.data ?? AUCUNE_CULTURE
   const total = resultat?.stats.total ?? 0
-  const data = React.useMemo<LigneCulture[]>(() => {
-    const statuts = statutsAgro(cultures)
-    return cultures.map((c, i) => ({ ...c, statut: statuts[i] }))
-  }, [cultures])
+  const data = React.useMemo<LigneCulture[]>(
+    () => cultures.map((c) => ({ ...c, statut: statutAgro(c), saisonAffichee: annee })),
+    [cultures, annee],
+  )
 
   const handleExport = (lignes: LigneCulture[]) => {
     telechargerCsv(`cultures-prevues-planches-${annee}.csv`, [
-      ["Planche", "Îlot", "Rotation", "Année Rot.", "Espèce", "S.Semis", "S.Plantation", "S.Récolte", "Surface (m²)", "Statut"],
+      ["Planche", "Îlot", "Rotation", "Année Rot.", "Espèce", "S.Semis", "S.Plantation", "S.Récolte", "Surface (m²)", "Statut", "Chevauche avec"],
       ...lignes.map((c) => [
         c.plancheId,
         c.ilot || "",
@@ -223,6 +228,7 @@ function CulturesPrevuesParPlanchesContent() {
         uneDecimale(c.surface),
         // D363 — le statut de l'écran, alertes de chevauchement comprises.
         LIBELLE_STATUT_AGRO[c.statut],
+        nommerGenantes(c.chevauche ?? [], annee),
       ]),
     ])
   }
