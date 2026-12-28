@@ -50,6 +50,7 @@ import type { AjustementOccupation } from "@/lib/planche-validation"
 import { estimerNombrePlantsStrict } from "@/lib/assistant-helpers"
 import { AIDE_QUANTITE_PLANTS, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
 import { RotationAdviceCompact } from "@/components/planche"
+import { ManqueSemisVariete } from "@/components/semences/AlerteManqueSemis"
 import { EspeceCombobox, type EspeceOption } from "@/components/especes/EspeceCombobox"
 import { datesCalculeesEnJoursSeuls, valeurChampDate } from "@/lib/cultures/champ-date"
 import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
@@ -92,6 +93,8 @@ interface ITPData {
   userId: string | null
   origine: OrigineBadgeReferentiel
   especeId: string | null
+  doseSemis?: number | null
+  nbGrainesPlant?: number | null
   semaineSemis: number | null
   semainePlantation: number | null
   semaineRecolte: number | null
@@ -204,7 +207,7 @@ export default function NewCulturePage() {
   const [especes, setEspeces] = React.useState<EspeceOption[]>([])
   const [varietes, setVarietes] = React.useState<{ id: string; nom: string | null; especeId: string }[]>([])
   const [itps, setItps] = React.useState<ITPData[]>([])
-  const [planches, setPlanches] = React.useState<{ id: string; nom?: string; longueur: number | null; type?: string | null }[]>([])
+  const [planches, setPlanches] = React.useState<{ id: string; nom?: string; longueur: number | null; largeur?: number | null; type?: string | null }[]>([])
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   // Quantité saisie à la main : plus de recalcul (ticket cmvnpkkhp, revue).
   const {
@@ -678,6 +681,12 @@ export default function NewCulturePage() {
       form.setValue("plantationFaite", false)
     }
   }, [watchedDatePlantation, form])
+
+  const watchedVariete = form.watch("varieteId")
+  const watchedQuantite = form.watch("quantite")
+  const especeSaisie = especes.find((e) => e.id === selectedEspece) as
+    | React.ComponentProps<typeof ManqueSemisVariete>["espece"]
+    | undefined
 
   // Mettre à jour la longueur quand la planche change
   React.useEffect(() => {
@@ -1349,6 +1358,17 @@ export default function NewCulturePage() {
                     )}
                   />
                 </div>
+                {especeSaisie && watchedVariete && (
+                  <ManqueSemisVariete
+                    espece={especeSaisie}
+                    itp={itps.find((i) => i.id === selectedItp)}
+                    varieteId={watchedVariete}
+                    surfaceM2={(planches.find((p) => p.id === selectedPlanche)?.largeur ?? 0) * (watchedLongueur ?? 0)}
+                    nbPlants={watchedQuantite ?? null}
+                    semisPrevu={!!watchedDateSemis || !watchedDatePlantation}
+                    plantationPrevue={!!watchedDatePlantation}
+                  />
+                )}
               </CardContent>
             </Card>
 

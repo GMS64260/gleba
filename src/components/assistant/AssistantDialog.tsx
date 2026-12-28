@@ -69,6 +69,8 @@ export interface EspeceData {
   modeSemis?: string | null
   doseSemis?: number | null
   uniteDose?: string | null
+  margeSecuritePct?: number | null
+  tauxGermination?: number | null
   itps?: ITPData[]
 }
 

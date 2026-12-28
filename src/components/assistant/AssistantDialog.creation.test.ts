@@ -163,3 +163,13 @@ describe("Assistant Semer : création de la culture", () => {
     expect(m.toast.mock.lastCall?.[0].description).toContain("déjà occupée jusqu'au 12 avril")
   })
 })
+
+describe("Assistant Semer : graines manquantes au récapitulatif", () => {
+  it("rouge sous le besoin, et la création reste possible", async () => {
+    const espece = { ...radis, modeSemis: "graine_directe", doseSemis: 2, uniteDose: "g_m2", margeSecuritePct: 15 }
+    ouvrir({ espece, variete: { id: "v1", especeId: "radis", userStockGraines: 12 }, skipVariete: false })
+
+    expect(await screen.findByText(/Stock insuffisant : il manque 4 g/)).toBeTruthy()
+    expect((screen.getByRole("button", { name: "Créer la culture" }) as HTMLButtonElement).disabled).toBe(false)
+  })
+})
