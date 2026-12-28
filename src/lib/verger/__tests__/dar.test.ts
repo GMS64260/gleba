@@ -74,7 +74,21 @@ describe('délai avant récolte des fruits', () => {
       expect(v.traitements[0]).toMatchObject({ produit: 'Fongicide Z', origineDelai: 'defaut_legal' })
       // Lecture bornée à l'exploitation, à l'arbre, aux traitements RÉALISÉS.
       const where = (base.operationArbre.findMany.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0].where
-      expect(where).toMatchObject({ userId: 'ferme-a', type: 'traitement', fait: true, AND: [{ OR: [{ arbreId: { in: [1] } }, { lotArbresId: { in: [] } }] }] })
+      expect(where).toMatchObject({ userId: 'ferme-a', type: 'traitement', fait: true, AND: [{ OR: [{ arbreId: { in: [1] } }, { lotArbresId: { in: [] } }, { lotArbres: { arbresIssus: { some: { id: { in: [1] } } } } }] }] })
+    })
+
+    it('traité dans son lot avant de passer en fiche, un arbre garde le délai ; traité après, le lot seul attend', async () => {
+      const lot = (passage: Date) => ({ arbreId: null, lotArbresId: 9, lotArbres: {
+        arbresIssus: [{ id: 1, createdAt: new Date(2026, 5, 9, 18, 0, 0) }],
+        mouvements: [{ date: passage, createdAt: new Date(2026, 5, 9, 18, 0, 1) }],
+      } })
+      const avant = (await chargerVerdictsDarFruits(db([], [], [operation(lot(hier))]) as never, 'ferme-a', [recolte])).get(1)!
+      expect(avant.niveau).toBe('bloquant')
+      const apres = (await chargerVerdictsDarFruits(db([], [], [operation(lot(new Date(2026, 5, 8)))]) as never, 'ferme-a', [recolte])).get(1)!
+      expect(apres.niveau).toBe('rien')
+      // Une récolte d'un arbre qui n'est pas du lot n'est pas concernée.
+      const autre = (await chargerVerdictsDarFruits(db([], [], [operation(lot(hier))]) as never, 'ferme-a', [{ ...recolte, arbreId: 2 }])).get(1)!
+      expect(autre.niveau).toBe('rien')
     })
 
     it('délai saisi de 14 jours : bloquant ; substance de base sans délai : rappel ; biostimulant : rien', async () => {

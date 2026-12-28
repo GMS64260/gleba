@@ -12,6 +12,7 @@ import { ErreurVerger } from "@/lib/verger/erreur"
 import { exigerClotureCoherente, lireClotureLot } from "@/lib/verger/cloture-lot"
 import { chargerPeriodesRecolteVarietes } from "@/lib/verger/saison-recolte-arbre"
 import { bilanLot } from "@/lib/verger/mouvements-lot"
+import { momentDeCloture, ROUVERTURE_IMPOSSIBLE } from "@/lib/verger/mouvements-lot.server"
 import { INCREMENT_VERSION } from "@/lib/api/version-fiche"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 
@@ -116,10 +117,10 @@ export async function PATCH(request: NextRequest) {
     // Un double suivi déjà en place (« Pêcher » et « Pecher », accepté avant le 2026-12-28)
     // ne bloque pas la correction du reste : seul un changement de parcelle ou d'espèce se contrôle.
     const rattachementChange = parcelleGeoId !== existing.parcelleGeoId || normalizeReferentielKey(espece) !== normalizeReferentielKey(existing.espece)
-    const suivi = !closLe && (rattachementChange || existing.closLe) ? await suiviIndividuelExiste(tx, userId, parcelleGeoId, espece, id) : null
+    const suivi = !closLe && (rattachementChange || existing.closLe) ? await suiviIndividuelExiste(tx, userId, parcelleGeoId, espece, id, rattachementChange ? undefined : await momentDeCloture(tx, userId, existing)) : null
     if (suivi) {
       return NextResponse.json({ error: existing.closLe
-        ? `Depuis la clôture de ce lot, des arbres de cette espèce sont suivis un par un sur la parcelle (« ${suivi.nom} », ${suivi.espece}) : il ne peut pas être rouvert.`
+        ? ROUVERTURE_IMPOSSIBLE(suivi)
         : SUIVI_DEJA_INDIVIDUEL(suivi) }, { status: 409 })
     }
     const datePlantation = merged.datePlantation ? new Date(merged.datePlantation) : null

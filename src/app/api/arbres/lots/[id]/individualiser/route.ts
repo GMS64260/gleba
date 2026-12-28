@@ -1,6 +1,6 @@
 /**
  * POST /api/arbres/lots/[id]/individualiser
- * { effectifVu, nombre?, base?, premier?, date, rang?, placeDepart?, simuler }
+ * { effectifVu, nombre?, base?, premier?, date, type?, rang?, placeDepart?, simuler }
  *
  * `simuler` rend les noms et ce que les fiches reprennent, sans rien écrire.
  * Un second envoi ne crée rien : l'effectif lu n'est plus celui du lot.

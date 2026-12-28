@@ -24,7 +24,8 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { EchecChargement } from "./EchecChargement"
-import { todayLocalISO, formatNombre } from "@/lib/format-utils"
+import { todayLocalISO, formatNombre, symboleDevise } from "@/lib/format-utils"
+import { useDevise } from "@/hooks/use-devise"
 import { recolteArbreAVenir } from "@/lib/verger/statut-recolte-arbre"
 import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { lignesTransformation, nombreSaisi, refusFruitsPerimes } from "@/lib/verger/saisie-transformation"
@@ -292,6 +293,8 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
 }
 
 export function ProduitsTransformesSubTab() {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [lots, setLots] = React.useState<LotTransforme[]>([])
@@ -371,7 +374,7 @@ export function ProduitsTransformesSubTab() {
                     <TableCell>
                       <div className="font-medium">{lot.produit}</div>
                       {lot.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}
-                      <div className="text-xs text-muted-foreground">Lot {lot.numLot}{lot.statutBioSnapshot ? ` · ${lot.statutBioSnapshot}` : ""}{lot.prixUnitaire != null ? ` · ${formatNombre(lot.prixUnitaire, 2)} € TTC / ${lot.unite}` : ""}</div>
+                      <div className="text-xs text-muted-foreground">Lot {lot.numLot}{lot.statutBioSnapshot ? ` · ${lot.statutBioSnapshot}` : ""}{lot.prixUnitaire != null ? ` · ${formatNombre(lot.prixUnitaire, 2)} ${symbole} TTC / ${lot.unite}` : ""}</div>
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap">
                       {fmt(lot.stockDisponibleCommercial)} / {fmt(lot.quantite)} {lot.unite}

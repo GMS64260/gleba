@@ -13,6 +13,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import { formatNombre } from '@/lib/format-utils'
+import { lireListesDeChoix, useListesDeChoix } from '@/hooks/use-listes-de-choix'
+import { ListesNonLues } from '@/components/ui/listes-non-lues'
 import { AVERTISSEMENT_FEC_A_VALIDER, AVERTISSEMENT_FEC_SANS_A_NOUVEAUX, AVERTISSEMENT_FEC_TVA_ENCAISSEMENT, formatMontantFec } from '@/lib/comptabilite/fec-affichage'
 
 interface ValidationFec {
@@ -42,12 +44,16 @@ export default function ExportPage() {
   const [exploitationOk, setExploitationOk] = React.useState<boolean | null>(null)
   const [tvaEncaissement, setTvaEncaissement] = React.useState(false)
 
-  React.useEffect(() => {
-    fetch('/api/exploitation').then((r) => r.json()).then(({ data }) => {
-      setExploitationOk(!!data)
-      setTvaEncaissement(tvaALEncaissement(data?.regimeTva, data?.optionTvaDebits))
-    }).catch(() => setExploitationOk(false))
-  }, [])
+  const lectures = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "les réglages de la ferme": {
+      url: '/api/exploitation',
+      recevoir: (json) => {
+        const { data } = json as { data: { regimeTva?: string | null; optionTvaDebits?: boolean | null } | null }
+        setExploitationOk(!!data)
+        setTvaEncaissement(tvaALEncaissement(data?.regimeTva, data?.optionTvaDebits))
+      },
+    },
+  }), []))
 
   const lancerCheck = async () => {
     setLoading(true)
@@ -92,6 +98,7 @@ export default function ExportPage() {
       </header>
 
       <main className="container mx-auto px-4 py-6 max-w-3xl space-y-6">
+        <ListesNonLues listes={lectures} intro="Lecture impossible" suite="Le contrôle du SIRET et l’avis sur la TVA à l’encaissement en dépendent." />
         {/* Avertissement exploitation manquante */}
         {exploitationOk === false && (
           <Card className="border-amber-200 bg-amber-50">

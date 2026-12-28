@@ -537,13 +537,15 @@ export function fenetreOperationCare(
 ): { debut: Date; fin: Date; moisAncrage: number; anneeAncrage: number } {
   const chevauche = op.moisDebut > op.moisFin
   const debut = new Date(year, op.moisDebut - 1, 1)
-  const fin = finDeMois(chevauche ? year + 1 : year, op.moisFin)
+  let fin = finDeMois(chevauche ? year + 1 : year, op.moisFin)
 
   let moisAncrage = op.moisDebut
   if (op.type === "recolte") {
     const tardiveMois = VARIETES_RECOLTE_TARDIVE[normaliseVarieteForMatch(variete)]
     if (tardiveMois && tardiveMois >= op.moisDebut && tardiveMois <= op.moisFin + 1) {
       moisAncrage = tardiveMois
+      // Cueillie un mois après l'espèce : sans cela, sa fenêtre se refermait avant la date conseillée.
+      if (tardiveMois > op.moisFin) fin = finDeMois(year, tardiveMois)
     } else if (chevauche) {
       // Fenêtre à cheval sur l'année (ex. agrumes nov → mars) : milieu
       // calculé modulo 12, sinon (11+3)/2 = juillet.
@@ -583,6 +585,26 @@ function dateConseillee(
 }
 
 /**
+ * Date posée par le calendrier, et non choisie par la personne : elle est à
+ * minuit de la ferme, une date saisie à minuit UTC. Sur un serveur à l'heure
+ * universelle, où les deux se confondent, restent le quantième de l'arbre et le
+ * jour où la ligne est née (fenêtre déjà ouverte).
+ */
+export function dateDuCalendrier(date: Date, arbreId: number, creeLe?: Date | null): boolean {
+  const minuit = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  if (minuit(date) !== date.getTime()) return false
+  return date.getTimezoneOffset() !== 0
+    || date.getDate() === 1 + (arbreId % finDeMois(date.getFullYear(), date.getMonth() + 1).getDate())
+    || (!!creeLe && minuit(creeLe) === date.getTime())
+}
+
+const consigne = (op: Pick<TreeCareOperation, "label" | "description">) => `${op.label} — ${op.description}`
+const CONSIGNES = new Set(TREE_CARE_PROFILES.flatMap((p) => p.operations.map(consigne)))
+
+/** Texte du référentiel : le recalcul peut le remplacer, contrairement à une consigne réécrite par la personne. */
+export const consigneDuCalendrier = (description: string | null): boolean => !description?.trim() || CONSIGNES.has(description)
+
+/**
  * Génère les opérations d'entretien pour une annee donnée
  * Retourne les données prêtes pour prisma.operationArbre.createMany()
  *
@@ -612,7 +634,7 @@ export function generateCareOperations(
       userId,
       arbreId,
       type: op.type,
-      description: `${op.label} — ${op.description}`,
+      description: consigne(op),
       // Bug #8 — Aligner `date` sur `datePrevue` pour les ops non faites :
       // sinon `date` prenait le default Prisma now() et toutes les opérations
       // d'un arbre apparaissaient au jour du seed dans la liste.

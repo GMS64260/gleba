@@ -34,6 +34,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { ESPECE_TYPES, ESPECE_TYPE_LABELS, estTypeVerger } from "@/lib/validations/espece"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 
 export type NouvelleEspecePerso = {
   nom: string
@@ -81,13 +83,9 @@ export function NouvelleEspecePersoDialog({
     setFamilleId(SANS_FAMILLE)
   }, [open, nomInitial, typeInitial])
 
-  React.useEffect(() => {
-    if (!open || familles.length > 0) return
-    fetch("/api/familles")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => setFamilles(Array.isArray(d) ? d : []))
-      .catch(() => setFamilles([]))
-  }, [open, familles.length])
+  const listes = useListesDeChoix(React.useCallback(async (encoreUtile) => open
+    ? lireListesDeChoix({ "familles botaniques": { url: "/api/familles", recevoir: (json) => setFamilles(lignesDe<Famille>(json)) } }, encoreUtile)
+    : [], [open]))
 
   const handleConfirm = async () => {
     const nomPropre = nom.trim()
@@ -143,6 +141,7 @@ export function NouvelleEspecePersoDialog({
             </Select>
           </div>
 
+          <ListesNonLues listes={listes} suite="La famille se choisit aussi plus tard, sur la fiche de l’espèce." />
           <div>
             <Label className="text-sm">Famille botanique</Label>
             <Select value={familleId} onValueChange={setFamilleId}>

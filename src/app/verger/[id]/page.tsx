@@ -25,7 +25,10 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { demanderRecalculCalendrier } from "@/lib/verger/demande-recalcul"
 import { avertissementSuppressionArbre, CONDUITES_ARBRE, ETATS_ARBRE as ETATS } from "@/lib/verger/arbre-constants"
 import { etatLotRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre, type LotRecolteArbre } from "@/lib/verger/statut-recolte-arbre"
-import { formatNombre } from "@/lib/format-utils"
+import { formatNombre, symboleDevise } from "@/lib/format-utils"
+import { useDevise } from "@/hooks/use-devise"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { TYPES_ARBRE, categoriesEspecePourTypeArbre, estTypeArbre, libelleTypeArbre } from "@/lib/verger/types-arbre"
 import { nomEspeceArbre } from "@/lib/verger/espece-arbre"
 import { EchecChargement } from "@/components/verger/EchecChargement"
@@ -136,8 +139,12 @@ function optionsTypesArbre(typeCourant: string | null | undefined) {
 const CHAMPS_LECTURE_ARBRE = new Set(["id", "userId", "createdAt", "updatedAt", "_count", "porteGreffeRef", "zone", "parcelleGeo", "memePlace", "lotOrigine", "materielOrigine", "ligneCampagne", "avertissementPlace"])
 
 const ONGLETS = ["fiche", "recoltes", "operations", "greffes"]
+/** Nom de la liste des parcelles dans « Listes non chargées ». */
+const PARCELLES = "parcelles"
 
 export default function DetailArbrePage() {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const peutEcrire = usePeutEcrire()
   const { id } = useParams()
   const router = useRouter()
@@ -162,25 +169,26 @@ export default function DetailArbrePage() {
   // Espèce affichée quand la variété a été choisie : la changer demande de confirmer la variété.
   const [varieteChoisiePour, setVarieteChoisiePour] = React.useState("")
   const [especesRef, setEspecesRef] = React.useState<EspeceRef[]>([])
-  const [varietesRef, setVarietesRef] = React.useState<VarieteRef[]>([])
+  const [varietesLues, setVarietesLues] = React.useState<VarieteRef[]>([])
   const [fournisseursRef, setFournisseursRef] = React.useState<string[]>([])
   const [parcelles, setParcelles] = React.useState<ParcelleVerger[]>([])
-  const [parcellesLoading, setParcellesLoading] = React.useState(true)
   // Feedback LVBB40430 — saisie GPS assistée (géoloc directe + carte)
   const [gpsPickerOpen, setGpsPickerOpen] = React.useState(false)
   const [gpsAccuracy, setGpsAccuracy] = React.useState<number | null>(null)
   const [autresArbresGps, setAutresArbresGps] = React.useState<Array<{ lat: number; lng: number; label: string }>>([])
 
-  React.useEffect(() => {
-    // Suggestions issues des arbres déjà saisis
-    fetch("/api/arbres").then(r => r.json()).then(data => {
-      if (Array.isArray(data)) {
-        const arbres = data as Array<
+  // Référentiel des arbres, parcelles, et ce que disent les arbres déjà saisis.
+  // Non lus, ils se disent : « Aucune parcelle » faisait retirer l'arbre de la sienne.
+  const lectures = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "arbres déjà saisis": {
+      url: "/api/arbres",
+      recevoir: (json) => {
+        const arbres = lignesDe<
           Pick<
             Arbre,
             "id" | "nom" | "espece" | "especeId" | "variete" | "fournisseur" | "portGreffe" | "gpsLat" | "gpsLng"
           >
-        >
+        >(json)
         setSuggestions({
           especes: ([...new Set(arbres.map((a) => a.espece).filter(Boolean))] as string[]).sort(comparerTexte),
           fournisseurs: ([...new Set(arbres.map((a) => a.fournisseur).filter(Boolean))] as string[]).sort(comparerTexte),
@@ -194,43 +202,32 @@ export default function DetailArbrePage() {
             .filter((a) => a.gpsLat != null && a.gpsLng != null && a.id !== Number(id))
             .map((a) => ({ lat: a.gpsLat!, lng: a.gpsLng!, label: a.nom }))
         )
-      }
-    })
-
-    // Référentiel global des especes arbres + varietes + fournisseurs
-    Promise.all([
-      fetch("/api/especes?type=all_arbres&pageSize=500").then(r => r.json()).catch(() => null),
-      fetch("/api/varietes?pageSize=1000").then(r => r.json()).catch(() => null),
-      fetch("/api/comptabilite/fournisseurs?actif=true").then(r => r.json()).catch(() => null),
-      fetch("/api/carte").then(r => r.ok ? r.json() : []).catch(() => []),
-    ]).then(([especesRes, varietesRes, fournisseursRes, parcellesRes]) => {
-      const especes = (Array.isArray(especesRes?.data) ? especesRes.data : []) as EspeceRef[]
-      setEspecesRef(especes.map((e) => ({ id: e.id, nom: e.nom ?? null, userId: e.userId ?? null, type: e.type })))
-      const especesIds = new Set(especes.map((e) => e.id))
-      const varietes = (
-        (Array.isArray(varietesRes?.data) ? varietesRes.data : []) as VarieteRef[]
-      )
-        .filter((v) => especesIds.has(v.especeId))
-        .map((v) => ({ id: v.id, nom: v.nom ?? null, especeId: v.especeId }))
-      setVarietesRef(varietes)
-      const fournisseurs = (
-        (Array.isArray(fournisseursRes?.data) ? fournisseursRes.data : []) as FournisseurRef[]
-      )
-        .map((f) => f.id)
-        .filter((fournisseur): fournisseur is string => Boolean(fournisseur))
-      setFournisseursRef(fournisseurs)
-      setParcelles(
-        (Array.isArray(parcellesRes) ? parcellesRes : []).map((p: ParcelleVerger) => ({
-          id: p.id,
-          nom: p.nom,
-          usage: p.usage,
-          couches: p.couches ?? [],
-        }))
-      )
-    }).finally(() => {
-      setParcellesLoading(false)
-    })
-  }, [id])
+      },
+    },
+    "espèces": {
+      url: "/api/especes?type=all_arbres&pageSize=500",
+      recevoir: (json) => setEspecesRef(lignesDe<EspeceRef>(json).map((e) => ({ id: e.id, nom: e.nom ?? null, userId: e.userId ?? null, type: e.type }))),
+    },
+    "variétés": {
+      url: "/api/varietes?pageSize=1000",
+      recevoir: (json) => setVarietesLues(lignesDe<VarieteRef>(json).map((v) => ({ id: v.id, nom: v.nom ?? null, especeId: v.especeId }))),
+    },
+    "fournisseurs": {
+      url: "/api/comptabilite/fournisseurs?actif=true",
+      recevoir: (json) => setFournisseursRef(lignesDe<FournisseurRef>(json).map((f) => f.id).filter((f): f is string => Boolean(f))),
+    },
+    [PARCELLES]: {
+      url: "/api/carte",
+      recevoir: (json) => setParcelles(lignesDe<ParcelleVerger>(json).map((p) => ({ id: p.id, nom: p.nom, usage: p.usage, couches: p.couches ?? [] }))),
+    },
+  }), [id]))
+  const parcellesNonLues = lectures.nonLues.includes(PARCELLES)
+  // Chargement, ou lecture en échec : le sélecteur ne propose pas « Aucune parcelle ».
+  const parcellesLoading = parcelles.length === 0 && (lectures.enCours || parcellesNonLues)
+  const varietesRef = React.useMemo(() => {
+    const arbresDuReferentiel = new Set(especesRef.map((e) => e.id))
+    return varietesLues.filter((v) => arbresDuReferentiel.has(v.especeId))
+  }, [varietesLues, especesRef])
 
   const especeOptions = React.useMemo(() => {
     const refTypes = arbre ? categoriesEspecePourTypeArbre(arbre.type) : null
@@ -506,6 +503,7 @@ export default function DetailArbrePage() {
                 <CardTitle className="text-base">Informations générales</CardTitle>
               </CardHeader>
               <CardContent className="space-y-6">
+                <ListesNonLues listes={lectures} />
                 {/* Identité */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
@@ -607,7 +605,7 @@ export default function DetailArbrePage() {
                   >
                     <SelectTrigger id="arbre-parcelle-du-verger">
                       <SelectValue
-                        placeholder={parcellesLoading ? "Chargement…" : "Aucune parcelle"}
+                        placeholder={parcellesNonLues ? "Parcelles non chargées" : parcellesLoading ? "Chargement…" : "Aucune parcelle"}
                       />
                     </SelectTrigger>
                     <SelectContent>
@@ -778,7 +776,7 @@ export default function DetailArbrePage() {
                     />
                   </div>
                   <div>
-                    <Label htmlFor="arbre-prix-dachat">Prix d’achat (€)</Label>
+                    <Label htmlFor="arbre-prix-dachat">Prix d’achat ({symbole})</Label>
                     <ChampNombre id="arbre-prix-dachat"
                       step="0.01"
                       min="0"
@@ -999,7 +997,7 @@ export default function DetailArbrePage() {
                 <CardTitle className="text-base">Opérations sur cet arbre</CardTitle>
               </CardHeader>
               <CardContent>
-                <OperationsDeLArbre arbreId={arbre.id} />
+                <OperationsDeLArbre arbreId={arbre.id} onRecoltes={() => setTentativeRecoltes((n) => n + 1)} />
               </CardContent>
             </Card>
           </TabsContent>

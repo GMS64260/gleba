@@ -53,8 +53,13 @@ import { getAidesByType, NIVEAU_LIBELLE } from "@/data/aides-plantation"
 import { libelleForesterie } from "@/lib/verger/libelles-foresterie"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { SelectNatif } from "@/components/ui/select-natif"
-import { formatNombre } from "@/lib/format-utils"
+import { formatNombre, symboleDevise } from "@/lib/format-utils"
+import { useDevise } from "@/hooks/use-devise"
 import { apresChangementDeChoix } from "@/lib/saisie/changement-de-choix"
+import { lireJson } from "@/hooks/use-chargement"
+import { EchecChargement } from "@/components/verger/EchecChargement"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 const TYPES_PROJET: Array<{ value: TypeFormation; label: string; icon: React.ComponentType<{ className?: string }>; description: string }> = [
@@ -222,6 +227,8 @@ interface Props {
 }
 
 export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefill, onVoirCampagnes }: Props) {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const { toast } = useToast()
   const [state, setState] = React.useState<WizardState>(() => ({ ...INITIAL, ...(prefill || {}) }))
   // Ticket cmsog29er — tant que l'utilisateur n'a pas édité lui-même le
@@ -248,26 +255,23 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
   const [submitting, setSubmitting] = React.useState(false)
   // PROMPT 09 — essences contextuelles (forestières + fruitiers + bocagères)
   const [essencesDispo, setEssencesDispo] = React.useState<EssenceItem[]>([])
+  // « Chargement des essences… » restait affiché pour toujours quand la lecture échouait.
+  const [lectureEssences, setLectureEssences] = React.useState<"en cours" | "lue" | "ratée">("en cours")
+  const [essaiEssences, setEssaiEssences] = React.useState(0)
+  const [portesGreffeNonLus, setPortesGreffeNonLus] = React.useState(false)
+  const [essaiPortesGreffe, setEssaiPortesGreffe] = React.useState(0)
   const [portesGreffe, setPortesGreffe] = React.useState<
     Array<{ id: string; nom: string; vigueur: number; precocite: number; notes: string | null }>
   >([])
 
-  React.useEffect(() => {
-    if (!open) return
-    fetch("/api/parcelles")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => setParcelles(Array.isArray(d) ? d : d.data || []))
-      .catch(() => setParcelles([]))
-    fetch("/api/arbres/zones")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => setZonesVerger(Array.isArray(d) ? d : []))
-      .catch(() => setZonesVerger([]))
-    // Coupes (abattages) pour le workflow "replanter après coupe"
-    fetch("/api/arbres/bois?type=abattage")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => setCoupes(Array.isArray(d) ? d : []))
-      .catch(() => setCoupes([]))
-  }, [open])
+  const listes = useListesDeChoix(React.useCallback(async (encoreUtile) => open
+    ? lireListesDeChoix({
+        "parcelles": { url: "/api/parcelles", recevoir: (json) => setParcelles(lignesDe<(typeof parcelles)[number]>(json)) },
+        "zones de verger": { url: "/api/arbres/zones", recevoir: (json) => setZonesVerger(lignesDe<(typeof zonesVerger)[number]>(json)) },
+        // Coupes (abattages) pour le workflow "replanter après coupe"
+        "coupes enregistrées": { url: "/api/arbres/bois?type=abattage", recevoir: (json) => setCoupes(lignesDe<(typeof coupes)[number]>(json)) },
+      }, encoreUtile)
+    : [], [open]))
 
   // À chaque OUVERTURE, repartir d'un brouillon neuf : la remise à zéro
   // différée de la fermeture (animation) a pu être annulée par une réouverture
@@ -470,19 +474,24 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
     let actif = true
     // Les essences du type précédent ne restent pas proposées pendant la lecture.
     setEssencesDispo([])
-    fetch(`/api/verger/essences-disponibles?type=${state.typeFormation}`)
-      .then((r) => (r.ok ? r.json() : { data: [] }))
-      .then((d) => { if (actif) setEssencesDispo(d.data || []) })
-      .catch(() => { if (actif) setEssencesDispo([]) })
+    setLectureEssences("en cours")
+    lireJson<{ data?: EssenceItem[] }>(`/api/verger/essences-disponibles?type=${state.typeFormation}`)
+      .then((d) => {
+        if (!actif) return
+        setEssencesDispo(d.data || [])
+        setLectureEssences("lue")
+      })
+      .catch(() => { if (actif) setLectureEssences("ratée") })
     // reset des sélections dépendantes du type
     setPortesGreffe([])
     if (state.essenceId) update({ essenceId: "", porteGreffeId: "" })
     return () => { actif = false }
-  }, [state.typeFormation]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state.typeFormation, essaiEssences]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // PROMPT 09 — Quand essence fruitière sélectionnée, charger ses porte-greffes.
   const essenceItemSelectionnee = essencesDispo.find((e) => e.id === state.essenceId)
   React.useEffect(() => {
+    setPortesGreffeNonLus(false)
     if (!essenceItemSelectionnee || essenceItemSelectionnee.source !== "fruitier") {
       setPortesGreffe([])
       if (state.porteGreffeId) update({ porteGreffeId: "" })
@@ -492,12 +501,11 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
     // La dernière essence choisie gagne.
     let actif = true
     setPortesGreffe([])
-    fetch(`/api/verger/porte-greffes?especeId=${encodeURIComponent(especeId)}`)
-      .then((r) => (r.ok ? r.json() : { data: [] }))
+    lireJson<{ data?: typeof portesGreffe }>(`/api/verger/porte-greffes?especeId=${encodeURIComponent(especeId)}`)
       .then((d) => { if (actif) setPortesGreffe(d.data || []) })
-      .catch(() => { if (actif) setPortesGreffe([]) })
+      .catch(() => { if (actif) setPortesGreffeNonLus(true) })
     return () => { actif = false }
-  }, [state.essenceId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state.essenceId, essaiPortesGreffe]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-calcul densité par défaut quand on choisit le type
   // Bug densité haie : le référentiel exprime les haies en plants/100m
@@ -698,7 +706,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                           <SelectTrigger id="campagne-lier-a-une-coupe-abattage"><SelectValue placeholder="Aucune coupe liée" /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="_none">Aucune coupe</SelectItem>
-                            {coupes.slice(0, 30).map((c) => (
+                            {coupes.map((c) => (
                               <SelectItem key={c.id} value={String(c.id)}>
                                 {jourAffiche(c.date)}
                                 {c.arbre || c.lotArbres ? ` — ${cibleDe(c).libelle}` : ""}
@@ -756,6 +764,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
               <p className="text-sm text-muted-foreground">
                 Rattacher la campagne à une parcelle géoréférencée ou une zone de verger (optionnel).
               </p>
+              <ListesNonLues listes={listes} suite="La campagne peut se rattacher plus tard." />
 
               {parcelles.length > 0 && (
                 <div>
@@ -809,9 +818,11 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
             <div className="space-y-4">
               <div>
                 <p id="campagne-essence" className="text-sm font-medium">Essence principale <span className="text-red-500">*</span></p>
-                {essencesDispo.length === 0 && state.typeFormation && (
+                {lectureEssences === "ratée" && <EchecChargement message="Les essences n’ont pas pu être chargées." onReessayer={() => setEssaiEssences((n) => n + 1)} />}
+                <ListesNonLues listes={{ nonLues: portesGreffeNonLus ? ["porte-greffes de cette espèce"] : [], enCours: false, reessayer: () => setEssaiPortesGreffe((n) => n + 1) }} suite="" />
+                {essencesDispo.length === 0 && lectureEssences !== "ratée" && state.typeFormation && (
                   <p className="text-xs text-muted-foreground mt-2">
-                    Chargement des essences disponibles…
+                    {lectureEssences === "lue" ? "Aucune essence au référentiel pour ce type de plantation." : "Chargement des essences disponibles…"}
                   </p>
                 )}
                 <div role="group" aria-labelledby="campagne-essence" className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 max-h-64 overflow-y-auto">
@@ -1097,7 +1108,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
               <div>
                 <ChampCampagne
                   champ="prixUnitaire"
-                  label="Prix unitaire (€/plant)"
+                  label={`Prix unitaire (${symbole}/plant)`}
                   value={state.prixUnitaire}
                   onValeur={(v) => update({ prixUnitaire: v })}
                   placeholder="ex: 1.20"
@@ -1107,7 +1118,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
               <div>
                 <ChampCampagne
                   champ="budgetPrevu"
-                  label="Budget total prévu (€)"
+                  label={`Budget total prévu (${symbole})`}
                   value={state.budgetPrevu}
                   onValeur={(v) => {
                     // Saisi à la main, le budget ne suit plus plants × prix, même
@@ -1157,7 +1168,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
                   <Recap label="Nombre de plants" value={state.nombrePlants ? Number(state.nombrePlants).toLocaleString("fr-FR") : "—"} />
                   <Recap label="Densité" value={state.densitePlantsParHa ? `${formatNombre(Number(state.densitePlantsParHa))}/ha` : "—"} />
                   <Recap label="Date plantation" value={state.datePlantationPrevue ? jourAffiche(state.datePlantationPrevue) : "—"} />
-                  <Recap label="Budget" value={state.budgetPrevu ? `${formatNombre(Number(state.budgetPrevu), 2)} €` : "—"} />
+                  <Recap label="Budget" value={state.budgetPrevu ? `${formatNombre(Number(state.budgetPrevu), 2)} ${symbole}` : "—"} />
                 </CardContent>
               </Card>
 

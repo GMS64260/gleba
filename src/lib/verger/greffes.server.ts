@@ -1,11 +1,12 @@
 /**
  * Écriture des greffes : une fiche par tentative. Le travail du jour est une
  * opération « greffe » réalisée, la même que celle du calendrier si elle était
- * prévue ; les greffons pris en réserve en sortent, et y reviennent si la fiche
- * est supprimée.
+ * prévue, et sa dépense suit comme si on l'avait cochée ; les greffons pris en
+ * réserve en sortent, et y reviennent si la fiche est supprimée.
  */
 import type { Greffe, Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
+import { createDepenseFromOperationArbre } from '@/lib/auto-compta'
 import { apresDemain } from '@/lib/interventions/date-realisee'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { formatJourPiece } from '@/lib/facture-regles'
@@ -26,6 +27,22 @@ export const INCLUDE_GREFFE = {
   arbre: { select: { id: true, nom: true, espece: true, variete: true, parcelleGeo: { select: { nom: true } } } },
   materiel: { select: { id: true, nom: true } },
 } satisfies Prisma.GreffeInclude
+
+const SELECT_DEPENSE = { id: true, type: true, description: true, cout: true, date: true, fait: true } satisfies Prisma.OperationArbreSelect
+
+const memeJour = (a: Date, b: Date) => jourCivilStocke(a) === jourCivilStocke(b)
+
+/** Écrit le travail et sa dépense ensemble, comme la case « fait » de la liste. */
+async function ecrireTravail(tx: Tx, userId: string, id: number, data: Prisma.OperationArbreUncheckedUpdateInput) {
+  await createDepenseFromOperationArbre(userId, await tx.operationArbre.update({ where: { id, userId }, data, select: SELECT_DEPENSE }), tx)
+}
+
+/** Refus d'une date qui passerait devant la tentative précédente, ou derrière la suivante. */
+function exigerChronologie(date: Date, precedente: { date: Date } | null, suivante: { date: Date } | null) {
+  const jour = jourCivilStocke(date)!
+  if (precedente && jourCivilStocke(precedente.date)! > jour) throw new ErreurVerger(`La tentative précédente est du ${formatJourPiece(precedente.date)} : celle-ci vient après.`, 400, 'date')
+  if (suivante && jourCivilStocke(suivante.date)! < jour) throw new ErreurVerger(`La tentative suivante est du ${formatJourPiece(suivante.date)} : celle-ci vient avant.`, 400, 'date')
+}
 
 const descriptionGreffe = (g: { varieteGreffon: string; emplacement?: string | null; methode?: string | null }) =>
   [`Greffe de ${g.varieteGreffon}`, [g.methode, g.emplacement].filter(Boolean).join(', ')].filter(Boolean).join(' — ')
@@ -55,16 +72,16 @@ export async function creerGreffe(userId: string, corps: Corps) {
     if (corps.precedenteId) {
       precedente = await tx.greffe.findFirst({ where: { id: Number(corps.precedenteId), userId, arbreId } })
       if (!precedente) throw new ErreurVerger('La tentative précédente est introuvable sur cet arbre.', 404, 'precedenteId')
-      if (jourCivilStocke(precedente.date)! > jourCivilStocke(date)!) throw new ErreurVerger(`La tentative précédente est du ${formatJourPiece(precedente.date)} : celle-ci vient après.`, 400, 'date')
+      exigerChronologie(date, precedente, null)
     }
 
     // Le travail du jour : celui du calendrier s'il était prévu, sinon un nouveau.
     const description = descriptionGreffe({ varieteGreffon, methode, emplacement })
     let operationArbreId: number
     if (corps.operationArbreId) {
-      const prevue = await tx.operationArbre.findFirst({ where: { id: Number(corps.operationArbreId), userId, arbreId, type: 'greffe' }, select: { id: true, fait: true, abandonneeLe: true, greffes: { select: { id: true } } } })
+      const prevue = await tx.operationArbre.findFirst({ where: { id: Number(corps.operationArbreId), userId, arbreId, type: 'greffe' }, select: { id: true, fait: true } })
       if (!prevue) throw new ErreurVerger('Ce travail de greffe est introuvable sur cet arbre.', 404, 'operationArbreId')
-      if (!prevue.fait) await tx.operationArbre.update({ where: { id: prevue.id, userId }, data: { fait: true, aConfirmer: false, abandonneeLe: null, date } })
+      if (!prevue.fait) await ecrireTravail(tx, userId, prevue.id, { fait: true, abandonneeLe: null, date })
       operationArbreId = prevue.id
     } else {
       operationArbreId = (await tx.operationArbre.create({ data: { userId, arbreId, type: 'greffe', fait: true, date, description, notes: NOTE_OPERATION_GREFFE }, select: { id: true } })).id
@@ -86,7 +103,11 @@ export async function creerGreffe(userId: string, corps: Corps) {
 async function greffeSousVerrou(tx: Tx, userId: string, id: number) {
   if (!Number.isInteger(id) || id <= 0) throw new ErreurVerger('Greffe invalide.', 400)
   await tx.$queryRaw`SELECT id FROM greffes WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`
-  const greffe = await tx.greffe.findFirst({ where: { id, userId }, include: { arbre: { select: { datePlantation: true } } } })
+  const greffe = await tx.greffe.findFirst({ where: { id, userId }, include: {
+    arbre: { select: { datePlantation: true } }, precedente: { select: { date: true } },
+    suivantes: { select: { date: true }, orderBy: { date: 'asc' }, take: 1 },
+    operationArbre: { select: { ...SELECT_DEPENSE, notes: true, dureeMinutes: true, tempsHeures: true, datePrevue: true, greffes: { where: { id: { not: id } }, select: { id: true } } } },
+  } })
   if (!greffe) throw new ErreurVerger('Cette greffe n’existe plus. Relisez la fiche.', 404)
   return greffe
 }
@@ -97,9 +118,11 @@ export async function modifierGreffe(userId: string, id: number, corps: Corps) {
     await verrouillerReglements(tx, userId)
     const greffe = await greffeSousVerrou(tx, userId, id)
     const date = corps.date === undefined ? greffe.date : lireJourFait(corps.date, 'date', { date: greffe.arbre.datePlantation, refus: (j) => `Cet arbre a été planté le ${j}.` })
+    const controle = lireJour(corps.prochainControle, 'prochainControle')
+    if (controle && jourCivilStocke(controle)! < jourCivilStocke(date)!) throw new ErreurVerger('Le contrôle vient après la greffe.', 400, 'prochainControle')
     const data: Prisma.GreffeUpdateInput = {
       methode: lireTexte(corps.methode, 'methode', 80), emplacement: lireTexte(corps.emplacement, 'emplacement', 120), provenance: lireTexte(corps.provenance, 'provenance'),
-      notes: lireTexte(corps.notes, 'notes', 2000), prochainControle: lireJour(corps.prochainControle, 'prochainControle'),
+      notes: lireTexte(corps.notes, 'notes', 2000), prochainControle: controle,
     }
     const variete = lireTexte(corps.varieteGreffon, 'varieteGreffon', 80)
     if (variete === null) throw new ErreurVerger('Indiquez la variété du greffon.', 400, 'varieteGreffon')
@@ -109,12 +132,19 @@ export async function modifierGreffe(userId: string, id: number, corps: Corps) {
       data.resultat = corps.resultat
       if (corps.resultat === 'a_controler') data.dateResultat = null
       else {
-        data.dateResultat = lireJourFait(corps.dateResultat ?? jourCivilStocke(new Date()), 'dateResultat', { date, refus: (j) => `La greffe est du ${j} : son contrôle vient après.` })
-        // Contrôlée : le rappel n'a plus lieu d'être, sauf nouveau rendez-vous donné ici.
-        if (corps.prochainControle === undefined) data.prochainControle = null
+        const controleeLe = lireJourFait(corps.dateResultat ?? jourCivilStocke(new Date()), 'dateResultat', { date, refus: (j) => `La greffe est du ${j} : son contrôle vient après.` })
+        data.dateResultat = controleeLe
+        // Ce contrôle honore le rendez-vous d'avant : seul un jour qui le suit rappelle encore.
+        if (controle && jourCivilStocke(controle)! <= jourCivilStocke(controleeLe)! && !(greffe.prochainControle && memeJour(controle, greffe.prochainControle))) {
+          throw new ErreurVerger(`Le prochain contrôle vient après celui du ${formatJourPiece(controleeLe)}.`, 400, 'prochainControle')
+        }
+        if (!controle || jourCivilStocke(controle)! <= jourCivilStocke(controleeLe)!) data.prochainControle = null
       }
+    } else if (greffe.dateResultat && jourCivilStocke(greffe.dateResultat)! < jourCivilStocke(date)!) {
+      throw new ErreurVerger(`Cette greffe a été contrôlée le ${formatJourPiece(greffe.dateResultat)} : elle ne peut pas être faite après.`, 400, 'date')
     }
-    if (jourCivilStocke(date) !== jourCivilStocke(greffe.date)) {
+    if (!memeJour(date, greffe.date)) {
+      exigerChronologie(date, greffe.precedente, greffe.suivantes[0] ?? null)
       if (greffe.materielId) {
         // La sortie de réserve suit la date de la greffe, sans jamais précéder le prélèvement.
         const lot = await materielSousVerrou(tx, userId, greffe.materielId)
@@ -126,7 +156,9 @@ export async function modifierGreffe(userId: string, id: number, corps: Corps) {
         }
       }
       data.date = date
-      if (greffe.operationArbreId) await tx.operationArbre.updateMany({ where: { id: greffe.operationArbreId, userId, notes: NOTE_OPERATION_GREFFE }, data: { date } })
+      // Le travail du jour et sa dépense suivent, sauf s'il porte d'autres greffes.
+      const travail = greffe.operationArbre
+      if (travail?.fait && travail.greffes.length === 0 && memeJour(travail.date, greffe.date)) await ecrireTravail(tx, userId, travail.id, { date })
     }
     const maj = await tx.greffe.update({ where: { id, userId }, data, include: INCLUDE_GREFFE })
     if (greffe.operationArbreId) await tx.operationArbre.updateMany({ where: { id: greffe.operationArbreId, userId, notes: NOTE_OPERATION_GREFFE }, data: { description: descriptionGreffe(maj) } })
@@ -138,18 +170,19 @@ export async function supprimerGreffe(userId: string, id: number): Promise<{ gre
   return prisma.$transaction(async (tx) => {
     await verrouillerReglements(tx, userId)
     const greffe = await greffeSousVerrou(tx, userId, id)
-    const suivante = await tx.greffe.findFirst({ where: { userId, precedenteId: id }, select: { date: true } })
+    const suivante = greffe.suivantes[0]
     if (suivante) throw new ErreurVerger(`Une nouvelle tentative du ${formatJourPiece(suivante.date)} suit celle-ci : supprimez-la d’abord.`, 409)
     if (greffe.materielId) await materielSousVerrou(tx, userId, greffe.materielId)
     const rendus = await tx.mouvementMateriel.findMany({ where: { userId, greffeId: id }, select: { quantite: true } })
     await tx.mouvementMateriel.deleteMany({ where: { userId, greffeId: id } })
     await tx.greffe.delete({ where: { id, userId } })
-    if (greffe.operationArbreId) {
-      const operation = await tx.operationArbre.findFirst({ where: { id: greffe.operationArbreId, userId }, select: { id: true, notes: true, cout: true, dureeMinutes: true, tempsHeures: true, datePrevue: true } })
-      const rienDePlus = operation && !operation.cout && !operation.dureeMinutes && !operation.tempsHeures
-      if (rienDePlus && operation.notes === NOTE_OPERATION_GREFFE) await tx.operationArbre.delete({ where: { id: operation.id, userId } })
-      // Prévue au calendrier : elle redevient à faire.
-      else if (rienDePlus && operation.notes === 'auto:calendrier' && operation.datePrevue) await tx.operationArbre.update({ where: { id: operation.id, userId }, data: { fait: false, date: operation.datePrevue } })
+    const travail = greffe.operationArbre
+    // Une durée notée ou une autre greffe du même jour : ce travail a bien eu lieu.
+    if (travail?.fait && travail.greffes.length === 0 && !travail.dureeMinutes && !travail.tempsHeures) {
+      const creeAvecElle = travail.notes === NOTE_OPERATION_GREFFE
+      if (creeAvecElle && !travail.cout) await tx.operationArbre.delete({ where: { id: travail.id, userId } })
+      // Prévu d'avance et coché par cette greffe : il redevient à faire, son coût redevient un coût prévu.
+      else if (!creeAvecElle && travail.datePrevue && memeJour(travail.date, greffe.date)) await ecrireTravail(tx, userId, travail.id, { fait: false, date: travail.datePrevue })
     }
     return { greffonsRendus: rendus.reduce((s, m) => s + m.quantite, 0) }
   })
@@ -157,10 +190,10 @@ export async function supprimerGreffe(userId: string, id: number): Promise<{ gre
 
 export interface ControleVerger { genre: 'greffe' | 'materiel'; id: number; titre: string; detail: string | null; date: Date; href: string; enRetard: boolean }
 
-/** Contrôles de greffes et de lots en pépinière attendus au plus tard à `fin`. */
+/** Contrôles de greffes et de lots en pépinière attendus au plus tard à `fin`. Une greffe partielle à revoir compte ; une branche regreffée, non. */
 export async function controlesVerger(userId: string, fin: Date, maintenant: Date = new Date(), db: Pick<Tx, 'greffe' | 'materielVegetal'> = prisma): Promise<ControleVerger[]> {
   const [greffes, lots] = await Promise.all([
-    db.greffe.findMany({ where: { userId, resultat: 'a_controler', prochainControle: { lte: fin }, arbre: { dateSuppression: null, OR: [{ etat: null }, { etat: { not: 'mort' } }] } }, select: { id: true, arbreId: true, varieteGreffon: true, emplacement: true, prochainControle: true, arbre: { select: { nom: true } } }, orderBy: { prochainControle: 'asc' }, take: 50 }),
+    db.greffe.findMany({ where: { userId, prochainControle: { lte: fin }, suivantes: { none: {} }, arbre: { dateSuppression: null, OR: [{ etat: null }, { etat: { not: 'mort' } }] } }, select: { id: true, arbreId: true, varieteGreffon: true, emplacement: true, prochainControle: true, arbre: { select: { nom: true } } }, orderBy: { prochainControle: 'asc' }, take: 50 }),
     db.materielVegetal.findMany({ where: { userId, closLe: null, prochainControle: { lte: fin } }, select: { id: true, nom: true, nature: true, emplacement: true, prochainControle: true }, orderBy: { prochainControle: 'asc' }, take: 50 }),
   ])
   const enRetard = (d: Date) => !apresDemain(d) && jourCivilStocke(d)! < jourCivilStocke(maintenant)!

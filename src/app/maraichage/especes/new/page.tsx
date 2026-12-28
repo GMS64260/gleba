@@ -41,6 +41,8 @@ import { createEspeceSchema, ESPECE_TYPES, type CreateEspeceInput } from "@/lib/
 // sans un mot pour dire ce qu'elle crée. Les libellés viennent désormais du
 // référentiel (`libelleTypeEspece`), et chaque option porte l'effet du type.
 import { uniteQuantiteRecolte } from "@/lib/recolte/projection"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import {
   ESPECE_TYPE_DESCRIPTIONS,
   UNITE_RENDEMENT,
@@ -95,13 +97,9 @@ export default function NewEspecePage() {
   const uniteChoisie = form.watch("uniteRendement")
   const uniteEffective = uniteChoisie ?? uniteRendementParType(typeChoisi)
 
-  // Charger les familles
-  React.useEffect(() => {
-    fetch("/api/familles")
-      .then((res) => res.json())
-      .then((data) => setFamilles(Array.isArray(data) ? data : []))
-      .catch(() => setFamilles([]))
-  }, [])
+  const listes = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "familles botaniques": { url: "/api/familles", recevoir: (json) => setFamilles(lignesDe<{ id: string }>(json)) },
+  }), []))
 
   const onSubmit = async (data: CreateEspeceInput) => {
     setIsSubmitting(true)
@@ -241,6 +239,7 @@ export default function NewEspecePage() {
                   )}
                 />
 
+                <ListesNonLues listes={listes} suite="La famille se choisit aussi plus tard, sur la fiche." />
                 <FormField
                   control={form.control}
                   name="familleId"

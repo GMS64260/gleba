@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
+  consigneDuCalendrier,
+  dateDuCalendrier,
   fenetreOperationCare,
   findTreeCareProfile,
   generateCareOperations,
@@ -39,6 +41,28 @@ describe("fenetreOperationCare", () => {
     // La fenêtre elle-même ne bouge pas : seule la date conseillée se décale.
     expect(tardive.debut).toEqual(standard.debut)
     expect(tardive.fin).toEqual(standard.fin)
+  })
+
+  it("une variété cueillie le mois d'après garde sa date conseillée dans sa fenêtre", () => {
+    const tardive = fenetreOperationCare({ type: "recolte", moisDebut: 8, moisFin: 9 }, 2026, "Belle de Boskoop")
+    expect(tardive.moisAncrage).toBe(10)
+    expect(tardive.fin).toEqual(new Date(2026, 9, 31))
+  })
+})
+
+describe("ce que le calendrier a posé, ce que la personne a saisi", () => {
+  const ops = generateCareOperations(POMMIER, 2026, 42, "u1")
+
+  it("reconnaît ses propres consignes, pas une consigne réécrite", () => {
+    for (const op of ops) expect(consigneDuCalendrier(op.description), op.description).toBe(true)
+    expect(consigneDuCalendrier(null)).toBe(true)
+    expect(consigneDuCalendrier(`${ops[0].description} Garder la branche du nid.`)).toBe(false)
+  })
+
+  it("reconnaît ses propres dates, pas une date choisie dans le mois", () => {
+    for (const op of ops) expect(dateDuCalendrier(op.datePrevue, 42), op.description).toBe(true)
+    const choisie = new Date(Date.UTC(2026, 6, 28))
+    expect(dateDuCalendrier(choisie, 42)).toBe(false)
   })
 })
 

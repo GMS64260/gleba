@@ -19,6 +19,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  *                  rien : on conserve la trace de ce qui n'a pas été fait ;
  *  - `planifier` : un geste proposé par le référentiel (greffe, traitement) est
  *                  retenu. Il entre alors dans les travaux, le temps et le budget.
+ *                  Sa fenêtre refermée, il ne se planifie plus.
  */
 
 import { NextRequest, NextResponse } from "next/server"
@@ -28,6 +29,7 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { createDepenseFromOperationArbre } from "@/lib/auto-compta"
 import { contexteOperationTraitement } from "@/lib/tracabilite/contexte-registre"
 import { effectifRealise } from "@/lib/verger/cible"
+import { debutDeJour } from "@/lib/operation-arbre-statut"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 
@@ -88,7 +90,7 @@ async function creer(request: NextRequest) {
     const resultat = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, userId)
       const cibles = await tx.operationArbre.findMany({
-        where: { id: { in: ids }, userId, fait: false, abandonneeLe: null, ...(action === 'planifier' ? { aConfirmer: true } : {}) },
+        where: { id: { in: ids }, userId, fait: false, abandonneeLe: null, ...(action === 'planifier' ? { aConfirmer: true, OR: [{ dateLimite: null }, { dateLimite: { gte: debutDeJour() } }] } : {}) },
         select: { id: true, type: true, description: true, cout: true, arbreId: true, lotArbresId: true, effectifConcerne: true, lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
       })
       if (!cibles.length) return { count: 0, action, ignored: ids.length }
@@ -102,7 +104,8 @@ async function creer(request: NextRequest) {
       if (action === 'fait') for (const operation of cibles) exigerLotEnPlace(operation.lotArbres, maintenant)
       await tx.operationArbre.updateMany({
         where: { id: { in: cibleIds }, userId },
-        data: action === 'fait' ? { fait: true, aConfirmer: false, date: maintenant }
+        // « Fait » l'emporte sur la proposition : décochée, elle redevient ce qu'elle était.
+        data: action === 'fait' ? { fait: true, date: maintenant }
           : action === 'planifier' ? { aConfirmer: false }
           : { abandonneeLe: maintenant },
       })

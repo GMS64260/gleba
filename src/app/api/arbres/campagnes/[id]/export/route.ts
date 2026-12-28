@@ -96,7 +96,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     y += 18
 
     const infos: [string, string | number | null | undefined][] = [
-      ["Nature", campagne.nature ? labelNature(campagne.nature) : "—"],
+      ["Nature", campagne.nature ? labelNature(campagne.nature, campagne.typeFormation) : "—"],
       ["Type de formation", campagne.typeFormation ? labelTypeFormation(campagne.typeFormation) : "—"],
       ["Espèce", nomEssenceCampagne(campagne) ?? "—"],
       ["Nom latin", campagne.espece?.nomLatin ?? "—"],

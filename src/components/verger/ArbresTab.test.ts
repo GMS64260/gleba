@@ -64,6 +64,37 @@ async function demanderRecalcul() {
   return screen.getByRole("dialog", { name: "Recalculer le calendrier d'entretien ?" })
 }
 
+describe("ArbresTab : reprendre la place d’un arbre mort", () => {
+  const place = { id: 16, nom: "Mirabelle 2", type: "fruitier", espece: "Prunier", variete: null, rang: "B", place: 8, repere: "B-08", parcelleGeoId: null, parcelleGeo: null, gpsLat: 45.5, gpsLng: 4.5, anciens: [16] }
+  const champ = (id: string) => document.getElementById(id) as HTMLInputElement
+  const lireAvec = (reponse: () => Response) => {
+    const lire = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url, options) => (String(url) === "/api/arbres/places-vacantes" ? reponse() : lire(url, options)))
+  }
+  afterEach(() => window.history.replaceState(null, "", "/verger"))
+
+  it("le lien « Replanter ici » ouvre le formulaire à cette place", async () => {
+    window.history.replaceState(null, "", "/verger?tab=arbres&replanter=16")
+    lireAvec(() => Response.json([place]))
+    await afficher()
+    await waitFor(() => expect(champ("arbre-place")?.value).toBe("8"))
+    expect(champ("arbre-rang").value).toBe("B")
+    expect(window.location.search).toBe("?tab=arbres")
+  })
+
+  it("y renoncer rend le repère, et garde la position relevée depuis", async () => {
+    window.history.replaceState(null, "", "/verger?tab=arbres&replanter=16")
+    lireAvec(() => Response.json([place]))
+    await afficher()
+    await waitFor(() => expect(champ("arbre-place-vacante")?.value).toBe("16"))
+    fireEvent.change(champ("arbre-latitude"), { target: { value: "46.1" } })
+    fireEvent.change(champ("arbre-longitude"), { target: { value: "5.2" } })
+    fireEvent.change(champ("arbre-place-vacante"), { target: { value: "" } })
+    expect([champ("arbre-rang").value, champ("arbre-place").value]).toEqual(["", ""])
+    expect([champ("arbre-latitude").value, champ("arbre-longitude").value]).toEqual(["46.1", "5.2"])
+  })
+})
+
 describe("ArbresTab : actions communes au téléphone et à l’ordinateur", () => {
   it.each([false, true])("transmet une seule duplication avec nombre et recopierAchat=%s", async (recopierAchat) => {
     const menu = await ouvrirDuplication(await actionsMobiles())
@@ -213,11 +244,12 @@ it("relevé et étiquettes portent sur les arbres cochés, gardés sous la reche
     return Response.json({ data: [] })
   })
   await afficher()
-  const ids = () => decodeURIComponent(screen.getByText(/Étiquettes QR/).closest("a")!.getAttribute("href")!).match(/ids=([0-9,]*)/)![1].split(",").map(Number).sort()
+  const ids = () => decodeURIComponent(screen.getByText(/Étiquettes QR/).closest("a")!.getAttribute("href")!).match(/ids=([0-9,]*)/)![1].split(",").map(Number)
   const cocher = (nom: string) => fireEvent.click(within(screen.getByText(nom).closest("tr")!).getByRole("checkbox"))
   await waitFor(() => expect(ids()).toEqual([71, 72, 73, 74]))
-  cocher("Cerisier 72")
+  // Cochés dans le désordre, imprimés dans l'ordre de la liste.
   cocher("Cerisier 74")
+  cocher("Cerisier 72")
   await waitFor(() => expect(ids()).toEqual([72, 74]))
   fireEvent.change(screen.getByPlaceholderText("Rechercher un arbre..."), { target: { value: "Pommier" } })
   await screen.findByText(/dont 2 hors de la liste affichée/)

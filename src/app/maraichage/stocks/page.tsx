@@ -53,7 +53,8 @@ import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { lienFicheEspece, lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
 import { accorderGraines, estEnStockSemences } from "@/lib/stocks/affichage-stock-variete"
-import { formatNombre } from "@/lib/format-utils"
+import { formatNombre, symboleDevise } from "@/lib/format-utils"
+import { useDevise } from "@/hooks/use-devise"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 
 interface VarieteStock {
@@ -128,9 +129,12 @@ function valeurLue(data: StockData, c: Pick<Comptage, "type" | "id">): number | 
   switch (c.type) {
     case "graines": return variete?.stockGraines
     case "nbGraines": return variete?.stockNbGraines
+    case "seuilNbGraines": return variete?.stockMinNbGraines
     case "plants": return variete?.stockPlants
     case "fertilisant": return data.fertilisants.find((f) => f.id === c.id)?.stock
     case "recolte": return data.recoltes.find((e) => e.id === c.id)?.inventaire
+    // Un type ajouté sans sa lecture ne compile pas : il passerait pour une ligne disparue.
+    default: return c.type satisfies never
   }
 }
 
@@ -395,6 +399,8 @@ function StockInput({
 }
 
 function StocksPageContent() {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const { toast } = useToast()
   const peutEcrire = usePeutEcrire()
   const searchParams = useSearchParams()
@@ -1023,7 +1029,7 @@ function StocksPageContent() {
                       <TableRow key={f.id}>
                         <TableCell className="font-medium">
                           {f.id}
-                          <SousNom details={[f.type, !!f.prix && `${formatNombre(f.prix, 2)} €/kg`, f.dateStock && `noté le ${dateCourte(f.dateStock)}`]} />
+                          <SousNom details={[f.type, !!f.prix && `${formatNombre(f.prix, 2)} ${symbole}/kg`, f.dateStock && `noté le ${dateCourte(f.dateStock)}`]} />
                         </TableCell>
                         <TableCell className={GRAND_ECRAN}>{f.type || "-"}</TableCell>
                         <TableCell>

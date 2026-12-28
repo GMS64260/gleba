@@ -5,6 +5,8 @@ import { ErreurVerger } from "@/lib/verger/erreur"
 import { recalerReprise } from "@/lib/verger/chronologie-reprise"
 import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueCampagne } from "@/lib/api/etat-vu"
 import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
+import { corrigerPlantsDesRangs } from "@/lib/verger/inventaire-campagne"
+import { plantsCorriges } from "@/lib/verger/lignes-campagne"
 import { lireNombresCampagne, valeursSuivantLesPlants } from "@/lib/verger/saisie-campagne"
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -88,6 +90,10 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
     const body = await request.json()
     const lus = lireNombresCampagne(body, existing)
+    const rangs = lus.nombrePlants === undefined && body.lignes === undefined ? []
+      : await prisma.ligneCampagne.findMany({ where: { userId: session!.user.id, campagneId }, select: { id: true, nombrePlants: true } })
+    const plants = plantsCorriges(rangs, body, lus.nombrePlants, existing.nombrePlants)
+    lus.nombrePlants = plants.total
     const nombres = { ...lus, ...valeursSuivantLesPlants(existing, lus) }
 
     await verifierReferencesCampagne(prisma, session!.user.id, body)
@@ -99,6 +105,10 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
     const campagne = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      if (plants.voulus.size) {
+        await tx.$queryRaw`SELECT id FROM campagnes_plantation WHERE id = ${campagneId} AND user_id = ${session!.user.id} FOR UPDATE`
+        await corrigerPlantsDesRangs(tx, session!.user.id, campagneId, plants.voulus)
+      }
       const reprise = nombres.nombrePlants !== undefined && nombres.nombrePlants !== existing.nombrePlants
         ? await recalerReprise(tx, session!.user.id, campagneId, nombres.nombrePlants)
         : {}

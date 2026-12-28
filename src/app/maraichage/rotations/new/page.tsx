@@ -34,6 +34,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { nomAffichableItpAvecFenetre } from "@/lib/itp-label"
 import { createRotationSchema, type CreateRotationInput } from "@/lib/validations"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
@@ -64,21 +66,9 @@ export default function NewRotationPage() {
   const [submitError, setSubmitError] = React.useState<string | null>(null)
   const [itps, setItps] = React.useState<ITP[]>([])
 
-  // Charger les ITPs
-  React.useEffect(() => {
-    async function loadItps() {
-      try {
-        const response = await fetch("/api/itps?pageSize=1000&applicable=1&sortBy=confiance")
-        if (response.ok) {
-          const data = await response.json()
-          setItps(data.data)
-        }
-      } catch (error) {
-        console.error("Erreur chargement ITPs:", error)
-      }
-    }
-    loadItps()
-  }, [])
+  const listes = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "itinéraires techniques": { url: "/api/itps?pageSize=1000&applicable=1&sortBy=confiance", recevoir: (json) => setItps(lignesDe<ITP>(json)) },
+  }), []))
 
   const form = useForm<CreateRotationInput>({
     resolver: zodResolver(createRotationSchema),
@@ -248,6 +238,7 @@ export default function NewRotationPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                <ListesNonLues listes={listes} suite="" />
                 {fields.map((field, index) => (
                   <div key={field.id} className="flex items-center gap-2 p-3 bg-slate-50 rounded-lg sm:gap-4">
                     <Badge variant="outline" className="shrink-0">

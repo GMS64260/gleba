@@ -53,6 +53,8 @@ import { ChampDecimal, ChampDecimalNombre } from '@/components/ui/champ-decimal'
 import { lireNombreSaisi, motifRefusNombre } from '@/lib/saisie/nombre'
 import { jourLocalISO } from '@/lib/jour-civil'
 import { saisieInvalide } from '@/lib/saisie/saisies-invalides'
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from '@/hooks/use-listes-de-choix'
+import { ListesNonLues } from '@/components/ui/listes-non-lues'
 
 interface LigneFacture {
   articleStockType?: string | null
@@ -217,13 +219,7 @@ export default function FacturesPage() {
   const [clientsFiches, setClientsFiches] = React.useState<ClientFiche[]>([])
   const [exploitationOk, setExploitationOk] = React.useState<boolean | null>(null)
 
-  // Ticket cmvfljaru — fiches clients actives, proposées par le formulaire.
-  React.useEffect(() => {
-    fetch('/api/comptabilite/clients?actif=true')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => setClientsFiches(Array.isArray(j?.data) ? j.data : []))
-      .catch(() => setClientsFiches([]))
-  }, [])
+  const [regimeTva, setRegimeTva] = React.useState<string | null>(null)
 
   // Fiche choisie au sélecteur, sinon fiche désignée par le nom saisi
   // (`clientDesigneParNom`, même règle que le contrôle de la route) : dans les
@@ -272,17 +268,6 @@ export default function FacturesPage() {
       ...(precedente !== null && precedente !== fiche.id ? SANS_LIVRAISON : {}),
     })
   }
-  const [regimeTva, setRegimeTva] = React.useState<string | null>(null)
-
-  React.useEffect(() => {
-    fetch('/api/exploitation')
-      .then((r) => r.json())
-      .then(({ data }) => {
-        setExploitationOk(!!data)
-        setRegimeTva(data?.regimeTva ?? null)
-      })
-      .catch(() => setExploitationOk(false))
-  }, [])
 
   // Franchise 293B / non-assujetti / TGC : pas de TVA à facturer. Le formulaire
   // forçait quand même 5,5 % à l'affichage alors que la facture émise est à 0
@@ -311,6 +296,19 @@ export default function FacturesPage() {
   const [savingAvoir, setSavingAvoir] = React.useState(false)
   // Lecture refusée ou coupée : à distinguer d'une liste vide.
   const [emisesIllisibles, setEmisesIllisibles] = React.useState(false)
+  // Ticket cmvfljaru — fiches clients actives, et réglages de la ferme. Non lus,
+  // ils ne passent ni pour « aucune fiche » ni pour « identité non configurée ».
+  const lectures = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "les fiches clients": { url: '/api/comptabilite/clients?actif=true', recevoir: (json) => setClientsFiches(lignesDe<ClientFiche>(json)) },
+    "les réglages de la ferme": {
+      url: '/api/exploitation',
+      recevoir: (json) => {
+        const { data } = json as { data: { regimeTva?: string | null } | null }
+        setExploitationOk(!!data)
+        setRegimeTva(data?.regimeTva ?? null)
+      },
+    },
+  }), []))
   const origineAvoir = facturesEmises.find((f) => String(f.id) === avoirData.factureOrigineId)
   // Une note de crédit suit la devise figée de la pièce qu'elle corrige,
   // même si l'exploitation a changé de territoire depuis son émission.
@@ -1522,8 +1520,9 @@ export default function FacturesPage() {
                   </div>
                 )}
 
+                <ListesNonLues listes={lectures} intro="Lecture impossible" suite="La facture attend ces informations : la TVA et le rattachement au client en dépendent." />
                 <div className="flex gap-2">
-                  <Button onClick={enregistrerFacture} disabled={totalFacture === 0 || savingFacture}>
+                  <Button onClick={enregistrerFacture} disabled={totalFacture === 0 || savingFacture || lectures.nonLues.length > 0}>
                     <FileText className="h-4 w-4 mr-2" />
                     {savingFacture ? 'Enregistrement…' : 'Enregistrer et générer le PDF'}
                   </Button>

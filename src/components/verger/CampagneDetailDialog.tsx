@@ -46,7 +46,7 @@ import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { jourLocalISO, jourAffiche, jourCivilStocke } from "@/lib/jour-civil"
 import { InventaireCampagne } from "@/components/verger/InventaireCampagne"
-import { NATURE_LIBELLES, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
+import { labelNature, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
 import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
 const ETAPE_LIBELLES: Record<string, string> = {
@@ -98,7 +98,10 @@ interface Campagne {
   espece: { id: string; nom: string | null; nomLatin: string | null } | null
   etapes: Etape[]
   observations: Observation[]
+  lignes: RangCampagne[]
 }
+
+interface RangCampagne { id: number; rang: string | null; variete: string | null; nombrePlants: number }
 
 const CAUSE_LIBELLES: Record<string, string> = {
   coupe_programmee: "Coupe programmée",
@@ -362,7 +365,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
               <Card>
                 <CardContent className="p-4 grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
                   <Info label="Type" value={labelTypeFormation(campagne.typeFormation)} />
-                  <Info label="Nature" value={NATURE_LIBELLES[campagne.nature] || campagne.nature.replace(/_/g, " ")} />
+                  <Info label="Nature" value={labelNature(campagne.nature, campagne.typeFormation)} />
                   <div>
                     <p className="text-xs text-muted-foreground">Statut</p>
                     {editingStatut ? (
@@ -390,7 +393,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     )}
                   </div>
                   <Info label="Surface" value={campagne.surfaceHa != null ? `${formatNombre(campagne.surfaceHa, 4)} ha` : "—"} />
-                  <NombrePlants key={campagne.nombrePlants ?? "inconnu"} campagne={campagne} modifiable={peutEcrire} onFait={() => { void load(); onUpdate?.() }} />
+                  <NombrePlants key={[campagne.nombrePlants, ...campagne.lignes.map((l) => l.nombrePlants)].join("-")} campagne={campagne} modifiable={peutEcrire} onFait={() => { void load(); onUpdate?.() }} />
                   <Info label="Densité" value={campagne.densitePlantsParHa != null ? `${Math.round(campagne.densitePlantsParHa)}/ha` : "—"} />
                   <Info label="Essence" value={nomEssenceCampagne(campagne) || "—"} />
                   <Info label="Variété/Provenance" value={campagne.varieteOuProvenance || "—"} />
@@ -749,10 +752,13 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
 }
 
 /** Le nombre de plants se corrige ici : tous les taux de reprise en dépendent. */
-function NombrePlants({ campagne, modifiable, onFait }: { campagne: { id: number; nombrePlants: number | null }; modifiable: boolean; onFait: () => void }) {
+function NombrePlants({ campagne, modifiable, onFait }: { campagne: { id: number; nombrePlants: number | null; lignes: RangCampagne[] }; modifiable: boolean; onFait: () => void }) {
   const { toast } = useToast()
   const [ouvert, setOuvert] = React.useState(false)
   const [saisie, setSaisie] = React.useState(campagne.nombrePlants === null ? "" : String(campagne.nombrePlants))
+  // Une campagne détaillée se corrige rang par rang : son total en est la somme.
+  const rangs = campagne.lignes.length > 1 ? campagne.lignes : null
+  const [parRang, setParRang] = React.useState<Record<number, string>>(() => Object.fromEntries(campagne.lignes.map((l) => [l.id, String(l.nombrePlants)])))
   const [envoi, setEnvoi] = React.useState(false)
   if (!ouvert) {
     return (
@@ -770,7 +776,7 @@ function NombrePlants({ campagne, modifiable, onFait }: { campagne: { id: number
       const res = await fetch(`/api/arbres/campagnes/${campagne.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nombrePlants: saisie === "" ? null : Number(saisie) }),
+        body: JSON.stringify(rangs ? { lignes: rangs.map((l) => ({ id: l.id, nombrePlants: Number(parRang[l.id]) })) } : { nombrePlants: saisie === "" ? null : Number(saisie) }),
       })
       const data = await res.json().catch(() => null)
       if (!res.ok) throw new Error(data?.error || "Le nombre de plants n’a pas pu être corrigé.")
@@ -782,6 +788,26 @@ function NombrePlants({ campagne, modifiable, onFait }: { campagne: { id: number
     } finally {
       setEnvoi(false)
     }
+  }
+  if (rangs) {
+    const total = rangs.reduce((s, l) => s + (Number(parRang[l.id]) || 0), 0)
+    return (
+      <form onSubmit={enregistrer} className="col-span-2 space-y-2 rounded-md border p-3 md:col-span-3">
+        <p className="text-xs text-muted-foreground">Plants prévus, rang par rang</p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {rangs.map((l, i) => (
+            <div key={l.id}>
+              <Label htmlFor={`campagne-rang-${l.id}`} className="break-words text-xs text-muted-foreground">{[l.rang ? `Rang ${l.rang}` : `Rang n° ${i + 1}`, l.variete].filter(Boolean).join(", ")} *</Label>
+              <ChampNombre id={`campagne-rang-${l.id}`} entier required min="1" value={parRang[l.id] ?? ""} onChange={(e) => setParRang((v) => ({ ...v, [l.id]: e.target.value }))} className="h-11" />
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" className="h-11" disabled={envoi}>Enregistrer {formatNombre(total)} plants</Button>
+          <Button type="button" variant="ghost" className="h-11" onClick={() => setOuvert(false)}>Annuler</Button>
+        </div>
+      </form>
+    )
   }
   return (
     <form onSubmit={enregistrer} className="space-y-1">

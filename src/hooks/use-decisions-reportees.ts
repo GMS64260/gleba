@@ -4,6 +4,9 @@ import * as React from "react"
 
 const CLE = "gleba:verger:decisions-reportees"
 
+/** Clé d'une seule proposition, quand on n'en remet qu'une partie à plus tard. */
+export const cleDecision = (operationId: number) => `op:${operationId}`
+
 /**
  * Propositions du calendrier remises à plus tard sur cet appareil. Rien n'est
  * décidé pour autant : ailleurs, elles restent à décider. La clé d'un lot porte
@@ -19,13 +22,11 @@ export function useDecisionsReportees() {
       // Stockage refusé ou illisible : tout reste à décider.
     }
   }, [])
-  const reporter = React.useCallback((cle: string, plusTard: boolean) => {
+  const reporter = React.useCallback((cles: readonly string[]) => {
     setReportes((avant) => {
-      const apres = new Set(avant)
-      if (plusTard) apres.add(cle)
-      else apres.delete(cle)
+      const apres = new Set([...avant, ...cles])
       try {
-        window.localStorage.setItem(CLE, JSON.stringify([...apres].slice(-200)))
+        window.localStorage.setItem(CLE, JSON.stringify([...apres].slice(-1000)))
       } catch {
         // Sans stockage, le report vaut pour cette visite.
       }

@@ -120,7 +120,10 @@ import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
 import { useSettings } from "@/hooks/use-settings"
 import { confirmDialog } from "@/lib/global-dialog"
-import { todayLocalISO, formatNombre } from '@/lib/format-utils'
+import { todayLocalISO, formatNombre, symboleDevise } from '@/lib/format-utils'
+import { useDevise } from "@/hooks/use-devise"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { Textarea } from "@/components/ui/textarea"
 import { parcelleCompatibleVerger } from "@/lib/verger/lot-arbres"
@@ -388,6 +391,8 @@ function JardinExploitation() {
 }
 
 function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: string; envoiAuDepartRef: React.MutableRefObject<EnvoiPlan | null>; peutEcrire: boolean }) {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const { toast } = useToast()
   const racinePlanRef = React.useRef<HTMLDivElement>(null)
   const entetePlanRef = React.useRef<HTMLDivElement>(null)
@@ -1027,24 +1032,18 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   }
 
   const [arbreEspecesRef, setArbreEspecesRef] = React.useState<EspeceCandidate[]>([])
-  const [arbreVarietesRef, setArbreVarietesRef] = React.useState<{ id: string; nom?: string | null; especeId: string }[]>([])
+  const [arbreVarietesLues, setArbreVarietesLues] = React.useState<{ id: string; nom?: string | null; especeId: string }[]>([])
   const [arbreFournisseursRef, setArbreFournisseursRef] = React.useState<string[]>([])
 
-  React.useEffect(() => {
-    Promise.all([
-      fetch("/api/especes?type=all_arbres&pageSize=500").then(r => r.json()).catch(() => null),
-      fetch("/api/varietes?pageSize=1000").then(r => r.json()).catch(() => null),
-      fetch("/api/comptabilite/fournisseurs?actif=true").then(r => r.json()).catch(() => null),
-    ]).then(([especesRes, varietesRes, fournisseursRes]) => {
-      const especes: EspeceCandidate[] = Array.isArray(especesRes?.data) ? especesRes.data : []
-      setArbreEspecesRef(especes)
-      const especesSet = new Set(especes.map((e) => e.id))
-      const varietes: { id: string; nom?: string | null; especeId: string }[] = Array.isArray(varietesRes?.data) ? varietesRes.data : []
-      setArbreVarietesRef(varietes.filter((v) => especesSet.has(v.especeId)))
-      const fournisseurs: string[] = (fournisseursRes?.data || []).map((f: { id: string }) => f.id).filter(Boolean)
-      setArbreFournisseursRef(fournisseurs)
-    })
-  }, [])
+  const referentielArbres = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "espèces": { url: "/api/especes?type=all_arbres&pageSize=500", recevoir: (json) => setArbreEspecesRef(lignesDe<EspeceCandidate>(json)) },
+    "variétés": { url: "/api/varietes?pageSize=1000", recevoir: (json) => setArbreVarietesLues(lignesDe<{ id: string; nom?: string | null; especeId: string }>(json)) },
+    "fournisseurs": { url: "/api/comptabilite/fournisseurs?actif=true", recevoir: (json) => setArbreFournisseursRef(lignesDe<{ id: string }>(json).map((f) => f.id).filter(Boolean)) },
+  }), []))
+  const arbreVarietesRef = React.useMemo(() => {
+    const especes = new Set(arbreEspecesRef.map((e) => e.id))
+    return arbreVarietesLues.filter((v) => especes.has(v.especeId))
+  }, [arbreVarietesLues, arbreEspecesRef])
 
   const arbreEspeceOptions = React.useMemo(() => {
     const userEspeces = arbres.map(a => a.espece).filter(Boolean) as string[]
@@ -1810,9 +1809,9 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
       return planches.filter(p => (p.parcelleGeoId ?? null) === parcelleGeoId)
     }
     const response = await fetch(urlPlanJardin(annee, parcelleGeoId ?? "none"))
-    if (!response.ok) return []
-    const data: PlancheWithCulture[] = await response.json()
-    return data
+    // Lue comme vide, la parcelle posait la nouvelle planche sur la première des siennes.
+    if (!response.ok) throw new Error("Les planches de cette parcelle n'ont pas pu être lues, et la nouvelle pourrait en recouvrir une. Réessayez.")
+    return await response.json() as PlancheWithCulture[]
   }
 
   const handleCreatePlanche = async () => {
@@ -3878,7 +3877,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                           />
                         </div>
                         <div>
-                          <Label className="text-xs text-muted-foreground">Prix d&apos;achat (€)</Label>
+                          <Label className="text-xs text-muted-foreground">Prix d&apos;achat ({symbole})</Label>
                           <ChampNombre ignorerIllisible
                             className="h-8 text-sm"
                             step="0.01"
@@ -4465,6 +4464,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
             <DialogTitle>Nouvel arbre / arbuste</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
+            <ListesNonLues listes={referentielArbres} suite="Vous pouvez toujours écrire le nom vous-même." />
             <div>
               <Label htmlFor="arbre-nom">Nom *</Label>
               <Input

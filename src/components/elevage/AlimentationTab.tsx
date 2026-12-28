@@ -243,6 +243,7 @@ const ALIMENT_VIERGE = {
 function StocksSubTab() {
   const peutEcrire = usePeutEcrire()
   const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
   const { toast } = useToast()
   const [isLoading, setIsLoading] = React.useState(true)
@@ -327,7 +328,7 @@ function StocksSubTab() {
       return
     }
     const prixNum = formData.prix ? parseFloat(formData.prix) : null
-    const check = verifierPrixAliment(prixNum, (formData.type as CategorieAliment) || "autre")
+    const check = verifierPrixAliment(prixNum, (formData.type as CategorieAliment) || "autre", devise ?? undefined)
     // Cas prix=0 : erreur dure (le check renvoie ok=false sans seuil)
     if (!check.ok && check.seuil === null) {
       toast({ variant: "destructive", title: "Prix invalide", description: check.message })
@@ -430,7 +431,7 @@ function StocksSubTab() {
                 <div className="space-y-2"><Label htmlFor="nouvel-aliment-nom">Nom *</Label><Input id="nouvel-aliment-nom" value={formData.nom} onChange={(e) => setFormData(f => ({ ...f, nom: e.target.value }))} placeholder="Granules pondeuses" /></div>
               </div>
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2"><Label htmlFor="nouvel-aliment-prix">Prix (&euro;/kg)</Label><ChampNombre id="nouvel-aliment-prix" step="0.01" value={formData.prix} onChange={(e) => setFormData(f => ({ ...f, prix: e.target.value }))} /></div>
+                <div className="space-y-2"><Label htmlFor="nouvel-aliment-prix">Prix ({symbole}/kg)</Label><ChampNombre id="nouvel-aliment-prix" step="0.01" value={formData.prix} onChange={(e) => setFormData(f => ({ ...f, prix: e.target.value }))} /></div>
                 <div className="space-y-2"><Label htmlFor="nouvel-aliment-stock">Stock (kg)</Label><ChampNombre id="nouvel-aliment-stock" step="0.1" value={formData.stock} onChange={(e) => setFormData(f => ({ ...f, stock: e.target.value }))} /></div>
               </div>
               <div className="space-y-2"><Label htmlFor="nouvel-aliment-stock-min">Stock minimum (alerte)</Label><ChampNombre id="nouvel-aliment-stock-min" step="0.1" value={formData.stockMin} onChange={(e) => setFormData(f => ({ ...f, stockMin: e.target.value }))} /></div>
@@ -495,7 +496,7 @@ function StocksSubTab() {
                   // d'\u00e9chappement \u00ab À vérifier \u00bb \u00e9taient rendues
                   // telles quelles dans le JSX (non interpr\u00e9t\u00e9es). On
                   // utilise les vraies lettres \u00ab À vérifier \u00bb.
-                  const prixCheck = verifierPrixAliment(a.prix ?? null, (a.type as CategorieAliment) ?? null)
+                  const prixCheck = verifierPrixAliment(a.prix ?? null, (a.type as CategorieAliment) ?? null, devise ?? undefined)
                   const prixHorsNorme = !prixCheck.ok && prixCheck.seuil !== null
                   return (
                     <TableRow key={a.id} className={stockEpuise ? "bg-red-50" : (stockNonInitialise || stockBas) ? "bg-orange-50" : ""}>
@@ -505,7 +506,7 @@ function StocksSubTab() {
                         {editingPrix === a.id ? (
                           <div className="flex items-center gap-1 justify-end">
                             <ChampNombre step="0.01" min="0" aria-label={`Prix au kilo : ${a.nom}`} value={newPrix} onChange={(e) => setNewPrix(e.target.value)} className="w-24 h-8" autoFocus />
-                            <span className="text-xs text-muted-foreground">{"\u20ac"}/kg</span>
+                            <span className="text-xs text-muted-foreground">{symbole}/kg</span>
                             <Button size="sm" variant="ghost" aria-label={`Enregistrer le prix : ${a.nom}`} disabled={!peutEcrire} onClick={() => updatePrix(a.id)}>&#10003;</Button>
                             <Button size="sm" variant="ghost" aria-label="Annuler" onClick={() => { setEditingPrix(null); setNewPrix("") }}>&times;</Button>
                           </div>

@@ -34,6 +34,8 @@ import {
 } from "@/components/ui/select"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { createITPSchema, type CreateITPInput } from "@/lib/validations"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { ChampNombre } from "@/components/ui/champ-decimal"
@@ -51,21 +53,9 @@ export default function NewITPPage() {
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [especes, setEspeces] = React.useState<Espece[]>([])
 
-  // Charger les especes
-  React.useEffect(() => {
-    async function loadEspeces() {
-      try {
-        const response = await fetch("/api/especes?pageSize=500")
-        if (response.ok) {
-          const data = await response.json()
-          setEspeces(data.data)
-        }
-      } catch (error) {
-        console.error("Erreur chargement especes:", error)
-      }
-    }
-    loadEspeces()
-  }, [])
+  const listes = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "espèces": { url: "/api/especes?pageSize=500", recevoir: (json) => setEspeces(lignesDe<Espece>(json)) },
+  }), []))
 
   const form = useForm<CreateITPInput>({
     resolver: zodResolver(createITPSchema),
@@ -193,6 +183,7 @@ export default function NewITPPage() {
                 <CardDescription>Nom et espèce associée</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                <ListesNonLues listes={listes} suite="" />
                 <FormField
                   control={form.control}
                   name="id"

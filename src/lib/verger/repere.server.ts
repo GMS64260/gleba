@@ -12,9 +12,10 @@ export interface OccupantPlace extends Repere {
   etat: string | null
   datePlantation: Date | null
   dateSuppression: Date | null
+  lotOrigineId: number | null
 }
 
-const SELECT = { id: true, nom: true, espece: true, variete: true, rang: true, place: true, parcelleGeoId: true, etat: true, datePlantation: true, dateSuppression: true } as const
+const SELECT = { id: true, nom: true, espece: true, variete: true, rang: true, place: true, parcelleGeoId: true, etat: true, datePlantation: true, dateSuppression: true, lotOrigineId: true } as const
 
 /** Autres arbres, vivants ou retirés, inscrits à la même place. Le plus récent d'abord. */
 export async function autresALaPlace(db: Db, userId: string, arbre: Repere & { id: number; parcelleGeoId: string | null }): Promise<OccupantPlace[]> {
@@ -29,6 +30,12 @@ export async function autresALaPlace(db: Db, userId: string, arbre: Repere & { i
 }
 
 const estRetire = (a: Pick<OccupantPlace, 'etat' | 'dateSuppression'>) => a.etat === 'mort' || Boolean(a.dateSuppression)
+
+/** Lot dont venait l'arbre retiré de cette place : son remplaçant côtoie ce qui reste du lot, comme lui. */
+export async function lotDuRemplace(db: Db, userId: string, arbre: Repere & { parcelleGeoId: string | null }): Promise<number | null> {
+  const anciens = (await autresALaPlace(db, userId, { ...arbre, id: 0 })).filter(estRetire)
+  return anciens.find((a) => a.lotOrigineId !== null)?.lotOrigineId ?? null
+}
 
 /** « La place B-08 est déjà celle de « Reinette 3 ». » ; `null` si l'arbre y est seul. N'empêche jamais d'enregistrer. */
 export async function avertissementPlace(db: Db, userId: string, arbre: Repere & { id: number; parcelleGeoId: string | null; etat: string | null; dateSuppression?: Date | null }): Promise<string | null> {

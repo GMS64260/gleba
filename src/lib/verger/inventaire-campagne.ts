@@ -1,6 +1,6 @@
 /**
- * De la campagne plantée à l'inventaire du verger : rattacher des fiches déjà
- * saisies, créer un lot ou des arbres étiquetés. Chaque plant ne passe qu'une
+ * De la campagne plantée à l'inventaire du verger : rattacher des fiches ou un
+ * lot déjà saisis, créer un lot ou des arbres étiquetés. Chaque plant ne passe qu'une
  * fois : rouvrir la campagne ne propose que ce qui manque.
  */
 import type { CampagnePlantation, Prisma } from '@prisma/client'
@@ -9,29 +9,29 @@ import { genererCalendrierEntretien } from './creation-arbre'
 import { lireEntierPositif, lireTexte } from './dates-verger'
 import { ErreurVerger } from './erreur'
 import { nomEssenceCampagne } from './essence-campagne'
-import { resoudreEspeceArbre } from './espece-arbre'
+import { especeEtTypeNaissants } from './espece-arbre'
 import { filtreArbresVivants } from './arbres-vivants'
 import { MAX_INDIVIDUALISATION } from './individualiser-lot'
 import { parcelleCompatibleVerger } from './lot-arbres'
-import { plantsEnInventaire, resteAInventorier } from './lignes-campagne'
+import { horsDeCesLots, plantsDeDepart, plantsEnInventaire, resteAInventorier } from './lignes-campagne'
 import { nomsIndividuels } from './mouvements-lot'
 import { suiviIndividuelExiste, verifierSuiviIndividuel } from './suivi-individuel'
-import type { TypeArbre } from './types-arbre'
 
 type Tx = Prisma.TransactionClient
 type Campagne = CampagnePlantation & { espece: { nom: string | null; nomLatin: string | null } | null }
 
+const SELECT_LOT = { id: true, nom: true, effectif: true, mouvements: { select: { type: true, quantite: true } } } satisfies Prisma.LotArbresSelect
+
 const SELECT_LIGNE = {
   id: true, ordre: true, rang: true, espece: true, variete: true, provenance: true, porteGreffe: true, porteGreffeId: true, nombrePlants: true,
   porteGreffeRef: { select: { nom: true } },
-  // Un arbre issu d'un lot de la campagne est déjà compté avec ce lot.
   arbres: { select: { id: true, nom: true, lotOrigineId: true }, orderBy: { id: 'asc' } },
-  lotsArbres: { select: { id: true, nom: true, effectif: true, mouvements: { select: { type: true, quantite: true } } } },
+  lotsArbres: { select: SELECT_LOT },
 } satisfies Prisma.LigneCampagneSelect
 
 type LigneLue = Prisma.LigneCampagneGetPayload<{ select: typeof SELECT_LIGNE }>
 
-const compter = (l: LigneLue) => ({ nombrePlants: l.nombrePlants, arbres: l.arbres.filter((a) => a.lotOrigineId === null).length, lots: l.lotsArbres })
+const compter = (l: LigneLue) => ({ nombrePlants: l.nombrePlants, arbres: horsDeCesLots(l.arbres, l.lotsArbres).length, lots: l.lotsArbres })
 
 export interface LigneInventaire {
   /** `null` : campagne d'avant les rangs détaillés ; le rang se crée au premier passage. */
@@ -48,15 +48,30 @@ export interface LigneInventaire {
   lots: { id: number; nom: string; effectif: number }[]
 }
 
-const TYPE_ARBRE: Record<string, TypeArbre> = { verger: 'fruitier', agroforesterie: 'fruitier', haie: 'haie' }
-
 async function campagnePlantee(tx: Tx, userId: string, campagneId: number): Promise<Campagne> {
   const campagne = await tx.campagnePlantation.findFirst({ where: { id: campagneId, userId }, include: { espece: { select: { nom: true, nomLatin: true } } } })
   if (!campagne) throw new ErreurVerger('Campagne introuvable.', 404)
   return campagne
 }
 
-export async function lireInventaire(tx: Tx, userId: string, campagneId: number): Promise<{ plantee: boolean; lignes: LigneInventaire[]; disponibles: { id: number; nom: string; variete: string | null; datePlantation: Date | null }[] }> {
+/** Fiches proposées au rattachement ; au-delà, l'écran le dit. */
+export const MAX_FICHES_PROPOSEES = 500
+
+/** Sans campagne, ni par elle-même ni par le lot dont elle sort. */
+const SANS_CAMPAGNE = { ligneCampagneId: null, NOT: { lotOrigine: { ligneCampagneId: { not: null } } } } satisfies Prisma.ArbreWhereInput
+
+export interface InventaireLu {
+  plantee: boolean
+  lignes: LigneInventaire[]
+  /** La campagne a une parcelle : seuls ses arbres et ses lots sont proposés. */
+  surLaParcelle: boolean
+  disponibles: { id: number; nom: string; variete: string | null; datePlantation: Date | null }[]
+  disponiblesTronques: boolean
+  /** `plants` : ceux du départ, pertes et passages en fiches compris, sans les ajouts notés ensuite. */
+  lotsDisponibles: { id: number; nom: string; variete: string | null; datePlantation: Date | null; plants: number }[]
+}
+
+export async function lireInventaire(tx: Tx, userId: string, campagneId: number): Promise<InventaireLu> {
   const campagne = await campagnePlantee(tx, userId, campagneId)
   const lignes = await tx.ligneCampagne.findMany({ where: { userId, campagneId }, select: SELECT_LIGNE, orderBy: [{ ordre: 'asc' }, { id: 'asc' }] })
   const essence = nomEssenceCampagne(campagne)
@@ -69,12 +84,20 @@ export async function lireInventaire(tx: Tx, userId: string, campagneId: number)
     const nombrePlants = campagne.nombrePlants ?? 0
     vues.push({ id: null, rang: null, espece: essence, variete: campagne.varieteOuProvenance, provenance: campagne.pepiniere, porteGreffe: null, nombrePlants, enInventaire: 0, reste: nombrePlants, arbres: [], lots: [] })
   }
-  // Fiches déjà saisies à la main que l'on peut rattacher : même parcelle, sans campagne.
-  const disponibles = await tx.arbre.findMany({
-    where: { AND: [filtreArbresVivants(userId)], ligneCampagneId: null, ...(campagne.parcelleGeoId ? { parcelleGeoId: campagne.parcelleGeoId } : {}) },
-    select: { id: true, nom: true, variete: true, datePlantation: true }, orderBy: { nom: 'asc' }, take: 500,
-  })
-  return { plantee: campagne.datePlantationReelle !== null, lignes: vues, disponibles }
+  // Fiches et lots déjà saisis à la main que l'on peut rattacher.
+  const parcelle = campagne.parcelleGeoId ? { parcelleGeoId: campagne.parcelleGeoId } : {}
+  const [disponibles, lots] = await Promise.all([
+    tx.arbre.findMany({
+      where: { AND: [filtreArbresVivants(userId), SANS_CAMPAGNE], ...parcelle },
+      select: { id: true, nom: true, variete: true, datePlantation: true }, orderBy: { nom: 'asc' }, take: MAX_FICHES_PROPOSEES + 1,
+    }),
+    tx.lotArbres.findMany({ where: { userId, ligneCampagneId: null, ...parcelle }, select: { ...SELECT_LOT, variete: true, datePlantation: true }, orderBy: { nom: 'asc' } }),
+  ])
+  return {
+    plantee: campagne.datePlantationReelle !== null, lignes: vues, surLaParcelle: campagne.parcelleGeoId !== null,
+    disponibles: disponibles.slice(0, MAX_FICHES_PROPOSEES), disponiblesTronques: disponibles.length > MAX_FICHES_PROPOSEES,
+    lotsDisponibles: lots.map((l) => ({ id: l.id, nom: l.nom, variete: l.variete, datePlantation: l.datePlantation, plants: plantsDeDepart({ arbres: 0, lots: [l] }) })),
+  }
 }
 
 export async function passerEnInventaire(tx: Tx, userId: string, campagneId: number, corps: Record<string, unknown>) {
@@ -102,9 +125,27 @@ export async function passerEnInventaire(tx: Tx, userId: string, campagneId: num
     const ids: number[] = Array.isArray(corps.arbreIds) ? [...new Set(corps.arbreIds.map(Number))] : []
     if (!ids.length) throw new ErreurVerger('Choisissez les fiches à rattacher.', 400, 'arbreIds')
     trop(ids.length)
-    const { count } = await tx.arbre.updateMany({ where: { AND: [filtreArbresVivants(userId)], id: { in: ids }, ligneCampagneId: null }, data: { ligneCampagneId: ligne.id } })
+    const { count } = await tx.arbre.updateMany({ where: { AND: [filtreArbresVivants(userId), SANS_CAMPAGNE], id: { in: ids } }, data: { ligneCampagneId: ligne.id } })
     if (count !== ids.length) throw new ErreurVerger('Une des fiches choisies est déjà rattachée à une campagne, ou n’existe plus. Relisez la liste.', 409, 'arbreIds')
     return { mode: 'rattacher' as const, nombre: count }
+  }
+
+  if (corps.mode === 'rattacher_lot') {
+    const lotId = Number(corps.lotId)
+    const lot = Number.isInteger(lotId) ? await tx.lotArbres.findFirst({ where: { id: lotId, userId, ligneCampagneId: null }, select: SELECT_LOT }) : null
+    if (!lot) throw new ErreurVerger('Ce lot est déjà rattaché à une campagne, ou n’existe plus. Relisez la liste.', 409, 'lotId')
+    // Les arbres qui en sont sortis comptent avec lui : rattachés à un autre rang, ils compteraient deux fois.
+    const ailleurs = await tx.arbre.findFirst({ where: { userId, lotOrigineId: lot.id, ligneCampagneId: { not: null }, NOT: { ligneCampagneId: ligne.id } }, select: { nom: true } })
+    if (ailleurs) throw new ErreurVerger(`« ${ailleurs.nom} », sorti de ce lot, est déjà rattaché à un autre rang : ce lot ne peut pas l’être ici.`, 409, 'lotId')
+    const deDepart = plantsDeDepart({ arbres: 0, lots: [lot] })
+    // Ses arbres déjà rattachés à ce rang comptent avec lui, une seule fois.
+    const autres = plantsEnInventaire(compter({ ...ligne, arbres: ligne.arbres.filter((a) => a.lotOrigineId !== lot.id) }))
+    if (autres + deDepart > ligne.nombrePlants) {
+      throw new ErreurVerger(`Ce lot compte ${deDepart} plants, et il n’en reste que ${reste} à passer à l’inventaire sur ce rang.`, 409, 'lotId')
+    }
+    await tx.lotArbres.update({ where: { id: lot.id, userId }, data: { ligneCampagneId: ligne.id } })
+    await tx.arbre.updateMany({ where: { userId, lotOrigineId: lot.id }, data: { ligneCampagneId: ligne.id } })
+    return { mode: 'rattacher_lot' as const, nombre: deDepart, lot: { id: lot.id, nom: lot.nom } }
   }
 
   if (!nomEspece) throw new ErreurVerger('Indiquez d’abord l’essence de cette campagne.', 409, 'espece')
@@ -112,7 +153,7 @@ export async function passerEnInventaire(tx: Tx, userId: string, campagneId: num
   if (nombre === 0) trop(1)
   trop(nombre)
   const base = lireTexte(corps.base, 'base', 80) ?? [ligne.variete ?? nomEspece, ligne.rang ? `rang ${ligne.rang}` : null].filter(Boolean).join(' ')
-  const espece = await resoudreEspeceArbre(tx, userId, nomEspece)
+  const espece = await especeEtTypeNaissants(tx, userId, nomEspece, { typeFormation: campagne.typeFormation })
   const parcelleGeoId = campagne.parcelleGeoId
 
   if (corps.mode === 'lot') {
@@ -138,7 +179,7 @@ export async function passerEnInventaire(tx: Tx, userId: string, campagneId: num
   for (const [i, nom] of nomsIndividuels(base, nombre, existants.map((a) => a.nom ?? '')).entries()) {
     const arbre = await tx.arbre.create({
       data: {
-        userId, nom, type: TYPE_ARBRE[campagne.typeFormation] ?? 'forestier', espece: espece.espece, especeId: espece.especeId, variete: ligne.variete,
+        userId, nom, type: espece.type, espece: espece.espece, especeId: espece.especeId, variete: ligne.variete,
         porteGreffeId: ligne.porteGreffeId, portGreffe: ligne.porteGreffeId ? null : ligne.porteGreffe, fournisseur: ligne.provenance ?? campagne.pepiniere,
         datePlantation: campagne.datePlantationReelle, productif: productifParDefaut(espece.espece, campagne.datePlantationReelle), parcelleGeoId, zoneId: campagne.zoneVergerId,
         distancePlantation: campagne.ecartementPlant, distanceRang: campagne.ecartementRang,
@@ -150,4 +191,22 @@ export async function passerEnInventaire(tx: Tx, userId: string, campagneId: num
     arbres.push({ id: arbre.id, nom: arbre.nom })
   }
   return { mode: 'arbres' as const, nombre: arbres.length, arbres }
+}
+
+/**
+ * Nombres corrigés rang par rang, à écrire sous le verrou de la campagne.
+ * Jamais sous ce qui est déjà au verger : ces plants existent.
+ */
+export async function corrigerPlantsDesRangs(tx: Tx, userId: string, campagneId: number, voulus: ReadonlyMap<number, number>) {
+  if (!voulus.size) return
+  const lignes = await tx.ligneCampagne.findMany({ where: { userId, campagneId, id: { in: [...voulus.keys()] } }, select: SELECT_LIGNE })
+  if (lignes.length !== voulus.size) throw new ErreurVerger('Un rang de cette campagne n’existe plus. Relisez-la.', 409, 'nombrePlants')
+  for (const ligne of lignes) {
+    const nombrePlants = voulus.get(ligne.id)!, places = plantsDeDepart(compter(ligne))
+    if (nombrePlants === ligne.nombrePlants) continue
+    if (nombrePlants < places) {
+      throw new ErreurVerger(`${ligne.rang ? `Rang ${ligne.rang} : ` : ''}${places} plant${places > 1 ? 's sont' : ' est'} déjà à l’inventaire. Indiquez au moins ce nombre.`, 409, 'nombrePlants')
+    }
+    await tx.ligneCampagne.update({ where: { id: ligne.id, userId }, data: { nombrePlants } })
+  }
 }

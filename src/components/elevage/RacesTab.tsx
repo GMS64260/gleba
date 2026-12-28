@@ -48,6 +48,9 @@ import { useElevageModes } from "@/hooks/use-elevage-modes"
 import { type Filiere } from "@/lib/elevage/filiere"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { choixValable } from "@/lib/saisie/choix-valable"
+import { lireJson } from "@/hooks/use-chargement"
+import { lignesDe } from "@/hooks/use-listes-de-choix"
+import { EchecChargement } from "@/components/verger/EchecChargement"
 
 interface EspeceAnimale {
   id: string
@@ -81,31 +84,31 @@ export function RacesTab() {
   const [filtreChoisi, setFiltre] = React.useState("all")
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
   const [loading, setLoading] = React.useState(true)
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [avisRace, setAvisRace] = React.useState<Race | null>(null)
   const [showAdd, setShowAdd] = React.useState(false)
   const [form, setForm] = React.useState(RACE_VIDE)
 
+  // Une race ne s'affiche qu'avec son espèce : sans les espèces, la liste
+  // paraissait vide. Les deux se lisent, ou l'écran dit qu'il n'a pas pu.
   const reload = React.useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch("/api/elevage/races?avis=1")
-      if (!res.ok) throw new Error("Erreur de chargement")
-      const json = await res.json()
-      setRaces(json.data || [])
+      const [lues, connues] = await Promise.all([
+        lireJson<{ data?: Race[] }>("/api/elevage/races?avis=1"),
+        lireJson<unknown>("/api/elevage/especes-animales"),
+      ])
+      setRaces(lues.data || [])
+      setEspeces(lignesDe<EspeceAnimale>(connues))
+      setNonCharge(false)
     } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les races" })
+      setNonCharge(true)
     } finally {
       setLoading(false)
     }
-  }, [toast])
+  }, [])
 
-  React.useEffect(() => {
-    fetch("/api/elevage/especes-animales")
-      .then((r) => r.json())
-      .then((res) => setEspeces(Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : []))
-      .catch(() => {})
-    reload()
-  }, [reload])
+  React.useEffect(() => { void reload() }, [reload])
 
   const referentielActions = useReferentielActions("/api/elevage/races", reload, toast)
 
@@ -183,6 +186,8 @@ export function RacesTab() {
         <FiltreOrigine value={filtreOrigine} onChange={setFiltreOrigine} labelPerso="Mes races" />
         {loading ? (
           <Skeleton className="h-40 w-full" />
+        ) : nonCharge ? (
+          <EchecChargement message="Les races n’ont pas pu être chargées." onReessayer={() => void reload()} />
         ) : filtered.length === 0 ? (
           <p className="text-sm text-muted-foreground">Aucune race pour ce filtre.</p>
         ) : (

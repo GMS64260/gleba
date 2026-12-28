@@ -37,6 +37,8 @@ import {
 } from "@/lib/irrigation/meteo-indisponible"
 import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
+import { lireJson } from "@/hooks/use-chargement"
+import { lignesDe } from "@/hooks/use-listes-de-choix"
 
 // ============================================================
 // TYPES
@@ -236,20 +238,15 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
     // La nappe d'une autre parcelle ne reste pas affichée sous la nouvelle.
     setNappeData(null)
     if (!lat || !lng) {
-      fetch("/api/carte")
-        .then((r) => r.json())
+      lireJson<unknown>("/api/carte")
         .then((parcelles) => {
-          const arr: ParcelleMeteo[] = Array.isArray(parcelles?.data)
-            ? parcelles.data
-            : Array.isArray(parcelles)
-              ? parcelles
-              : []
-          const first = arr.find((p) => p.centroidLat && p.centroidLng)
+          const first = lignesDe<ParcelleMeteo>(parcelles).find((p) => p.centroidLat && p.centroidLng)
           if (first && !perime) {
             chargerNappe(first.centroidLat as number, first.centroidLng as number)
           }
         })
-        .catch(() => {})
+        // Parcelles non lues : la nappe se dit indisponible au lieu de disparaître.
+        .catch(() => { if (!perime) setNappeIndisponible(etatNappeIndisponible(null)) })
     } else {
       chargerNappe(lat, lng)
     }

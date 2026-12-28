@@ -3,14 +3,16 @@
  * liste et « Préparer la saison » passent par ici : mêmes règles, un seul code.
  *
  * Un geste reconduit garde sa ligne et tout ce qui y a été saisi. Relancer deux
- * fois ne crée donc aucun doublon.
+ * fois ne crée donc aucun doublon. Une fenêtre déjà refermée ne se recrée pas,
+ * et sa ligne reste telle quelle : planifiée, reportée ou à solder.
  */
 import { endOfDay, startOfDay } from 'date-fns'
 import type { Prisma } from '@prisma/client'
-import type { TreeCareProfile } from '@/lib/tree-care-calendar'
+import { consigneDuCalendrier, dateDuCalendrier, gesteConditionnel, type TreeCareProfile } from '@/lib/tree-care-calendar'
 import { jourDePlantation, planCalendrierEntretien } from './creation-arbre'
 import { ErreurVerger } from './erreur'
-import { libelleGeste, rapprocherGestes } from './recalcul-calendrier'
+import { travauxFaitsDansLeLot } from './issus-du-lot'
+import { libelleGeste, porteUneSaisie, rapprocherGestes, sansTravauxFaits, type SaisiePortee } from './recalcul-calendrier'
 
 /** Un arbre archivé garde son historique : son calendrier ne se recalcule qu'une fois redevenu vivant. */
 export const MESSAGE_ARBRE_MORT = "Cet arbre est classé mort : son calendrier ne se recalcule pas. Changez d’abord son état dans sa fiche."
@@ -21,6 +23,8 @@ export interface ArbreARecalculer {
   variete: string | null
   datePlantation: Date | null
   productif: boolean | null
+  /** Lot dont l'arbre est sorti : ce qui y a été fait avant n'est plus à faire. */
+  lotOrigineId?: number | null
 }
 
 interface Demande {
@@ -35,7 +39,8 @@ interface Demande {
 }
 
 type Operation = ReturnType<typeof planCalendrierEntretien>['operations'][number]
-export interface CoutPerduCalendrier { libelle: string; date: Date; cout: number }
+/** Travail saisi qui disparaîtrait ; `cout` nul quand c'est autre chose qu'un montant (date, produit, décision). */
+export interface CoutPerduCalendrier { libelle: string; date: Date; cout: number | null }
 export interface RecalculArbre {
   annee: number
   /** Gestes de l'année qui restent à faire, reconduits et ajoutés. */
@@ -68,7 +73,9 @@ export async function recalculerCalendrierArbre(
   // plantation, pas de récolte sur un arbre non productif ; une autre année
   // demandée reste générée en entier.
   // QA Hélène 2026-05-15, bug #10 : la variété cale la date de récolte.
-  const { annee, operations } = planCalendrierEntretien(profil, arbre, userId, { annee: anneeDemandee })
+  const plan = planCalendrierEntretien(profil, arbre, userId, { annee: anneeDemandee })
+  const { annee, refermees } = plan
+  const operations = arbre.lotOrigineId ? sansTravauxFaits(plan.operations, await travauxFaitsDansLeLot(tx, userId, arbreId)) : plan.operations
 
   // Une ligne du calendrier que la personne a annotée n'a plus la marque : sa
   // fenêtre, que seul le calendrier pose, la reconnaît. Elle reste telle quelle.
@@ -89,15 +96,21 @@ export async function recalculerCalendrierArbre(
     const candidats = operations.filter(op => {
       if (dejaSoldes.has(op)) return false
       if (solde.type !== op.type) return false
-      if (solde.fenetreDebut && solde.dateLimite) return solde.fenetreDebut.getTime() === op.fenetreDebut.getTime() && solde.dateLimite.getTime() === op.dateLimite.getTime()
+      // Même geste de la même saison ; sans fin de fenêtre, la personne lui a choisi un jour après elle.
+      if (solde.fenetreDebut) {
+        return solde.fenetreDebut.getTime() === op.fenetreDebut.getTime()
+          && (!solde.dateLimite || solde.dateLimite.getTime() === op.dateLimite.getTime() || libelle === libelleGeste(op.description))
+      }
       // L'ancien calendrier n'avait pas de fenêtres : son libellé et
       // l'année du geste conservent l'identité même après un report.
       if (identifies.length) return identifies.includes(op)
       return (!solde.saisonRecommandee || solde.saisonRecommandee === op.saisonRecommandee) && startOfDay(prevue) >= startOfDay(op.fenetreDebut) && startOfDay(prevue) <= startOfDay(op.dateLimite)
     })
     // Une ancienne ligne sans fenêtres solde un seul geste. Le début de
-    // fenêtre le plus proche distingue par exemple les deux tailles d'été.
-    const candidat = candidats.sort((a, b) => b.fenetreDebut.getTime() - a.fenetreDebut.getTime())[0]
+    // fenêtre le plus proche distingue par exemple les deux tailles d'été ;
+    // à fenêtre égale, le même nom d'abord.
+    const memeNom = (op: Operation) => Number(libelle === libelleGeste(op.description))
+    const candidat = candidats.sort((a, b) => b.fenetreDebut.getTime() - a.fenetreDebut.getTime() || memeNom(b) - memeNom(a))[0]
     if (candidat) dejaSoldes.add(candidat)
   }
   const restantes = operations.filter(op => !dejaSoldes.has(op))
@@ -108,6 +121,7 @@ export async function recalculerCalendrierArbre(
   // laissait dans « À faire » des gestes antérieurs à la mise en terre (revue
   // du 2026-10-25).
   const plantation = jourDePlantation(arbre.datePlantation)
+  const aujourdhui = startOfDay(new Date())
   const aRemplacer = {
     arbreId,
     userId,
@@ -134,42 +148,73 @@ export async function recalculerCalendrierArbre(
     where: aRemplacer,
     select: {
       id: true, type: true, description: true, date: true, datePrevue: true, fenetreDebut: true, dateLimite: true, cout: true,
-      produit: true, quantite: true, dar: true, dureeMinutes: true, tempsHeures: true, operateurId: true,
+      produit: true, quantite: true, dar: true, natureProduit: true, dureeMinutes: true, tempsHeures: true, operateurId: true, materiel: true, aConfirmer: true, createdAt: true,
     },
     orderBy: { id: 'asc' },
   })
-  const { reconduits, retires, aCreer } = rapprocherGestes(anciennes, restantes)
-  const garder = saisiesPerdues === 'garder' ? retires.filter((op) => porteUneSaisie(op)) : []
-  const gardes = new Set(garder.map((op) => op.id))
-  const coutsPerdus = retires.filter((op) => op.cout && !gardes.has(op.id)).map((op) => ({
-    libelle: libelleGeste(op.description) ?? op.type, date: op.datePrevue ?? op.date, cout: op.cout!,
+  const closes = new Set<Operation>(refermees)
+  const rapproches = rapprocherGestes(anciennes, [...restantes, ...refermees])
+  const absentes = rapproches.aCreer
+  // Un geste refermé, daté d'avant la mise en terre, n'a jamais eu lieu d'être.
+  const avantPlantation = (op: (typeof anciennes)[number]) => plantation !== null && op.datePrevue !== null && op.datePrevue < plantation
+  const caduc = (r: (typeof rapproches.reconduits)[number]) => closes.has(r.nouveau) && avantPlantation(r.ancien)
+  const reconduits = rapproches.reconduits.filter((r) => !caduc(r))
+  const retires = [...rapproches.retires, ...rapproches.reconduits.filter(caduc).map((r) => r.ancien)]
+  const aCreer = absentes.filter((op) => !closes.has(op))
+  const suivis = reconduits.filter((r) => !closes.has(r.nouveau))
+  // Le même geste déjà refermé en double : le doute ne supprime rien.
+  const enPlace = [...reconduits.filter((r) => closes.has(r.nouveau)).map((r) => r.ancien),
+    ...retires.filter((op) => !avantPlantation(op) && op.dateLimite !== null && op.dateLimite < aujourdhui && refermees.some((r) => r.type === op.type && libelleGeste(r.description) === libelleGeste(op.description)))]
+  const dites = retires.filter((op) => !enPlace.includes(op) && saisieParLaPersonne(op, arbreId))
+  const garder = saisiesPerdues === 'garder' ? dites : []
+  const gardes = new Set([...reconduits.map((r) => r.ancien), ...enPlace, ...garder].map((op) => op.id))
+  const coutsPerdus = saisiesPerdues === 'garder' ? [] : dites.map((op) => ({
+    libelle: libelleGeste(op.description) ?? op.type, date: op.datePrevue ?? op.date, cout: op.cout || null,
   }))
-  const bilan: RecalculArbre = { annee, restantes, ajoutees: aCreer, reconduites: reconduits.length + garder.length, retirees: retires.length - garder.length, coutsPerdus }
+  const bilan: RecalculArbre = { annee, restantes, ajoutees: aCreer, reconduites: suivis.length + garder.length, retirees: anciennes.filter((op) => !gardes.has(op.id)).length, coutsPerdus }
   if (simuler || (saisiesPerdues === 'refuser' && coutsPerdus.length > 0)) return bilan
 
-  // Un geste reconduit garde sa ligne et tout ce qui y a été saisi ; seul le calendrier change.
-  for (const { ancien, nouveau } of reconduits) {
-    // Même fenêtre : la date retenue (déplacée peut-être par la personne) reste la sienne.
+  /**
+   * Une date choisie reste celle de la personne tant qu'elle tient dans la
+   * saison. Une date calculée suit le nouveau calcul (la variété corrigée
+   * déplace la récolte), sauf à ne faire que glisser jusqu'à aujourd'hui.
+   */
+  const garderLaDate = (ancien: (typeof anciennes)[number], nouveau: Operation): boolean => {
+    const prevue = ancien.datePrevue
+    if (!prevue || (plantation && prevue < plantation)) return false
     const memeFenetre = ancien.fenetreDebut?.getTime() === nouveau.fenetreDebut.getTime() && ancien.dateLimite?.getTime() === nouveau.dateLimite.getTime()
-    const dateGardee = memeFenetre && ancien.datePrevue !== null && (!plantation || ancien.datePrevue >= plantation)
+    if (!dateDuCalendrier(prevue, arbreId, ancien.createdAt)) return memeFenetre || (prevue >= nouveau.fenetreDebut && prevue <= endOfDay(nouveau.dateLimite))
+    return memeFenetre && nouveau.datePrevue <= aujourdhui && prevue <= nouveau.datePrevue
+  }
+  // Un geste reconduit garde sa ligne et tout ce qui y a été saisi ; seul le calendrier change.
+  for (const { ancien, nouveau } of suivis) {
+    // Sans fin de fenêtre, la personne lui a choisi un jour après elle : il est à faire ce jour-là.
+    // Revenu depuis dans la saison, il en retrouve la fin.
+    if (jourChoisiApresLaFenetre(ancien) && (ancien.datePrevue === null || ancien.datePrevue > endOfDay(nouveau.dateLimite))) continue
     await tx.operationArbre.update({
       where: { id: ancien.id, userId },
       data: {
-        description: nouveau.description,
-        ...(dateGardee ? {} : { date: nouveau.date, datePrevue: nouveau.datePrevue }),
+        ...(consigneDuCalendrier(ancien.description) ? { description: nouveau.description } : {}),
+        ...(garderLaDate(ancien, nouveau) ? {} : { date: nouveau.date, datePrevue: nouveau.datePrevue }),
         fenetreDebut: nouveau.fenetreDebut, dateLimite: nouveau.dateLimite,
         recurrence: nouveau.recurrence, saisonRecommandee: nouveau.saisonRecommandee,
       },
     })
   }
-  await tx.operationArbre.deleteMany({ where: { ...aRemplacer, id: { notIn: [...reconduits.map((r) => r.ancien.id), ...gardes] } } })
+  await tx.operationArbre.deleteMany({ where: { ...aRemplacer, id: { notIn: [...gardes] } } })
   if (aCreer.length > 0) await tx.operationArbre.createMany({ data: aCreer })
   return bilan
 }
 
-interface AncienneSaisie {
-  cout: number | null; produit: string | null; quantite: number | null; dar: number | null
-  dureeMinutes: number | null; tempsHeures: number | null; operateurId: string | null
-}
-const porteUneSaisie = (op: AncienneSaisie) =>
-  [op.cout, op.produit, op.quantite, op.dar, op.dureeMinutes, op.tempsHeures, op.operateurId].some((v) => v !== null && v !== undefined && v !== '' && v !== 0)
+interface LigneDuCalendrier extends SaisiePortee { type: string; description: string | null; datePrevue: Date | null; fenetreDebut: Date | null; dateLimite: Date | null; aConfirmer: boolean; createdAt: Date }
+
+/** Seul le calendrier pose une fenêtre ; il lui donne toujours une fin. */
+const jourChoisiApresLaFenetre = (op: Pick<LigneDuCalendrier, 'fenetreDebut' | 'dateLimite'>) => op.fenetreDebut !== null && op.dateLimite === null
+
+/** Tout ce qui distingue une ligne de celle que le calendrier avait posée : une saisie, une décision, une date ou une consigne à soi. */
+const saisieParLaPersonne = (op: LigneDuCalendrier, arbreId: number): boolean =>
+  porteUneSaisie(op)
+  || (gesteConditionnel(op.type) && op.aConfirmer === false)
+  || !consigneDuCalendrier(op.description)
+  || jourChoisiApresLaFenetre(op)
+  || (op.datePrevue !== null && !dateDuCalendrier(op.datePrevue, arbreId, op.createdAt))

@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createElement, type FunctionComponent } from "react"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 
+vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
+
 import { EconomieLaitSubTab } from "./EconomieLaitSubTab"
 
 // Le composant déclare ses props avec une valeur par défaut : createElement veut un type de composant explicite.

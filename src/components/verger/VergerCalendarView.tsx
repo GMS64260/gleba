@@ -87,10 +87,15 @@ interface OperationEvent extends LigneCiblee {
   cout: number | null
 }
 
+/** Une proposition n'est pas un travail prévu : elle se décide dans « À décider ». */
+const dansLaGrille = (op: OperationEvent) => op.fait || !op.aConfirmer
+
 interface VergerCalendarViewProps {
   year: number
   /** Appelé quand le serveur a validé ou annulé une opération : les listes voisines se relisent. */
   onToggleFait?: () => void
+  /** Une récolte vient d'être pesée ou reliée : les chiffres voisins se relisent. */
+  onRecoltes?: () => void
   /** Compteur du parent : chaque changement fait relire les opérations (D365). */
   rafraichir?: number
 }
@@ -106,7 +111,7 @@ const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: stri
 
 const WEEK_DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 
-export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: VergerCalendarViewProps) {
+export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecoltes }: VergerCalendarViewProps) {
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [currentMonth, setCurrentMonth] = React.useState(() => {
@@ -142,8 +147,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
       if (!res.ok) throw new Error("mois non chargé")
       const lues: OperationEvent[] = await res.json()
       if (!actuelle()) return
-      // Une proposition n'est pas un travail prévu : elle se décide dans « À décider ».
-      setOperations(lues.filter((op) => op.fait || !op.aConfirmer))
+      setOperations(lues.filter(dansLaGrille))
       setNonCharge(false)
     } catch {
       if (!actuelle()) return
@@ -177,11 +181,11 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
       if (res.ok) {
         // L'écran reprend la date enregistrée : une opération faite se range au
         // jour de sa réalisation, pas à sa date prévue (équipe debug, D110).
-        const maj = (await res.json().catch(() => null)) as (OperationDelai & { fait?: boolean; date?: string; datePrevue?: string | null }) | null
+        const maj = (await res.json().catch(() => null)) as (OperationDelai & { fait?: boolean; aConfirmer?: boolean; date?: string; datePrevue?: string | null }) | null
         setOperations((prev) =>
           prev.map((o) => (o.id === op.id
-            ? { ...o, fait: maj?.fait ?? !op.fait, date: maj?.date ?? o.date, datePrevue: maj?.datePrevue !== undefined ? maj.datePrevue : o.datePrevue }
-            : o))
+            ? { ...o, fait: maj?.fait ?? !op.fait, aConfirmer: maj?.aConfirmer ?? o.aConfirmer, date: maj?.date ?? o.date, datePrevue: maj?.datePrevue !== undefined ? maj.datePrevue : o.datePrevue }
+            : o)).filter(dansLaGrille)
         )
         onToggleFait?.()
         toast({ title: op.fait ? "Remis en attente" : "Fait !" })
@@ -263,7 +267,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
   return (
     <Card>
       <DelaiTraitementDialog operation={delaiOp} onClose={() => setDelaiOp(null)} />
-      <ApresRecolteDialog operation={recolteOp} onClose={() => setRecolteOp(null)} />
+      <ApresRecolteDialog operation={recolteOp} onClose={() => setRecolteOp(null)} onChange={onRecoltes} />
       {traitementFait}
       <CardHeader className="pb-2">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

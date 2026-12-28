@@ -39,6 +39,7 @@ import { libelleTypeSoin } from "@/lib/elevage/types-soin"
 import { formatNombre, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
@@ -572,7 +573,7 @@ export default function AnimalDetailPage() {
                       <div>
                         <p className="text-xs font-semibold text-slate-500 uppercase mb-1">Saillies</p>
                         <ul className="text-sm space-y-0.5">
-                          {saillies.slice(0, 6).map((s) => (
+                          <ListeRepliable elements={saillies} limite={6} nom="saillies" enveloppe={(bouton) => <li>{bouton}</li>}>{(s) => (
                             <li key={s.id} className="flex flex-wrap items-center gap-x-2 text-slate-700">
                               <span>{jourAffiche(s.date)}</span>
                               <span className="text-slate-500">{s.type}</span>
@@ -581,7 +582,7 @@ export default function AnimalDetailPage() {
                               )}
                               <Badge variant="outline" className="text-[10px]">{s.statut}</Badge>
                             </li>
-                          ))}
+                          )}</ListeRepliable>
                         </ul>
                       </div>
                     )}
@@ -589,12 +590,12 @@ export default function AnimalDetailPage() {
                       <div>
                         <p className="text-xs font-semibold text-slate-500 uppercase mb-1">Mises-bas</p>
                         <ul className="text-sm space-y-0.5">
-                          {animal.naissancesMere.slice(0, 6).map((n) => (
+                          <ListeRepliable elements={animal.naissancesMere} limite={6} nom="mises-bas" enveloppe={(bouton) => <li>{bouton}</li>}>{(n) => (
                             <li key={n.id} className="text-slate-700">
                               {jourAffiche(n.date)} : {n.nombreNes} né{n.nombreNes > 1 ? 's' : ''}, {n.nombreVivants} vivant{n.nombreVivants > 1 ? 's' : ''}
                               {n.nombreMales != null || n.nombreFemelles != null ? ` (${n.nombreMales || 0}M/${n.nombreFemelles || 0}F)` : ''}
                             </li>
-                          ))}
+                          )}</ListeRepliable>
                         </ul>
                       </div>
                     )}
