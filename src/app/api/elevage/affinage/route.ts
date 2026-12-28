@@ -17,6 +17,7 @@ import { formatLaitEcarte } from '@/lib/commercial/refus-fromage'
 import { joursAvantEcheanceCave, valoriserStockFromage } from '@/lib/elevage/cave-fromage'
 import { refusDateLimiteFromage } from '@/lib/elevage/date-limite-fromage'
 import { sortiesDesLotsFromage } from '@/lib/elevage/fromages-lait-ecarte'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -135,6 +136,8 @@ export async function PATCH(request: NextRequest) {
       : []
     return NextResponse.json({ data: lot, commandesARevoir })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     console.error('PATCH /api/elevage/affinage error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }

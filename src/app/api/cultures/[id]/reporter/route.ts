@@ -24,6 +24,7 @@ import {
   controlerOccupationModification,
   verrouillerOccupationExploitation,
 } from '@/lib/cultures/occupation-modification'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -107,6 +108,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       decalages: issue.decalages,
     })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('POST /api/cultures/[id]/reporter error:', error)
     return NextResponse.json(
       { error: "Erreur lors du report de l'étape" },

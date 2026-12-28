@@ -19,6 +19,8 @@ import { AVERTISSEMENT_FEC_A_VALIDER, AVERTISSEMENT_FEC_SANS_A_NOUVEAUX, AVERTIS
 
 interface ValidationFec {
   exercice: number
+  /** Faux quand l'exercice d'avant est clos : ses soldes ouvrent le fichier. */
+  sansANouveaux?: boolean
   nbEcritures: number
   nbLignes: number
   validation: {
@@ -121,9 +123,13 @@ export default function ExportPage() {
               Ce fichier est l&apos;élément central d&apos;un contrôle fiscal (art. L47 A-I LPF) pour les
               entreprises au réel.
             </CardDescription>
-            <p role="note" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-              {AVERTISSEMENT_FEC_SANS_A_NOUVEAUX}
-            </p>
+            {check?.sansANouveaux === false ? (
+              <p role="note" className="text-sm">Les à-nouveaux de {exercice} sont compris : ils reprennent les soldes de la <Link href="/comptabilite/clotures" className="underline">clôture</Link> de {exercice - 1}.</p>
+            ) : (
+              <p role="note" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                {AVERTISSEMENT_FEC_SANS_A_NOUVEAUX} Une fois {exercice - 1} <Link href="/comptabilite/clotures" className="underline">clos</Link>, Gleba les écrit en tête du fichier.
+              </p>
+            )}
             <p role="note" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               {AVERTISSEMENT_FEC_A_VALIDER}
             </p>
@@ -141,7 +147,7 @@ export default function ExportPage() {
                   id="exercice"
                   className="block h-10 rounded-md border border-slate-300 px-3 bg-white mt-1"
                   value={exercice}
-                  onChange={(e) => setExercice(parseInt(e.target.value))}
+                  onChange={(e) => { setExercice(parseInt(e.target.value)); setCheck(null) }}
                 >
                   {annees.map((a) => (
                     <option key={a} value={a}>{a}</option>

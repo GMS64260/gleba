@@ -30,6 +30,7 @@ import { invalidateKpi } from '@/lib/kpi'
 import { especeAnimaleAccessible } from '@/lib/elevage/espece-accessible'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { MOTIF_MISE_EN_PLACE_LOT, MOTIF_MODIFICATION_FICHE_LOT, MOTIFS_MOUVEMENTS_AUTOMATIQUES_LOT, messageRefusSuppressionLot } from '@/lib/elevage/traces-lot'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -193,6 +194,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json({ data: masquerReferentielsEmbarques(lot, session!.user.id) }, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('POST /api/elevage/lots error:', error)
     return NextResponse.json(
@@ -428,6 +431,8 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ data: masquerReferentielsEmbarques(lot, session!.user.id) })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     console.error('PATCH /api/elevage/lots error:', error)
@@ -578,6 +583,8 @@ export async function DELETE(request: NextRequest) {
 
     return NextResponse.json({ success: true, deleted: parseInt(id) })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/lots error:', error)
     return NextResponse.json(

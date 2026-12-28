@@ -11,6 +11,7 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { computePollinisationVerger, refusAssociation } from "@/lib/pollinisation-verger"
 import { choisirVarieteArbre, whereVarietesCandidates } from "@/lib/verger/variete-arbre"
 import { NIVEAUX_ASSOCIATION } from "@/lib/verger/compatibilite-floraison"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 export async function GET() {
   const { error, session } = await requireAuthApi()
@@ -105,6 +106,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json(association, { status: 201 })
   } catch (err: unknown) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err && typeof err === 'object' && 'code' in err && err.code === "P2002") {
       return NextResponse.json({ error: "Cette association existe déjà" }, { status: 409 })
     }
@@ -136,6 +139,8 @@ export async function DELETE(request: NextRequest) {
     await prisma.pollinisationArbre.delete({ where: { id: parseInt(id) } })
     return NextResponse.json({ success: true })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     console.error("DELETE /api/arbres/pollinisation error:", err)
     return NextResponse.json({ error: "Erreur lors de la suppression" }, { status: 500 })
   }

@@ -21,6 +21,7 @@ import {
 import { invalidateKpi } from '@/lib/kpi'
 import { modeMouvementSchema, mouvementClientSchema } from '@/lib/validations/mouvement-client'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 const STATUTS = ['attente', 'confirmee', 'livree', 'annulee']
 
@@ -219,6 +220,8 @@ async function creer(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json({ data }, { status: 201 })
   } catch (e) {
+    const clos = refusExerciceClos(e)
+    if (clos) return clos
     const refus = reponseRefus(e)
     if (refus) return refus
     console.error('POST /api/elevage/reservations', e)
@@ -329,6 +332,8 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json({ data: updated })
   } catch (e) {
+    const clos = refusExerciceClos(e)
+    if (clos) return clos
     const refus = reponseRefus(e)
     if (refus) return refus
     console.error('PATCH /api/elevage/reservations', e)
@@ -356,6 +361,8 @@ export async function DELETE(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json({ success: true })
   } catch (e) {
+    const clos = refusExerciceClos(e)
+    if (clos) return clos
     const refus = reponseRefus(e)
     if (refus) return refus
     console.error('DELETE /api/elevage/reservations', e)

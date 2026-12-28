@@ -9,12 +9,15 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { messageConflitStockCaisse } from "@/lib/caisse/conflit-stock"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { annulerPerteTransforme, noterPerteTransforme } from "@/lib/verger/transformation"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 interface Params {
   params: Promise<{ id: string }>
 }
 
 function refus(err: unknown, action: string) {
+  const clos = refusExerciceClos(err)
+  if (clos) return clos
   if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
   // Une part de ce lot est au marché : le reste ne descend pas en dessous.
   const conflit = messageConflitStockCaisse(err)

@@ -7,6 +7,7 @@ import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { NextRequest, NextResponse } from 'next/server'
 import { annulerSortieConsommation } from '@/lib/stocks/sortie-consommation'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -35,6 +36,8 @@ export async function DELETE(
 
     return NextResponse.json({ success: true, deleted: consommationId, lotsRendus: annulation.lotsRendus })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     const conflitStock = messageConflitStockCaisse(error)
     if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
     console.error('DELETE /api/consommations/[id] error:', error)

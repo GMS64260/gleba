@@ -25,6 +25,7 @@ import { chargerCibleObservee } from "@/lib/verger/cible-observee"
 import { remplacerTraitementPrevu } from "@/lib/verger/remplacer-traitement-prevu"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { lireMesures, MESURES_OBSERVATION } from "@/lib/verger/mesures"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -197,6 +198,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json(observation, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     console.error("POST /api/arbres/observations error:", err)
     return NextResponse.json({ error: "Erreur lors de la création de l'observation" }, { status: 500 })

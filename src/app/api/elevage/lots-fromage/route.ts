@@ -23,6 +23,7 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
 import { corpsLaitIndisponible, jourParis, LaitIndisponibleError, verifierDisponibiliteLait, type MouvementLait } from '@/lib/elevage/bilan-lait'
 import { formatNombre } from '@/lib/format-utils'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -167,6 +168,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json({ data: result }, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(err)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (err instanceof LaitIndisponibleError) return NextResponse.json(corpsLaitIndisponible(err.alerte), { status: 422 })
@@ -203,6 +206,8 @@ export async function DELETE(request: NextRequest) {
     })
     return NextResponse.json({ success: true })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(err)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message }, { status: err.status })

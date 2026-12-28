@@ -13,6 +13,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { composerLot } from '@/lib/elevage/composition-lot'
 import { champFromagesEcartes } from '@/lib/elevage/fromages-lait-ecarte'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -57,6 +58,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       ...champFromagesEcartes(resultat.fromagesEcartes),
     })
   } catch (e) {
+    const clos = refusExerciceClos(e)
+    if (clos) return clos
     if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })
     console.error('POST /api/elevage/lots/[id]/animaux error:', e)
     return NextResponse.json(

@@ -13,6 +13,7 @@ import { Prisma } from '@prisma/client'
 import { createClientSchema, refusIdentiteClient, updateClientSchema } from '@/lib/validations/client'
 import { compterVentesParClient } from '@/lib/comptabilite/ventes-client'
 import { contientTexte } from '@/lib/recherche/texte'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -156,6 +157,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json({ data: client }, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('POST /api/comptabilite/clients error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la création', details: "Erreur interne du serveur" },
@@ -242,6 +245,8 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ data: client })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     console.error('PATCH /api/comptabilite/clients error:', error)
     return NextResponse.json(
@@ -279,6 +284,8 @@ export async function DELETE(request: NextRequest) {
 
     return NextResponse.json({ success: true })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('DELETE /api/comptabilite/clients error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

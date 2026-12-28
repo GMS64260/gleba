@@ -12,6 +12,7 @@ import { invalidateKpi } from "@/lib/kpi/cache"
 import { refusAnneeCalendrier } from "@/lib/verger/annee-calendrier"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { MAX_ARBRES_SAISON, preparerSaison } from "@/lib/verger/preparer-saison"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 export async function POST(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -44,6 +45,8 @@ export async function POST(request: NextRequest) {
     if (!simuler) invalidateKpi(userId)
     return NextResponse.json({ ...bilan, simulation: simuler })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/preparer-saison error:", err)
     return NextResponse.json({ error: "La préparation n’a pas abouti. Relancez-la : les arbres déjà préparés ne le seront pas deux fois." }, { status: 500 })

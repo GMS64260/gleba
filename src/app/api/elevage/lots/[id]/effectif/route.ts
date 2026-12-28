@@ -10,6 +10,7 @@ import { corpsRefusElevage } from '@/lib/elevage/sortie-animal.server'
 import { todayLocalISO } from '@/lib/format-utils'
 import { invalidateKpi } from '@/lib/kpi'
 import { apresDemain } from '@/lib/interventions/date-realisee'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 const identifiant = async ({ params }: RouteParams) => { const id = Number((await params).id); return Number.isInteger(id) && id > 0 ? id : null }
@@ -65,6 +66,8 @@ export async function PATCH(request: NextRequest, contexte: RouteParams) {
 }
 
 function refus(e: unknown, methode: string, message: string) {
+  const clos = refusExerciceClos(e)
+  if (clos) return clos
   if (e instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(e), { status: e.status })
   console.error(`${methode} /api/elevage/lots/[id]/effectif :`, e)
   return NextResponse.json({ error: message }, { status: 500 })

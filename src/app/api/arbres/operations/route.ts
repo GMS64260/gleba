@@ -24,6 +24,7 @@ import { ErreurVerger } from "@/lib/verger/erreur"
 import { lireMesures, MESURES_OPERATION } from "@/lib/verger/mesures"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 // Types d'opérations
 export const TYPES_OPERATIONS = [
@@ -256,6 +257,8 @@ async function creer(request: NextRequest) {
     invalidateKpi(session!.user.id)
     return NextResponse.json(operation, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/operations error:", err)

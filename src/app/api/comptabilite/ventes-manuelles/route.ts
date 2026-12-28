@@ -33,6 +33,7 @@ import {
 } from '@/lib/comptabilite/ensure-client'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -170,6 +171,8 @@ async function creer(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json(vente, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     // QA 2026-05-15 — Bug #3 : client introuvable = 400 explicite, qui nomme
     // le champ (même refus qu'au PATCH).
@@ -320,6 +323,8 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: vente })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ReglementVenteError) {
       return NextResponse.json({ error: error.message, champ: 'paye' }, { status: 409 })
@@ -372,6 +377,8 @@ export async function DELETE(request: NextRequest) {
     invalidateKpi(session.user.id)
     return NextResponse.json({ success: true })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/comptabilite/ventes-manuelles error:', error)
     return NextResponse.json(

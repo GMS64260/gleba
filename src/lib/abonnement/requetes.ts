@@ -6,7 +6,7 @@ const VERGER = /^(arbres|verger)(\/|$)/
 const COMPTE = /^(abonnement|account|auth|oauth|user\/(preferences|delete-data|applications)|exploitation|cookie-consent|avis|signalements|evolutions|feedback|referentiel|communaute|admin|notifications\/push)(\/|$)/
 const COMMUN = /^(especes|varietes|familles|destinations|accueil|aujourdhui|dashboard|capteurs|carte|jardin|objets-jardin|objets|parcelles|search|stocks|taches|sol|lunaire|tracabilite|upload|onboarding|import|import-test-data|export|notifications|public|desabonnement)(\/|$)/
 /** Facturation du carnet gratuit ; le reste de `comptabilite` relève de la gestion (Complet). */
-const FACTURATION = /^comptabilite\/(clients|documents|envois|factures|fournisseurs|impayees|reglements|ventes-manuelles)(\/|$)/
+const FACTURATION = /^comptabilite\/(clients|clotures|documents|envois|factures|fournisseurs|impayees|reglements|ventes-manuelles)(\/|$)/
 /** Pages applicatives soumises au garde de page ; chacune doit avoir une capacité connue. */
 export const PAGES_PROTEGEES = /^\/(maraichage|verger|elevage|comptabilite|meteo|jardin|interventions|taches|dashboard|aujourdhui)(\/|$)/
 /** Classification serveur, sans utiliser les préférences de menus. */
@@ -30,6 +30,8 @@ export function operationPermise(acces: AccesService, chemin: string, methode: s
   const lecture = methode === "GET" || methode === "HEAD"
   // La récupération reste disponible après l'essai ou un abonnement : documents et exports.
   if (lecture && (/\/(pdf|ubl|facturx|export)(\/|$)/.test(p) || /^(export|comptabilite\/export)(\/|$)/.test(p))) return true
+  // Une année close verrouille aussi la facturation : la relire et la rouvrir restent possibles sans l’offre Complet, la clore non.
+  if (p === "comptabilite/clotures" && !lecture) return aCapacite(acces, "gestion")
   const capacite = capaciteDuChemin(chemin)
   if (capacite === "inconnu") return false
   return aCapacite(acces, capacite)

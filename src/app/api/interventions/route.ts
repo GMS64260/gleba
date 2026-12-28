@@ -49,6 +49,7 @@ import type { ZodError } from 'zod'
 import { formatNombre } from '@/lib/format-utils'
 import { filtreOperationsArbresVisibles } from '@/lib/verger/arbres-vivants'
 import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 /**
  * Un refus de validation nomme le champ fautif : « Données invalides » seul
@@ -745,6 +746,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json(intervention, { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ArrosageDejaComplete) {
       return NextResponse.json(
         { error: "Cet arrosage noté a déjà été complété ou supprimé (autre onglet ?). Rien n'a été enregistré : rechargez la page." },
@@ -1028,6 +1031,8 @@ export async function PATCH(request: NextRequest) {
     irrigationCache.invalidateUser(userId)
     return NextResponse.json(updated)
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof FicheModifieeAilleurs) return err.reponse()
     if (err instanceof RefusModification) {
       return NextResponse.json({ error: err.message, ...(err.champ ? { champ: err.champ } : {}) }, { status: err.status })
@@ -1097,6 +1102,8 @@ export async function DELETE(request: NextRequest) {
 
     return NextResponse.json({ success: true })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('Erreur DELETE /api/interventions:', err)
     return NextResponse.json({ error: 'Erreur serveur' }, { status: 500 })

@@ -35,6 +35,7 @@ import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
 import { tetesSortablesLe, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 const LOT_ABATTAGE_SELECT = {
   id: true,
@@ -329,6 +330,8 @@ async function creer(request: NextRequest) {
 
     return NextResponse.json({ data: abattage }, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, details: error.details }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -607,6 +610,8 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ data: abattage })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, details: error.details }, { status: error.status })
@@ -689,6 +694,8 @@ export async function DELETE(request: NextRequest) {
 
     return NextResponse.json({ success: true })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, details: error.details }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })

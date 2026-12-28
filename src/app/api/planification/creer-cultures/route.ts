@@ -9,6 +9,7 @@ import { requireAuthApi, getUserId } from '@/lib/auth-utils'
 import { creerCulturesBatch } from '@/lib/planification'
 import { invalidateKpi } from '@/lib/kpi'
 import { z } from 'zod'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 /** Plafond d'un lot : bien au-delà d'une exploitation réelle, en deçà d'un envoi abusif. */
 const LOT_MAX = 500
@@ -80,6 +81,8 @@ async function creer(request: NextRequest) {
       demandees: cultures.length,
     }, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('POST /api/planification/creer-cultures error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la création des cultures', details: "Erreur interne du serveur" },

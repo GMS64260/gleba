@@ -15,6 +15,8 @@ import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { MODULES_COMPTA, type ModuleCompta } from '@/lib/comptabilite/modules'
 import { ErreurDevisesIncompatibles } from '@/lib/comptabilite/totaux-devise'
 
+// Exercice clos : aucune écriture comptable ici, seulement la valeur d'une heure de travail.
+
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error

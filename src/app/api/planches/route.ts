@@ -14,6 +14,7 @@ import { invalidateKpi } from '@/lib/kpi'
 import { surfaceRetenue } from '@/lib/planches/surface'
 import { parcelleRefusee } from '@/lib/parcelles/appartenance'
 import { lireParametresListe } from '@/lib/cultures/pagination-liste'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 /** Colonnes de `Planche` sur lesquelles la liste peut être triée. */
 const TRIS_PLANCHE = Object.values(Prisma.PlancheScalarFieldEnum)
@@ -157,6 +158,8 @@ async function creer(request: NextRequest) {
     invalidateKpi(session!.user.id)
     return NextResponse.json(planche, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('POST /api/planches error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la création de la planche' },

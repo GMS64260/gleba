@@ -4,8 +4,11 @@ import { ErreurCommerciale, ErreurFiscaliteChangee } from './regles'
 import { corpsRefusFromage } from './refus-fromage'
 import { corpsRefusStockPromis } from '@/lib/boutique/stock-promis'
 import { ErreurStockMisDeCote } from '@/lib/commandes/mis-de-cote'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export function erreurCommerciale(error: unknown) {
+  const clos = refusExerciceClos(error)
+  if (clos) return clos
   // Fromage au lait écarté (422 confirmable) ou à DLC dépassée (409) : le code
   // permet à l'écran de demander la confirmation.
   const refusFromage = corpsRefusFromage(error)

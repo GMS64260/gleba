@@ -32,6 +32,7 @@ import { effectifRealise } from "@/lib/verger/cible"
 import { debutDeJour } from "@/lib/operation-arbre-statut"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 const ACTIONS = ["fait", "solder", "planifier"] as const
 type Action = (typeof ACTIONS)[number]
@@ -122,6 +123,8 @@ async function creer(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json(resultat)
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/operations/bulk error:", err)

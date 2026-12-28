@@ -14,7 +14,10 @@ import {
   corrigerReglementSansEffet,
 } from '@/lib/comptabilite/reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 function erreurReponse(e: unknown) {
+  const clos = refusExerciceClos(e)
+  if (clos) return clos
   if (e instanceof ErreurReglement)
     return NextResponse.json({ error: e.message }, { status: e.status })
   // Ne jamais imprimer une charge bancaire, une clé ou un jeton de connexion.

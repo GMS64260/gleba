@@ -30,6 +30,7 @@ import { createDepenseFromOperationArbre, deleteAutoEntry } from "@/lib/auto-com
 import { jourCivilStocke } from "@/lib/jour-civil"
 import { reporteApresLaFenetre } from "@/lib/operation-arbre-statut"
 import { porteUneSaisie } from "@/lib/verger/recalcul-calendrier"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 interface Params {
   params: Promise<{ id: string }>
@@ -284,6 +285,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
     invalidateKpi(session!.user.id)
     return NextResponse.json(operation)
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("PUT /api/arbres/operations/[id] error:", err)
@@ -350,6 +353,8 @@ export async function DELETE(request: NextRequest, { params }: Params) {
     invalidateKpi(session!.user.id)
     return NextResponse.json({ success: true })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("DELETE /api/arbres/operations/[id] error:", err)

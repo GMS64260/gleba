@@ -13,6 +13,7 @@
 import { chargerHistoriqueRegimeTva, collecteTvaAu } from '@/lib/comptabilite/regime-tva-historique'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { avecCloture } from '@/lib/comptabilite/avec-cloture'
 import prisma from '@/lib/prisma'
 import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
@@ -36,7 +37,8 @@ import { deviseDuTerritoire } from '@/lib/territoires'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { chargerAvoirsPrecedents } from '@/lib/comptabilite/avoirs-precedents.server'
 
-export async function GET(request: NextRequest) {
+export const GET = avecCloture('fec', lireFec)
+async function lireFec(request: NextRequest) {
   try { return await exporterFec(request) }
   catch (e) {
     if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })

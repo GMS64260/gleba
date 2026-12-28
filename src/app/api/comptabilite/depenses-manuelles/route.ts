@@ -24,6 +24,7 @@ import { ventilationSousVerrou } from '@/lib/comptabilite/ventilation-sous-verro
 import { champsEnvoyes, refusModificationDerivee } from '@/lib/comptabilite/ecriture-derivee'
 import { ensureFournisseurForUser } from '@/lib/comptabilite/ensure-fournisseur'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -137,6 +138,8 @@ async function creer(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json(depense, { status: 201 })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('POST /api/comptabilite/depenses-manuelles error:', error)
     return NextResponse.json(
@@ -241,6 +244,8 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(session.user.id)
     return NextResponse.json(depense)
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
       return NextResponse.json({ error: 'Cette écriture a été régénérée ou supprimée. Rechargez les transactions avant de la corriger.' }, { status: 409 })
@@ -293,6 +298,8 @@ export async function DELETE(request: NextRequest) {
     invalidateKpi(session.user.id)
     return NextResponse.json({ success: true })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/comptabilite/depenses-manuelles error:', error)
     return NextResponse.json(

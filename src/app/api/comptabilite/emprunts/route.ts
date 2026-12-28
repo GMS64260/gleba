@@ -4,13 +4,15 @@ import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { empruntSchema } from '@/lib/comptabilite/emprunts'
 import { enregistrerEmprunt, lireEmprunts } from '@/lib/comptabilite/emprunts.server'
+import { dernierExerciceClos } from '@/lib/comptabilite/cloture.server'
 import { invalide, refus } from '@/lib/comptabilite/reponses-patrimoine'
 
 export async function GET() {
   const { session, error } = await requireAuthApi()
   if (error) return error
   try {
-    return NextResponse.json({ data: await lireEmprunts(session.user.id) })
+    const [lus, exerciceClos] = await Promise.all([lireEmprunts(session.user.id), dernierExerciceClos(session.user.id)])
+    return NextResponse.json({ data: { exerciceClos, ...lus } })
   } catch (e) { return refus(e, 'GET /api/comptabilite/emprunts') }
 }
 

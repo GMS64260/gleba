@@ -25,10 +25,10 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { jourAffiche } from "@/lib/jour-civil"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { MODES_ENCAISSEMENT } from "@/lib/validations/reglement"
-import { Champ, ChampAteliers, Chiffre, decrireAteliers, DialogueSaisie, enTexte, envoyerSaisie, lireParts, montantEn, partsEnSaisie, Refus, useEnvoi } from "./patrimoine-commun"
+import { Champ, ChampAteliers, Chiffre, decrireAteliers, DialogueSaisie, enTexte, envoyerSaisie, lireParts, montantEn, partsEnSaisie, Refus, repriseProposee, useEnvoi } from "./patrimoine-commun"
 import { ReglementsDialog } from "./ReglementsDialog"
 
-type Lecture = { emprunts: FicheEmprunt[]; biens: { id: number; libelle: string }[]; devise: string; totaux: { restantDu: number; prochain: number; enRetard: number; autreDevise: number } }
+type Lecture = { exerciceClos: number | null; emprunts: FicheEmprunt[]; biens: { id: number; libelle: string }[]; devise: string; totaux: { restantDu: number; prochain: number; enRetard: number; autreDevise: number } }
 type Ouverte = { type: "emprunt"; emprunt: FicheEmprunt | null } | { type: "paiement" | "annulation"; emprunt: FicheEmprunt; echeance: LigneEcheance }
 const ETATS: Record<LigneEcheance["etat"], string> = { payee: "Payée", partielle: "Payée en partie", retard: "En retard", a_venir: "À venir" }
 
@@ -60,7 +60,7 @@ export function Emprunts() {
         </>
       )}
       <DialogueSaisie ouvert={ouverte !== null} onFermer={fermer}>
-        {ouverte?.type === "emprunt" && donnees && <Fiche emprunt={ouverte.emprunt} biens={donnees.biens} devise={donnees.devise} onFait={changee} />}
+        {ouverte?.type === "emprunt" && donnees && <Fiche emprunt={ouverte.emprunt} biens={donnees.biens} devise={donnees.devise} exerciceClos={donnees.exerciceClos} onFait={changee} />}
         {ouverte?.type === "paiement" && <Paiement emprunt={ouverte.emprunt} echeance={ouverte.echeance} onFait={changee} />}
         {ouverte?.type === "annulation" && <Annulation emprunt={ouverte.emprunt} echeance={ouverte.echeance} onFait={changee} />}
       </DialogueSaisie>
@@ -183,12 +183,12 @@ type LigneSaisie = { cle: string; id: number | null; date: string; capital: stri
 const enLigne = (e: Echeance): LigneSaisie => ({ cle: crypto.randomUUID(), id: null, date: e.date, capital: enTexte(e.capital / 100), interets: enTexte(e.interets / 100), assurance: enTexte(e.assurance / 100), payee: false })
 const cents = (v: string) => Math.round((lireNombreSaisi(v) ?? 0) * 100)
 
-function Fiche({ emprunt, biens, devise, onFait }: { emprunt: FicheEmprunt | null; biens: Lecture["biens"]; devise: string; onFait: () => void }) {
+function Fiche({ emprunt, biens, devise, exerciceClos, onFait }: { emprunt: FicheEmprunt | null; biens: Lecture["biens"]; devise: string; exerciceClos: number | null; onFait: () => void }) {
   const id = React.useId(), { toast } = useToast(), { erreur, setErreur, envoi, envoyer } = useEnvoi(), auj = todayLocalISO()
   const argent = (n: number) => montantEn(n, emprunt?.devise ?? devise)
   const [f, setF] = React.useState(() => ({
     libelle: emprunt?.libelle ?? "", preteur: emprunt?.preteur ?? "", capital: emprunt ? enTexte(emprunt.capital) : "", deblocage: emprunt?.dateDeblocage ?? auj, taux: emprunt?.tauxAnnuel != null ? enTexte(emprunt.tauxAnnuel) : "",
-    enCours: emprunt?.reprise != null, repriseAu: emprunt?.reprise?.au ?? `${Number(auj.slice(0, 4)) - 1}-12-31`, restant: emprunt?.reprise ? enTexte(emprunt.reprise.restant) : "", bien: emprunt?.bien ? String(emprunt.bien.id) : "", notes: emprunt?.notes ?? "",
+    enCours: emprunt?.reprise != null, repriseAu: emprunt?.reprise?.au ?? repriseProposee(exerciceClos), restant: emprunt?.reprise ? enTexte(emprunt.reprise.restant) : "", bien: emprunt?.bien ? String(emprunt.bien.id) : "", notes: emprunt?.notes ?? "",
   }))
   const [ateliers, setAteliers] = React.useState(() => partsEnSaisie(emprunt?.ateliers ?? [{ atelier: "autre", part: 100 }]))
   const [lignes, setLignes] = React.useState<LigneSaisie[]>(() => (emprunt?.echeances ?? []).map((l) => ({ cle: String(l.id), id: l.id, date: l.date, capital: enTexte(l.capital), interets: enTexte(l.interets), assurance: enTexte(l.assurance), payee: l.etat === "payee" || l.etat === "partielle" })))
@@ -249,7 +249,7 @@ function Fiche({ emprunt, biens, devise, onFait }: { emprunt: FicheEmprunt | nul
         <div className="space-y-3">
           <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0"><input type="checkbox" className="h-4 w-4" checked={f.enCours} disabled={payees.length > 0 || (emprunt?.verse?.recu ?? 0) > 0} onChange={(e) => changer({ enCours: e.target.checked })} />J’ai commencé à le rembourser avant de le suivre ici</label>
           {f.enCours && <div className="grid gap-4 sm:grid-cols-2">
-            <Champ id={`${id}-repris`} label="Comptes repris au soir du" aide="N’entrez que les échéances qui suivent ce jour, surtout si vous avez déjà noté les autres en dépenses."><Input id={`${id}-repris`} type="date" required value={f.repriseAu} onChange={(e) => changer({ repriseAu: e.target.value })} /></Champ>
+            <Champ id={`${id}-repris`} label="Comptes repris au soir du" aide={`${exerciceClos !== null ? `Après ${exerciceClos}, que vous avez clos. ` : ""}N’entrez que les échéances qui suivent ce jour, surtout si vous avez déjà noté les autres en dépenses.`}><Input id={`${id}-repris`} type="date" required value={f.repriseAu} onChange={(e) => changer({ repriseAu: e.target.value })} /></Champ>
             <Champ id={`${id}-restant`} label="Capital restant ce soir-là"><ChampDecimal id={`${id}-restant`} required value={f.restant} onValeur={(v) => changer({ restant: v })} /></Champ>
           </div>}
         </div>

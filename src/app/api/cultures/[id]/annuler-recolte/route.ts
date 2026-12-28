@@ -28,6 +28,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { deleteAutoEntry } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { messageRecoltesRetenues } from '@/lib/cultures/annulation-recolte'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -107,6 +108,8 @@ export async function POST(_request: NextRequest, { params }: RouteParams) {
     invalidateKpi(userId)
     return NextResponse.json({ success: true, recoltesSupprimees: supprimees })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof Refus) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })

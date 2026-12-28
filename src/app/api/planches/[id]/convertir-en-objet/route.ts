@@ -21,6 +21,7 @@ import { invalidateKpi } from '@/lib/kpi'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import { compterTracesPlanches } from '@/lib/planches/traces'
 import { TYPES_OBJETS, typeObjet } from '@/lib/jardin/objets-plan'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -116,6 +117,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       converti: { plancheId: planche.id, nom: planche.nom, type: cible.value, label: cible.label },
     })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     console.error('POST /api/planches/[id]/convertir-en-objet error:', error)
     return NextResponse.json({ error: 'Erreur lors de la conversion de la planche' }, { status: 500 })
   }

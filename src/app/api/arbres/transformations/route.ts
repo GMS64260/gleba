@@ -9,6 +9,7 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { corpsRefusStockPromis } from "@/lib/boutique/stock-promis"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { creerLotTransforme, listerLotsTransformes } from "@/lib/verger/transformation"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 export async function GET() {
   const { error, session } = await requireAuthApi()
@@ -27,6 +28,8 @@ export async function POST(request: NextRequest) {
   try {
     return NextResponse.json(await creerLotTransforme(session!.user.id, await request.json()), { status: 201 })
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     const promis = corpsRefusStockPromis(err)
     if (promis) return NextResponse.json(promis.corps, { status: promis.status })
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })

@@ -61,6 +61,7 @@ import {
   BarChart3,
   Hammer,
   Landmark,
+  Lock,
   Shield,
 } from "lucide-react"
 import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
@@ -71,6 +72,7 @@ const modulesCompta = [
   { title: "Trésorerie", description: "Ce que vous aurez, semaine après semaine", href: "/comptabilite/tresorerie", icon: TrendingUp, color: "text-emerald-700", bgColor: "bg-emerald-50" },
   { title: "Investissements", description: "Matériel, bâtiments et leur usure", href: "/comptabilite/investissements", icon: Hammer, color: "text-amber-700", bgColor: "bg-amber-50" },
   { title: "Emprunts", description: "Échéances et capital à rendre", href: "/comptabilite/emprunts", icon: Landmark, color: "text-violet-700", bgColor: "bg-violet-50" },
+  { title: "Clôtures", description: "Figer une année et préparer la suivante", href: "/comptabilite/clotures", icon: Lock, color: "text-slate-700", bgColor: "bg-slate-100" },
   { title: "Banque", description: "Stripe, relevés et rapprochement", href: "/comptabilite/banque", icon: Wallet, color: "text-sky-700", bgColor: "bg-sky-50" },
   {
     title: "Transactions",
@@ -157,7 +159,7 @@ const modulesCompta = [
 const groupesCompta = [
   { title: "Au quotidien", description: "Saisir, facturer et suivre les règlements", hrefs: ["/comptabilite/transactions", "/comptabilite/factures", "/comptabilite/banque", "/comptabilite/tresorerie"] },
   { title: "Mes partenaires", description: "Retrouver rapidement clients et fournisseurs", hrefs: ["/comptabilite/clients", "/comptabilite/fournisseurs"] },
-  { title: "Piloter et déclarer", description: "Comprendre les résultats, les stocks et préparer les exports", hrefs: ["/comptabilite/encaissements", "/comptabilite/stocks", "/comptabilite/rapports", "/comptabilite/export", "/comptabilite/couts-production", "/comptabilite/investissements", "/comptabilite/emprunts"] },
+  { title: "Piloter et déclarer", description: "Comprendre les résultats, les stocks et préparer les exports", hrefs: ["/comptabilite/encaissements", "/comptabilite/stocks", "/comptabilite/rapports", "/comptabilite/export", "/comptabilite/couts-production", "/comptabilite/investissements", "/comptabilite/emprunts", "/comptabilite/clotures"] },
   { title: "Suivi terrain", description: "Relier les opérations aux coûts et aux registres", hrefs: ["/interventions", "/tracabilite"] },
 ]
 

@@ -33,6 +33,7 @@ import { porteGreffeAccessible } from "@/lib/verger/porte-greffe-accessible"
 import { chargerPorteGreffesArbres } from "@/lib/verger/porte-greffe-lecture"
 import { normaliserDateApi } from "@/lib/validations/date-api"
 import { estTypeArbre, messageTypeArbreInvalide } from "@/lib/verger/types-arbre"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 // Types d'arbres disponibles : src/lib/verger/types-arbre.ts (liste unique,
 // QA 2026-10-19). L'ancienne copie locale ignorait forestier et liane.
@@ -407,6 +408,8 @@ async function creer(request: NextRequest) {
       { status: 201 }
     )
   } catch (err) {
+    const clos = refusExerciceClos(err)
+    if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres error:", err)

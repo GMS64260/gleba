@@ -665,6 +665,7 @@ export class ErreurCompteDejaRempli extends Error {
 export const MODELES_FERME_SAISIE = [
   "planche", "culture", "recolte", "arbre", "lotArbres", "animal", "lotAnimaux",
   "facture", "venteManuelle", "depenseManuelle", "client",
+  "immobilisation", "emprunt", "inventaireStock", "clotureExercice",
 ] as const
 // Pas de fournisseur ici : c'est un référentiel partagé, sans `userId`. Le
 // compter par `userId` faisait échouer tout import (champ inconnu de Prisma).
@@ -723,6 +724,9 @@ export async function importAccount(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'gleba:restauration:' + userId}))`
     const existants = await compterFermeSaisie(tx, userId)
     if (Object.keys(existants).length > 0) throw new ErreurCompteDejaRempli(existants)
+    // Les écritures d'un exercice clos reviennent avec leur clôture : le compte n'en avait aucune,
+    // la base n'a rien à défendre pendant la reprise. Les empreintes se reprennent à la fin.
+    await tx.$executeRaw`SELECT set_config('gleba.reprise_de_compte', 'oui', true)`
 
     const pending: PendingPatch[] = []
     /** Lignes que le compte portait encore, par modèle. */
@@ -1378,6 +1382,10 @@ export async function importAccount(
     // le bon ignore sa commande. Détaché, il laissait tout à livrer une seconde fois.
     await tx.$executeRaw`UPDATE documents_commerciaux d SET commande_id = c.id FROM commandes_clients c
       WHERE c.bon_id = d.id AND d.commande_id IS NULL AND c.user_id = ${userId} AND d.user_id = ${userId}`
+
+    // Les exercices clos se verrouillent sur les écritures reprises ; une clôture prise en route ne se reprend pas.
+    await tx.$executeRaw`DELETE FROM clotures_exercices WHERE user_id = ${userId} AND statut = 'en_cours'`
+    await tx.$executeRaw`UPDATE clotures_exercices SET empreinte = gleba_empreinte_exercice(user_id, debut, fin) WHERE user_id = ${userId}`
 
     if (opts.dryRun) {
       throw new RollbackSignal("dry-run")

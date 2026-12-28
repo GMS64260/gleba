@@ -41,6 +41,7 @@ import { jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
 import { aIrriguerALaCreation } from '@/lib/cultures/a-irriguer'
 import { verrouillerOccupationExploitation } from '@/lib/cultures/occupation-modification'
 import { compterLignees } from '@/lib/recolte/lignee'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 /** Colonnes de `Culture` sur lesquelles la liste peut être triée. */
 const TRIS_CULTURE = Object.values(Prisma.CultureScalarFieldEnum)
@@ -713,6 +714,8 @@ async function creer(request: NextRequest) {
       { status: 201 }
     )
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof OccupationPriseEntreTemps) {
       return NextResponse.json(
         { error: `${error.message}. Une autre culture vient d'être créée sur cette planche : rechargez et réessayez.` },

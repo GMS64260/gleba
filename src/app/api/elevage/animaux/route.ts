@@ -36,6 +36,7 @@ import { placerFiches } from '@/lib/elevage/effectif-au-jour.server'
 import { reponseEnPlus } from '@/lib/elevage/effectif-au-jour'
 import { creerMouvementCheptel, ErreurMouvementCheptel } from '@/lib/elevage/creation-mouvement-cheptel'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
+import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 /** JJ/MM/AAAA déterministe (sans dépendre de l'ICU du runtime). */
 const formatDateFr = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('/')
@@ -386,6 +387,8 @@ async function creer(request: NextRequest) {
       { status: 201 },
     )
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('POST /api/elevage/animaux error:', error)
     return NextResponse.json(
@@ -760,6 +763,8 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ data: animal, ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
+    const clos = refusExerciceClos(error)
+    if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(error), { status: error.status })
     if (error instanceof ErreurMouvementCheptel) return NextResponse.json({ error: error.message }, { status: error.status })

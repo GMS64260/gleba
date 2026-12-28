@@ -15,10 +15,13 @@ import { bilanLot } from "@/lib/verger/mouvements-lot"
 import { momentDeCloture, ROUVERTURE_IMPOSSIBLE } from "@/lib/verger/mouvements-lot.server"
 import { INCREMENT_VERSION } from "@/lib/api/version-fiche"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
+import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
 const include = { parcelleGeo: { select: { id: true, nom: true, usage: true, couches: true } } } as const
 
 const refusVerger = (err: unknown) => {
+  const clos = refusExerciceClos(err)
+  if (clos) return clos
   if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
   throw err
 }

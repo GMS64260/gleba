@@ -1,0 +1,214 @@
+/**
+ * Clôture d'un exercice (évolution E63), sur PostgreSQL : décembre ne bouge plus quand
+ * janvier encaisse, l'année suivante s'ouvre sur ses soldes, une correction laisse deux éditions.
+ * La base refuse d'après sa propre horloge : l'exercice clos des essais est une année vraiment passée.
+ */
+import { randomUUID } from 'node:crypto'
+import { NextRequest } from 'next/server'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/lib/auth-utils', async () => (await import('./fixtures/ferme-comptable')).authFictive)
+vi.mock('@/lib/abonnement/serveur', () => ({ serviceAutorise: async () => true }))
+
+import prisma from '@/lib/prisma'
+import { exportAccount, importAccount } from '@/lib/account-transfer'
+import { GET as bilanRoute } from '@/app/api/comptabilite/bilan/route'
+import { GET as lister, POST as clore } from '@/app/api/comptabilite/clotures/route'
+import { GET as edition } from '@/app/api/comptabilite/clotures/[id]/route'
+import { POST as rouvrir } from '@/app/api/comptabilite/clotures/[id]/reouverture/route'
+import { PATCH as modifierDepense, POST as creerDepense } from '@/app/api/comptabilite/depenses-manuelles/route'
+import { GET as fecRoute } from '@/app/api/comptabilite/export/fec/route'
+import { GET as statsRoute } from '@/app/api/comptabilite/stats/route'
+import { GET as ca3Route } from '@/app/api/comptabilite/tva/ca3/route'
+import { GET as tvaRoute } from '@/app/api/comptabilite/tva/route'
+import { DELETE as supprimerVente, PATCH as modifierVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { PUT as corrigerRegimes } from '@/app/api/exploitation/regimes-tva/route'
+import { ErreurReglement } from '@/lib/comptabilite/monnaie'
+import { abandonnerCloture, verrouillerExercice } from '@/lib/comptabilite/cloture.server'
+import { enregistrerImmobilisation } from '@/lib/comptabilite/immobilisations.server'
+import { refAnnulationVente } from '@/lib/comptabilite/cle-reglement'
+import { annulerReglement, enregistrerReglement } from '@/lib/comptabilite/reglements'
+import { annulerVente } from '@/lib/comptabilite/vente-commande'
+import { appeler, BASE_JETABLE, creerFerme, soldesFec } from './fixtures/ferme-comptable'
+
+const C = 'comptabilite/clotures', V = 'comptabilite/ventes-manuelles', D = 'comptabilite/depenses-manuelles'
+const au = (jour: string) => vi.setSystemTime(new Date(`${jour}T10:00:00.000Z`))
+const jour = (j: string) => new Date(`${j}T00:00:00.000Z`)
+const vendre = async (corps: object = {}) => {
+  await appeler(creerVente, V, 'POST', { date: '2025-12-10', categorie: 'legumes', description: 'Paniers', quantite: null, unite: null, prixUnitaire: null, montant: 120, clientNom: 'Client fictif', module: 'potager', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
+  return prisma.venteManuelle.findFirstOrThrow({ orderBy: { id: 'desc' } })
+}
+const depenser = async (corps: object = {}) => {
+  await appeler(creerDepense, D, 'POST', { date: '2025-12-05', categorie: 'semences', description: 'Graines', montant: 50, fournisseurNom: null, module: 'potager', paye: true, tauxTVA: 0, journal: 'AC', modeReglement: 'Virement', numeroPiece: null, pjUrl: null, ...corps })
+  return prisma.depenseManuelle.findFirstOrThrow({ orderBy: { id: 'desc' } })
+}
+const cloreAnnee = async (annee: number): Promise<number> => {
+  const { controles } = (await appeler(lister, `${C}?controles=${annee}`)).data
+  return (await appeler(clore, C, 'POST', { annee, vus: controles.map((c: { cle: string }) => c.cle), note: null })).data.id
+}
+const rouvrirAnnee = (id: number, motif = 'Facture oubliée') => appeler(rouvrir, `${C}/x/reouverture`, 'POST', { motif }, String(id))
+const lireEditionDe = async (id: number) => (await appeler(edition, `${C}/x`, 'GET', undefined, String(id))).data
+const fecTexte = async (annee: number) => (await (fecRoute as unknown as (r: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/comptabilite/export/fec?exercice=${annee}`))).text()
+const etats = async (annee: number) => [await appeler(bilanRoute, `comptabilite/bilan?year=${annee}`), await appeler(statsRoute, `comptabilite/stats?year=${annee}`), await appeler(tvaRoute, `comptabilite/tva?year=${annee}`), await fecTexte(annee)]
+const encaisser = (userId: string, id: number, date: string, montant = '120.00', plus: object = {}) => enregistrerReglement(userId, userId, { type: 'VenteManuelle', id, montant, devise: 'EUR', date: jour(date), modeReglement: 'Virement', cleIdempotence: randomUUID(), ...plus } as Parameters<typeof enregistrerReglement>[2])
+const CLOS = /L’exercice 2025 est clos/
+
+describe.skipIf(!BASE_JETABLE)('clôture d’un exercice', () => {
+  let userId: string
+  beforeEach(async () => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-15T10:00:00.000Z') }); userId = await creerFerme('franchise-293b') })
+  afterEach(() => { vi.useRealTimers() })
+  afterAll(async () => { await prisma.$disconnect() })
+
+  it('décembre clos, la créance encaissée en janvier : 2025 ne bouge pas, 2026 s’ouvre dessus et ne compte aucune vente', async () => {
+    const vente = await vendre(); await depenser()
+    const id = await cloreAnnee(2025), avant = await etats(2025)
+    expect(avant[0]).toMatchObject({ passif: { resultatExercice: 70 }, actif: { creances: 120 }, cloture: { id, edition: 1 } })
+
+    au('2026-01-20')
+    await encaisser(userId, vente.id, '2026-01-18')
+    expect(await etats(2025)).toEqual(avant)
+    expect(await soldesFec(2026)).toMatchObject({ '120000': -70, '411000': 0, '512100': 70 })
+    const [bilan, stats] = await etats(2026)
+    expect([stats.stats.ventes?.total ?? stats.stats.revenus?.total ?? 0, bilan.passif.resultatExercice, bilan.passif.reportANouveau, bilan.actif.creances]).toEqual([0, 0, 70, 0])
+  })
+
+  it('rien de 2025 ne change plus : montant, date, suppression, écriture nouvelle, paiement antidaté', async () => {
+    const vente = await vendre(), depense = await depenser()
+    await cloreAnnee(2025)
+    const refuse = (geste: Promise<unknown>) => expect(geste).rejects.toThrow(CLOS)
+    await refuse(appeler(modifierVente, V, 'PATCH', { id: vente.id, montant: 130 }))
+    await refuse(appeler(modifierVente, V, 'PATCH', { id: vente.id, date: '2026-01-02' }))
+    await refuse(appeler(supprimerVente, `${V}?id=${vente.id}`, 'DELETE'))
+    await refuse(vendre({ date: '2025-11-02' }))
+    await refuse(depenser({ date: '2025-12-31' }))
+    await refuse(appeler(modifierDepense, D, 'PATCH', { id: depense.id, categorie: 'carburant' }))
+    await expect(encaisser(userId, vente.id, '2025-12-28')).rejects.toThrow(/EXERCICE_CLOS:2025/)
+    expect(await prisma.venteManuelle.findMany({ where: { userId }, select: { montant: true } })).toEqual([{ montant: 120 }])
+    // Une note ajoutée ne change pas les comptes, une vente de janvier non plus.
+    await appeler(modifierDepense, D, 'PATCH', { id: depense.id, description: 'Graines de printemps' })
+    await vendre({ date: '2026-01-10' })
+  })
+
+  it('le refus se dit en clair, sans rien laisser à moitié écrit', async () => {
+    await vendre(); await cloreAnnee(2025)
+    const r = await (creerVente as unknown as (q: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/${V}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: '2025-12-30', categorie: 'legumes', description: 'Oubli', quantite: null, unite: null, prixUnitaire: null, montant: 10, clientNom: null, module: 'potager', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null }) }))
+    expect([r.status, await r.json()]).toMatchObject([409, { code: 'EXERCICE_CLOS', exercice: 2025 }])
+    expect(await prisma.venteManuelle.count({ where: { userId } })).toBe(1)
+  })
+
+  it('un paiement de janvier annulé puis repris reste une affaire de janvier', async () => {
+    const vente = await vendre(); await cloreAnnee(2025)
+    au('2026-01-20')
+    await encaisser(userId, vente.id, '2026-01-18')
+    const { id } = await prisma.reglement.findFirstOrThrow({ where: { userId } })
+    await annulerReglement(userId, userId, id, 'Mauvais montant')
+    await encaisser(userId, vente.id, '2026-01-19', '100.00')
+    expect((await soldesFec(2026))['411000']).toBe(20)
+  })
+
+  it('le mode d’une vente « payée sans détail » ne change plus : il décide de sa banque ou de sa caisse', async () => {
+    const vente = await vendre({ paye: true, modeReglement: 'Virement' }), depense = await depenser()
+    await cloreAnnee(2025)
+    await expect(appeler(modifierVente, V, 'PATCH', { id: vente.id, modeReglement: 'Espèces' })).rejects.toThrow(CLOS)
+    await expect(appeler(modifierDepense, D, 'PATCH', { id: depense.id, modeReglement: 'Espèces' })).rejects.toThrow(CLOS)
+    // Inscrire au journal le règlement que le fichier des écritures lisait déjà n'y change rien ; un autre jour ou un autre mode, si.
+    const detailler = (date: string, modeReglement: string) => encaisser(userId, vente.id, date, '120.00', { modeReglement, regularisationHistorique: true })
+    await expect(detailler('2026-01-05', 'Virement')).rejects.toThrow(/EXERCICE_CLOS:2025/)
+    await expect(detailler('2025-12-10', 'Espèces')).rejects.toThrow(/EXERCICE_CLOS:2025/)
+    await detailler('2025-12-10', 'Virement')
+  })
+
+  it('l’acompte de décembre d’une vente annulée en janvier se rembourse en janvier', async () => {
+    const { id } = await vendre({ montant: 100, paye: true, modeReglement: 'Virement' })
+    await prisma.venteManuelle.update({ where: { id }, data: { auto: true, sourceType: 'reservation_elevage', sourceRef: `essai:${id}` } })
+    await cloreAnnee(2025)
+    const avant = await etats(2025)
+    au('2026-01-20')
+    const vente = await prisma.venteManuelle.findUniqueOrThrow({ where: { id } })
+    const source = { userId, cle: `essai:${id}`, numero: `R-${id}`, refAnnulation: refAnnulationVente(vente)!, dejaRemboursee: 'Déjà remboursée.', sansEncaissement: 'Rien reçu.' }
+    await prisma.$transaction((tx) => annulerVente(tx, userId, source, vente, { date: jour('2026-01-20'), modeReglement: 'Virement' }))
+    expect(await etats(2025)).toEqual(avant)
+    const soldes = await soldesFec(2026)
+    expect([soldes['120000'], soldes['411000'] ?? 0, soldes['512100'] ?? 0]).toEqual([-100, 0, 0])
+  })
+
+  it('un bien ancien se reprend dans l’année ouverte, pas dans l’année close', async () => {
+    await vendre(); await cloreAnnee(2025)
+    const reprendre = (au: string) => enregistrerImmobilisation(userId, null, null, { libelle: 'Tracteur', nature: 'materiel', depenseId: null, montant: 20000, dateAcquisition: '2019-03-01', miseEnService: '2019-03-01', dureeMois: 120, reprise: { au, amorti: 13000 }, ateliers: [{ atelier: 'autre', part: 100 }], notes: null })
+    await expect(reprendre('2025-12-31')).rejects.toThrow(/EXERCICE_CLOS:2025/)
+    await reprendre('2026-01-01')
+  })
+
+  it('le régime de TVA se corrige pour l’année ouverte, pas pour l’année close', async () => {
+    await vendre(); await cloreAnnee(2025)
+    au('2026-02-10')
+    const corriger = async (dateEffet: string) => {
+      await prisma.exploitation.update({ where: { userId }, data: { regimeTva: 'reel-normal' } })
+      return appeler(corrigerRegimes, 'exploitation/regimes-tva', 'PUT', { periodes: [{ regimeTva: 'franchise-293b', dateEffet: null }, { regimeTva: 'reel-normal', dateEffet }] })
+    }
+    await corriger('2026-02-01')
+    await expect(corriger('2025-07-01')).rejects.toThrow(CLOS)
+    await corriger('2026-01-01')
+  })
+
+  it('l’aide à la déclaration de TVA d’une année close se télécharge', async () => {
+    await vendre()
+    const ca3 = async (suite: string) => { const r = await (ca3Route as unknown as (r: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/comptabilite/tva/ca3?year=2025&format=csv${suite}`)); return [r.status, (await r.text()).split('\n').filter((l) => !/genere|généré/i.test(l))] }
+    const avant = [await ca3(''), await ca3('&trimestre=4')]
+    await cloreAnnee(2025)
+    expect([await ca3(''), await ca3('&trimestre=4')]).toEqual(avant)
+    expect(avant.map(([statut]) => statut)).toEqual([200, 200])
+  })
+
+  it('rouvrir demande un motif et laisse deux éditions, avec leurs auteurs et leurs montants', async () => {
+    const vente = await vendre(), premiere = await cloreAnnee(2025), fec = await fecTexte(2025)
+    await expect(rouvrirAnnee(premiere, ' ')).rejects.toThrow(/Dites pourquoi/)
+    await rouvrirAnnee(premiere)
+    await appeler(modifierVente, V, 'PATCH', { id: vente.id, montant: 130 })
+    const seconde = await cloreAnnee(2025), lue = await lireEditionDe(seconde)
+    expect(lue).toMatchObject({ edition: 2, statut: 'close', resultat: 130, precedentes: [{ id: premiere, edition: 1, statut: 'rouverte', resultat: 120, rouverteMotif: 'Facture oubliée' }], etatsPrecedents: { edition: 1, bilan: { passif: { resultatExercice: 120 } } } })
+    expect((await lireEditionDe(premiere)).etats.bilan.passif.resultatExercice).toBe(120)
+    expect([fec.includes('120,00'), (await fecTexte(2025)).includes('130,00')]).toEqual([true, true])
+  })
+
+  it('les années se closent dans l’ordre et se rouvrent à rebours', async () => {
+    await vendre({ date: '2024-06-01', montant: 40 }); await vendre()
+    expect((await appeler(lister, C)).data.aClore).toEqual([2025, 2024])
+    const a = await cloreAnnee(2024), b = await cloreAnnee(2025)
+    expect((await soldesFec(2025))).toMatchObject({ '120000': -40, '411000': 160 })
+    expect((await soldesFec(2026))).toMatchObject({ '110000': -40, '120000': -120, '411000': 160 })
+    await expect(rouvrirAnnee(a)).rejects.toThrow(/Rouvrez d’abord l’exercice 2025/)
+    await rouvrirAnnee(b); await rouvrirAnnee(a)
+    await expect(appeler(clore, C, 'POST', { annee: 2026, vus: [], note: null })).rejects.toThrow(/n’est pas terminé/)
+  })
+
+  it('une clôture interrompue se relâche, deux à la fois se refusent', async () => {
+    await vendre()
+    const id = await verrouillerExercice(userId, 2025, null, null)
+    await expect(verrouillerExercice(userId, 2025, null, null)).rejects.toThrow(ErreurReglement)
+    await expect(vendre({ date: '2025-12-20' })).rejects.toThrow(/en train d’être clos/)
+    await abandonnerCloture(userId, id)
+    await vendre({ date: '2025-12-20' })
+    expect((await appeler(lister, C)).data).toMatchObject({ clotures: [], aClore: [2025] })
+  })
+
+  it('restauré dans un autre compte, l’exercice reste clos', async () => {
+    const vente = await vendre(); await cloreAnnee(2025)
+    const avant = await etats(2025), sauvegarde = JSON.parse(JSON.stringify(await exportAccount(userId)))
+    await prisma.user.delete({ where: { id: userId } })
+    const autre = await creerFerme('franchise-293b')
+    await prisma.exploitation.deleteMany({ where: { userId: autre } })
+    await importAccount(autre, sauvegarde)
+    const apres = await etats(2025)
+    expect([apres[0].passif, apres[3]]).toEqual([avant[0].passif, avant[3]])
+    const copie = await prisma.venteManuelle.findFirstOrThrow({ where: { userId: autre } })
+    expect(copie.id).not.toBe(vente.id)
+    await expect(appeler(modifierVente, V, 'PATCH', { id: copie.id, montant: 130 })).rejects.toThrow(CLOS)
+  })
+
+  it('supprimer le compte emporte tout, clôture comprise', async () => {
+    await vendre(); await cloreAnnee(2025)
+    await prisma.user.delete({ where: { id: userId } })
+    expect(await prisma.clotureExercice.count({ where: { userId } })).toBe(0)
+  })
+})

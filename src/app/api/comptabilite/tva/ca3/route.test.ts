@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: async () => ({ error: null, session: { user: { id: 'ferme', email: 'ferme@example.invalid' } } }) }))
+vi.mock('@/lib/prisma', () => ({ default: { clotureExercice: { findMany: async () => [] } } }))
 vi.mock('@/lib/kpi/tva', () => ({
   computeTvaPeriode: async () => ({
     franchise: false,
