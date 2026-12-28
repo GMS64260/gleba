@@ -239,6 +239,83 @@ describe("POST /api/arbres/[id]/generer-calendrier — même règle que la créa
       expect(mocks.operationDeleteMany).toHaveBeenCalledTimes(1)
     })
 
+    // Revue du 2026-12-28 : le plancher « aujourd'hui » faisait passer pour des gestes de trop
+    // ceux dont la fenêtre venait de se refermer, et le recalcul emportait ce qui y était saisi.
+    describe("ce que la personne a décidé, daté ou réécrit reste", () => {
+      /** Calendrier 2026 tel que posé en janvier ; on est le 25 octobre. */
+      const posees = () => generateCareOperations(findTreeCareProfile("Pommier", "fruitier")!, 2026, 881, "u1", null, null)
+        .map((op, i) => ({ ...op, id: 100 + i, cout: null as number | null, dateLimite: op.dateLimite as Date | null, materiel: [] as string[], createdAt: new Date(2026, 0, 2) }))
+      const refermee = (op: { dateLimite: Date | null }) => op.dateLimite! < new Date(2026, 9, 25)
+      const gardees = () => new Set<number>(mocks.operationDeleteMany.mock.calls[0][0].where.id.notIn)
+      const ecrites = (id: number) => mocks.operationUpdate.mock.calls.map(([a]) => a).find((a) => a.where.id === id)?.data
+
+      it("une fenêtre refermée cette année garde sa ligne, planifiée ou à solder, sans la recréer", async () => {
+        const lignes = posees()
+        const closes = lignes.filter(refermee)
+        expect(closes.length).toBeGreaterThan(3)
+        const greffe = closes.find((op) => op.type === "greffe") ?? closes.find((op) => op.type === "traitement")!
+        greffe.aConfirmer = false
+        enBase(lignes)
+        const corps = await (await regenerer()).json()
+        expect(corps).toMatchObject({ year: 2026 })
+        for (const op of closes) {
+          expect(gardees().has(op.id), op.description).toBe(true)
+          expect(ecrites(op.id), op.description).toBeUndefined()
+        }
+        expect(mocks.operationCreateMany).not.toHaveBeenCalled()
+      })
+
+      it("un travail reporté après sa fenêtre garde le jour choisi et ne revient pas en double", async () => {
+        const lignes = posees()
+        const taille = lignes.filter((op) => op.type === "taille")[0]
+        taille.datePrevue = taille.date = new Date(Date.UTC(2026, 10, 20))
+        taille.dateLimite = null
+        enBase(lignes)
+        expect((await regenerer()).status).toBe(200)
+        expect(gardees().has(taille.id)).toBe(true)
+        expect(ecrites(taille.id)).toBeUndefined()
+        expect(mocks.operationCreateMany).not.toHaveBeenCalled()
+      })
+
+      it("une consigne réécrite reste, celle du référentiel suit", async () => {
+        const lignes = calendrier().map((op) => ({ ...op, materiel: [] as string[], createdAt: new Date(2026, 0, 2) }))
+        const [mienne, sienne] = lignes.filter((op) => op.type === "taille")
+        mienne.description = `${mienne.description.split(" — ")[0]} — Garder la branche du nid`
+        enBase(lignes)
+        expect((await regenerer({ year: 2027 })).status).toBe(200)
+        expect(ecrites(mienne.id)).not.toHaveProperty("description")
+        expect(ecrites(sienne.id)).toHaveProperty("description", sienne.description)
+      })
+
+      it("une date choisie reste, une date calculée suit la variété corrigée", async () => {
+        const lignes = calendrier().map((op) => ({ ...op, materiel: [] as string[], createdAt: new Date(2026, 0, 2) }))
+        const taille = lignes.find((op) => op.type === "taille")!, recolte = lignes.find((op) => op.type === "recolte")!
+        taille.datePrevue = taille.date = new Date(Date.UTC(2027, taille.fenetreDebut.getMonth(), 17))
+        enBase(lignes)
+        mocks.arbreFindFirst.mockResolvedValue({ ...ADULTE, variete: "Belle de Boskoop" })
+        expect((await regenerer({ year: 2027 })).status).toBe(200)
+        expect(ecrites(taille.id)).not.toHaveProperty("datePrevue")
+        expect(ecrites(recolte.id).datePrevue.getMonth()).toBe(9)
+        expect(recolte.datePrevue.getMonth()).toBe(8)
+      })
+
+      it("espèce corrigée : ce qui n’a pas été touché s’en va sans question, un travail confié à quelqu’un se nomme", async () => {
+        const lignes = generateCareOperations(findTreeCareProfile("Poirier", "fruitier")!, 2027, 881, "u1", null, null)
+          .map((op, i) => ({ ...op, id: 100 + i, cout: null, operateurId: null as string | null, materiel: [] as string[], createdAt: new Date(2026, 0, 2) }))
+        const fumure = lignes.find((op) => op.type === "fertilisation")!
+        enBase(lignes)
+        expect((await regenerer({ year: 2027 })).status).toBe(200)
+        expect(gardees().has(fumure.id)).toBe(false)
+
+        fumure.operateurId = "ouvrier-1"
+        vi.clearAllMocks()
+        const refus = await regenerer({ year: 2027 })
+        expect(refus.status).toBe(409)
+        expect((await refus.json()).coutsPerdus).toMatchObject([{ libelle: "Fumure de fond", cout: null }])
+        expect(mocks.operationDeleteMany).not.toHaveBeenCalled()
+      })
+    })
+
     it("ne supprime que des lignes automatiques, à faire et non soldées", async () => {
       await regenerer({ year: 2027 })
       expect(mocks.operationDeleteMany.mock.calls[0][0].where).toMatchObject({ notes: "auto:calendrier", fait: false, abandonneeLe: null })

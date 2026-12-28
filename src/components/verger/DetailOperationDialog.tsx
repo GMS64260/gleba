@@ -1,9 +1,10 @@
 "use client"
 
 /**
- * Dossier complet d'une intervention : tout ce qui a été noté se relit et se
- * corrige au même endroit. La route garde les protections : un traitement
- * conserve sa version d'avant au registre, la dépense liée suit le coût.
+ * Dossier complet d'une intervention : tout ce qui a été noté se relit, se
+ * corrige et se supprime au même endroit, au téléphone comme à l'ordinateur. La
+ * route garde les protections : un traitement conserve sa version d'avant au
+ * registre, la dépense liée suit le coût.
  */
 
 import * as React from "react"
@@ -14,13 +15,17 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { SelectNatif } from "@/components/ui/select-natif"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { MaterielFieldset } from "@/components/phyto/MaterielFieldset"
 import { LienCible } from "@/components/verger/ChoixCible"
 import { RecoltesDuTravail } from "@/components/verger/RecoltesDuTravail"
 import { useToast } from "@/hooks/use-toast"
+import { avecEtatVu, vueTravail } from "@/lib/api/etat-vu"
 import { todayLocalISO } from "@/lib/format-utils"
+import { confirmDialog } from "@/lib/global-dialog"
 import { statutOperationArbre, type StatutOperationArbre } from "@/lib/operation-arbre-statut"
+import { LIBELLES_NATURE_PRODUIT, NATURES_PRODUIT_DECLAREES } from "@/lib/phyto/delai-avant-recolte"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { corpsCorrection, lignesDetail, saisieCorrection, type OperationDetail, type SaisieCorrection } from "@/lib/verger/detail-operation"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
@@ -37,6 +42,9 @@ interface Props {
   montant: (valeur: number) => string
   onClose: () => void
   onSaved: (maj: Partial<OperationDetail> & { id: number }) => void
+  onDeleted: (id: number) => void
+  /** L'opération a changé ou disparu ailleurs : la liste se relit. */
+  onPerimee: () => void
 }
 
 export function DetailOperationDialog({ operation, ...reste }: Props) {
@@ -47,7 +55,7 @@ export function DetailOperationDialog({ operation, ...reste }: Props) {
   )
 }
 
-function Dossier({ operation, symbole, montant, onClose, onSaved }: Props & { operation: OperationDetail }) {
+function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onPerimee }: Props & { operation: OperationDetail }) {
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [saisie, setSaisie] = React.useState<SaisieCorrection | null>(null)
@@ -57,21 +65,51 @@ function Dossier({ operation, symbole, montant, onClose, onSaved }: Props & { op
   const id = React.useId()
   const noter = (champs: Partial<SaisieCorrection>) => setSaisie((s) => s && { ...s, ...champs })
   const auRegistre = operation.type === "traitement" && operation.fait
-  const propose = statutOperationArbre(operation) === "a_confirmer"
+  const statut = statutOperationArbre(operation)
+  const propose = statut === "a_confirmer"
 
-  const planifier = async () => {
+  /** « Planifier » une proposition, « Solder » un travail dont la saison est passée. */
+  const decider = async (corps: { aConfirmer: false } | { abandonneeLe: string }, dit: { title: string; description: string }) => {
     if (envoi) return
     setEnvoi(true)
     setErreur(null)
     try {
-      const res = await fetch(`/api/arbres/operations/${operation.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aConfirmer: false }) })
+      const res = await fetch(`/api/arbres/operations/${operation.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) })
       const lu = await res.json().catch(() => null)
       if (!res.ok) {
         setErreur(lu?.error || "Réessayez dans un instant.")
         return
       }
-      onSaved({ id: operation.id, aConfirmer: false })
-      toast({ title: "Travail planifié", description: "Il compte maintenant dans les travaux à faire." })
+      onSaved({ id: operation.id, ...corps })
+      toast(dit)
+    } catch {
+      setErreur("Vérifiez votre connexion, puis réessayez.")
+    } finally {
+      setEnvoi(false)
+    }
+  }
+
+  const supprimer = async () => {
+    if (envoi) return
+    const suites = [
+      operation.fait && operation.cout ? `Sa dépense de ${montant(operation.cout)} part avec elle.` : null,
+      auRegistre ? "Ce traitement figure au registre : sa suppression y reste notée." : null,
+    ].filter(Boolean)
+    const question = suites.length ? suites.join(" ") : operation.fait ? "Ce travail ne figurera plus dans l’historique." : "Ce travail ne sera plus à faire."
+    if (!(await confirmDialog(question, { title: "Supprimer cette opération ?", confirmLabel: "Supprimer" }))) return
+    setEnvoi(true)
+    setErreur(null)
+    try {
+      const res = await fetch(avecEtatVu(`/api/arbres/operations/${operation.id}`, vueTravail(operation)), { method: "DELETE" })
+      if (!res.ok) {
+        const lu = await res.json().catch(() => null)
+        setErreur(lu?.error || "Suppression impossible. Réessayez dans un instant.")
+        // Faite, corrigée ou supprimée entre-temps : la liste montre l'état du moment.
+        if (res.status === 409 || res.status === 404) onPerimee()
+        return
+      }
+      toast({ title: "Opération supprimée" })
+      onDeleted(operation.id)
     } catch {
       setErreur("Vérifiez votre connexion, puis réessayez.")
     } finally {
@@ -124,7 +162,7 @@ function Dossier({ operation, symbole, montant, onClose, onSaved }: Props & { op
       <DialogHeader>
         <DialogTitle className="flex flex-wrap items-center gap-2 pr-6">
           {libelleOperationArbre(operation.type)}
-          <Badge variant="outline">{ETATS[statutOperationArbre(operation)]}</Badge>
+          <Badge variant="outline">{ETATS[statut]}</Badge>
         </DialogTitle>
         <DialogDescription asChild>
           <div className="text-left"><LienCible ligne={operation} className="break-words underline" /></div>
@@ -147,11 +185,14 @@ function Dossier({ operation, symbole, montant, onClose, onSaved }: Props & { op
               <RecoltesDuTravail operation={operation} onChange={(recoltes) => onSaved({ id: operation.id, recoltes })} />
             </section>
           )}
+          {statut === "fenetre_depassee" && <p className="text-sm text-muted-foreground">Sa saison est passée. Choisissez une autre date avec « Corriger », ou soldez-la.</p>}
           {erreur && <p role="alert" className="text-sm text-destructive">{erreur}</p>}
           <DialogFooter className="gap-2">
+            {peutEcrire && <Button type="button" variant="ghost" className="h-11 text-destructive hover:text-destructive sm:mr-auto" disabled={envoi} onClick={() => void supprimer()}>Supprimer</Button>}
             <Button type="button" variant="outline" className="h-11" onClick={onClose}>Fermer</Button>
+            {peutEcrire && statut === "fenetre_depassee" && <Button type="button" variant="outline" className="h-11" disabled={envoi} onClick={() => void decider({ abandonneeLe: `${todayLocalISO()}T00:00:00.000Z` }, { title: "Travail soldé", description: "Il reste dans l’historique, sans être à faire." })}>Solder</Button>}
             {peutEcrire && <Button type="button" variant={propose ? "outline" : "default"} className="h-11" disabled={envoi} onClick={() => setSaisie(saisieCorrection(operation))}>Corriger</Button>}
-            {peutEcrire && propose && <Button type="button" className="h-11" disabled={envoi} onClick={() => void planifier()}>Planifier</Button>}
+            {peutEcrire && propose && <Button type="button" className="h-11" disabled={envoi} onClick={() => void decider({ aConfirmer: false }, { title: "Travail planifié", description: "Il compte maintenant dans les travaux à faire." })}>Planifier</Button>}
           </DialogFooter>
         </>
       ) : (
@@ -178,6 +219,21 @@ function Dossier({ operation, symbole, montant, onClose, onSaved }: Props & { op
               <Input id={`${id}-unite`} className="h-11" value={saisie.unite} onChange={(e) => noter({ unite: e.target.value })} placeholder="L, kg, g" />
             </div>
           </div>
+          {operation.type === "traitement" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor={`${id}-nature`}>Nature du produit</Label>
+                <SelectNatif id={`${id}-nature`} className="h-11" value={saisie.natureProduit} onChange={(e) => noter({ natureProduit: e.target.value })}>
+                  <option value="">Non précisée</option>
+                  {NATURES_PRODUIT_DECLAREES.map((nature) => <option key={nature} value={nature}>{LIBELLES_NATURE_PRODUIT[nature]}</option>)}
+                </SelectNatif>
+              </div>
+              <div>
+                <Label htmlFor={`${id}-dar`}>Délai avant récolte (jours)</Label>
+                <ChampNombre id={`${id}-dar`} entier className="h-11" min="0" step="1" value={saisie.dar} onChange={(e) => noter({ dar: e.target.value })} placeholder="0 s’il n’y en a pas" />
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             {operation.fait && (
               <div>

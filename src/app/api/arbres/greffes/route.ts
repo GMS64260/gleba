@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
+import { ErreurReglement } from "@/lib/comptabilite/monnaie"
 import { invalidateKpi } from "@/lib/kpi/cache"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { creerGreffe, INCLUDE_GREFFE } from "@/lib/verger/greffes.server"
@@ -40,6 +41,7 @@ async function creer(request: NextRequest) {
     return NextResponse.json(greffe, { status: 201 })
   } catch (err) {
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/greffes error:", err)
     return NextResponse.json({ error: "La greffe n’a pas été enregistrée." }, { status: 500 })
   }

@@ -10,7 +10,7 @@
  *  - Courbe lactation : par animal (305 j depuis dernière mise-bas)
  */
 
-import { useLecture } from "@/hooks/use-chargement"
+import { lireJson, useLecture } from "@/hooks/use-chargement"
 import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
@@ -52,6 +52,7 @@ import { todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { MESSAGE_FABRICATION_FUTURE } from '@/lib/interventions/date-realisee'
 import { INGREDIENTS_FROMAGE_DEFAUT } from "@/lib/elevage/etiquette-fromage"
 import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
+import { EchecChargement } from "@/components/verger/EchecChargement"
 import {
   listerCiblesCollecteLait,
   plafondCollecteLait,
@@ -1681,6 +1682,8 @@ function FabricationsView({ anneeEntete }: { anneeEntete?: number }) {
 export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: boolean) => void; onCreated: (anneeFabrication: number) => void }) {
   const { toast } = useToast()
   const [collectesDispo, setCollectesDispo] = React.useState<Collecte[]>([])
+  const [collectesNonLues, setCollectesNonLues] = React.useState(false)
+  const [essaiCollectes, setEssaiCollectes] = React.useState(0)
   const [selection, setSelection] = React.useState<Set<string>>(new Set())
   const [form, setForm] = React.useState({
     dateFabrication: todayIso(),
@@ -1719,8 +1722,8 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
     let annule = false
     // Les collectes de l'ancienne fenêtre ne restent pas cochables pendant la lecture.
     setCollectesDispo([])
-    fetch(`/api/elevage/collectes-lait?from=${fenetreDebut}&to=${form.dateFabrication}`)
-      .then((r) => r.json())
+    setCollectesNonLues(false)
+    lireJson<{ data?: Collecte[] }>(`/api/elevage/collectes-lait?from=${fenetreDebut}&to=${form.dateFabrication}`)
       .then(({ data }) => {
         if (annule) return
         const dispo = (data || []).filter((c: Collecte) => !c.lotFromageId && !c.ecarteAttente)
@@ -1728,10 +1731,12 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
         // Une collecte cochée qui sort de la fenêtre n'est plus comptée.
         setSelection((prev) => new Set(dispo.filter((c: Collecte) => prev.has(c.id)).map((c: Collecte) => c.id)))
       })
+      // « Aucune collecte » ferait fabriquer sans lait : une lecture ratée se dit.
+      .catch(() => { if (!annule) setCollectesNonLues(true) })
     return () => {
       annule = true
     }
-  }, [props.open, fenetreDebut, form.dateFabrication])
+  }, [props.open, fenetreDebut, form.dateFabrication, essaiCollectes])
 
   const volumeSelection = collectesDispo
     .filter((c) => selection.has(c.id))
@@ -1896,7 +1901,9 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
             </span>
           </div>
           <div className="max-h-64 overflow-y-auto border rounded">
-            {collectesDispo.length === 0 ? (
+            {collectesNonLues ? (
+              <EchecChargement message="Les collectes de lait n’ont pas pu être chargées." onReessayer={() => setEssaiCollectes((n) => n + 1)} />
+            ) : collectesDispo.length === 0 ? (
               <div className="p-4 text-sm text-slate-500">
                 Aucune collecte disponible dans les {FENETRE_COLLECTES_JOURS} jours précédant le{" "}
                 {dateFabricationValide ? jourAffiche(form.dateFabrication) : "date de fabrication"}
@@ -1952,6 +1959,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
 // ============================================================
 
 function LactationView() {
+  const { toast } = useToast()
   const peutEcrire = usePeutEcrire()
   const [animaux, setAnimaux] = React.useState<Animal[]>([])
   const [selectedId, setSelectedId] = React.useState<number | null>(null)
@@ -1966,10 +1974,12 @@ function LactationView() {
     suggererTarissement?: boolean
   } | null>(null)
   const [savingLL, setSavingLL] = React.useState(false)
+  const [animauxNonLus, setAnimauxNonLus] = React.useState(false)
+  const [lactationNonLue, setLactationNonLue] = React.useState(false)
 
-  React.useEffect(() => {
-    fetch("/api/elevage/animaux?statut=actif")
-      .then((r) => r.json())
+  const lireAnimaux = React.useCallback(() => {
+    setAnimauxNonLus(false)
+    lireJson<{ data?: Animal[] }>("/api/elevage/animaux?statut=actif")
       .then(({ data }) => {
         // Ticket cmsog9reb — même filtre que la vue Collecte : seules les
         // femelles d'espèces laitières sont proposées (pas de chien/chat/NAC).
@@ -1977,15 +1987,18 @@ function LactationView() {
         setAnimaux(list)
         if (list.length > 0) setSelectedId(list[0].id)
       })
+      .catch(() => setAnimauxNonLus(true))
   }, [])
+  React.useEffect(lireAnimaux, [lireAnimaux])
 
   // Lactation de l'animal affiché. Au changement d'animal, la fiche de
   // l'ancien est retirée aussitôt : « Lactation longue » envoyait sinon
   // l'inverse du drapeau de l'animal précédent à l'animal choisi (D202).
   const { recharger: reloadLactation } = useLecture<NonNullable<typeof data>>(
     selectedId == null ? null : `lactation:${selectedId}`,
-    (signal) => fetch(`/api/elevage/lactation?animalId=${selectedId}`, { signal }).then((r) => r.json()),
+    (signal) => lireJson(`/api/elevage/lactation?animalId=${selectedId}`, signal),
     (reponse) => {
+      setLactationNonLue(reponse.etat === "erreur")
       if (reponse.etat === "pret") setData(reponse.donnees)
       else if (reponse.etat === "erreur" || !reponse.rafraichissement) setData(null)
     },
@@ -1995,12 +2008,15 @@ function LactationView() {
     if (selectedId == null || data == null) return
     setSavingLL(true)
     try {
-      await fetch(`/api/elevage/animaux/${selectedId}`, {
+      const reponse = await fetch(`/api/elevage/animaux/${selectedId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lactationLongue: !data.lactationLongue }),
       })
-      reloadLactation()
+      if (!reponse.ok) throw new Error((await reponse.json().catch(() => null))?.error)
+      void reloadLactation()
+    } catch (erreur) {
+      toast({ variant: "destructive", title: "Lactation longue non enregistrée", description: (erreur instanceof Error && erreur.message) || "Vérifiez votre connexion, puis réessayez." })
     } finally {
       setSavingLL(false)
     }
@@ -2036,6 +2052,8 @@ function LactationView() {
             ))}
           </select>
         </div>
+        {animauxNonLus && <EchecChargement message="Les animaux n’ont pas pu être chargés." onReessayer={lireAnimaux} />}
+        {lactationNonLue && <EchecChargement message="La courbe de lactation n’a pas pu être chargée." onReessayer={() => void reloadLactation()} />}
 
         {data && (
           <>

@@ -40,7 +40,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { BulkActions } from "@/components/calendrier/BulkActions"
 import { SoinDetailDialog } from "@/components/elevage/SoinDetailDialog"
 import { libelleTypeSoin } from "@/lib/elevage/types-soin"
-import { todayLocalISO, formatNombre } from "@/lib/format-utils"
+import { todayLocalISO, formatNombre, symboleDevise } from "@/lib/format-utils"
+import { useDevise } from "@/hooks/use-devise"
 import type { BilanLait } from "@/lib/elevage/bilan-lait"
 import {
   classerEcheanceSoin,
@@ -225,6 +226,8 @@ const DASHBOARD_PREFS_DEFAULT: DashboardPreferences = {
 }
 
 export function DashboardTab({ year }: DashboardTabProps) {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const peutEcrire = usePeutEcrire()
   const caps = capacitesSelection(useFiliereSelection())
   const { toast } = useToast()
@@ -931,7 +934,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                       : <TrendingDown className="h-3 w-3 text-red-200" />
                   })()}
                 </CardDescription>
-                <CardTitle className="text-2xl">{formatNombre(data.stats.ventesAnnee)} &euro;</CardTitle>
+                <CardTitle className="text-2xl">{formatNombre(data.stats.ventesAnnee)} {symbole}</CardTitle>
               </CardHeader>
               <CardContent className="pb-3 px-4">
                 {/* Feedback Marc 2026-05-16 — V4 Bug 4 : on signale
@@ -1258,9 +1261,9 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={data.ventesParCategorie.mois} margin={{ left: 4, right: 8 }}>
                         <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                        <YAxis tick={{ fontSize: 11 }} tickFormatter={(value) => `${formatNombre(Number(value))} €`} />
+                        <YAxis tick={{ fontSize: 11 }} tickFormatter={(value) => `${formatNombre(Number(value))} ${symbole}`} />
                         <ChartTooltip
-                          content={<ChartTooltipContent formatter={(value) => `${Number(value).toLocaleString("fr-FR")} €`} />}
+                          content={<ChartTooltipContent formatter={(value) => `${Number(value).toLocaleString("fr-FR")} ${symbole}`} />}
                         />
                         <Legend wrapperStyle={{ fontSize: 12 }} />
                         {data.ventesParCategorie.categories.map(({ categorie, label }, index) => (
@@ -1525,7 +1528,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                       </span>
                     )}
                     {soin.cout && (
-                      <span className="text-xs text-muted-foreground">{formatNombre(soin.cout, 2)} &euro;</span>
+                      <span className="text-xs text-muted-foreground">{formatNombre(soin.cout, 2)} {symbole}</span>
                     )}
                   </div>
                 </div>

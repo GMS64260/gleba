@@ -21,6 +21,8 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { todayLocalISO } from "@/lib/format-utils"
 import { jourAffiche, jourCivilStocke } from "@/lib/jour-civil"
 import { libelleCourtOperation } from "@/lib/operation-arbre-statut"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { chronologieGreffes, controleConseille, libelleResultatGreffe, METHODES_GREFFE, peutRegreffer, RESULTATS_GREFFE, type ResultatGreffe } from "@/lib/verger/greffes"
 import { phraseSolde, type BilanMateriel } from "@/lib/verger/materiel-vegetal"
 
@@ -199,20 +201,23 @@ function Greffer({ arbre, precedente, onClose }: { arbre: ArbreAGreffer; precede
   const noter = (champs: Partial<typeof saisie>) => setSaisie((s) => ({ ...s, ...champs }))
   const lot = lots.find((l) => String(l.id) === saisie.materielId)
 
-  React.useEffect(() => {
-    let perimee = false
-    const lire = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : [])).catch(() => [])
-    void Promise.all([lire("/api/arbres/materiel"), lire(`/api/arbres/operations?arbreId=${arbre.id}&type=greffe&fait=false`)]).then(([materiel, gestes]) => {
-      if (perimee) return
-      setLots((Array.isArray(materiel) ? materiel as LotGreffons[] : []).filter((l) => l.nature === "greffon" && !l.closLe && l.bilan.disponible > 0))
-      const ouverts = (Array.isArray(gestes) ? gestes as GestePrevu[] : []).filter((g) => !g.abandonneeLe)
-      setPrevus(ouverts)
-      // Déjà décidé dans le calendrier : c'est ce travail que l'on réalise.
-      const decide = ouverts.find((g) => !g.aConfirmer)
-      if (decide) setSaisie((s) => (s.operationArbreId ? s : { ...s, operationArbreId: String(decide.id) }))
-    })
-    return () => { perimee = true }
-  }, [arbre.id])
+  // Un geste prévu non lu serait noté une seconde fois : l'écran le dit.
+  const listes = useListesDeChoix(React.useCallback((encoreUtile) => lireListesDeChoix({
+    "greffons en réserve": {
+      url: "/api/arbres/materiel",
+      recevoir: (json) => setLots(lignesDe<LotGreffons>(json).filter((l) => l.nature === "greffon" && !l.closLe && l.bilan.disponible > 0)),
+    },
+    "greffes prévues au calendrier": {
+      url: `/api/arbres/operations?arbreId=${arbre.id}&type=greffe&fait=false`,
+      recevoir: (json) => {
+        const ouverts = lignesDe<GestePrevu>(json).filter((g) => !g.abandonneeLe)
+        setPrevus(ouverts)
+        // Déjà décidé dans le calendrier : c'est ce travail que l'on réalise.
+        const decide = ouverts.find((g) => !g.aConfirmer)
+        if (decide) setSaisie((s) => (s.operationArbreId ? s : { ...s, operationArbreId: String(decide.id) }))
+      },
+    },
+  }, encoreUtile), [arbre.id]))
 
   return (
     <>
@@ -224,6 +229,7 @@ function Greffer({ arbre, precedente, onClose }: { arbre: ArbreAGreffer; precede
         </DialogDescription>
       </DialogHeader>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void envoyer("/api/arbres/greffes", "POST", { ...saisie, arbreId: arbre.id, precedenteId: precedente?.id, materielId: saisie.materielId || null, operationArbreId: saisie.operationArbreId || null }, "Greffe notée") }}>
+        <ListesNonLues listes={listes} suite="Sans elles, la greffe peut être notée deux fois ou ne rien retirer de la réserve." />
         {lots.length > 0 && (
           <div>
             <Label htmlFor={`${id}-lot`}>Greffons pris en réserve</Label>
@@ -295,13 +301,21 @@ function Greffer({ arbre, precedente, onClose }: { arbre: ArbreAGreffer; precede
 function Controler({ greffe, onClose }: { greffe: GreffeAffichee; onClose: (relire: boolean) => void }) {
   const { envoi, erreur, envoyer } = useEnvoi(onClose)
   const premier = greffe.resultat === "a_controler"
+  const prevu = jourCivilStocke(greffe.prochainControle) ?? ""
   const [saisie, setSaisie] = React.useState(() => ({
-    resultat: greffe.resultat, dateResultat: jourCivilStocke(greffe.dateResultat) ?? todayLocalISO(), prochainControle: premier ? "" : jourCivilStocke(greffe.prochainControle) ?? "",
+    resultat: greffe.resultat, dateResultat: jourCivilStocke(greffe.dateResultat) ?? todayLocalISO(), prochainControle: prevu,
     varieteGreffon: greffe.varieteGreffon, emplacement: greffe.emplacement ?? "", methode: greffe.methode ?? "", date: jourCivilStocke(greffe.date) ?? "", notes: greffe.notes ?? "",
   }))
   const id = React.useId()
   const noter = (champs: Partial<typeof saisie>) => setSaisie((s) => ({ ...s, ...champs }))
   const controlee = saisie.resultat !== "a_controler"
+  // Un contrôle noté honore le rendez-vous d'avant ; celui que la personne donne ici reste.
+  const suiteChoisie = React.useRef(false)
+  const controler = (champs: { resultat?: ResultatGreffe; dateResultat?: string }) => {
+    const apres = { ...saisie, ...champs }
+    const honore = apres.resultat !== "a_controler" && (premier || prevu <= apres.dateResultat)
+    noter({ ...champs, ...(suiteChoisie.current ? {} : { prochainControle: honore ? "" : prevu }) })
+  }
   const texte = (champ: "varieteGreffon" | "emplacement" | "methode", libelle: string, obligatoire = false) => (
     <div>
       <Label htmlFor={`${id}-${champ}`}>{libelle}{obligatoire ? " *" : ""}</Label>
@@ -321,7 +335,7 @@ function Controler({ greffe, onClose }: { greffe: GreffeAffichee; onClose: (reli
       }}>
         <div>
           <Label htmlFor={`${id}-resultat`}>Résultat *</Label>
-          <SelectNatif id={`${id}-resultat`} className="h-11" value={saisie.resultat} onChange={(e) => noter({ resultat: e.target.value as ResultatGreffe })}>
+          <SelectNatif id={`${id}-resultat`} className="h-11" value={saisie.resultat} onChange={(e) => controler({ resultat: e.target.value as ResultatGreffe })}>
             {RESULTATS_GREFFE.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
           </SelectNatif>
         </div>
@@ -329,12 +343,12 @@ function Controler({ greffe, onClose }: { greffe: GreffeAffichee; onClose: (reli
           {controlee && (
             <div>
               <Label htmlFor={`${id}-jour`}>Contrôlée le *</Label>
-              <Input id={`${id}-jour`} type="date" required min={saisie.date} max={todayLocalISO()} className="h-11" value={saisie.dateResultat} onChange={(e) => noter({ dateResultat: e.target.value })} />
+              <Input id={`${id}-jour`} type="date" required min={saisie.date} max={todayLocalISO()} className="h-11" value={saisie.dateResultat} onChange={(e) => controler({ dateResultat: e.target.value })} />
             </div>
           )}
           <div>
             <Label htmlFor={`${id}-suite`}>{controlee ? "Revoir le" : "Prochain contrôle"}</Label>
-            <Input id={`${id}-suite`} type="date" min={saisie.date} className="h-11" value={saisie.prochainControle} onChange={(e) => noter({ prochainControle: e.target.value })} />
+            <Input id={`${id}-suite`} type="date" min={controlee ? saisie.dateResultat : saisie.date} className="h-11" value={saisie.prochainControle} onChange={(e) => { suiteChoisie.current = true; noter({ prochainControle: e.target.value }) }} />
           </div>
         </div>
         <div>

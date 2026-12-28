@@ -9,6 +9,7 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { cleDecision } from "@/hooks/use-decisions-reportees"
 import { cibleDe } from "@/lib/verger/cible"
 import { effectifLot, regrouperOperations, type LotOperations, type OperationDeLot } from "@/lib/verger/lots-operations"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
@@ -16,9 +17,10 @@ import { libelleOperationArbre } from "@/lib/verger/operation-label"
 export function LotADecider<O extends OperationDeLot>({ lot, enCours, onDecider, onReporter }: {
   lot: LotOperations<O>
   enCours: string | null
-  onDecider: (lot: LotOperations<O>, action: "planifier" | "ecarter") => void
+  /** Vrai si c'est enregistré : la sélection reste sinon, pour recommencer. */
+  onDecider: (lot: LotOperations<O>, action: "planifier" | "ecarter") => Promise<boolean>
   /** Absent quand la décision est déjà remise à plus tard. */
-  onReporter?: () => void
+  onReporter?: (cles: string[]) => void
 }) {
   const peutEcrire = usePeutEcrire()
   const [coches, setCoches] = React.useState<ReadonlySet<number>>(() => new Set())
@@ -26,7 +28,11 @@ export function LotADecider<O extends OperationDeLot>({ lot, enCours, onDecider,
   const cible = choisies.length > 0 ? regrouperOperations(choisies)[0] : lot
   const nombre = effectifLot(cible)
   const occupe = enCours !== null
-  const decider = (action: "planifier" | "ecarter") => { onDecider(cible, action); setCoches(new Set()) }
+  const decider = async (action: "planifier" | "ecarter") => { if (await onDecider(cible, action)) setCoches(new Set()) }
+  const reporter = () => {
+    onReporter?.(choisies.length > 0 ? choisies.map((o) => cleDecision(o.id)) : [lot.cle])
+    setCoches(new Set())
+  }
   const cocher = (id: number, coche: boolean) => setCoches((avant) => {
     const apres = new Set(avant)
     if (coche) apres.add(id)
@@ -55,9 +61,9 @@ export function LotADecider<O extends OperationDeLot>({ lot, enCours, onDecider,
       </details>
       {peutEcrire && (
         <div className="flex flex-wrap gap-2">
-          <Button type="button" className="h-11" disabled={occupe} onClick={() => decider("planifier")}>Planifier pour {nombre}</Button>
-          <Button type="button" variant="outline" className="h-11" disabled={occupe} onClick={() => decider("ecarter")}>{choisies.length > 0 ? `Écarter pour ${nombre}` : "Écarter cette saison"}</Button>
-          {onReporter && choisies.length === 0 && <Button type="button" variant="ghost" className="h-11" disabled={occupe} onClick={onReporter}>Décider plus tard</Button>}
+          <Button type="button" className="h-11" disabled={occupe} onClick={() => void decider("planifier")}>Planifier pour {nombre}</Button>
+          <Button type="button" variant="outline" className="h-11" disabled={occupe} onClick={() => void decider("ecarter")}>{choisies.length > 0 ? `Écarter pour ${nombre}` : "Écarter cette saison"}</Button>
+          {onReporter && <Button type="button" variant="ghost" className="h-11" disabled={occupe} onClick={reporter}>{choisies.length > 0 ? `Décider plus tard pour ${nombre}` : "Décider plus tard"}</Button>}
         </div>
       )}
     </div>

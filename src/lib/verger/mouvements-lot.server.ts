@@ -12,6 +12,7 @@ import { exigerClotureCoherente } from './cloture-lot'
 import { ErreurVerger } from './erreur'
 import { exigerLotEnPlace } from './lot-clos'
 import { effetMouvement, type TypeMouvementLot } from './mouvements-lot'
+import { suiviIndividuelExiste } from './suivi-individuel'
 
 type Tx = Prisma.TransactionClient
 
@@ -50,6 +51,10 @@ export async function enregistrerMouvementLot(tx: Tx, userId: string, lot: LotAr
   return { lot: maj, mouvement: ecrit }
 }
 
+/** Des arbres suivis un par un ont pris la suite du lot : rouvert, il les compterait une seconde fois. */
+export const ROUVERTURE_IMPOSSIBLE = (suivi: { nom: string; espece: string }) =>
+  `Depuis la clôture de ce lot, des arbres de cette espèce sont suivis un par un sur la parcelle (« ${suivi.nom} », ${suivi.espece}) : il ne peut pas être rouvert.`
+
 /**
  * Annule le dernier mouvement noté : une perte saisie deux fois, un lot vidé
  * par erreur. Un passage en fiches ne s'annule pas ainsi, ses arbres vivent
@@ -63,6 +68,8 @@ export async function annulerDernierMouvement(tx: Tx, userId: string, lot: LotAr
   if (effectif < 0) throw new ErreurVerger('L’effectif du lot a changé depuis : ce mouvement ne peut plus être annulé.', 409)
   // Un lot vidé par ce mouvement retrouve ses arbres ; une clôture décidée à part ne bouge pas.
   const vide = dernier.effectifApres === 0 && lot.closLe !== null && jourCivilStocke(lot.closLe) === jourCivilStocke(dernier.date)
+  const suivi = vide ? await suiviIndividuelExiste(tx, userId, lot.parcelleGeoId, lot.espece, lot.id) : null
+  if (suivi) throw new ErreurVerger(ROUVERTURE_IMPOSSIBLE(suivi), 409)
   await tx.mouvementLotArbres.delete({ where: { id: dernier.id, userId } })
   return tx.lotArbres.update({ where: { id: lot.id, userId }, data: { effectif, ...(vide ? { closLe: null } : {}), version: { increment: 1 } } })
 }

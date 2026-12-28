@@ -297,6 +297,7 @@ export default function InterventionsPage() {
   // D366 : arbres du verger, chargés seulement quand une fiche porte un arbre
   // (traitement déclenché depuis une observation de santé). `null` : pas encore lus.
   const [arbres, setArbres] = React.useState<{ id: number; nom: string | null }[] | null>(null)
+  const [arbresNonLus, setArbresNonLus] = React.useState<string[]>([])
 
   // Filter state
   const [filterType, setFilterType] = React.useState("")
@@ -404,10 +405,12 @@ export default function InterventionsPage() {
   React.useEffect(() => {
     if (!ficheAvecArbre || arbres !== null) return
     let actif = true
-    fetch("/api/arbres")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((data) => { if (actif) setArbres(Array.isArray(data) ? data : data?.data ?? []) })
-      .catch(() => { if (actif) setArbres([]) })
+    void lireListesDeChoix({ "arbres": { url: "/api/arbres", recevoir: (json) => setArbres(lignesDe<{ id: number; nom: string | null }>(json)) } }, () => actif)
+      .then((echecs) => {
+        if (!actif) return
+        setArbresNonLus(echecs)
+        if (echecs.length > 0) setArbres([])
+      })
     return () => { actif = false }
   }, [ficheAvecArbre, arbres])
   React.useEffect(() => {
@@ -1064,6 +1067,7 @@ export default function InterventionsPage() {
                   </div>
 
                   <ListesNonLues listes={listes} />
+                  {ficheAvecArbre && <ListesNonLues listes={{ nonLues: arbresNonLus, enCours: false, reessayer: () => { setArbresNonLus([]); setArbres(null) } }} />}
 
                   {/* Row 2: Culture, Planche */}
                   <div className="grid gap-4 sm:grid-cols-2">

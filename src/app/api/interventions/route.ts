@@ -401,8 +401,8 @@ export async function GET(request: NextRequest) {
     const opsArbres = await prisma.operationArbre.findMany({
       where: {
         ...filtreOperationsArbresVisibles(userId),
-        // Une greffe ou un traitement seulement proposé n'est pas une intervention.
-        aConfirmer: false,
+        // Une greffe ou un traitement seulement proposé n'est pas une intervention ; noté fait, il en est une.
+        AND: [{ OR: [{ fait: true }, { aConfirmer: false }] }],
         date: periode,
       },
       include: { arbre: { select: { id: true, nom: true } }, lotArbres: { select: SELECT_LOT_CIBLE } },

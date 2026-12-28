@@ -41,7 +41,7 @@ export async function preparerSaison(userId: string, perimetre: PerimetreSaison,
       ...(parIds ? { id: { in: perimetre.arbreIds } } : { AND: [filtreArbresVivants(userId)] }),
       ...(perimetre.parcelleGeoId ? { parcelleGeoId: perimetre.parcelleGeoId } : {}),
     },
-    select: { id: true, espece: true, type: true, variete: true, datePlantation: true, productif: true, etat: true, dateSuppression: true },
+    select: { id: true, espece: true, type: true, variete: true, datePlantation: true, productif: true, etat: true, dateSuppression: true, lotOrigineId: true },
     orderBy: { id: 'asc' },
   })
   if (arbres.length > MAX_ARBRES_SAISON) return { trop: arbres.length }

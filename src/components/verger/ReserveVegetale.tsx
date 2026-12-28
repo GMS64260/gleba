@@ -16,8 +16,10 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { SelectNatif } from "@/components/ui/select-natif"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "@/components/verger/EchecChargement"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 import { useToast } from "@/hooks/use-toast"
 import { urlApercu } from "@/lib/apercu-document"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -26,12 +28,13 @@ import { jourAffiche, jourCivilStocke } from "@/lib/jour-civil"
 import { normalizeReferentielKey } from "@/lib/normalize"
 import { libelleArbreChoix, type ArbreChoix } from "@/lib/verger/choix-arbre"
 import { controleConseille } from "@/lib/verger/greffes"
+import { TYPES_ARBRE } from "@/lib/verger/types-arbre"
 import {
-  LIBELLES_MOUVEMENT_MATERIEL, MOUVEMENTS_PAR_NATURE, NATURES_MATERIEL, libelleNature, phraseSolde,
+  LIBELLES_MOUVEMENT_MATERIEL, MOUVEMENTS_PAR_NATURE, NATURES_MATERIEL, libelleNature, phraseSolde, prochainControleApres, sortieJumelle,
   type BilanMateriel, type NatureMateriel, type TypeMouvementMateriel,
 } from "@/lib/verger/materiel-vegetal"
 
-interface Mouvement { id: number; type: TypeMouvementMateriel; quantite: number; date: string; etat: string | null; motif: string | null; greffeId: number | null }
+interface Mouvement { id: number; materielId: number; type: TypeMouvementMateriel; quantite: number; date: string; etat: string | null; motif: string | null; greffeId: number | null; createdAt: string }
 export interface LotMateriel {
   id: number
   nom: string
@@ -111,7 +114,10 @@ export function ReserveVegetale() {
     relire()
   }
   const annulerGeste = async (lot: LotMateriel, m: Mouvement) => {
-    if (await confirmDialog(`${LIBELLES_MOUVEMENT_MATERIEL[m.type]} : ${Math.abs(m.quantite)}, le ${jourAffiche(m.date)}.`, { title: "Annuler ce geste ?", confirmLabel: "Annuler le geste", cancelLabel: "Le garder", variant: "warning" })) {
+    const autres = lots?.filter((l) => l.id !== lot.id) ?? []
+    const jumelle = sortieJumelle(m, autres.flatMap((l) => l.mouvements))
+    const avec = jumelle ? ` La sortie notée en même temps sur « ${autres.find((l) => l.id === jumelle.materielId)!.nom} » est annulée aussi.` : ""
+    if (await confirmDialog(`${LIBELLES_MOUVEMENT_MATERIEL[m.type]} : ${Math.abs(m.quantite)}, le ${jourAffiche(m.date)}.${avec}`, { title: "Annuler ce geste ?", confirmLabel: "Annuler le geste", cancelLabel: "Le garder", variant: "warning" })) {
       await changer(lot, "DELETE", "Geste annulé", undefined, `/mouvements?mouvementId=${m.id}`)
     }
   }
@@ -233,18 +239,17 @@ function useEnvoi() {
   return { envoi, erreur, envoyer }
 }
 
-/** Arbres vivants et porte-greffes de l'espèce, pour les listes des deux formulaires. */
-function useListe<T>(url: string | null, lire: (corps: unknown) => T[]): T[] {
-  const [liste, setListe] = React.useState<T[]>([])
-  const lecteur = React.useRef(lire)
-  React.useEffect(() => {
-    let perimee = false
-    setListe([])
-    if (url) fetch(url).then((r) => (r.ok ? r.json() : null)).then((lu) => { if (!perimee && lu) setListe(lecteur.current(lu)) }).catch(() => {})
-    return () => { perimee = true }
-  }, [url])
-  return liste
+/** Une liste d'un des deux formulaires ; `null` tant qu'elle n'est pas lue. Sans adresse, rien n'est lu. */
+function useListe<T>(nom: string, url: string | null) {
+  const [lignes, setLignes] = React.useState<T[] | null>(null)
+  const listes = useListesDeChoix(React.useCallback((encoreUtile) => {
+    setLignes(null)
+    return url ? lireListesDeChoix({ [nom]: { url, recevoir: (json) => setLignes(lignesDe<T>(json)) } }, encoreUtile) : Promise.resolve([])
+  }, [nom, url]))
+  return { lignes, listes }
 }
+
+type ArbreSource = ArbreChoix & { espece: string | null; variete: string | null; etat?: string | null }
 
 function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lot: LotMateriel | null; onClose: () => void; onFait: () => void }) {
   const { toast } = useToast()
@@ -258,8 +263,20 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
       prochainControle: jourCivilStocke(lot?.prochainControle) ?? (lot || nature !== "bouture" ? "" : controleConseille(jour)), notes: lot?.notes ?? "",
     }
   })
-  const arbres = useListe("/api/arbres", (lu) => (Array.isArray(lu) ? (lu as (ArbreChoix & { espece: string | null; variete: string | null; etat?: string | null })[]) : []))
-  const references = useListe(nature === "porte_greffe" && saisie.espece.trim() ? `/api/verger/porte-greffes?especeId=${encodeURIComponent(saisie.espece.trim())}` : null, (lu) => ((lu as { data?: { id: string; nom: string }[] }).data ?? []))
+  const sources = useListe<ArbreSource>("arbres du verger", nature === "porte_greffe" ? null : "/api/arbres")
+  const arbres = sources.lignes ?? []
+  const references = useListe<{ id: string; nom: string }>("porte-greffes de cette espèce", nature === "porte_greffe" && saisie.espece.trim() ? `/api/verger/porte-greffes?especeId=${encodeURIComponent(saisie.espece.trim())}` : null)
+  // Un porte-greffe d'une autre espèce n'est plus proposé : il ne part pas non plus.
+  const memeEspece = lot !== null && normalizeReferentielKey(saisie.espece) === normalizeReferentielKey(lot.espece)
+  const porteGreffes = [
+    ...(memeEspece && lot.porteGreffeId && !references.lignes?.some((r) => r.id === lot.porteGreffeId) ? [{ id: lot.porteGreffeId, nom: lot.porteGreffeRef?.nom ?? "Porte-greffe enregistré" }] : []),
+    ...(references.lignes ?? []),
+  ]
+  const porteGreffeId = porteGreffes.some((r) => r.id === saisie.porteGreffeId) ? saisie.porteGreffeId : ""
+  // Mort ou retiré, le pied donneur enregistré n'est plus dans la liste.
+  const sourceAbsente = lot?.arbreSource && !arbres.some((a) => a.id === lot.arbreSource!.id) ? lot.arbreSource : null
+  // Déjà notée à côté d'un pied donneur, la provenance reste sous les yeux.
+  const provenanceVisible = !saisie.arbreSourceId || Boolean(lot?.provenance)
   const id = React.useId()
   const mots = NOUVEAU[nature]
   const noter = (champs: Partial<typeof saisie>) => setSaisie((s) => ({ ...s, ...champs }))
@@ -271,7 +288,8 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
   )
   const enregistrer = async (e: React.FormEvent) => {
     e.preventDefault()
-    const corps = { ...Object.fromEntries(Object.entries(saisie).map(([cle, v]) => [cle, v === "" ? null : v])), quantiteInitiale: Number(saisie.quantiteInitiale), ...(lot ? {} : { nature }) }
+    const affiche = { ...saisie, porteGreffeId, provenance: provenanceVisible ? saisie.provenance : "" }
+    const corps = { ...Object.fromEntries(Object.entries(affiche).map(([cle, v]) => [cle, v === "" ? null : v])), quantiteInitiale: Number(saisie.quantiteInitiale), ...(lot ? {} : { nature }) }
     if (!(await envoyer(lot ? `/api/arbres/materiel/${lot.id}` : "/api/arbres/materiel", lot ? "PATCH" : "POST", corps))) return
     toast({ title: lot ? "Lot modifié" : "Lot enregistré", description: lot ? undefined : "Son étiquette s’imprime depuis sa carte." })
     onFait()
@@ -284,7 +302,8 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
         <DialogDescription>{nature === "bouture" ? "Le lot reste en pépinière jusqu’au repiquage : aucun arbre n’est créé." : "Le lot reste en réserve jusqu’à son utilisation."}</DialogDescription>
       </DialogHeader>
       <form onSubmit={enregistrer} className="space-y-3">
-        {nature !== "porte_greffe" && arbres.length > 0 && (
+        <ListesNonLues listes={nature === "porte_greffe" ? references.listes : sources.listes} />
+        {nature !== "porte_greffe" && (arbres.length > 0 || sourceAbsente) && (
           <div>
             <Label htmlFor={`${id}-source`}>{nature === "bouture" ? "Pied mère" : "Pied donneur"}</Label>
             <SelectNatif id={`${id}-source`} className="h-11" value={saisie.arbreSourceId} onChange={(e) => {
@@ -292,6 +311,7 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
               noter({ arbreSourceId: e.target.value, ...(arbre?.espece && !saisie.espece ? { espece: arbre.espece } : {}), ...(arbre?.variete && !saisie.variete ? { variete: arbre.variete } : {}) })
             }}>
               <option value="">Origine extérieure</option>
+              {sourceAbsente && <option value={sourceAbsente.id}>{sourceAbsente.nom}{sources.lignes ? " (plus en place)" : ""}</option>}
               {arbres.map((a) => <option key={a.id} value={a.id}>{libelleArbreChoix(a)}</option>)}
             </SelectNatif>
           </div>
@@ -301,10 +321,9 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
           {nature === "porte_greffe" ? (
             <div>
               <Label htmlFor={`${id}-pg`}>Porte-greffe</Label>
-              <SelectNatif id={`${id}-pg`} className="h-11" value={saisie.porteGreffeId} onChange={(e) => noter({ porteGreffeId: e.target.value })}>
-                <option value="">{references.length > 0 || !lot?.porteGreffeId ? "Non précisé" : lot.porteGreffeRef?.nom}</option>
-                {lot?.porteGreffeId && !references.some((r) => r.id === lot.porteGreffeId) && <option value={lot.porteGreffeId}>{lot.porteGreffeRef?.nom}</option>}
-                {references.map((r) => <option key={r.id} value={r.id}>{r.nom}</option>)}
+              <SelectNatif id={`${id}-pg`} className="h-11" value={porteGreffeId} onChange={(e) => noter({ porteGreffeId: e.target.value })}>
+                <option value="">Non précisé</option>
+                {porteGreffes.map((r) => <option key={r.id} value={r.id}>{r.nom}</option>)}
               </SelectNatif>
             </div>
           ) : texte("variete", "Variété")}
@@ -323,7 +342,7 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
               <Input id={`${id}-culture`} type="date" min={saisie.datePrelevement} max={todayLocalISO()} className="h-11" value={saisie.dateMiseEnCulture} onChange={(e) => noter({ dateMiseEnCulture: e.target.value })} />
             </div>
           )}
-          {!saisie.arbreSourceId && texte("provenance", "Provenance", "Pépinière, échange")}
+          {provenanceVisible && texte("provenance", "Provenance", "Pépinière, échange")}
           {texte("emplacement", nature === "greffon" ? "Lieu de conservation" : "Emplacement", nature === "greffon" ? "Cave, sable humide" : "Châssis nord")}
           <div>
             <Label htmlFor={`${id}-controle`}>Prochain contrôle</Label>
@@ -359,12 +378,17 @@ function NoterGeste({ lot, porteGreffes, onClose, onFait }: { lot: LotMateriel; 
   const gestes = MOUVEMENTS_PAR_NATURE[lot.nature]
   const [saisie, setSaisie] = React.useState(() => ({
     type: gestes[0], quantite: "", date: todayLocalISO(), etat: lot.bilan.attente > 0 ? "attente" : "enracinee", motif: "",
-    prochainControle: jourCivilStocke(lot.prochainControle) ?? "", creer: "", base: lot.nom, parcelleGeoId: "", porteGreffeLotId: "",
+    creer: "", base: lot.nom, typeArbre: "", parcelleGeoId: "", porteGreffeLotId: "",
   }))
+  // Rendez-vous enregistré, et celui que la personne a choisi dans ce formulaire.
+  const [prevu, setPrevu] = React.useState(() => jourCivilStocke(lot.prochainControle))
+  const [controleChoisi, setControleChoisi] = React.useState<string | null>(null)
   const id = React.useId()
   const noter = (champs: Partial<typeof saisie>) => { setSaisie((s) => ({ ...s, ...champs })); setFait(null) }
   const sortie = saisie.type === "repiquage" || saisie.type === "utilisation"
-  const parcelles = useListe(sortie ? "/api/parcelles" : null, (lu) => (Array.isArray(lu) ? lu : (lu as { data?: unknown[] }).data ?? []) as { id: string; nom: string }[])
+  const parcelles = useListe<{ id: string; nom: string }>("parcelles", sortie ? "/api/parcelles" : null)
+  const traitees = saisie.type === "enracinement" || (saisie.type === "perte" && saisie.etat === "attente") ? Number(saisie.quantite) || 0 : 0
+  const prochainControle = controleChoisi ?? prochainControleApres(prevu, saisie.date, bilan.attente - traitees)
   const memeEspece = (l: LotMateriel) => normalizeReferentielKey(l.espece) === normalizeReferentielKey(lot.espece)
   const compatibles = porteGreffes.filter((l) => l.id !== lot.id && memeEspece(l)), autres = porteGreffes.filter((l) => l.id !== lot.id && !memeEspece(l))
   const option = (l: LotMateriel) => <option key={l.id} value={l.id}>{[l.nom, l.porteGreffeRef?.nom, l.espece, phraseSolde(l.nature, l.bilan)].filter(Boolean).join(", ")}</option>
@@ -372,12 +396,14 @@ function NoterGeste({ lot, porteGreffes, onClose, onFait }: { lot: LotMateriel; 
   const enregistrer = async (e: React.FormEvent) => {
     e.preventDefault()
     const lu = await envoyer(`/api/arbres/materiel/${lot.id}/mouvements`, "POST", {
-      type: saisie.type, quantite: Number(saisie.quantite), date: saisie.date, etat: saisie.etat, motif: saisie.motif || null, prochainControle: saisie.prochainControle || null,
+      type: saisie.type, quantite: Number(saisie.quantite), date: saisie.date, etat: saisie.etat, motif: saisie.motif || null, prochainControle: prochainControle || null,
       ...(saisie.type === "utilisation" && saisie.porteGreffeLotId ? { porteGreffeLotId: Number(saisie.porteGreffeLotId) } : {}),
-      ...(sortie && saisie.creer ? { creation: { genre: saisie.creer, base: saisie.base, parcelleGeoId: saisie.parcelleGeoId || null } } : {}),
+      ...(sortie && saisie.creer ? { creation: { genre: saisie.creer, base: saisie.base, type: saisie.typeArbre || null, parcelleGeoId: saisie.parcelleGeoId || null } } : {}),
     }) as { bilan: BilanMateriel; creation: { genre: "arbres" | "lot"; nombre: number; nom?: string } | null } | null
     if (!lu) return
     setBilan(lu.bilan)
+    setPrevu(prochainControle || null)
+    setControleChoisi(null)
     // La fenêtre reste ouverte : 20 enracinées, puis 6 perdues, se notent à la suite.
     setFait([`Noté : ${LIBELLES_MOUVEMENT_MATERIEL[saisie.type].toLocaleLowerCase("fr")}, ${saisie.quantite}.`,
       lu.creation && (lu.creation.genre === "lot" ? `Lot « ${lu.creation.nom} » créé au verger.` : `${lu.creation.nombre} fiche${lu.creation.nombre > 1 ? "s" : ""} créée${lu.creation.nombre > 1 ? "s" : ""} au verger.`)].filter(Boolean).join(" "))
@@ -423,7 +449,7 @@ function NoterGeste({ lot, porteGreffes, onClose, onFait }: { lot: LotMateriel; 
           )}
           <div>
             <Label htmlFor={`${id}-controle`}>Prochain contrôle</Label>
-            <Input id={`${id}-controle`} type="date" className="h-11" value={saisie.prochainControle} onChange={(e) => noter({ prochainControle: e.target.value })} />
+            <Input id={`${id}-controle`} type="date" className="h-11" value={prochainControle} onChange={(e) => { setControleChoisi(e.target.value); setFait(null) }} />
           </div>
         </div>
         {saisie.type === "utilisation" && lot.nature !== "porte_greffe" && (
@@ -437,6 +463,7 @@ function NoterGeste({ lot, porteGreffes, onClose, onFait }: { lot: LotMateriel; 
             <p className="mt-1.5 text-xs text-muted-foreground">Une greffe sur un arbre en place se note depuis sa fiche, avec « Greffer ».</p>
           </div>
         )}
+        {saisie.creer && <ListesNonLues listes={parcelles.listes} suite="" />}
         {sortie && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -453,10 +480,19 @@ function NoterGeste({ lot, porteGreffes, onClose, onFait }: { lot: LotMateriel; 
                   <Label htmlFor={`${id}-parcelle`}>Parcelle{saisie.creer === "lot" ? " *" : ""}</Label>
                   <SelectNatif id={`${id}-parcelle`} required={saisie.creer === "lot"} className="h-11" value={saisie.parcelleGeoId} onChange={(e) => noter({ parcelleGeoId: e.target.value })}>
                     <option value="">{saisie.creer === "lot" ? "Choisir" : "Aucune"}</option>
-                    {parcelles.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
+                    {parcelles.lignes?.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
                   </SelectNatif>
                 </div>
-                <div className="sm:col-span-2">
+                {saisie.creer === "arbres" && (
+                  <div>
+                    <Label htmlFor={`${id}-type-arbre`}>Type d’arbre</Label>
+                    <SelectNatif id={`${id}-type-arbre`} className="h-11" value={saisie.typeArbre} onChange={(e) => noter({ typeArbre: e.target.value })}>
+                      <option value="">Selon l’espèce</option>
+                      {TYPES_ARBRE.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                    </SelectNatif>
+                  </div>
+                )}
+                <div className={saisie.creer === "arbres" ? undefined : "sm:col-span-2"}>
                   <Label htmlFor={`${id}-base`}>{saisie.creer === "lot" ? "Nom du lot *" : "Nom commun *"}</Label>
                   <Input id={`${id}-base`} required maxLength={80} className="h-11" value={saisie.base} onChange={(e) => noter({ base: e.target.value })} />
                 </div>

@@ -11,6 +11,7 @@ import { useSearchParams } from "next/navigation"
 import { ReglementVente, paiementVenteInitial } from "./ReglementVente"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
 import { EchecChargement } from './EchecChargement'
+import { ListesNonLues } from '@/components/ui/listes-non-lues'
 import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { MontantCommercial, PiecesCommerciales, QuantiteCommerciale, RevenusProductions } from './SuiviVenteCommerciale'
 import type { MarcheDeCloture, VenteCommercialeVerger } from '@/lib/verger/suivi-commercial-types'
@@ -58,7 +59,8 @@ import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
-import { todayLocalISO, formatNombre } from '@/lib/format-utils'
+import { todayLocalISO, formatNombre, symboleDevise } from '@/lib/format-utils'
+import { useDevise } from "@/hooks/use-devise"
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { estSortieDeCloture, labelStatutRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
 import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
@@ -180,6 +182,7 @@ interface RecolteArbre extends LigneCiblee {
   /** Lot en stock : ce qui en limite la vente (`stock-vendable.ts`). */
   groupeVente?: string | null
   promisBoutique?: number | null
+  affecteMarche?: number | null
   delaiAvantRecolte?: boolean
 }
 
@@ -314,6 +317,8 @@ export function ProductionsTab() {
 // ============================================================
 
 function RecoltesFruitsSubTab() {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [recoltes, setRecoltes] = React.useState<RecolteArbre[]>([])
@@ -346,6 +351,8 @@ function RecoltesFruitsSubTab() {
   const [newRecolte, setNewRecolte] = React.useState(formulaireRecolteVierge)
 
   const [echec, setEchec] = React.useState(false)
+  // Listes des formulaires : non lues, elles ne passent pas pour « aucun arbre » ou « aucun client ».
+  const [nonLues, setNonLues] = React.useState<string[]>([])
   const lotsCharges = React.useRef(false)
 
   const fetchData = React.useCallback(async () => {
@@ -364,7 +371,10 @@ function RecoltesFruitsSubTab() {
       const lotsLus = await lireLotsArbres(lotsRes)
       lotsCharges.current = lotsLus !== null
       if (lotsLus) setLots(lotsLus)
-      else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
+      setNonLues([
+        ...(arbresRes.ok ? [] : ["arbres"]), ...(lotsLus ? [] : ["lots d’arbres"]),
+        ...(parcellesRes.ok ? [] : ["parcelles"]), ...(clientsRes.ok ? [] : ["clients"]),
+      ])
       if (parcellesRes.ok) {
         const brut = await parcellesRes.json()
         const liste: ParcelleOption[] = Array.isArray(brut?.data) ? brut.data : Array.isArray(brut) ? brut : []
@@ -379,7 +389,7 @@ function RecoltesFruitsSubTab() {
     } finally {
       setLoading(false)
     }
-  }, [toast])
+  }, [])
 
   React.useEffect(() => {
     fetchData()
@@ -818,6 +828,7 @@ function RecoltesFruitsSubTab() {
 
   return (
     <div className="space-y-4">
+      <ListesNonLues listes={{ nonLues, enCours: loading, reessayer: () => void fetchData() }} suite="" />
       {/* Stats */}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
         <Card>
@@ -831,6 +842,7 @@ function RecoltesFruitsSubTab() {
             <p className="text-2xl font-bold">{formatNombre(stock.present, 2)} kg</p>
             {stock.perime > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.perime, 2)} kg périmés</p>}
             {stock.sousDelai > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.sousDelai, 2)} kg récoltés avant la fin d’un délai</p>}
+            {stock.marche > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.marche, 2)} kg emportés au marché</p>}
             {stock.reserve > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.reserve, 2)} kg promis à la boutique</p>}
           </CardContent>
         </Card>
@@ -845,7 +857,7 @@ function RecoltesFruitsSubTab() {
             <p className="text-2xl font-bold">{formatNombre(stock.vendable, 2)} kg</p>
             <p className="text-xs text-muted-foreground">
               {stock.valeur > 0 || stock.lotsSansPrix === 0
-                ? `${formatNombre(stock.valeur, 2)} € estimés${stock.lotsSansPrix > 0 ? `, hors ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""} sans prix` : ""}`
+                ? `${formatNombre(stock.valeur, 2)} ${symbole} estimés${stock.lotsSansPrix > 0 ? `, hors ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""} sans prix` : ""}`
                 : `Prix à renseigner sur ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""}`}
             </p>
           </CardContent>
@@ -967,12 +979,12 @@ function RecoltesFruitsSubTab() {
                         {formatNombre(r.quantite, 3)} kg
                         {dispo(r) && dispo(r)!.vendable < dispo(r)!.present && (
                           <span className="block text-xs text-muted-foreground">
-                            {formatNombre(dispo(r)!.vendable, 3)} kg à vendre{dispo(r)!.reserve > 0 ? `, ${formatNombre(dispo(r)!.reserve, 3)} kg promis à la boutique` : ""}
+                            {formatNombre(dispo(r)!.vendable, 3)} kg à vendre{dispo(r)!.marche > 0 ? `, ${formatNombre(dispo(r)!.marche, 3)} kg emportés au marché` : ""}{dispo(r)!.reserve > 0 ? `, ${formatNombre(dispo(r)!.reserve, 3)} kg promis à la boutique` : ""}
                           </span>
                         )}
                       </TableCell>
                       <TableCell className="capitalize">{r.qualite || "-"}</TableCell>
-                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} €` : "-"}</TableCell>
+                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} ${symbole}` : "-"}</TableCell>
                       <TableCell>
                         {r.datePeremption ? (
                         <div className="flex items-center gap-2">
@@ -1050,8 +1062,8 @@ function RecoltesFruitsSubTab() {
                       <TableCell>{jourAffiche(r.date)}</TableCell>
                       <TableCell className="font-medium"><NomCible ligne={r} /><NumeroLot lot={r.numLot} />{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
                       <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
-                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} €` : "-"}</TableCell>
-                      <TableCell className="text-right font-bold">{r.prixTotal ? `${formatNombre(r.prixTotal, 2)} €` : "-"}</TableCell>
+                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} ${symbole}` : "-"}</TableCell>
+                      <TableCell className="text-right font-bold">{r.prixTotal ? `${formatNombre(r.prixTotal, 2)} ${symbole}` : "-"}</TableCell>
                       <TableCell>{r.clientNom || "-"}</TableCell>
                       <TableCell>{r.dateVente ? jourAffiche(r.dateVente) : "-"}</TableCell>
                       <TableCell>
@@ -1449,7 +1461,7 @@ function RecoltesFruitsSubTab() {
               </div>
               {venteData.prixKg && (
                 <p className="text-sm font-bold">
-                  Total : {formatNombre(arrondiEuros((parseFloat(venteData.prixKg) || 0) * selectedRecolte.quantite), 2)} €
+                  Total : {formatNombre(arrondiEuros((parseFloat(venteData.prixKg) || 0) * selectedRecolte.quantite), 2)} {symbole}
                 </p>
               )}
               {selectedRecolte.warnings?.map(message => <p key={message} role="alert" className="text-sm text-amber-800">{message}</p>)}
@@ -1500,6 +1512,8 @@ const productionBoisVierge = () => ({
 })
 
 function ProductionBoisSubTab() {
+  const devise = useDevise()
+  const symbole = devise === null ? "—" : symboleDevise(devise)
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [productions, setProductions] = React.useState<ProductionBois[]>([])
@@ -1550,6 +1564,9 @@ function ProductionBoisSubTab() {
   }
 
   const [echec, setEchec] = React.useState(false)
+  // QA 2026-07-30 — un sélecteur vide ne se distinguait pas d'une liste sans arbre
+  // éligible, et la production partait sans rattachement.
+  const [nonLues, setNonLues] = React.useState<string[]>([])
 
   const fetchData = React.useCallback(async () => {
     setLoading(true)
@@ -1562,22 +1579,12 @@ function ProductionBoisSubTab() {
       ])
       const lotsLus = await lireLotsArbres(lotsRes)
       if (lotsLus) setLots(lotsLus)
-      else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
+      setNonLues([...(arbresRes.ok ? [] : ["arbres"]), ...(lotsLus ? [] : ["lots d’arbres"]), ...(clientsRes.ok ? [] : ["clients"])])
       setEchec(!boisRes.ok)
       if (boisRes.ok) setProductions(await boisRes.json())
       if (arbresRes.ok) {
         const allArbres = await arbresRes.json()
         setArbres(allArbres.filter((a: Arbre) => a.type === "forestier" || a.type === "haie"))
-      } else {
-        // QA 2026-07-30 — L'échec était silencieux : le sélecteur d'arbre
-        // restait vide, indiscernable d'une liste sans arbre éligible, et la
-        // production partait sans rattachement.
-        setArbres([])
-        toast({
-          variant: "destructive",
-          title: "Arbres indisponibles",
-          description: "La liste des arbres n'a pas pu être chargée : le rattachement d'une production sera impossible.",
-        })
       }
       if (clientsRes.ok) {
         const data = await clientsRes.json()
@@ -1588,7 +1595,7 @@ function ProductionBoisSubTab() {
     } finally {
       setLoading(false)
     }
-  }, [toast])
+  }, [])
 
   React.useEffect(() => {
     fetchData()
@@ -1861,6 +1868,7 @@ function ProductionBoisSubTab() {
 
   return (
     <div className="space-y-4">
+      <ListesNonLues listes={{ nonLues, enCours: loading, reessayer: () => void fetchData() }} suite="Une production notée sans arbre ni lot ne s’y rattache pas ensuite toute seule." />
       {/* Stats */}
       <div className="grid gap-3 grid-cols-2 sm:grid-cols-3">
         <Card className="border-amber-200 bg-amber-50">
@@ -2012,7 +2020,7 @@ function ProductionBoisSubTab() {
                       <TableCell className="text-right">{formatNombre(quantiteBois(p).quantite, 4)} {quantiteBois(p).unite}</TableCell>
                       <TableCell>{p.clientNom || "-"}</TableCell>
                       <TableCell className="text-right font-medium text-green-600">
-                        {p.prixVente ? `${formatNombre(p.prixVente, 2)} €` : "-"}
+                        {p.prixVente ? `${formatNombre(p.prixVente, 2)} ${symbole}` : "-"}
                       </TableCell>
                       <TableCell>
                         {p.factureId ? (
@@ -2259,7 +2267,7 @@ function ProductionBoisSubTab() {
                   onChange={(e) => setVenteData({ ...venteData, dateVente: e.target.value })} />
               </div>
               <div>
-                <Label htmlFor="production-prix-de-vente">Prix de vente (€) *</Label>
+                <Label htmlFor="production-prix-de-vente">Prix de vente ({symbole}) *</Label>
                 <ChampDecimal id="production-prix-de-vente"
                   value={venteData.prixVente}
                   onValeur={(v) => setVenteData({ ...venteData, prixVente: v.replace(',', '.') })}

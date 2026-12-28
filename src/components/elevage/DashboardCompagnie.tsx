@@ -22,6 +22,9 @@ import { echeanceSoinAFaire } from "@/lib/elevage/echeances-soins"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { FILIERE_LABELS, type Filiere } from "@/lib/elevage/filiere"
 import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListeRepliable } from "@/components/ui/liste-repliable"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import {
   LIENS_RACCOURCIS_COMPAGNIE,
   urlNaissancesDashboardCompagnie,
@@ -31,34 +34,12 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>
 
-async function fetchData(url: string): Promise<Row[]> {
-  try {
-    const r = await fetch(url, { cache: "no-store" })
-    if (!r.ok) return []
-    const j = await r.json()
-    return Array.isArray(j?.data) ? j.data : []
-  } catch {
-    return []
-  }
-}
+// Noms des lectures dans « Lecture impossible » : une lecture ratée ne se montre ni par zéro, ni par « aucun rappel ».
+const ANIMAUX = "animaux", PORTEES = "portées", SAILLIES = "saillies", SOINS = "soins à faire"
 
 type StatsNaissances = {
   totalNaissances: number
   totalVivants: number
-}
-
-async function fetchStatsNaissances(url: string): Promise<StatsNaissances> {
-  try {
-    const r = await fetch(url, { cache: "no-store" })
-    if (!r.ok) return { totalNaissances: 0, totalVivants: 0 }
-    const j = await r.json()
-    return {
-      totalNaissances: Number(j?.stats?.totalNaissances ?? 0),
-      totalVivants: Number(j?.stats?.totalVivants ?? 0),
-    }
-  } catch {
-    return { totalNaissances: 0, totalVivants: 0 }
-  }
 }
 
 export function DashboardCompagnie({ year }: { year: number }) {
@@ -70,26 +51,26 @@ export function DashboardCompagnie({ year }: { year: number }) {
   })
   const [saillies, setSaillies] = React.useState<Row[]>([])
   const [soins, setSoins] = React.useState<Row[]>([])
-  const [loading, setLoading] = React.useState(true)
-
-  React.useEffect(() => {
-    let cancel = false
-    setLoading(true)
-    const filiereQuery = filiereSel !== "toutes" ? `&filiere=${encodeURIComponent(filiereSel)}` : ""
-    Promise.all([
-      fetchData("/api/elevage/animaux?statut=actif"),
-      fetchStatsNaissances(urlNaissancesDashboardCompagnie(year, filiereSel)),
-      fetchData("/api/elevage/saillies"),
-      // Endpoint opérationnel sans borne d'année ni plafond arbitraire :
-      // conserve les retards anciens et les rappels de l'année suivante.
-      fetchData(`/api/elevage/soins?rappels=1${filiereQuery}`),
-    ]).then(([a, n, s, so]) => {
-      if (cancel) return
-      setAnimaux(a); setStatsNaissances(n); setSaillies(s); setSoins(so)
-      setLoading(false)
-    })
-    return () => { cancel = true }
-  }, [filiereSel, year])
+  const lectures = useListesDeChoix(React.useCallback((encoreUtile) => lireListesDeChoix({
+    [ANIMAUX]: { url: "/api/elevage/animaux?statut=actif", recevoir: (json) => setAnimaux(lignesDe<Row>(json)) },
+    [PORTEES]: {
+      url: urlNaissancesDashboardCompagnie(year, filiereSel),
+      recevoir: (json) => {
+        const stats = (json as { stats?: Partial<StatsNaissances> } | null)?.stats
+        if (!stats) throw new Error("Réponse inattendue")
+        setStatsNaissances({ totalNaissances: Number(stats.totalNaissances ?? 0), totalVivants: Number(stats.totalVivants ?? 0) })
+      },
+    },
+    // Seules les gestantes comptent ici : demandées seules, un troupeau de rente ne les pousse plus hors de la liste.
+    [SAILLIES]: { url: "/api/elevage/saillies?statut=Gestante", recevoir: (json) => setSaillies(lignesDe<Row>(json)) },
+    // Endpoint opérationnel sans borne d'année ni plafond arbitraire :
+    // conserve les retards anciens et les rappels de l'année suivante.
+    [SOINS]: {
+      url: `/api/elevage/soins?rappels=1${filiereSel !== "toutes" ? `&filiere=${encodeURIComponent(filiereSel)}` : ""}`,
+      recevoir: (json) => setSoins(lignesDe<Row>(json)),
+    },
+  }, encoreUtile), [filiereSel, year]))
+  const lu = (nom: string) => !lectures.nonLues.includes(nom)
 
   const match = (f: string | null | undefined) => filiereMatch(filiereSel, f)
   const animauxF = animaux.filter((a) => match(a.especeAnimale?.filiere))
@@ -109,7 +90,7 @@ export function DashboardCompagnie({ year }: { year: number }) {
   const label = filiereSel !== "toutes" ? FILIERE_LABELS[filiereSel as Filiere] : "Compagnie"
   const dateLabel = auj.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })
 
-  if (loading) {
+  if (lectures.enCours) {
     return (
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-24 w-full" />)}
@@ -119,6 +100,7 @@ export function DashboardCompagnie({ year }: { year: number }) {
 
   return (
     <div className="space-y-4">
+      <ListesNonLues listes={lectures} intro="Lecture impossible" suite="Les chiffres concernés ne sont pas affichés." />
       {/* Bandeau « Aujourd'hui » + raccourcis */}
       <Card>
         <CardContent className="p-4">
@@ -131,7 +113,11 @@ export function DashboardCompagnie({ year }: { year: number }) {
               <p className="text-xs text-muted-foreground mt-0.5 capitalize">{dateLabel}</p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
-              {rappelsEnRetard.length > 0 ? (
+              {!lu(SOINS) ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-medium text-amber-800">
+                  Rappels non chargés
+                </span>
+              ) : rappelsEnRetard.length > 0 ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-red-50 border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700">
                   ⚠️ {rappelsEnRetard.length} rappel(s) en retard
                 </span>
@@ -165,7 +151,7 @@ export function DashboardCompagnie({ year }: { year: number }) {
         <Card className={kpiCardClass("neutre")}>
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className={`${kpiSubtleClass("neutre")} text-xs flex items-center gap-1`}><PawPrint className="h-3 w-3" />Effectif</CardDescription>
-            <CardTitle className="text-2xl">{animauxF.length}</CardTitle>
+            <CardTitle className="text-2xl">{lu(ANIMAUX) ? animauxF.length : "—"}</CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
             <p className={`text-xs ${kpiSubtleClass("neutre")}`}>animaux actifs · {label.toLowerCase()}</p>
@@ -175,31 +161,31 @@ export function DashboardCompagnie({ year }: { year: number }) {
         <Card className={kpiCardClass("neutre")}>
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className={`${kpiSubtleClass("neutre")} text-xs flex items-center gap-1`}><Baby className="h-3 w-3" />Portées {year}</CardDescription>
-            <CardTitle className="text-2xl">{porteesAnnee}</CardTitle>
+            <CardTitle className="text-2xl">{lu(PORTEES) ? porteesAnnee : "—"}</CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className={`text-xs ${kpiSubtleClass("neutre")}`}>{petitsVivants} petit(s) vivant(s)</p>
+            <p className={`text-xs ${kpiSubtleClass("neutre")}`}>{lu(PORTEES) ? `${petitsVivants} petit(s) vivant(s)` : "non chargées"}</p>
           </CardContent>
         </Card>
 
         <Card className={kpiCardClass("neutre")}>
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className={`${kpiSubtleClass("neutre")} text-xs flex items-center gap-1`}><HeartPulse className="h-3 w-3" />Gestantes</CardDescription>
-            <CardTitle className="text-2xl">{gestantes.length}</CardTitle>
+            <CardTitle className="text-2xl">{lu(SAILLIES) ? gestantes.length : "—"}</CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className={`text-xs ${kpiSubtleClass("neutre")}`}>{misesBasAVenir.length} mise(s) bas à venir</p>
+            <p className={`text-xs ${kpiSubtleClass("neutre")}`}>{lu(SAILLIES) ? `${misesBasAVenir.length} mise(s) bas à venir` : "non chargées"}</p>
           </CardContent>
         </Card>
 
         <Card className={kpiCardClass(rappelsEnRetard.length > 0 ? "alerte" : "neutre")}>
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className={`${kpiSubtleClass(rappelsEnRetard.length > 0 ? "alerte" : "neutre")} text-xs flex items-center gap-1`}><Stethoscope className="h-3 w-3" />Rappels de soins</CardDescription>
-            <CardTitle className="text-2xl">{rappels.length + rappelsEnRetard.length}</CardTitle>
+            <CardTitle className="text-2xl">{lu(SOINS) ? rappels.length + rappelsEnRetard.length : "—"}</CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
             <p className={`text-xs ${kpiSubtleClass(rappelsEnRetard.length > 0 ? "alerte" : "neutre")}`}>
-              {rappelsEnRetard.length > 0 ? `dont ${rappelsEnRetard.length} en retard` : "vaccins, vermifuges à venir"}
+              {!lu(SOINS) ? "non chargés" : rappelsEnRetard.length > 0 ? `dont ${rappelsEnRetard.length} en retard` : "vaccins, vermifuges à venir"}
             </p>
           </CardContent>
         </Card>
@@ -211,15 +197,15 @@ export function DashboardCompagnie({ year }: { year: number }) {
           <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><Baby className="h-4 w-4 text-pink-600" />Mises-bas attendues</CardTitle></CardHeader>
           <CardContent className="pt-0">
             <ul className="text-sm divide-y">
-              {misesBasAVenir
-                .sort((a, b) => new Date(a.dateMiseBasAttendue).getTime() - new Date(b.dateMiseBasAttendue).getTime())
-                .slice(0, 8)
-                .map((s) => (
+              <ListeRepliable nom="mises-bas" limite={8} enveloppe={(bouton) => <li className="py-1.5">{bouton}</li>}
+                elements={[...misesBasAVenir].sort((a, b) => new Date(a.dateMiseBasAttendue).getTime() - new Date(b.dateMiseBasAttendue).getTime())}>
+                {(s) => (
                   <li key={s.id} className="flex items-center justify-between py-1.5">
                     <span>{s.femelle?.nom || s.femelle?.identifiant || `#${s.femelle?.id}`}</span>
                     <span className="text-muted-foreground">{jourAffiche(s.dateMiseBasAttendue)}</span>
                   </li>
-                ))}
+                )}
+              </ListeRepliable>
             </ul>
           </CardContent>
         </Card>
@@ -231,10 +217,9 @@ export function DashboardCompagnie({ year }: { year: number }) {
           <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><Stethoscope className="h-4 w-4 text-blue-600" />Rappels de soins</CardTitle></CardHeader>
           <CardContent className="pt-0">
             <ul className="text-sm divide-y">
-              {[...rappelsEnRetard, ...rappels]
-                .sort((a, b) => echeance(a).getTime() - echeance(b).getTime())
-                .slice(0, 10)
-                .map((s) => {
+              <ListeRepliable nom="rappels" limite={10} enveloppe={(bouton) => <li className="py-1.5">{bouton}</li>}
+                elements={[...rappelsEnRetard, ...rappels].sort((a, b) => echeance(a).getTime() - echeance(b).getTime())}>
+                {(s) => {
                   const enRetard = echeance(s) < auj
                   return (
                     <li key={s.id} className="flex items-center justify-between py-1.5">
@@ -247,13 +232,14 @@ export function DashboardCompagnie({ year }: { year: number }) {
                       </span>
                     </li>
                   )
-                })}
+                }}
+              </ListeRepliable>
             </ul>
           </CardContent>
         </Card>
       )}
 
-      {animauxF.length === 0 && (
+      {lu(ANIMAUX) && animauxF.length === 0 && (
         <Card><CardContent className="p-8 text-center text-muted-foreground text-sm">
           Aucun animal dans cet atelier. Ajoutez vos premiers reproducteurs depuis « Animaux & Lots ».
         </CardContent></Card>

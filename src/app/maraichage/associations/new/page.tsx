@@ -34,6 +34,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { createAssociationSchema, type CreateAssociationInput } from "@/lib/validations/association"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 
@@ -59,28 +61,10 @@ export default function NewAssociationPage() {
   const [especes, setEspeces] = React.useState<Espece[]>([])
   const [familles, setFamilles] = React.useState<Famille[]>([])
 
-  // Charger les especes et familles
-  React.useEffect(() => {
-    async function loadData() {
-      try {
-        const [especesRes, famillesRes] = await Promise.all([
-          fetch("/api/especes?pageSize=500"),
-          fetch("/api/familles"),
-        ])
-        if (especesRes.ok) {
-          const data = await especesRes.json()
-          setEspeces(data.data || data)
-        }
-        if (famillesRes.ok) {
-          const data = await famillesRes.json()
-          setFamilles(data)
-        }
-      } catch (error) {
-        console.error("Erreur chargement donnees:", error)
-      }
-    }
-    loadData()
-  }, [])
+  const listes = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "espèces": { url: "/api/especes?pageSize=500", recevoir: (json) => setEspeces(lignesDe<Espece>(json)) },
+    "familles botaniques": { url: "/api/familles", recevoir: (json) => setFamilles(lignesDe<Famille>(json)) },
+  }), []))
 
   const form = useForm<CreateAssociationInput>({
     resolver: zodResolver(createAssociationSchema),
@@ -251,6 +235,7 @@ export default function NewAssociationPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                <ListesNonLues listes={listes} suite="" />
                 {fields.map((field, index) => (
                   <div key={field.id} className="flex gap-2 items-start p-3 bg-slate-50 rounded-lg">
                     <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-2">

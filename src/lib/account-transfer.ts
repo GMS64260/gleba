@@ -39,6 +39,7 @@ import {
   type ModeleRestaure,
 } from "@/lib/portabilite/referentiels-personnels"
 import { avertissementConservees, avertissementLiensPerdus, LignesRestantes, reecrireLigne, resteTelleQuelle, vientDuCompte } from "@/lib/portabilite/lignes-restantes"
+import { ordreDeCreation } from "@/lib/portabilite/ordre-creation"
 import { sansCoordonneesBancaires } from "@/lib/comptabilite/fournisseur-public"
 import { FUSEAU_PAR_DEFAUT, FUSEAUX_PROPOSES, RETENTION_MESURES_JOURS, SEUIL_MESURES_BRUTES_EXPORT } from "@/lib/capteurs/connecteurs"
 import { marquerAgregatsSansBrut } from "@/lib/capteurs/agregats"
@@ -579,44 +580,10 @@ interface PendingPatch {
   oldValue: unknown
 }
 
-/** Ordre topologique des modèles owned/child selon leurs FK internes (Kahn). */
+/** Modèles owned/child dans l'ordre où leurs lignes se créent (`ordreDeCreation`). */
 function topoOrder(manifest: Map<string, ModelMeta>, models: ModelMeta[]): ModelMeta[] {
-  const names = new Set(models.map((m) => m.name))
-  const indeg = new Map<string, number>()
-  const deps = new Map<string, Set<string>>() // model → modèles dont il dépend
-  for (const m of models) {
-    deps.set(m.name, new Set())
-  }
-  for (const m of models) {
-    for (const r of m.rels) {
-      // dépendance uniquement vers un autre modèle de l'ensemble, hors auto-réf
-      if (names.has(r.targetModel) && r.targetModel !== m.name) {
-        deps.get(m.name)!.add(r.targetModel)
-      }
-    }
-  }
-  for (const m of models) {
-    indeg.set(m.name, deps.get(m.name)!.size)
-  }
-  const queue = models.filter((m) => indeg.get(m.name) === 0).map((m) => m.name)
-  const order: string[] = []
-  while (queue.length) {
-    const n = queue.shift()!
-    order.push(n)
-    for (const m of models) {
-      if (deps.get(m.name)!.has(n)) {
-        deps.get(m.name)!.delete(n)
-        indeg.set(m.name, indeg.get(m.name)! - 1)
-        if (indeg.get(m.name) === 0) queue.push(m.name)
-      }
-    }
-  }
-  // cycles éventuels : on ajoute les modèles restants dans un ordre arbitraire
-  // (leurs FK non résolues seront patchées en second passage)
-  for (const m of models) {
-    if (!order.includes(m.name)) order.push(m.name)
-  }
-  return order.map((n) => manifest.get(n)!).filter(Boolean)
+  const cibles = (m: ModelMeta, nullable: boolean) => m.rels.filter((r) => r.nullable === nullable).map((r) => r.targetModel)
+  return ordreDeCreation(models.map((m) => ({ nom: m.name, requis: cibles(m, false), facultatifs: cibles(m, true) }))).map((nom) => manifest.get(nom)!)
 }
 
 /**

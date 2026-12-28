@@ -65,15 +65,16 @@ export function placesEnDouble<A extends ArbreRepere>(arbres: readonly A[]): Map
   return new Map([...occupants].filter(([, a]) => a.length > 1))
 }
 
-/** Dernier occupant de chaque place qu'aucun arbre vivant n'occupe plus. */
-export function placesVacantes<A extends ArbreRepere>(arbres: readonly A[]): A[] {
+/** Dernier occupant de chaque place qu'aucun arbre vivant n'occupe plus. `anciens` : tous ceux qui l'ont tenue, lui compris. */
+export function placesVacantes<A extends ArbreRepere>(arbres: readonly A[]): (A & { anciens: number[] })[] {
   const occupees = new Set(arbres.flatMap((a) => (estRetire(a) ? [] : [clePlace(a)])))
-  const vacantes = new Map<string, A>()
+  const vacantes = new Map<string, A & { anciens: number[] }>()
   for (const arbre of arbres) {
     const cle = estRetire(arbre) ? clePlace(arbre) : null
     if (!cle || occupees.has(cle)) continue
     const connu = vacantes.get(cle)
-    if (!connu || connu.id < arbre.id) vacantes.set(cle, arbre)
+    const anciens = [...(connu?.anciens ?? []), arbre.id]
+    vacantes.set(cle, { ...(connu && connu.id > arbre.id ? connu : arbre), anciens })
   }
   return [...vacantes.values()]
 }

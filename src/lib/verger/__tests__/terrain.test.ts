@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { saisonAPreparer } from '../annee-calendrier'
 import { detailArbre, libelleArbreChoix } from '../choix-arbre'
 import { chronologieGreffes, controleConseille, peutRegreffer } from '../greffes'
-import { lireLignesCampagne, plantsEnInventaire, resteAInventorier, totalLignes } from '../lignes-campagne'
-import { bilanMateriel, jourDeSoldeNegatif, phraseSolde } from '../materiel-vegetal'
+import { horsDeCesLots, lireLignesCampagne, plantsCorriges, plantsEnInventaire, resteAInventorier, totalLignes } from '../lignes-campagne'
+import { bilanMateriel, jourDeSoldeNegatif, MOTIF_PORTE_GREFFES, phraseSolde, prochainControleApres, sortieJumelle } from '../materiel-vegetal'
 import { bilanLot, nomsIndividuels, phraseBilanLot } from '../mouvements-lot'
 import { arbresDeLaPortee, aUnePosition, libellePortee, planches } from '../portee-action'
 import { libellePorteGreffe, situationPorteGreffe } from '../porte-greffe-situation'
@@ -35,6 +35,8 @@ describe('repère de terrain', () => {
     const mort = { id: 1, ...p, etat: 'mort' }, jeune = { id: 2, ...p, rang: 'b', etat: 'bon' }, autre = { id: 3, ...p, etat: null }
     expect(placesVacantes([mort]).map((a) => a.id)).toEqual([1])
     expect(placesVacantes([mort, jeune])).toEqual([])
+    // Deux morts à la suite : la place porte le dernier, et se retrouve aussi depuis la fiche du premier.
+    expect(placesVacantes([{ ...jeune, etat: 'mort' }, mort]).map((a) => [a.id, [...a.anciens].sort()])).toEqual([[2, [1, 2]]])
     expect([...placesEnDouble([mort, jeune]).values()]).toEqual([])
     expect([...placesEnDouble([mort, jeune, autre]).values()][0].map((a) => a.id)).toEqual([2, 3])
     expect(clePlace({ ...p, parcelleGeoId: 'q' })).not.toBe(clePlace(p))
@@ -98,6 +100,25 @@ describe('réserve et pépinière', () => {
   })
 })
 
+describe('gestes de la réserve', () => {
+  it('un contrôle à venir tient ; échu, le geste l’honore et le suivant n’attend que des boutures sans racines', () => {
+    expect(prochainControleApres('2026-04-20', '2026-04-10', 4)).toBe('2026-04-20')
+    expect(prochainControleApres('2026-04-10', '2026-04-10', 0)).toBe('')
+    expect(prochainControleApres('2026-04-10', '2026-04-10', 4)).toBe(controleConseille('2026-04-10'))
+    expect(prochainControleApres(null, '2026-04-10', 4)).toBe('')
+  })
+  it('greffe sur table : les deux sorties d’une même saisie se retrouvent, pas deux sorties voisines', () => {
+    const sortie = (o: object) => ({ id: 1, materielId: 1, type: 'utilisation', quantite: 8, date: '2026-03-01', motif: null, greffeId: null, createdAt: '2026-03-01T10:00:00.000Z', ...o })
+    const greffons = sortie({}), porteGreffes = sortie({ id: 2, materielId: 2, motif: `${MOTIF_PORTE_GREFFES}Greffons 2026 »` })
+    expect(sortieJumelle(greffons, [porteGreffes])?.id).toBe(2)
+    expect(sortieJumelle(porteGreffes, [greffons])?.id).toBe(1)
+    expect(sortieJumelle(greffons, [sortie({ id: 3, materielId: 3 })])).toBeNull()
+    expect(sortieJumelle(greffons, [{ ...porteGreffes, createdAt: '2026-03-01T10:01:00.000Z' }])).toBeNull()
+    expect(sortieJumelle(greffons, [{ ...porteGreffes, quantite: 7 }])).toBeNull()
+    expect(sortieJumelle(sortie({ greffeId: 5 }), [porteGreffes])).toBeNull()
+  })
+})
+
 describe('greffes', () => {
   const greffe = (id: number, date: string, precedenteId: number | null = null, resultat = 'a_controler') => ({ id, date, precedenteId, resultat, emplacement: null, varieteGreffon: 'Reinette' })
   it('une nouvelle tentative reste avec l’ancienne, la dernière d’abord ; une boucle ne bloque pas', () => {
@@ -129,6 +150,29 @@ describe('rangs d’une campagne', () => {
   })
 })
 
+describe('plants d’une campagne corrigés', () => {
+  const [un, deux] = [{ id: 1, nombrePlants: 8 }, { id: 2, nombrePlants: 4 }]
+  it('un seul rang suit le nombre de la campagne', () => {
+    const r = plantsCorriges([un], { nombrePlants: 10 }, 10, 8)
+    expect([...r.voulus]).toEqual([[1, 10]])
+    expect(r.total).toBe(10)
+    expect(() => plantsCorriges([un], { nombrePlants: null }, null, 8)).toThrow(/au moins 1 plant/)
+  })
+  it('plusieurs rangs se corrigent un par un, la campagne en porte la somme', () => {
+    const r = plantsCorriges([un, deux], { lignes: [{ id: 2, nombrePlants: 6 }] }, undefined, 12)
+    expect([...r.voulus]).toEqual([[2, 6]])
+    expect(r.total).toBe(14)
+    expect(() => plantsCorriges([un, deux], { nombrePlants: 20 }, 20, 12)).toThrow(/2 rangs/)
+    // Un formulaire qui renvoie le nombre inchangé n'est pas une correction.
+    expect(plantsCorriges([un, deux], { nombrePlants: 12 }, 12, 12)).toEqual({ voulus: new Map(), total: 12 })
+    expect(() => plantsCorriges([un], { lignes: [{ id: 9, nombrePlants: 1 }] }, undefined, 8)).toThrow(/introuvable/)
+  })
+  it('un arbre passé en fiche ne se compte pas deux fois quand son lot est sur le même rang', () => {
+    const arbres = [{ lotOrigineId: 5 }, { lotOrigineId: 6 }, { lotOrigineId: null }]
+    expect(horsDeCesLots(arbres, [{ id: 5 }])).toEqual([arbres[1], arbres[2]])
+  })
+})
+
 describe('saison à préparer', () => {
   it('l’an prochain dès octobre', () => {
     expect(saisonAPreparer(new Date(2026, 8, 30))).toBe(2026)
@@ -152,6 +196,13 @@ describe('kilos présents et kilos vendables', () => {
     const s = stockVendable([lot(3, { ...promis, prixKg: null }), lot(2, promis), lot(1, { ...promis, datePeremption: jourPasse(1) }), lot(4, { groupeVente: 'poirier' })])
     expect(s).toMatchObject({ present: 48, perime: 12, reserve: 15, vendable: 21, valeur: 36, lotsSansPrix: 1 })
     expect([1, 2, 3, 4].map((id) => s.parLot.get(id)!.reserve)).toEqual([0, 12, 3, 0])
+  })
+  it('partis au marché, des kilos sont présents mais plus à vendre ici ; une commande se sert sur le reste', () => {
+    const s = stockVendable([lot(1, { quantite: 20, affecteMarche: 15, groupeVente: 'pomme', promisBoutique: 8 }), lot(2, { quantite: 10, groupeVente: 'pomme', promisBoutique: 8 })])
+    expect(s).toMatchObject({ present: 30, marche: 15, reserve: 8, vendable: 7 })
+    expect(s.parLot.get(1)).toMatchObject({ marche: 15, reserve: 5, vendable: 0 })
+    // Plus que le lot n'en porte : jamais de disponible négatif.
+    expect(stockVendable([lot(1, { quantite: 3, affecteMarche: 5 })])).toMatchObject({ marche: 3, vendable: 0 })
   })
   it('un lot entamé par un bon de livraison ne compte que son reste', () => {
     expect(stockVendable([lot(1, { stockDisponibleCommercial: 4.5 })])).toMatchObject({ present: 4.5, vendable: 4.5, valeur: 13.5 })

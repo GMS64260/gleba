@@ -8,33 +8,43 @@ import { NextRequest } from 'next/server'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const auth = vi.hoisted(() => ({ id: '' }))
+/** Kilos emportés au marché : la caisse n'est pas dans la version publique. */
+const marche = vi.hoisted(() => new Map<string, number>())
+vi.mock('@/lib/caisse/reservations', async (originale) => {
+  const vraie = await originale<typeof import('@/lib/caisse/reservations')>()
+  return { ...vraie, quantitesCaisse: async (...args: Parameters<typeof vraie.quantitesCaisse>) => (marche.size ? marche : vraie.quantitesCaisse(...args)) }
+})
 vi.mock('@/lib/auth-utils', () => ({
   requireAuthApi: async () => ({ error: null, session: { user: { id: auth.id, acteurId: auth.id, role: 'USER', estProprietaireExploitation: true, peutEcrireExploitation: true } } }),
 }))
 
 import db from '@/lib/prisma'
 import { GET as LIRE_ARBRE, PUT as MODIFIER_ARBRE } from '@/app/api/arbres/[id]/route'
+import { POST as DUPLIQUER } from '@/app/api/arbres/[id]/dupliquer/route'
 import { POST as GENERER } from '@/app/api/arbres/[id]/generer-calendrier/route'
 import { POST as CREER_ARBRE } from '@/app/api/arbres/route'
 import { POST as CREER_CAMPAGNE } from '@/app/api/arbres/campagnes/route'
-import { GET as LIRE_CAMPAGNE } from '@/app/api/arbres/campagnes/[id]/route'
+import { GET as LIRE_CAMPAGNE, PUT as MODIFIER_CAMPAGNE } from '@/app/api/arbres/campagnes/[id]/route'
 import { GET as LIRE_INVENTAIRE, POST as INVENTORIER } from '@/app/api/arbres/campagnes/[id]/inventaire/route'
 import { POST as OBSERVER } from '@/app/api/arbres/campagnes/[id]/observations/route'
 import { GET as LISTER_GREFFES, POST as GREFFER } from '@/app/api/arbres/greffes/route'
 import { DELETE as SUPPRIMER_GREFFE, PATCH as NOTER_REPRISE } from '@/app/api/arbres/greffes/[id]/route'
-import { POST as CREER_LOT } from '@/app/api/arbres/lots/route'
+import { PATCH as MODIFIER_LOT, POST as CREER_LOT } from '@/app/api/arbres/lots/route'
 import { POST as PASSER_EN_FICHES } from '@/app/api/arbres/lots/[id]/individualiser/route'
 import { DELETE as ANNULER_MOUVEMENT, GET as MOUVEMENTS_LOT, POST as MOUVOIR } from '@/app/api/arbres/lots/[id]/mouvements/route'
 import { GET as RESERVE, POST as METTRE_EN_RESERVE } from '@/app/api/arbres/materiel/route'
 import { DELETE as SUPPRIMER_MATERIEL } from '@/app/api/arbres/materiel/[id]/route'
 import { GET as ETIQUETTE_LOT } from '@/app/api/arbres/materiel/[id]/etiquette/route'
 import { DELETE as ANNULER_GESTE, POST as NOTER_GESTE } from '@/app/api/arbres/materiel/[id]/mouvements/route'
+import { POST as NOTER_TRAVAIL } from '@/app/api/arbres/operations/route'
+import { PUT as MODIFIER_TRAVAIL } from '@/app/api/arbres/operations/[id]/route'
 import { POST as OPERER_EN_MASSE } from '@/app/api/arbres/operations/bulk/route'
 import { DELETE as DELIER, GET as RECOLTES_DU_TRAVAIL, POST as LIER } from '@/app/api/arbres/operations/[id]/recoltes/route'
 import { GET as PLACES_VACANTES } from '@/app/api/arbres/places-vacantes/route'
 import { POST as PREPARER } from '@/app/api/arbres/preparer-saison/route'
 import { GET as LISTER_RECOLTES, POST as RECOLTER } from '@/app/api/arbres/recoltes/route'
 import { POST as NUMEROTER } from '@/app/api/arbres/reperes/route'
+import { GET as REGISTRE_DES_INTERVENTIONS } from '@/app/api/interventions/route'
 import { DELETE as VIDER } from '@/app/api/user/delete-data/route'
 import { exportAccount, importAccount } from '@/lib/account-transfer'
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
@@ -211,7 +221,7 @@ describe.skipIf(!active)('verger : demandes de terrain', () => {
     expect(await lire(await OPERER_EN_MASSE(req('/api/arbres/operations/bulk', 'POST', { action: 'planifier', ids: retenues })), 200)).toMatchObject({ count: 2 })
     expect((await taches()).operations).toHaveLength(avant + 2)
     await preparer({ annee, arbreIds: arbres.map((a) => a.id) })
-    await lire(await GENERER(req(`/api/arbres/${memes[0].arbreId}/generer-calendrier`, 'POST', { annee }), params(memes[0].arbreId!)), 200)
+    await lire(await GENERER(req(`/api/arbres/${memes[0].arbreId}/generer-calendrier`, 'POST', { year: annee }), params(memes[0].arbreId!)), 200)
     const apres = await db.operationArbre.findMany({ where: { userId: auth.id, description: titre, fenetreDebut: memes[0].fenetreDebut } })
     expect(apres).toHaveLength(10)
     expect(apres.filter((o) => !o.aConfirmer).map((o) => o.id).sort()).toEqual([...retenues].sort())
@@ -292,6 +302,194 @@ describe.skipIf(!active)('verger : demandes de terrain', () => {
     const arbre = await planter({ variete: 'Golden' })
     await lire(await RECOLTER(req('/api/arbres/recoltes', 'POST', { arbreId: arbre.id, date: jour(), quantite: 12, prixKg: 3 })), 201)
     expect(await lire(await LISTER_RECOLTES(req('/api/arbres/recoltes', 'GET')), 200)).toMatchObject([{ groupeVente: 'pommier · golden', promisBoutique: 0, delaiAvantRecolte: false }])
+  })
+
+  // ── Contre-revue du 2026-12-28 : un cas vécu par constat ──
+  const noter = (corps: object, statut = 201) => NOTER_TRAVAIL(req('/api/arbres/operations', 'POST', corps)).then((r) => lire(r, statut))
+  const recoltes = async () => lire(await LISTER_RECOLTES(req('/api/arbres/recoltes', 'GET')), 200)
+  const reprise = (id: number, corps: object, statut = 200) => NOTER_REPRISE(req(`/api/arbres/greffes/${id}`, 'PATCH', corps), params(id)).then((r) => lire(r, statut))
+  const enMasse = (action: string, ids: number[]) => OPERER_EN_MASSE(req('/api/arbres/operations/bulk', 'POST', { action, ids })).then((r) => lire(r, 200))
+  const annulerGeste = (id: number, mouvementId: number, statut: number) => ANNULER_GESTE(req(`/api/arbres/materiel/${id}/mouvements?mouvementId=${mouvementId}`, 'DELETE'), params(id)).then((r) => lire(r, statut))
+  const planterCampagne = (id: number) => db.campagnePlantation.update({ where: { id }, data: { datePlantationReelle: new Date(`${jour(-20)}T00:00:00Z`) } })
+  const inventaire = async (id: number) => lire(await LIRE_INVENTAIRE(req(`/api/arbres/campagnes/${id}/inventaire`, 'GET'), params(id)), 200)
+
+  it('un arbre passé en fiche garde le délai du traitement que son lot avait reçu', async () => {
+    const lot = await lotDe20()
+    await noter({ lotArbresId: lot.id, type: 'traitement', produit: 'Fongicide', dar: 30, date: jour(-3), fait: true })
+    const { arbres: [avant] } = await enFiches(lot.id, { nombre: 2, effectifVu: 20 })
+    // Traité ce matin, après le passage : le lot seul est concerné. Un autre poirier n'a rien reçu.
+    const autre = await planter({ nom: 'Ailleurs', espece: 'Poirier', parcelleGeoId: await parcelleBis() })
+    for (const arbreId of [avant.id, autre.id]) await lire(await RECOLTER(req('/api/arbres/recoltes', 'POST', { arbreId, date: jour(), quantite: 4 })), 201)
+    const vues: { arbreId: number; delaiAvantRecolte: boolean }[] = await recoltes()
+    expect(vues.find((r) => r.arbreId === avant.id)!.delaiAvantRecolte).toBe(true)
+    expect(vues.find((r) => r.arbreId === autre.id)!.delaiAvantRecolte).toBe(false)
+  })
+
+  it('un travail fait sur tout le lot ne se propose plus aux arbres qui en sortent ; fait sur trois, il reste à tous', async () => {
+    const temoin = await planter({ nom: 'Témoin', espece: 'Poirier', parcelleGeoId: await parcelleBis(), datePlantation: jour(-300) })
+    const [entier, partiel] = await db.operationArbre.findMany({ where: { arbreId: temoin.id, aConfirmer: false, fenetreDebut: { lte: new Date() } }, orderBy: { id: 'asc' }, take: 2 })
+    expect(entier, 'aucun geste de saison commencé').toBeDefined()
+    const lot = await lotDe20()
+    const lePremierJour = (op: { fenetreDebut: Date | null }) => [op.fenetreDebut!.toLocaleDateString('sv-SE'), jour(-300)].sort()[1]
+    await noter({ lotArbresId: lot.id, type: entier.type, description: entier.description, date: lePremierJour(entier), fait: true })
+    if (partiel) await noter({ lotArbresId: lot.id, type: partiel.type, description: partiel.description, date: lePremierJour(partiel), fait: true, effectifConcerne: 3 })
+    const { arbres: [arbre] } = await enFiches(lot.id, { nombre: 1, effectifVu: 20 })
+    const titres = (await db.operationArbre.findMany({ where: { arbreId: arbre.id }, select: { description: true, fenetreDebut: true } })).map((o) => `${o.description}|${o.fenetreDebut?.toISOString()}`)
+    const cle = (o: { description: string | null; fenetreDebut: Date | null }) => `${o.description}|${o.fenetreDebut?.toISOString()}`
+    expect(titres).not.toContain(cle(entier))
+    if (partiel) expect(titres).toContain(cle(partiel))
+  })
+
+  it('type de l’arbre créé : la formation plantée, l’espèce, ou le choix fait à l’écran', async () => {
+    const lot = await lotDe20()
+    await enFiches(lot.id, { nombre: 1, effectifVu: 20, type: 'inconnu' }, 400)
+    await enFiches(lot.id, { nombre: 1, effectifVu: 20, type: 'petit_fruit' })
+    await enFiches(lot.id, { nombre: 1, effectifVu: 19 })
+    const { id } = await campagne({ nom: 'Haie du bas', typeFormation: 'haie', essenceLibre: 'Noisetier', lignes: [{ nombrePlants: 2 }] })
+    await planterCampagne(id)
+    await inventorier(id, { ligneId: (await inventaire(id)).lignes[0].id, mode: 'arbres' })
+    expect((await db.arbre.findMany({ where: { userId: auth.id }, orderBy: { id: 'asc' } })).map((a) => a.type)).toEqual(['petit_fruit', 'fruitier', 'haie', 'haie'])
+  })
+
+  it('une greffe cochée sur un travail chiffré porte sa dépense ; supprimée, le travail redevient prévu', async () => {
+    const arbre = await planter()
+    const prevu = await noter({ arbreId: arbre.id, type: 'greffe', description: 'Surgreffage', fait: false, datePrevue: jour(-2), cout: 40 })
+    const depenses = () => db.depenseManuelle.findMany({ where: { userId: auth.id }, select: { montant: true } })
+    expect(await depenses()).toEqual([])
+    const greffe = await greffer({ arbreId: arbre.id, operationArbreId: prevu.id, date: jour(-1) })
+    expect(await depenses()).toEqual([{ montant: 40 }])
+    await lire(await SUPPRIMER_GREFFE(req(`/api/arbres/greffes/${greffe.id}`, 'DELETE'), params(greffe.id)), 200)
+    expect(await depenses()).toEqual([])
+    const rendu = await db.operationArbre.findUniqueOrThrow({ where: { id: prevu.id } })
+    expect(rendu).toMatchObject({ fait: false, cout: 40 })
+    expect(rendu.date.toISOString().slice(0, 10)).toBe(jour(-2))
+  })
+
+  it('une date de greffe corrigée reste entre ses voisines et avant son contrôle, et le travail la suit', async () => {
+    const arbre = await planter()
+    const un = await greffer({ arbreId: arbre.id, date: jour(-60) })
+    await reprise(un.id, { resultat: 'echouee', dateResultat: jour(-30) })
+    const deux = await greffer({ arbreId: arbre.id, precedenteId: un.id, date: jour(-20) })
+    await reprise(un.id, { date: jour(-25) }, 400) // après son contrôle
+    await reprise(un.id, { date: jour(-10) }, 400) // après la suivante
+    await reprise(deux.id, { date: jour(-61) }, 400) // avant la précédente
+    await reprise(un.id, { date: jour(-55) })
+    expect((await db.operationArbre.findUniqueOrThrow({ where: { id: un.operationArbreId } })).date.toISOString().slice(0, 10)).toBe(jour(-55))
+  })
+
+  it('une reprise partielle à revoir se rappelle ; regreffée, l’ancienne se tait', async () => {
+    const arbre = await planter()
+    const greffe = await greffer({ arbreId: arbre.id, date: jour(-60), prochainControle: jour(-20) })
+    const controles = async () => (await getTachesVerger(auth.id, { start: new Date(jour(-7)), end: new Date(jour(7)) })).controles.map((c) => c.id)
+    // Le contrôle du jour honore le rendez-vous d'avant : il n'est plus en retard.
+    await reprise(greffe.id, { resultat: 'partielle', dateResultat: jour(-10), prochainControle: jour(-20) })
+    expect(await controles()).toEqual([])
+    await reprise(greffe.id, { resultat: 'partielle', dateResultat: jour(-10), prochainControle: jour(3) })
+    expect(await controles()).toEqual([greffe.id])
+    await greffer({ arbreId: arbre.id, precedenteId: greffe.id, date: jour(-2) })
+    expect(await controles()).toEqual([])
+  })
+
+  it('un repiquage ne s’annule pas tant que ses arbres sont au verger ; une greffe sur table rend les deux lots', async () => {
+    const pieds = await reserver({ nature: 'porte_greffe', nom: 'MM106', espece: 'Pommier', quantiteInitiale: 10 })
+    const dernierGeste = async (id: number) => (await reserve(id)).mouvements[0]
+    const { creation } = await geste(pieds.id, { type: 'repiquage', quantite: 3, creation: { genre: 'arbres', base: 'Franc', parcelleGeoId: parcelleId } })
+    const repiquage = await dernierGeste(pieds.id)
+    expect((await annulerGeste(pieds.id, repiquage.id, 409)).error).toContain('au verger')
+    // Arraché, il a quand même quitté la pépinière.
+    await db.arbre.updateMany({ where: { userId: auth.id, materielOrigineId: pieds.id }, data: { dateSuppression: new Date() } })
+    await annulerGeste(pieds.id, repiquage.id, 409)
+    expect(creation.nombre).toBe(3)
+    await db.arbre.deleteMany({ where: { userId: auth.id, materielOrigineId: pieds.id } })
+    await annulerGeste(pieds.id, repiquage.id, 200)
+
+    const greffons = await reserver({ nature: 'greffon', nom: 'Clochard', espece: 'Pommier', variete: 'Clochard', quantiteInitiale: 8 })
+    await geste(greffons.id, { type: 'utilisation', quantite: 5, porteGreffeLotId: pieds.id })
+    expect([(await reserve(greffons.id)).bilan.disponible, (await reserve(pieds.id)).bilan.disponible]).toEqual([3, 5])
+    await annulerGeste(greffons.id, (await dernierGeste(greffons.id)).id, 200)
+    expect([(await reserve(greffons.id)).bilan.disponible, (await reserve(pieds.id)).bilan.disponible]).toEqual([8, 10])
+  })
+
+  it('un lot déjà saisi se rattache une seule fois à son rang, arbres passés en fiches compris', async () => {
+    const lot = await CREER_LOT(req('/api/arbres/lots', 'POST', { nom: 'Rang A', espece: 'Poirier', variete: 'Williams', effectif: 7, parcelleGeoId: parcelleId, datePlantation: jour(-20) })).then((r) => lire(r, 201))
+    const { arbres: [fiche] } = await enFiches(lot.id, { nombre: 1, effectifVu: 7 })
+    const { id } = await campagne()
+    await planterCampagne(id)
+    const { lignes: [a, b], lotsDisponibles } = await inventaire(id)
+    expect(lotsDisponibles).toMatchObject([{ id: lot.id, plants: 7 }])
+    await inventorier(id, { ligneId: a.id, mode: 'rattacher_lot', lotId: lot.id })
+    expect((await inventaire(id)).lignes.map((l: { reste: number }) => l.reste)).toEqual([0, 5])
+    await inventorier(id, { ligneId: b.id, mode: 'rattacher_lot', lotId: lot.id }, 409)
+    // L'arbre sorti du lot compte déjà avec lui.
+    await inventorier(id, { ligneId: b.id, mode: 'rattacher', arbreIds: [fiche.id] }, 409)
+    expect((await inventaire(id)).lotsDisponibles).toEqual([])
+  })
+
+  it('le nombre de plants se corrige rang par rang, jamais sous ce qui est à l’inventaire', async () => {
+    const corriger = (id: number, corps: object, statut = 200) => MODIFIER_CAMPAGNE(req(`/api/arbres/campagnes/${id}`, 'PUT', corps), params(id)).then((r) => lire(r, statut))
+    const seul = await campagne({ nom: 'Un rang', lignes: [{ nombrePlants: 4 }] })
+    await corriger(seul.id, { nombrePlants: 6 })
+    expect(await db.ligneCampagne.findFirst({ where: { campagneId: seul.id } })).toMatchObject({ nombrePlants: 6 })
+    const { id } = await campagne()
+    await corriger(id, { nombrePlants: 20 }, 409)
+    const { lignes: [a, b] } = await inventaire(id)
+    await corriger(id, { lignes: [{ id: b.id, nombrePlants: 8 }] })
+    expect(await db.campagnePlantation.findUnique({ where: { id } })).toMatchObject({ nombrePlants: 15 })
+    await planterCampagne(id)
+    await inventorier(id, { ligneId: a.id, mode: 'arbres' })
+    await corriger(id, { lignes: [{ id: a.id, nombrePlants: 5 }] }, 409)
+    expect(await db.ligneCampagne.findUnique({ where: { id: a.id } })).toMatchObject({ nombrePlants: 7 })
+  })
+
+  it('une proposition dont la saison est passée ne se planifie plus, elle se solde ; décochée, elle se propose à nouveau', async () => {
+    const arbre = await planter()
+    const proposer = (champs: object) => db.operationArbre.create({ data: { userId: auth.id, arbreId: arbre.id, type: 'traitement', description: 'Bouillie', notes: 'auto:calendrier', aConfirmer: true, fait: false, date: new Date(), datePrevue: new Date(), ...champs } })
+    const passee = await proposer({ fenetreDebut: new Date(`${jour(-60)}T00:00:00Z`), dateLimite: new Date(`${jour(-30)}T00:00:00Z`), datePrevue: new Date(`${jour(-45)}T00:00:00Z`) })
+    expect(await enMasse('planifier', [passee.id])).toMatchObject({ count: 0 })
+    expect(await enMasse('solder', [passee.id])).toMatchObject({ count: 1 })
+
+    const ouverte = await proposer({ fenetreDebut: new Date(`${jour(-5)}T00:00:00Z`), dateLimite: new Date(`${jour(20)}T00:00:00Z`) })
+    const etat = () => db.operationArbre.findUniqueOrThrow({ where: { id: ouverte.id } })
+    const modifier = (corps: object) => MODIFIER_TRAVAIL(req(`/api/arbres/operations/${ouverte.id}`, 'PUT', corps), params(ouverte.id)).then((r) => lire(r, 200))
+    await enMasse('fait', [ouverte.id])
+    // Fait, il est au registre, même s'il n'avait jamais été planifié.
+    const registre = await lire(await REGISTRE_DES_INTERVENTIONS(req(`/api/interventions?year=${new Date().getFullYear()}`, 'GET')), 200)
+    expect((registre.data ?? registre).filter((i: { source: string }) => i.source === 'operation_arbre')).toHaveLength(1)
+    await modifier({ fait: false })
+    expect(await etat()).toMatchObject({ fait: false, aConfirmer: true })
+    // Chiffré, c'est qu'on compte le faire.
+    await modifier({ cout: 12 })
+    expect(await etat()).toMatchObject({ aConfirmer: false, cout: 12 })
+  })
+
+  it('des kilos partis au marché restent présents, et ne sont plus à vendre ici', async () => {
+    const arbre = await planter({ variete: 'Golden' })
+    const recolte = await lire(await RECOLTER(req('/api/arbres/recoltes', 'POST', { arbreId: arbre.id, date: jour(), quantite: 12, prixKg: 3 })), 201)
+    marche.set(`fruit:${recolte.id}:kg`, 5)
+    try { expect(await recoltes()).toMatchObject([{ affecteMarche: 5 }]) } finally { marche.clear() }
+    expect(await recoltes()).toMatchObject([{ affecteMarche: 0 }])
+  })
+
+  it('un lot vidé ne se rouvre pas sur un verger suivi arbre par arbre ; sinon, avec le nombre d’arbres', async () => {
+    const lot = await lotDe20()
+    const { mouvement } = await mouvoir(lot.id, { type: 'perte', quantite: 20 })
+    const rouvrir = (corps: object, statut: number) => MODIFIER_LOT(req('/api/arbres/lots', 'PATCH', { id: lot.id, closLe: null, ...corps })).then((r) => lire(r, statut))
+    const replante = await planter({ nom: 'Replanté', espece: 'Poirier' })
+    expect((await lire(await ANNULER_MOUVEMENT(req(`/api/arbres/lots/${lot.id}/mouvements?mouvementId=${mouvement.id}`, 'DELETE'), params(lot.id)), 409)).error).toContain('Replanté')
+    await rouvrir({ effectif: 5, effectifVu: 0 }, 409)
+    await db.arbre.delete({ where: { id: replante.id } })
+    await rouvrir({}, 400)
+    await rouvrir({ effectif: 5, effectifVu: 0 }, 200)
+    expect(await db.lotArbres.findUnique({ where: { id: lot.id }, include: { mouvements: { orderBy: { id: 'asc' } } } })).toMatchObject({ effectif: 5, closLe: null, mouvements: [{ type: 'perte' }, { type: 'correction', quantite: 5 }] })
+  })
+
+  it('à côté du reste de son lot, un arbre passé en fiche se duplique, et se remplace quand il meurt', async () => {
+    const lot = await lotDe20()
+    const { arbres: [arbre] } = await enFiches(lot.id, { nombre: 1, effectifVu: 20, rang: 'B', placeDepart: 4 })
+    await lire(await DUPLIQUER(req(`/api/arbres/${arbre.id}/dupliquer`, 'POST', {}), params(arbre.id)), 201)
+    await planter({ nom: 'Étranger au lot', espece: 'Poirier' }, 409)
+    await db.arbre.update({ where: { id: arbre.id }, data: { etat: 'mort' } })
+    await planter({ nom: 'Remplaçant', espece: 'Poirier', rang: 'B', place: 4 })
   })
 
   it('« Effacer toutes mes données » emporte la pépinière, et la sauvegarde rend tout le suivi', async () => {

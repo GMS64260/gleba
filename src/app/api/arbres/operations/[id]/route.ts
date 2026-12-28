@@ -27,6 +27,9 @@ import {
   operationAuRegistre,
 } from "@/lib/tracabilite/historique-phyto"
 import { createDepenseFromOperationArbre, deleteAutoEntry } from "@/lib/auto-compta"
+import { jourCivilStocke } from "@/lib/jour-civil"
+import { reporteApresLaFenetre } from "@/lib/operation-arbre-statut"
+import { porteUneSaisie } from "@/lib/verger/recalcul-calendrier"
 
 interface Params {
   params: Promise<{ id: string }>
@@ -189,6 +192,12 @@ export async function PUT(request: NextRequest, { params }: Params) {
               date: body.date ? new Date(body.date) : existing.date,
             })
           : null
+      const datePrevue = body.datePrevue !== undefined ? (body.datePrevue ? new Date(body.datePrevue) : null) : undefined
+      const redatee = !!datePrevue && jourCivilStocke(datePrevue) !== jourCivilStocke(existing.datePrevue)
+      // Une proposition datée, chiffrée, dosée ou confiée à quelqu'un est retenue.
+      // Faite, « fait » l'emporte : décochée, elle redevient ce qu'elle était.
+      const apres = { ...existing, ...Object.fromEntries(Object.entries({ ...body, ...mesures, cout: lectureCout.cout, dar: delai.dar, natureProduit: delai.natureProduit }).filter(([, v]) => v !== undefined)) }
+      const retenue = existing.aConfirmer && !apres.fait && (redatee || porteUneSaisie(apres))
       const operation = await tx.operationArbre.update({
       where: { id: operationId },
       data: {
@@ -203,7 +212,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
         quantite: mesures.quantite,
         unite: body.unite,
         cout: lectureCout.cout,
-        datePrevue: body.datePrevue !== undefined ? (body.datePrevue ? new Date(body.datePrevue) : null) : undefined,
+        datePrevue,
+        dateLimite: redatee && !apres.fait && reporteApresLaFenetre(datePrevue, existing.dateLimite) ? null : undefined,
         // Solde d'une fenêtre fermée sans réalisation, ou réouverture (null).
         // Valider une opération la déssolde : « fait » l'emporte sur « pas fait ».
         abandonneeLe:
@@ -213,8 +223,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
               ? (body.abandonneeLe ? new Date(body.abandonneeLe) : null)
               : undefined,
         fait: body.fait,
-        // « Planifier » lève la proposition ; réalisée, elle est décidée de fait.
-        aConfirmer: body.fait === true ? false : typeof body.aConfirmer === 'boolean' ? body.aConfirmer : undefined,
+        // « Planifier » lève la proposition.
+        aConfirmer: typeof body.aConfirmer === 'boolean' ? body.aConfirmer : retenue ? false : undefined,
         operateurId: operateur ? operateur.operateurId : undefined,
         notes: body.notes,
         dureeMinutes: mesures.dureeMinutes,

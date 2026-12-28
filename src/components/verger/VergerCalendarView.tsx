@@ -91,6 +91,8 @@ interface VergerCalendarViewProps {
   year: number
   /** Appelé quand le serveur a validé ou annulé une opération : les listes voisines se relisent. */
   onToggleFait?: () => void
+  /** Une récolte vient d'être pesée ou reliée : les chiffres voisins se relisent. */
+  onRecoltes?: () => void
   /** Compteur du parent : chaque changement fait relire les opérations (D365). */
   rafraichir?: number
 }
@@ -106,7 +108,7 @@ const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: stri
 
 const WEEK_DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 
-export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: VergerCalendarViewProps) {
+export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecoltes }: VergerCalendarViewProps) {
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [currentMonth, setCurrentMonth] = React.useState(() => {
@@ -263,7 +265,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
   return (
     <Card>
       <DelaiTraitementDialog operation={delaiOp} onClose={() => setDelaiOp(null)} />
-      <ApresRecolteDialog operation={recolteOp} onClose={() => setRecolteOp(null)} />
+      <ApresRecolteDialog operation={recolteOp} onClose={() => setRecolteOp(null)} onChange={onRecoltes} />
       {traitementFait}
       <CardHeader className="pb-2">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

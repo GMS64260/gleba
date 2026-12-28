@@ -15,6 +15,7 @@ import {
   estTypeArbreFruitier,
   libelleTypeArbre,
   messageTypeArbreInvalide,
+  typeArbreNaissant,
   typeArbrePourCategorieEspece,
 } from "../types-arbre"
 
@@ -46,6 +47,14 @@ describe("types d'arbre", () => {
       expect(categoriesEspecePourTypeArbre(type)).toContain(categorie)
     }
     expect(typeArbrePourCategorieEspece("legume")).toBeNull()
+  })
+
+  it("un arbre né d'un lot ou d'une campagne : la formation plantée, puis l'espèce, sinon fruitier", () => {
+    expect(typeArbreNaissant("arbre_fruitier", "haie")).toBe("haie")
+    expect(typeArbreNaissant("arbre_fruitier", "forestier_futaie")).toBe("forestier")
+    expect(typeArbreNaissant("petit_fruit", "verger")).toBe(typeArbrePourCategorieEspece("petit_fruit"))
+    expect(typeArbreNaissant("petit_fruit", null)).not.toBe("fruitier")
+    expect(typeArbreNaissant(null)).toBe("fruitier")
   })
 
   it("une liane produit des fruits : pollinisation, récoltes, étiquettes", () => {

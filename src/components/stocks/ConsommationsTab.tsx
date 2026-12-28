@@ -137,7 +137,7 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
         fetch('/api/destinations'),
       ])
 
-      setEchec(!consosRes.ok || !especesRes.ok)
+      setEchec(!consosRes.ok || !especesRes.ok || !destsRes.ok)
       if (consosRes.ok) {
         const data = await consosRes.json()
         setConsommations(data.consommations || [])

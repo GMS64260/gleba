@@ -63,6 +63,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { AnimalCombobox, type AnimalOption } from "@/components/elevage/AnimalCombobox"
 import { useToast } from "@/hooks/use-toast"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
@@ -306,6 +307,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
   const [limite, setLimite] = React.useState(PAS_LISTE)
   const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
+  const [lecturesRatees, setLecturesRatees] = React.useState<string[]>([])
   const [lots, setLots] = React.useState<LotVolaille[]>([])
   const [stats, setStats] = React.useState<OeufsStats | null>(null)
   const [stockOeufs, setStockOeufs] = React.useState<StockOeufs | null>(null)
@@ -377,6 +379,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
         fetch(`/api/elevage/stats?annee=${effectiveYear}`),
         fetch('/api/elevage/stock-oeufs'),
       ])
+      if (!actuelle()) return
+      setLecturesRatees([...(lotsRes.ok ? [] : ["lots de ponte"]), ...(statsRes.ok ? [] : ["taux de ponte"])])
 
       if (prodRes.ok) {
         const result = await prodRes.json()
@@ -864,6 +868,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
               <DialogDescription>{editingId ? `Édition de la collecte #${editingId}` : "Enregistrer la collecte du jour"}</DialogDescription>
             </DialogHeader>
             <form onSubmit={handleSubmit} onChange={() => setProductionSubmitError(null)} className="space-y-4">
+              <ListesNonLues listes={{ nonLues: lecturesRatees, enCours: isLoading, reessayer: () => void fetchData() }} suite="" />
               <div className="space-y-2">
                 <Label>Lot de pondeuses *</Label>
                 <Select
@@ -1914,6 +1919,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
   const [limite, setLimite] = React.useState(PAS_LISTE)
   const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
+  const [lecturesRatees, setLecturesRatees] = React.useState<string[]>([])
   const [lots, setLots] = React.useState<LotActif[]>([])
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
   const [especesChoisies, setEspeceFilter] = React.useState<Set<string>>(new Set())
@@ -1968,6 +1974,8 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
         fetch(`/api/elevage/abattages?limit=${limite}&${parametreAnnee(periode, anneeExercice)}`),
         fetch('/api/elevage/lots?statut=actif'),
       ])
+      if (!actuelle()) return
+      setLecturesRatees(lotsRes.ok ? [] : ["lots"])
       if (abatRes.ok) {
         const r = await abatRes.json()
         if (!actuelle()) return
@@ -2242,6 +2250,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
           <DialogContent className="max-w-md">
             <DialogHeader><DialogTitle>{editingId ? "Modifier l'abattage" : "Enregistrer un abattage"}</DialogTitle></DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4">
+              <ListesNonLues listes={{ nonLues: lecturesRatees, enCours: isLoading, reessayer: () => void fetchData() }} suite="" />
               {abattageEdite ? (
                 <div className="space-y-1">
                   <p className="text-sm font-medium">{abattageEdite.lot ? "Lot" : abattageEdite.animal ? "Animal" : "Lot ou animal"} : {sujetAbattage(abattageEdite)}</p>

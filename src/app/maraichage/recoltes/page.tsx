@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/table"
 import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { nomEspece } from "@/lib/especes/affichage"
 import { confirmDialog } from "@/lib/global-dialog"
 import { EtiquettesCaisses } from "@/components/etiquettes/EtiquettesCaisses"
@@ -169,6 +170,7 @@ export default function RecoltesPage() {
   const { toast } = useToast()
   const [data, setData] = React.useState<RecolteWithRelations[]>([])
   const [clients, setClients] = React.useState<Client[]>([])
+  const [clientsNonLus, setClientsNonLus] = React.useState(false)
   const [isLoading, setIsLoading] = React.useState(true)
   // Un échec de chargement est dit dans les onglets : « Aucune récolte en
   // stock » sous une erreur laissait croire le stock vide.
@@ -243,10 +245,10 @@ export default function RecoltesPage() {
       } else {
         throw new Error("Récoltes indisponibles")
       }
-      if (clientsRes.ok) {
-        const result = await clientsRes.json()
-        if (demande === demandeRef.current) setClients(result.data || [])
-      }
+      const clientsLus = clientsRes.ok ? await clientsRes.json().catch(() => null) : null
+      if (demande !== demandeRef.current) return
+      setClientsNonLus(clientsLus === null)
+      if (clientsLus) setClients(clientsLus.data || [])
     } catch {
       if (demande !== demandeRef.current) return
       // Les lignes d'un autre filtre ne restent pas sous le nouveau.
@@ -833,7 +835,7 @@ export default function RecoltesPage() {
                             </TableCell>
                             <TableCell className="text-right text-blue-600">
                               {r.valorisation && r.valorisation.source !== "aucune" ? (
-                                <span title={libelleValorisationLot(r.valorisation)}>
+                                <span title={libelleValorisationLot(r.valorisation, devise)}>
                                   {formatMontant(r.valorisation.valeur)}
                                   <span className="block text-[10px] text-muted-foreground">
                                     {devise === null ? "—" : formatPrixUnitaire(r.valorisation.prixUnitaire, devise)} {symbole} / {libelleUniteQuantite(r.valorisation.unite, 1)}, {libelleCourtValorisation(r.valorisation)}
@@ -1109,6 +1111,10 @@ export default function RecoltesPage() {
                     {selectedRecolte.culture?.variete && ` (${selectedRecolte.culture.variete.nom ?? selectedRecolte.culture.variete.id})`}
                   </p>
                 </div>
+                <ListesNonLues
+                  listes={{ nonLues: clientsNonLus ? ["clients"] : [], enCours: isLoading, reessayer: () => void fetchData() }}
+                  suite="Un nom tapé ici n’est pas relié à une fiche client."
+                />
                 <div>
                   <Label htmlFor="vente-client">Client</Label>
                   <Combobox

@@ -35,6 +35,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { lignesDe, lireListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { updateAssociationSchema, type UpdateAssociationInput } from "@/lib/validations/association"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 
@@ -97,14 +99,20 @@ export default function EditAssociationPage() {
     name: "details",
   })
 
+  // Listes de choix : non lues, elles se disent et se relancent, sans fermer la fiche.
+  const [listesNonLues, setListesNonLues] = React.useState<string[]>([])
+  const lireListes = React.useCallback(() => lireListesDeChoix({
+    "espèces": { url: "/api/especes?pageSize=500", recevoir: (json) => setEspeces(lignesDe<Espece>(json)) },
+    "familles botaniques": { url: "/api/familles", recevoir: (json) => setFamilles(lignesDe<Famille>(json)) },
+  }).then(setListesNonLues), [])
+
   // Charger les données
   React.useEffect(() => {
     async function loadData() {
       try {
-        const [associationRes, especesRes, famillesRes] = await Promise.all([
+        const [associationRes] = await Promise.all([
           fetch(`/api/associations/${id}`),
-          fetch("/api/especes?pageSize=500"),
-          fetch("/api/familles"),
+          lireListes(),
         ])
 
         if (!associationRes.ok) {
@@ -130,14 +138,6 @@ export default function EditAssociationPage() {
           })),
         })
 
-        if (especesRes.ok) {
-          const data = await especesRes.json()
-          setEspeces(data.data || data)
-        }
-        if (famillesRes.ok) {
-          const data = await famillesRes.json()
-          setFamilles(data)
-        }
       } catch {
         toast({
           variant: "destructive",
@@ -150,7 +150,7 @@ export default function EditAssociationPage() {
       }
     }
     loadData()
-  }, [id, form, router, toast])
+  }, [id, form, router, toast, lireListes])
 
   const onSubmit = async (data: UpdateAssociationInput) => {
     setIsSubmitting(true)
@@ -339,6 +339,7 @@ export default function EditAssociationPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                <ListesNonLues listes={{ nonLues: listesNonLues, enCours: false, reessayer: () => void lireListes() }} />
                 {fields.length === 0 && (
                   <p className="text-sm text-muted-foreground">
                     Aucune plante associée. Cliquez sur &quot;Ajouter une plante&quot; pour commencer.

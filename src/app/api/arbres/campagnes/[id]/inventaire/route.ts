@@ -1,7 +1,7 @@
 /**
  * Passage d'une campagne plantée à l'inventaire du verger.
- * GET   rangs, plants déjà inventoriés et fiches à rattacher
- * POST  { ligneId, mode: "rattacher" | "lot" | "arbres", nombre?, base?, arbreIds? }
+ * GET   rangs, plants déjà inventoriés, fiches et lots à rattacher
+ * POST  { ligneId, mode: "rattacher" | "rattacher_lot" | "lot" | "arbres", nombre?, base?, arbreIds?, lotId? }
  */
 import { NextRequest, NextResponse } from "next/server"
 import { creationRejouable } from "@/lib/api/creation-rejouable"

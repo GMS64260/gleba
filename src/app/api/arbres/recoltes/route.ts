@@ -18,6 +18,7 @@ import { chargerSuiviDesLignes } from "@/lib/comptabilite/suivi-ecriture"
 import { chargerSuiviCommercialVerger } from "@/lib/verger/suivi-commercial"
 import { lotVergerFigeEnListe } from "@/lib/verger/sortie-stock"
 import { estSortieDeCloture } from "@/lib/verger/statut-recolte-arbre"
+import { quantitesCaisse } from "@/lib/caisse/reservations"
 import { chargerMarchesDeCloture } from "@/lib/caisse/verger-caisse"
 
 // GET /api/arbres/recoltes
@@ -76,11 +77,12 @@ export async function GET(request: NextRequest) {
 
     const verdicts = await chargerVerdictsDarFruits(prisma, userId, recoltes)
     // Fruits promis à des commandes de la boutique, tous lots de la même variété confondus.
-    const retenu = await stockLieRetenu(prisma, userId)
+    // Un marché, lui, emporte des kilos d'un lot précis.
+    const [retenu, emportes] = await Promise.all([stockLieRetenu(prisma, userId), quantitesCaisse(prisma, userId)])
     const aVendre = (r: (typeof recoltes)[number]) => {
       if (r.statut !== 'en_stock') return {}
       const groupeVente = cleFruits(libelleFruits(cibleDe(r)))
-      return { groupeVente, promisBoutique: retenu.get(cleStockLie({ type: 'fruit', ref: groupeVente })) ?? 0, delaiAvantRecolte: verdicts.get(r.id)?.niveau === 'bloquant' }
+      return { groupeVente, promisBoutique: retenu.get(cleStockLie({ type: 'fruit', ref: groupeVente })) ?? 0, affecteMarche: emportes.get(`fruit:${r.id}:kg`) ?? 0, delaiAvantRecolte: verdicts.get(r.id)?.niveau === 'bloquant' }
     }
     const suivi = await chargerSuiviDesLignes(userId, recoltes.filter(r => r.statut === 'vendu').map(r => ({ id: String(r.id), source: 'RecolteArbre', sourceId: r.id, factureId: r.factureId })))
     const commercial = await chargerSuiviCommercialVerger(userId, 'fruit', recoltes.filter(r => r.stockDisponibleCommercial != null).map(r => r.id))

@@ -196,6 +196,9 @@ interface CoutsData {
 // Helpers
 // ============================================================
 
+/** Barres lisibles d'un coup d'œil ; le tableau porte toutes les espèces. */
+const ESPECES_DU_GRAPHIQUE = 15
+
 const formatNumber = (value: number, decimals = 1) =>
   new Intl.NumberFormat("fr-FR", { maximumFractionDigits: decimals }).format(value)
 
@@ -383,7 +386,6 @@ export default function CoutsProductionPage() {
         }
       })
       .sort((a, b) => b.margeKg - a.margeKg)
-      .slice(0, 15)
   }, [data?.parEspece])
 
   const semencesAPreciser = resumeSemences(data?.parCulture ?? [])
@@ -986,12 +988,13 @@ export default function CoutsProductionPage() {
                 </CardTitle>
                 <CardDescription>
                   Compare le coût de production au prix de vente moyen, dans l’unité de chaque espèce
+                  {profitabilityData.length > ESPECES_DU_GRAPHIQUE && `. Les ${ESPECES_DU_GRAPHIQUE} meilleures marges sur ${profitabilityData.length} espèces ; toutes sont dans le tableau.`}
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 {profitabilityData.length > 0 ? (
                   <ResponsiveContainer width="100%" height={350}>
-                    <BarChart data={profitabilityData}>
+                    <BarChart data={profitabilityData.slice(0, ESPECES_DU_GRAPHIQUE)}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                       <XAxis dataKey="name" tick={{ fontSize: 11 }} angle={-30} textAnchor="end" height={60} />
                       <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatMontant(Number(v))} />

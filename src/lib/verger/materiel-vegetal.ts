@@ -3,6 +3,7 @@
  * Le solde se calcule des mouvements datés, il ne se saisit jamais. Module pur.
  */
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { controleConseille } from './greffes'
 
 export const NATURES_MATERIEL = [
   { value: 'greffon', label: 'Greffons', singulier: 'greffon' },
@@ -78,4 +79,35 @@ const n = (x: number, mot: string, pluriel = `${mot}s`) => `${x} ${x > 1 ? pluri
 /** « 8 enracinées et 4 en attente » ; « 5 disponibles » pour une réserve. */
 export function phraseSolde(nature: string, b: BilanMateriel): string {
   return nature === 'bouture' ? `${n(b.disponible, 'enracinée')} et ${b.attente} en attente` : n(b.disponible, 'disponible')
+}
+
+/**
+ * Contrôle à prévoir après un geste daté : un rendez-vous à venir tient ; échu,
+ * ce geste l'honore, et le suivant ne se propose que si des boutures attendent
+ * encore leurs racines.
+ */
+export function prochainControleApres(prevu: string | null, jour: string, enAttente: number): string {
+  if (!prevu || !jour || prevu > jour) return prevu ?? ''
+  return enAttente > 0 ? controleConseille(jour) : ''
+}
+
+export interface SortieDeLot { id: number; materielId: number; type: string; quantite: number; date: Date | string; motif: string | null; greffeId: number | null; createdAt: Date | string }
+
+/** Début du motif noté sur le lot de porte-greffes d'une greffe sur table. */
+export const MOTIF_PORTE_GREFFES = 'Greffés avec « '
+const DUREE_MAX_DU_GESTE = 5_000
+
+/**
+ * Greffe sur table : une seule saisie sort les greffons d'un lot et les
+ * porte-greffes d'un autre. Les deux lignes, écrites au même instant,
+ * s'annulent ensemble. `autres` : les sorties des autres lots.
+ */
+export function sortieJumelle<M extends SortieDeLot>(geste: SortieDeLot, autres: readonly M[]): M | null {
+  if (geste.type !== 'utilisation' || geste.greffeId !== null) return null
+  const portePorteGreffes = (m: SortieDeLot) => m.motif?.startsWith(MOTIF_PORTE_GREFFES) ?? false
+  const ecart = (m: SortieDeLot) => Math.abs(new Date(m.createdAt).getTime() - new Date(geste.createdAt).getTime())
+  return autres
+    .filter((m) => m.type === 'utilisation' && m.greffeId === null && m.materielId !== geste.materielId && m.quantite === geste.quantite
+      && jourCivilStocke(m.date) === jourCivilStocke(geste.date) && portePorteGreffes(m) !== portePorteGreffes(geste) && ecart(m) <= DUREE_MAX_DU_GESTE)
+    .sort((a, b) => ecart(a) - ecart(b))[0] ?? null
 }

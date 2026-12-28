@@ -33,15 +33,19 @@ export async function lireListesDeChoix(listes: Record<string, ListeDeChoix>, en
   return echecs.filter((nom): nom is string => nom !== null)
 }
 
-/** `lire` doit être stable (`useCallback`) : une nouvelle fonction relance la lecture. */
-export function useListesDeChoix(lire: () => Promise<string[]>) {
+/**
+ * `lire` doit être stable (`useCallback`) : une nouvelle fonction relance la
+ * lecture. Une liste qui dépend d'un choix passe `encoreUtile` à
+ * `lireListesDeChoix` : la réponse du choix précédent ne se range plus.
+ */
+export function useListesDeChoix(lire: (encoreUtile: () => boolean) => Promise<string[]>) {
   const [nonLues, setNonLues] = React.useState<string[]>([])
   const [essai, setEssai] = React.useState(0)
   const [enCours, setEnCours] = React.useState(true)
   React.useEffect(() => {
     let actif = true
     setEnCours(true)
-    void lire().then((echecs) => {
+    void lire(() => actif).then((echecs) => {
       if (!actif) return
       setNonLues(echecs)
       setEnCours(false)

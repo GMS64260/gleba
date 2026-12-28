@@ -475,7 +475,9 @@ function SatelliteExport({ geometry, parcelleId }: { geometry: string; parcelleI
       // son contour administratif. Ils doivent faire partie de l'étendue de
       // l'orthophoto afin que 2D et 3D montrent leur vraie position.
       const arbresRes = await fetch(`/api/arbres?parcelle=${encodeURIComponent(parcelleId)}`)
-      const arbres = arbresRes.ok ? await arbresRes.json() : []
+      // Non lus, ils sortiraient du fond enregistré sans que rien ne le dise.
+      if (!arbresRes.ok) throw new Error("Les arbres de la parcelle n'ont pas pu être lus. Réessayez.")
+      const arbres = await arbresRes.json()
       const pointsGps: PointGps[] = (Array.isArray(arbres) ? arbres : [])
         .filter(
           (arbre: { gpsLat?: unknown; gpsLng?: unknown }) =>

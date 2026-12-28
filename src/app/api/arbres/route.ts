@@ -3,7 +3,7 @@ import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
 import { ErreurVerger } from '@/lib/verger/erreur'
 import { lireMesures, MESURES_ARBRE } from '@/lib/verger/mesures'
 import { lireRepere } from '@/lib/verger/repere'
-import { avertissementPlace } from '@/lib/verger/repere.server'
+import { avertissementPlace, lotDuRemplace } from '@/lib/verger/repere.server'
 import { lireObtention } from '@/lib/verger/porte-greffe-situation'
 /**
  * API Routes pour les Arbres et arbustes
@@ -280,7 +280,9 @@ async function creer(request: NextRequest) {
     const { arbre, calendrierGenere, placeOccupee } = await prisma.$transaction(async tx => {
       await verrouillerStockCommercial(tx, session!.user.id)
       // Une fiche ouverte pour un arbre déjà mort ne se compte pas : elle n'entre pas en conflit avec un lot.
-      if (body.etat !== "mort") await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [String(body.espece).trim(), especeResolue.espece])
+      if (body.etat !== "mort") {
+        await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [String(body.espece).trim(), especeResolue.espece], await lotDuRemplace(tx, session!.user.id, { ...repere, parcelleGeoId }))
+      }
       const arbre = await tx.arbre.create({
       data: {
         userId: session!.user.id,

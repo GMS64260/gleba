@@ -4,6 +4,8 @@
  * tout ce que la personne y a saisi (coût, produit, délai…) ; supprimer puis
  * recréer effaçait le coût prévu sans le dire (fiche du 2026-12-27).
  */
+import { startOfDay } from "date-fns"
+
 export interface GesteAncien {
   id: number
   type: string
@@ -16,6 +18,16 @@ export interface GesteAncien {
 }
 export interface GesteNouveau { type: string; description: string; datePrevue: Date; fenetreDebut: Date; dateLimite: Date }
 
+/** Ce qu'une personne a pu écrire sur un travail prévu. */
+export interface SaisiePortee {
+  cout: number | null; produit: string | null; quantite: number | null; dar: number | null; natureProduit: string | null
+  dureeMinutes: number | null; tempsHeures: number | null; operateurId: string | null; materiel: string[]
+}
+/** Chiffré, dosé ou confié à quelqu'un : ce travail n'est plus une simple proposition du calendrier. */
+export const porteUneSaisie = (op: SaisiePortee): boolean =>
+  op.materiel?.length > 0
+  || [op.cout, op.produit, op.quantite, op.dar, op.natureProduit, op.dureeMinutes, op.tempsHeures, op.operateurId].some((v) => v !== null && v !== undefined && v !== '' && v !== 0)
+
 export const libelleGeste = (description: string | null) => description?.split(" — ")[0].trim() || null
 
 const anneeAncienne = (g: GesteAncien) => (g.fenetreDebut ?? g.datePrevue ?? g.date).getFullYear()
@@ -25,7 +37,8 @@ const memeLibelle = (a: GesteAncien, n: GesteNouveau) => libelleGeste(a.descript
 const REGLES: ((a: GesteAncien, n: GesteNouveau) => boolean)[] = [
   (a, n) => memeLibelle(a, n) && a.fenetreDebut?.getTime() === n.fenetreDebut.getTime(),
   (a, n) => memeLibelle(a, n) && anneeAncienne(a) === n.fenetreDebut.getFullYear(),
-  (a, n) => a.fenetreDebut?.getTime() === n.fenetreDebut.getTime() && a.dateLimite?.getTime() === n.dateLimite.getTime(),
+  // Sans fin de fenêtre : la personne lui a choisi un jour après elle.
+  (a, n) => a.fenetreDebut?.getTime() === n.fenetreDebut.getTime() && (a.dateLimite === null || a.dateLimite.getTime() === n.dateLimite.getTime()),
 ]
 
 export function rapprocherGestes<A extends GesteAncien, N extends GesteNouveau>(anciens: A[], nouveaux: N[]) {
@@ -45,4 +58,18 @@ export function rapprocherGestes<A extends GesteAncien, N extends GesteNouveau>(
     aCreer = aCreer.filter((n) => !paires.some((p) => p.nouveau === n))
   }
   return { reconduits, retires: aPlacer, aCreer }
+}
+
+export interface TravailFait { type: string; description: string | null; date: Date }
+
+/**
+ * Gestes que l'arbre a déjà reçus dans le lot dont il sort : le rang taillé en
+ * janvier n'est plus à tailler une fois ses arbres passés en fiches. Deux
+ * traitements d'une même fenêtre ne se remplacent pas, sauf au même nom.
+ */
+export function sansTravauxFaits<N extends GesteNouveau>(gestes: readonly N[], faits: readonly TravailFait[]): N[] {
+  return gestes.filter((geste) => !faits.some((fait) =>
+    fait.type === geste.type
+    && (libelleGeste(fait.description) === libelleGeste(geste.description) || !['traitement', 'autre'].includes(fait.type))
+    && startOfDay(fait.date) >= startOfDay(geste.fenetreDebut) && startOfDay(fait.date) <= startOfDay(geste.dateLimite)))
 }

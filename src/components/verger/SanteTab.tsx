@@ -73,6 +73,8 @@ import { observationAuRegistre } from "@/lib/tracabilite/historique-phyto"
 import { DarField } from "@/components/phyto/DarField"
 import { MotifRectificationField } from "@/components/phyto/MotifRectificationField"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { jourCivilStocke, libelleJourCivil, jourAffiche } from "@/lib/jour-civil"
 
 interface Arbre {
@@ -150,9 +152,9 @@ const traitementVierge = () => ({
   zntRespectee: null as boolean | null,
 })
 
-/** Lots d'arbres du compte : illisibles, la saisie sur un arbre reste possible. */
-async function chargerLots(): Promise<LotArbresChoix[]> {
-  try { return (await lireLotsArbres(await fetch("/api/arbres/lots"))) ?? [] } catch { return [] }
+/** Lots d'arbres du compte, ou `null` : illisibles, la saisie sur un arbre reste possible et l'écran le dit. */
+async function chargerLots(): Promise<LotArbresChoix[] | null> {
+  try { return await lireLotsArbres(await fetch("/api/arbres/lots")) } catch { return null }
 }
 
 /** Date à venir : le traitement d'un arbre se planifie dans Interventions, celui d'un lot dans Opérations. */
@@ -312,6 +314,7 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
   const [observations, setObservations] = React.useState<Observation[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
   const [lots, setLots] = React.useState<LotArbresChoix[]>([])
+  const [ciblesNonLues, setCiblesNonLues] = React.useState<string[]>([])
   const [loading, setLoading] = React.useState(true)
   const [echec, setEchec] = React.useState(false)
   const [filterType, setFilterType] = React.useState("all")
@@ -385,7 +388,8 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
       setEchec(!observationsLues)
       if (observationsLues) setObservations(observationsLues)
       if (arbresLus) setArbres(arbresLus)
-      setLots(lotsLus)
+      if (lotsLus) setLots(lotsLus)
+      setCiblesNonLues([...(arbresLus ? [] : ["arbres"]), ...(lotsLus ? [] : ["lots d’arbres"])])
     } catch {
       if (estActuelle()) setEchec(true)
     } finally {
@@ -736,6 +740,7 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
+              <div className="col-span-2 empty:hidden"><ListesNonLues listes={{ nonLues: ciblesNonLues, enCours: loading, reessayer: () => void fetchData() }} suite="" /></div>
               <ChampCible id="observation-arbre" arbres={arbres} lots={lots} valeur={formData.cible}
                 onChange={(cible) => setFormData((courant) => ({ ...courant, cible, effectifConcerne: null }))}
                 enregistree={editingObs && { valeur: valeurCible(editingObs), ligne: editingObs }} />
@@ -1075,27 +1080,12 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
   // Un traitement ajouté ou rectifié change le cumul : le compteur cuivre se relit.
   const [versionCuivre, setVersionCuivre] = React.useState(0)
 
-  // Charge la liste des parcelles pour le dropdown
-  React.useEffect(() => {
-    fetch("/api/parcelles")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((data) => {
-        if (Array.isArray(data)) {
-          setParcelles(data.map((p: { id: string; nom: string }) => ({ id: p.id, nom: p.nom })))
-        } else if (data?.data && Array.isArray(data.data)) {
-          setParcelles(data.data.map((p: { id: string; nom: string }) => ({ id: p.id, nom: p.nom })))
-        }
-      })
-      .catch(() => {})
-  }, [])
-
-  React.useEffect(() => {
-    fetch("/api/arbres")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((data) => setArbres(Array.isArray(data) ? data : []))
-      .catch(() => {})
-    void chargerLots().then(setLots)
-  }, [])
+  // Cibles et parcelles du formulaire : non lues, l'écran le dit et les relit.
+  const listes = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "parcelles": { url: "/api/parcelles", recevoir: (json) => setParcelles(lignesDe<{ id: string; nom: string }>(json).map((p) => ({ id: p.id, nom: p.nom }))) },
+    "arbres": { url: "/api/arbres", recevoir: (json) => setArbres(lignesDe<Arbre>(json)) },
+    "lots d’arbres": { url: "/api/arbres/lots", recevoir: (json) => setLots(lignesDe<LotArbresChoix>(json)) },
+  }), []))
   const lot = lotChoisi(lots, addForm.cible)
   // Un autre lot choisi par erreur la détache, y revenir la rattache.
   const prevueId = addForm.cible === addForm.prevueSur ? addForm.operationPrevueId : ""
@@ -1554,6 +1544,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
             <DialogTitle>Ajouter un traitement phytosanitaire</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleAddSubmit} className="space-y-4">
+            <ListesNonLues listes={listes} suite="" />
             <div className="grid grid-cols-3 gap-4">
               <ChampCible id="traitement-arbre" arbres={arbres} lots={lots} valeur={addForm.cible}
                 onChange={(cible) => setAddForm((courant) => ({ ...courant, cible, effectifConcerne: null }))} />

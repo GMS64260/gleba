@@ -2,7 +2,7 @@
 
 /**
  * De la campagne à l'inventaire : ce que chaque rang a déjà donné, ce qui reste,
- * et trois façons de le passer au verger. Rouvrir la campagne ne propose que le reste.
+ * et comment le passer au verger : fiches ou lot à créer, ou déjà saisis. Rouvrir la campagne ne propose que le reste.
  */
 
 import * as React from "react"
@@ -16,10 +16,13 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "@/components/verger/EchecChargement"
 import { useToast } from "@/hooks/use-toast"
 import { jourAffiche } from "@/lib/jour-civil"
-import type { LigneInventaire } from "@/lib/verger/inventaire-campagne"
+import type { InventaireLu, LigneInventaire } from "@/lib/verger/inventaire-campagne"
 
-interface Inventaire { plantee: boolean; lignes: LigneInventaire[]; disponibles: { id: number; nom: string; variete: string | null; datePlantation: string | null }[] }
-type Mode = "arbres" | "lot" | "rattacher"
+type Inventaire = Omit<InventaireLu, "disponibles" | "lotsDisponibles"> & {
+  disponibles: (Omit<InventaireLu["disponibles"][number], "datePlantation"> & { datePlantation: string | null })[]
+  lotsDisponibles: (Omit<InventaireLu["lotsDisponibles"][number], "datePlantation"> & { datePlantation: string | null })[]
+}
+type Mode = "arbres" | "lot" | "rattacher" | "rattacher_lot"
 
 const plants = (n: number) => `${n} plant${n > 1 ? "s" : ""}`
 const nomLigne = (l: LigneInventaire) => [l.rang ? `Rang ${l.rang}` : null, l.variete ?? l.espece].filter(Boolean).join(", ") || "Plants de la campagne"
@@ -66,7 +69,7 @@ export function InventaireCampagne({ campagneId }: { campagneId: number }) {
               </details>
             )}
             {peutEcrire && inventaire.plantee && ligne.reste > 0 && (ouverte === i
-              ? <Passer campagneId={campagneId} ligne={ligne} disponibles={inventaire.disponibles} onAnnuler={() => setOuverte(null)} onFait={(lu) => { setInventaire(lu); setOuverte(null) }} onRelire={() => setTentative((n) => n + 1)} />
+              ? <Passer campagneId={campagneId} ligne={ligne} inventaire={inventaire} onAnnuler={() => setOuverte(null)} onFait={(lu) => { setInventaire(lu); setOuverte(null) }} onRelire={() => setTentative((n) => n + 1)} />
               : <Button type="button" className="h-11" onClick={() => setOuverte(i)}>Passer {plants(ligne.reste)} à l’inventaire</Button>)}
           </li>
         ))}
@@ -75,23 +78,26 @@ export function InventaireCampagne({ campagneId }: { campagneId: number }) {
   )
 }
 
-function Passer({ campagneId, ligne, disponibles, onAnnuler, onFait, onRelire }: {
+function Passer({ campagneId, ligne, inventaire, onAnnuler, onFait, onRelire }: {
   campagneId: number
   ligne: LigneInventaire
-  disponibles: Inventaire["disponibles"]
+  inventaire: Inventaire
   onAnnuler: () => void
   onFait: (inventaire: Inventaire) => void
   onRelire: () => void
 }) {
   const { toast } = useToast()
+  const { disponibles, disponiblesTronques, lotsDisponibles, surLaParcelle } = inventaire
   const [mode, setMode] = React.useState<Mode>("arbres")
   const [nombre, setNombre] = React.useState(String(ligne.reste))
   const [base, setBase] = React.useState([ligne.variete ?? ligne.espece, ligne.rang && `rang ${ligne.rang}`].filter(Boolean).join(" "))
   const [coches, setCoches] = React.useState<number[]>([])
+  const [lotId, setLotId] = React.useState("")
   const [envoi, setEnvoi] = React.useState(false)
   const [erreur, setErreur] = React.useState<string | null>(null)
   const id = React.useId()
-  const total = mode === "rattacher" ? coches.length : Number(nombre) || 0
+  const lotChoisi = lotsDisponibles.find((l) => String(l.id) === lotId)
+  const total = mode === "rattacher" ? coches.length : mode === "rattacher_lot" ? lotChoisi?.plants ?? 0 : Number(nombre) || 0
 
   const envoyer = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -102,7 +108,7 @@ function Passer({ campagneId, ligne, disponibles, onAnnuler, onFait, onRelire }:
       const res = await fetch(`/api/arbres/campagnes/${campagneId}/inventaire`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ligneId: ligne.id, mode, ...(mode === "rattacher" ? { arbreIds: coches } : { nombre: Number(nombre), base }) }),
+        body: JSON.stringify({ ligneId: ligne.id, mode, ...(mode === "rattacher" ? { arbreIds: coches } : mode === "rattacher_lot" ? { lotId: lotChoisi?.id } : { nombre: Number(nombre), base }) }),
       })
       const lu = await res.json().catch(() => null)
       if (!res.ok) {
@@ -110,7 +116,7 @@ function Passer({ campagneId, ligne, disponibles, onAnnuler, onFait, onRelire }:
         if (res.status === 409) onRelire()
         return
       }
-      toast({ title: mode === "lot" ? `Lot de ${plants(lu.nombre)} créé` : mode === "rattacher" ? `${lu.nombre} fiche${lu.nombre > 1 ? "s" : ""} rattachée${lu.nombre > 1 ? "s" : ""}` : `${lu.nombre} arbre${lu.nombre > 1 ? "s" : ""} créé${lu.nombre > 1 ? "s" : ""}`, description: mode === "arbres" ? "Leurs étiquettes s’impriment depuis l’onglet Arbres." : undefined })
+      toast({ title: mode === "lot" ? `Lot de ${plants(lu.nombre)} créé` : mode === "rattacher_lot" ? `Lot « ${lu.lot.nom} » rattaché, ${plants(lu.nombre)}` : mode === "rattacher" ? `${lu.nombre} fiche${lu.nombre > 1 ? "s" : ""} rattachée${lu.nombre > 1 ? "s" : ""}` : `${lu.nombre} arbre${lu.nombre > 1 ? "s" : ""} créé${lu.nombre > 1 ? "s" : ""}`, description: mode === "arbres" ? "Leurs étiquettes s’impriment depuis l’onglet Arbres." : undefined })
       onFait(lu.inventaire)
     } catch {
       setErreur("Vérifiez votre connexion, puis relisez l’inventaire avant de recommencer.")
@@ -128,11 +134,12 @@ function Passer({ campagneId, ligne, disponibles, onAnnuler, onFait, onRelire }:
           <option value="arbres">Créer une fiche par arbre</option>
           <option value="lot">Créer un lot suivi en une ligne</option>
           {disponibles.length > 0 && <option value="rattacher">Rattacher des fiches déjà saisies</option>}
+          {lotsDisponibles.length > 0 && <option value="rattacher_lot">Rattacher un lot déjà saisi</option>}
         </SelectNatif>
       </div>
       {mode === "rattacher" ? (
         <fieldset>
-          <legend className="text-sm font-medium">Fiches de la même parcelle, sans campagne</legend>
+          <legend className="text-sm font-medium">{surLaParcelle ? "Fiches de la même parcelle, sans campagne" : "Fiches du verger, sans campagne"}</legend>
           <ul className="max-h-56 divide-y overflow-y-auto rounded-md border">
             {disponibles.map((a) => (
               <li key={a.id}>
@@ -143,7 +150,16 @@ function Passer({ campagneId, ligne, disponibles, onAnnuler, onFait, onRelire }:
               </li>
             ))}
           </ul>
+          {disponiblesTronques && <p className="mt-1 text-xs text-muted-foreground">Seules les {disponibles.length} premières fiches, par nom, sont proposées. Rattachez celles-ci : les suivantes apparaîtront ensuite.</p>}
         </fieldset>
+      ) : mode === "rattacher_lot" ? (
+        <div>
+          <Label htmlFor={`${id}-lot`}>Lot {surLaParcelle ? "de la même parcelle" : "du verger"}, sans campagne *</Label>
+          <SelectNatif id={`${id}-lot`} required className="h-11" value={lotId} onChange={(e) => setLotId(e.target.value)}>
+            <option value="">Choisir</option>
+            {lotsDisponibles.map((l) => <option key={l.id} value={l.id}>{[l.nom, l.variete, plants(l.plants), l.datePlantation && `planté le ${jourAffiche(l.datePlantation)}`].filter(Boolean).join(", ")}</option>)}
+          </SelectNatif>
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
@@ -159,13 +175,14 @@ function Passer({ campagneId, ligne, disponibles, onAnnuler, onFait, onRelire }:
       <p className="text-xs text-muted-foreground" aria-live="polite">
         {total > ligne.reste ? `Il ne reste que ${plants(ligne.reste)} sur ce rang.`
           : mode === "lot" ? `Un lot de ${plants(total)} sera créé.`
+          : mode === "rattacher_lot" ? (lotChoisi ? `Ses ${plants(total)} comptent sur ce rang, pertes et arbres déjà en fiches compris.` : "")
           : mode === "rattacher" ? `${total} fiche${total > 1 ? "s" : ""} choisie${total > 1 ? "s" : ""} sur ${ligne.reste} plants à ajouter.`
           : `${total} fiche${total > 1 ? "s" : ""} : « ${base} 1 »${total > 1 ? `, « ${base} 2 »${total > 2 ? "…" : ""}` : ""}`}
       </p>
       {erreur && <p role="alert" className="text-sm text-destructive">{erreur}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" className="h-11" disabled={envoi} onClick={onAnnuler}>Annuler</Button>
-        <Button type="submit" className="h-11" disabled={envoi || total < 1 || total > ligne.reste}>{envoi ? "Enregistrement…" : mode === "lot" ? "Créer le lot" : mode === "rattacher" ? "Rattacher" : "Créer les arbres"}</Button>
+        <Button type="submit" className="h-11" disabled={envoi || total < 1 || total > ligne.reste}>{envoi ? "Enregistrement…" : mode === "lot" ? "Créer le lot" : mode === "rattacher" || mode === "rattacher_lot" ? "Rattacher" : "Créer les arbres"}</Button>
       </div>
     </form>
   )

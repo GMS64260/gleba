@@ -6,9 +6,11 @@
  */
 import { formatNombre } from '@/lib/format-utils'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
+import { LIBELLES_NATURE_PRODUIT, type NatureProduitDeclaree } from '@/lib/phyto/delai-avant-recolte'
 import { lireNombreSaisi } from '@/lib/saisie/nombre'
 import { notesAvecOperateur, notesSansOperateur, operateurDansNotes } from '@/lib/tracabilite/projection-phyto'
 import type { LigneCiblee } from './cible'
+import { corpsDelaiModifie } from './delai-traitement'
 
 export interface OperationDetail extends LigneCiblee {
   id: number
@@ -75,6 +77,7 @@ export function lignesDetail(op: OperationDetail, montant: (valeur: number) => s
     ['Consigne', op.description],
     ['Produit', op.produit],
     ['Quantité', op.quantite ? `${formatNombre(op.quantite, 6)}${op.unite ? ` ${op.unite}` : ''}` : null],
+    ['Nature du produit', op.natureProduit && (LIBELLES_NATURE_PRODUIT[op.natureProduit as NatureProduitDeclaree] ?? op.natureProduit)],
     ['Délai avant récolte', op.type === 'traitement' && (op.dar != null ? `${op.dar} j` : 'Non renseigné')],
     ['Durée', duree(op)],
     ['Intervenant', nomIntervenant(op)],
@@ -92,6 +95,8 @@ export interface SaisieCorrection {
   produit: string
   quantite: string
   unite: string
+  dar: string
+  natureProduit: string
   tempsHeures: string
   cout: string
   intervenant: string
@@ -104,6 +109,7 @@ const nombre = (v: number | null | undefined) => (v == null ? '' : String(v))
 export const saisieCorrection = (op: OperationDetail): SaisieCorrection => ({
   jour: jourCivilStocke(op.fait ? op.date : op.datePrevue ?? op.date) ?? '',
   description: op.description ?? '', produit: op.produit ?? '', quantite: nombre(op.quantite), unite: op.unite ?? '',
+  dar: nombre(op.dar), natureProduit: op.natureProduit ?? '',
   tempsHeures: nombre(op.tempsHeures), cout: nombre(op.cout), intervenant: nomIntervenant(op), materiel: op.materiel ?? [], notes: notesLisibles(op.notes),
 })
 
@@ -119,6 +125,7 @@ export function corpsCorrection(op: OperationDetail, saisie: SaisieCorrection): 
   for (const champ of ['quantite', 'tempsHeures', 'cout'] as const) {
     if (saisie[champ].trim() !== avant[champ]) corps[champ] = lireNombreSaisi(saisie[champ])
   }
+  if (op.type === 'traitement') Object.assign(corps, corpsDelaiModifie(op, saisie))
   if (JSON.stringify(saisie.materiel) !== JSON.stringify(avant.materiel)) corps.materiel = saisie.materiel
   const intervenantChange = saisie.intervenant.trim() !== avant.intervenant.trim()
   if (intervenantChange || saisie.notes.trim() !== avant.notes.trim()) {
