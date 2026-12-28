@@ -1,4 +1,4 @@
-import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { arrondiEuros, prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
 
 /** Même montant effectif pour le miroir, les listes, les marges, la TVA et le FEC. */
 export function montantVenteFruit(lot: { prixTotal?: number | null; prixKg?: number | null; quantite: number }) {
@@ -11,7 +11,7 @@ export function montantVenteFruit(lot: { prixTotal?: number | null; prixKg?: num
  * centime (1,51 €/kg reste 1,51 pour 3,78 €, FB-3G3DKR), sinon celui du total.
  */
 export function tarifVenteFruit(quantite: number, total: number, tarif: number | null | undefined) {
-  return tarif != null && arrondiEuros(quantite * tarif) === total ? tarif : total / quantite
+  return prixUnitaireDuMontant(quantite, total, tarif)
 }
 
 export function periodeVenteVerger(debut: Date, fin: Date) {

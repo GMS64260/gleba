@@ -30,6 +30,7 @@ vi.mock('@/lib/prisma', () => {
       findFirst: mocks.depenseFindFirst,
     },
     aliment: { findUnique: mocks.alimentFindUnique },
+    consommationAliment: { updateMany: vi.fn() },
     fertilisant: { findUnique: mocks.fertilisantFindUnique },
     campagnePlantation: { findFirst: mocks.campagneFindFirst },
     regimeTvaPeriode: { findMany: mocks.regimeFindMany },
@@ -328,6 +329,22 @@ describe('invariants auto-compta élevage', () => {
         sourceType: 'consommation_aliment',
       }),
     })
+  })
+
+  it("une quantité corrigée garde le prix au kilo d'origine, pas celui du coût arrondi", async () => {
+    mocks.alimentFindUnique.mockResolvedValue({ nom: 'Granulés', prix: 0.46, userStocks: [] })
+    const montantApres = async (quantite: number, avant: { quantite: number; montant: number; prixUnitaire: number | null }) => {
+      mocks.depenseCreate.mockClear()
+      mocks.depenseFindFirst.mockResolvedValue({ montant: avant.montant })
+      await createDepenseFromConsommationAliment('user-1', { id: 31, alimentId: 'granules', quantite }, undefined, { alimentId: 'granules', ...avant })
+      return mocks.depenseCreate.mock.calls[0][0].data.montant
+    }
+    expect(await montantApres(1.08, { quantite: 0.12, montant: 0.06, prixUnitaire: null })).toBe(0.5)
+    expect(await montantApres(1.35, { quantite: 1.08, montant: 0.5, prixUnitaire: 0.46 })).toBe(0.62)
+    // Tarif changé depuis : le prix gardé avec la note l'emporte.
+    mocks.alimentFindUnique.mockResolvedValue({ nom: 'Granulés', prix: 0.9, userStocks: [] })
+    expect(await montantApres(1.08, { quantite: 0.12, montant: 0.06, prixUnitaire: 0.46 })).toBe(0.5)
+    mocks.depenseFindFirst.mockResolvedValue(null)
   })
 
   // L'engrais est déjà une dépense à son achat : sa consommation est une

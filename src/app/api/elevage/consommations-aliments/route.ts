@@ -326,7 +326,7 @@ export async function PATCH(request: NextRequest) {
       // appliquaient chacune l'écart avec la valeur d'origine au stock.
       const existing = await tx.consommationAliment.findFirst({
         where: { id, userId },
-        select: { alimentId: true, quantite: true },
+        select: { alimentId: true, quantite: true, prixUnitaire: true },
       }) ?? avant
       // Même garde qu'à la création : corriger une distribution ne fait pas
       // passer le stock en négatif sans confirmation (équipe debug, D153).
@@ -400,7 +400,7 @@ export async function PATCH(request: NextRequest) {
         alimentId: result.alimentId,
         quantite: result.quantite,
         date: result.date,
-      }, tx, { alimentId: existing.alimentId, quantite: existing.quantite })
+      }, tx, { alimentId: existing.alimentId, quantite: existing.quantite, prixUnitaire: existing.prixUnitaire })
       return result
     })
     invalidateKpi(userId)

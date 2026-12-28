@@ -3,7 +3,7 @@ import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { CHAMPS_HORS_FICHE, FicheModifieeAilleurs, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
-import { arrondiCentimes, arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { arrondiCentimes, arrondiEuros, prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
@@ -441,7 +441,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           body.prixKg != null || existing.prixTotal == null || reliquat > 0
             ? quantiteVendue * (donnees.prixKg ?? 0) : existing.prixTotal)
         prixKg = body.prixKg != null ? donnees.prixKg! : body.prixTotal != null
-          ? prixTotal / quantiteVendue : existing.prixKg ?? prixTotal / quantiteVendue
+          ? prixUnitaireDuMontant(quantiteVendue, prixTotal, existing.prixKg) : existing.prixKg ?? prixTotal / quantiteVendue
         if (!(Number.isFinite(prixTotal) && prixTotal > 0 && Number.isFinite(prixKg) && prixKg > 0)) {
           return refuser('Indiquez un montant de vente strictement positif.', 400, { champ: 'prixTotal' })
         }

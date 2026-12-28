@@ -13,7 +13,7 @@ import { POST as avoirRoute } from '@/app/api/comptabilite/factures/route'
 import { GET as bilanRoute } from '@/app/api/comptabilite/bilan/route'
 import { GET as sourcesRoute } from '@/app/api/comptabilite/depenses/route'
 import { PATCH as corrigerVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
-import { PATCH as corrigerConsommation } from '@/app/api/elevage/consommations-aliments/route'
+import { PATCH as corrigerConsommation, POST as creerConsommation } from '@/app/api/elevage/consommations-aliments/route'
 import { PATCH as modifierAbattage, POST as creerAbattage } from '@/app/api/elevage/abattages/route'
 import { PATCH as modifierRecolte } from '@/app/api/recoltes/[id]/route'
 import { createDepenseFromConsommationAliment, createDepenseFromLotAnimaux, upsertVenteFromReservationElevage } from '@/lib/auto-compta'
@@ -190,6 +190,29 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
     expect(await montant()).toBe(30)
     await corriger({ alimentId: ble.id })
     expect(await montant()).toBe(120)
+  })
+
+  // QA cmy7s75wd (2026-12-28) : 0,12 kg à 0,46 €/kg vaut 0,06 €, et 0,06 / 0,12 donnait 0,50 €/kg à la correction.
+  it('corriger une quantité donne le coût de la saisie directe, même après un nouveau tarif', async () => {
+    const userId = await creerFerme()
+    const granules = await prisma.aliment.create({ data: { id: `granules-${userId}`, nom: 'Granulés', ownerUserId: userId, origine: 'prive', userStocks: { create: { userId, stock: 25.5, prix: 0.46 } } } })
+    const poser = async (quantite: number) => (await appeler(creerConsommation, 'elevage/consommations-aliments', 'POST', { alimentId: granules.id, quantite, date: '2026-12-20' })).data.id as number
+    const corriger = (id: number, quantite: number) => appeler(corrigerConsommation, 'elevage/consommations-aliments', 'PATCH', { id, alimentId: granules.id, quantite, date: '2026-12-20' })
+    const montant = async (id: number) => (await prisma.depenseManuelle.findFirst({ where: { userId, sourceType: 'consommation_aliment', sourceId: id } }))?.montant ?? 0
+    const [directe, corrigee, minuscule] = [await poser(1.08), await poser(0.12), await poser(0.01)]
+    // Une note d'avant la colonne n'a que son montant arrondi : le prix de la ferme, inchangé, le redonne.
+    const ancienne = await poser(0.12)
+    await prisma.consommationAliment.update({ where: { id: ancienne }, data: { prixUnitaire: null } })
+    for (const id of [corrigee, ancienne]) { await corriger(id, 1.08); expect(await montant(id)).toBe(0.5) }
+    expect(await montant(directe)).toBe(0.5)
+    await prisma.userStockAliment.updateMany({ where: { userId }, data: { prix: 0.9 } })
+    await corriger(corrigee, 1.35)
+    expect(await montant(corrigee)).toBe(0.62)
+    expect(await montant(minuscule)).toBe(0)
+    await corriger(minuscule, 1.08)
+    expect(await montant(minuscule)).toBe(0.5)
+    const lignes = (await appeler(sourcesRoute, 'comptabilite/depenses?year=2026')).data as Array<{ sourceId: number; source: string; prixUnitaire: number }>
+    expect(lignes.filter((l) => l.source === 'ConsommationAliment').map((l) => l.prixUnitaire)).toEqual([0.46, 0.46, 0.46, 0.46])
   })
 
   it('un aliment vaut le prix affiché, et un stock négatif ne vaut rien', async () => {

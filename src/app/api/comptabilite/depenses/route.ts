@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
+import { arrondiEuros, lignesAuCentime, prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
 import { enrichirLignesReglements } from '@/lib/comptabilite/projection-reglements'
 import { MODULES_COMPTA, bucketModuleCompta, ventilerParModule, type ModuleCompta } from '@/lib/comptabilite/modules'
 import { decimalesMontant } from '@/lib/comptabilite/prix-unitaire'
@@ -24,7 +24,7 @@ import { prixFertilisant, selectPrixFertilisant, valeurFertilisation } from '@/l
 import { atelierIntervention, depensesIntervention, libelleDepenseIntervention, type DepenseIntervention } from '@/lib/interventions/couts'
 import type { Devise } from '@/lib/territoires'
 import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
-import { chargerMontantsFigesConsommations, coutConsommation } from '@/lib/elevage/cout-consommation'
+import { chargerMontantsFigesConsommations, coutConsommation, prixDuJourAliment } from '@/lib/elevage/cout-consommation'
 
 /**
  * Miroirs comptables automatiques dont aucune table d'origine n'est relue par
@@ -364,7 +364,7 @@ export async function GET(request: NextRequest) {
           description: `Aliment ${c.aliment.nom} ${c.lot?.nom || ''}`.trim(),
           quantite: c.quantite,
           unite: 'kg',
-          prixUnitaire: c.quantite > 0 ? montant / c.quantite : null,
+          prixUnitaire: c.quantite > 0 ? prixUnitaireDuMontant(c.quantite, montant, c.prixUnitaire ?? prixDuJourAliment(c.aliment)) : null,
           montant,
           fournisseur: null,
           paye: null,
@@ -394,7 +394,7 @@ export async function GET(request: NextRequest) {
           quantite: f.quantite,
           unite: 'kg',
           // Le montant d'un miroir est figé au prix du jour de sa création.
-          prixUnitaire: miroir ? (f.quantite > 0 ? miroir.montant / f.quantite : null) : prixFertilisant(f.fertilisant),
+          prixUnitaire: miroir ? (f.quantite > 0 ? prixUnitaireDuMontant(f.quantite, miroir.montant, prixFertilisant(f.fertilisant)) : null) : prixFertilisant(f.fertilisant),
           montant,
           fournisseur: null,
           paye: null,
