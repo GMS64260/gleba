@@ -197,14 +197,15 @@ it('recoupe sur PostgreSQL stock, production annuelle, graphique et coût par œ
   expect(autre.stats.productionOeufsAnnee).toBe(0)
 })
 
-it.each([0.3, 0])('recoupe le coût du lot et de son atelier au coût de ferme de %s €/kg', async coutUnitaire => {
+// Le prix affiché dans Alimentation fait foi ; l'ancien coût unitaire, rempli une seule fois en mai 2026, ne le remplace plus.
+it.each([0.3, 0])('recoupe le coût du lot et de son atelier au prix de la ferme, %s €/kg', async prix => {
   const lot = await lotPondeuses()
   const aliment = await db.aliment.create({ data: { id: randomUUID(), nom: 'Aliment témoin', prix: 0.8 } })
-  await db.userStockAliment.create({ data: { userId, alimentId: aliment.id, coutUnitaire, prix: 0.5 } })
+  await db.userStockAliment.create({ data: { userId, alimentId: aliment.id, coutUnitaire: 0.5, prix } })
   await db.consommationAliment.create({ data: { userId, lotId: lot.id, alimentId: aliment.id, quantite: 100, date: jour(0) } })
   const res = await analyseCouts(req(`/api/elevage/analyse-couts?annee=${annee}`))
   expect(res.status).toBe(200)
   const couts = await res.json()
-  expect(couts.data[0].couts.alimentation).toBe(100 * coutUnitaire)
+  expect(couts.data[0].couts.alimentation).toBe(100 * prix)
   expect(couts.ateliers[0].couts.alimentation).toBe(couts.data[0].couts.alimentation)
 })
