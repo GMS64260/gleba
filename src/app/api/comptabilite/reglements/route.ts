@@ -87,6 +87,7 @@ export async function DELETE(request: NextRequest) {
       session.user.acteurId ?? session.user.id,
       entree.data.id,
       entree.data.motif,
+      entree.data.nature,
     )
     return NextResponse.json({ success: true })
   } catch (e) {

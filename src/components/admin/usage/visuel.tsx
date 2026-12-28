@@ -1,5 +1,6 @@
 /** Couleurs, icônes et formats partagés par la page /admin/usage. */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import type { ComponentType } from "react"
 import { Bird, MapTrifold, Megaphone, Sprout, TreeDeciduous, Wallet } from "lucide-react"
 import type { GroupeUsageId, Segment } from "./types"
@@ -34,7 +35,7 @@ export function userLabel(u: { name: string | null; email: string }) {
 /** Date avec heure significative (inscription, saisie) : fuseau du navigateur. */
 export function fmtDate(s: string | null) {
   if (!s) return "—"
-  return new Date(s).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" })
+  return jourAffiche(s)
 }
 
 /** Jour pur (activity_days) : en UTC pour ne pas glisser d'un jour. */

@@ -44,8 +44,8 @@ export function ZntFieldset({ distanceM, respectee, onChange, zntProduitM, requi
         <div>
           <Label htmlFor="znt-distance-effective" className="text-xs">Distance effective (m)</Label>
           <ChampNombre id="znt-distance-effective"
+            entier
             min={0}
-            step="any"
             value={distanceM ?? ""}
             onChange={(e) => {
               const v = e.target.value === "" ? null : parseFloat(e.target.value)

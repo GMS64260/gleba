@@ -1,5 +1,6 @@
 "use client"
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
 import * as React from "react"
@@ -36,6 +37,7 @@ function raisonAttente(attente: BilanSynchronisation['attente']): string {
   return 'Le serveur ne l’a pas enregistrée. Touchez « Actualiser » pour réessayer.'
 }
 
+const TACHE_VIDE = () => ({ titre: '', description: '', categorie: 'controle', priorite: 'normale', prochaineEcheance: localDateTime(), recurrenceJours: '', cible: 'aucune', cibleId: '' })
 const localDateTime = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16) }
 
 // QA caprin cms1v3fso — la Tournée n'affichait que les tâches terrain saisies
@@ -70,7 +72,12 @@ export default function TourneePage() {
   const [scanCode, setScanCode] = React.useState('')
   const [scanResult, setScanResult] = React.useState<{ id: number; nom: string | null; identifiant: string | null; especeAnimale: { nom: string } } | null>(null)
   const [scanEchec, setScanEchec] = React.useState<string | null>(null)
-  const [form, setForm] = React.useState({ titre: '', description: '', categorie: 'controle', priorite: 'normale', prochaineEcheance: localDateTime(), recurrenceJours: '', cible: 'aucune', cibleId: '' })
+  const [form, setForm] = React.useState(TACHE_VIDE)
+  // Une saisie abandonnée ou refusée se retrouve ; seule l'heure proposée est remise à maintenant.
+  const ouvrir = (ouvert: boolean) => {
+    if (ouvert) setForm(f => (f.titre || f.description ? f : TACHE_VIDE()))
+    setOpen(ouvert)
+  }
 
   // Cache hors connexion rattaché à la personne connectée (revue Codex SEC-02) :
   // la session, quand elle est lisible, écarte le cache d'un autre compte ; la
@@ -216,9 +223,10 @@ export default function TourneePage() {
     if (!online) return toast({ variant: 'destructive', title: 'Création indisponible hors connexion', description: 'Les acquittements restent disponibles.' })
     setIsSubmitting(true)
     try {
-      const res = await fetch('/api/elevage/taches-terrain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, cible: undefined, cibleId: undefined, animalId: form.cible === 'animal' ? Number(form.cibleId) : null, lotId: form.cible === 'lot' ? Number(form.cibleId) : null, recurrenceJours: form.recurrenceJours ? Number(form.recurrenceJours) : null, actif: true }) })
+      const res = await fetch('/api/elevage/taches-terrain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, prochaineEcheance: new Date(form.prochaineEcheance).toISOString(), cible: undefined, cibleId: undefined, animalId: form.cible === 'animal' ? Number(form.cibleId) : null, lotId: form.cible === 'lot' ? Number(form.cibleId) : null, recurrenceJours: form.recurrenceJours ? Number(form.recurrenceJours) : null, actif: true }) })
       if (!res.ok) return toast({ variant: 'destructive', title: 'Tâche non créée', description: (await res.json()).error })
-      setOpen(false); await refresh()
+      // Créée : la tâche suivante repart d'un formulaire neuf, sans le lot ni la récurrence.
+      setForm(TACHE_VIDE()); setOpen(false); await refresh()
     } catch {
       toast({ variant: 'destructive', title: 'Connexion interrompue', description: 'La tâche n’a peut-être pas été créée : vérifiez la liste avant de recommencer.' })
     } finally {
@@ -272,7 +280,7 @@ export default function TourneePage() {
     <div className="flex flex-wrap items-center justify-between gap-2"><div><Button asChild variant="ghost" size="sm"><Link href="/elevage"><ArrowLeft className="h-4 w-4 mr-1" />Élevage</Link></Button><h1 className="text-2xl font-bold">Tournée du jour</h1><p className="text-sm text-muted-foreground">Actions terrain, acquittables même sans réseau.</p></div><div className="flex gap-2"><Badge variant={online ? 'default' : 'secondary'}>{online ? <Wifi className="h-3 w-3 mr-1" /> : <CloudOff className="h-3 w-3 mr-1" />}{online ? 'En ligne' : 'Hors ligne'}</Badge>{queued > 0 && <Badge variant="outline">{queued} à synchroniser</Badge>}</div></div>
     <div className="flex gap-2">
       <Button variant="outline" onClick={() => actualiser()}><RefreshCw className="h-4 w-4 mr-1" />Actualiser</Button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={ouvrir}>
         <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-1" />Nouvelle tâche</Button></DialogTrigger>
         <DialogContent>
           <DialogHeader><DialogTitle>Nouvelle tâche terrain</DialogTitle></DialogHeader>
@@ -360,7 +368,7 @@ export default function TourneePage() {
               <div>
                 <CardTitle className="text-base">{e.titre}</CardTitle>
                 <CardDescription>
-                  {e.date ? new Date(e.date).toLocaleDateString('fr-FR') : ''}{e.detail ? ` · ${e.detail}` : ''}
+                  {e.date ? jourAffiche(e.date) : ''}{e.detail ? ` · ${e.detail}` : ''}
                 </CardDescription>
               </div>
               <Badge variant={e.gravite === 'urgent' ? 'destructive' : 'outline'}>

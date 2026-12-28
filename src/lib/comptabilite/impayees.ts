@@ -30,6 +30,8 @@ export interface Impayee {
   description: string
   montant: number
   client: string | null
+  /** Fiche du client, quand la pièce en désigne une : l'écran y renvoie. */
+  clientId?: number | null
   numero?: string
   /** Identité figée des factures : la devise courante ne peut pas la remplacer. */
   emetteurSnapshot?: unknown
@@ -49,6 +51,7 @@ export interface FactureImpayee {
   numero?: string
   objet?: string | null
   clientNom?: string | null
+  clientId?: number | null
   totalTTC: number
   montantRegle?: number | null
   factureOrigineId?: number | null
@@ -65,6 +68,8 @@ export interface VenteImpayee {
   montantRegle?: number | null
   client?: string | null
   factureId?: number | null
+  /** Devise résolue de la vente (contexte figé, versements actifs, sinon courante). */
+  monnaie?: Devise | null
 }
 
 /** Une vente saisie à la main (GET /api/comptabilite/ventes-manuelles). */
@@ -79,6 +84,7 @@ export interface VenteManuelleImpayee {
   client?: string | null
   /** Nom du client tel que la route le rend. */
   clientNom?: string | null
+  clientId?: number | null
   auto?: boolean
   sourceType?: string | null
   sourceId?: number | null
@@ -125,6 +131,7 @@ export function construireImpayees(sources: {
       description: f.objet || `Facture ${f.numero ?? ''}`.trim(),
       montant: net,
       client: f.clientNom ?? null,
+      ...(f.clientId ? { clientId: f.clientId } : {}),
       numero: f.numero,
       emetteurSnapshot: f.emetteurSnapshot,
     })
@@ -143,6 +150,7 @@ export function construireImpayees(sources: {
       description: v.description || `Vente ${v.type}`,
       montant: restant,
       client: v.client ?? null,
+      ...(v.monnaie !== undefined ? { monnaie: v.monnaie } : {}),
     })
   }
 
@@ -162,6 +170,7 @@ export function construireImpayees(sources: {
       description: m.description,
       montant: restant,
       client: m.client ?? m.clientNom ?? null,
+      ...(m.clientId ? { clientId: m.clientId } : {}),
       ...(m.monnaie !== undefined ? { monnaie: m.monnaie } : {}),
     })
   }

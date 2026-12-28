@@ -53,6 +53,8 @@ export async function GET(request: NextRequest) {
           userId,
           annuleLe: null,
           operationBancaireId: null,
+          // Les espèces restent en caisse (`rapprocherOperation`).
+          modeReglement: { not: 'Espèces' },
           dossier: { devise: op.compte.devise },
           OR: [
             {
@@ -127,6 +129,7 @@ export async function GET(request: NextRequest) {
         },
         brutCentimes: -op.brutCentimes,
         statut: { in: ['comptabilisee', 'ignoree'] },
+        famille: { not: 'especes' },
         aVerifier: false,
         virementsSortants: { none: {} },
         virementsEntrants: { none: {} },

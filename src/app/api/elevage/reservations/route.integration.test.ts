@@ -24,6 +24,7 @@ import { GET as revenusRoute } from '@/app/api/comptabilite/revenus/route'
 import { GET as statsRoute } from '@/app/api/comptabilite/stats/route'
 import { GET as ca3Route } from '@/app/api/comptabilite/tva/ca3/route'
 import { PATCH as suivreVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { CONTEXTE_FISCAL_VENTE_DISPONIBLE } from '@/lib/comptabilite/devise-vente'
 import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
 import { computeTvaPeriode } from '@/lib/kpi/tva'
 import { DELETE, GET, PATCH } from './route'
@@ -187,11 +188,40 @@ describe.skipIf(!active)('réservation d’un animal : annulation et solde en co
       expect((await supprimer(f.id)).status).toBe(409)
       expect(await f.ventes()).toEqual(avant)
 
-      // Versement saisi par erreur : une fois retiré, la suppression n'oublie pas l'indemnité.
+      // Versement saisi par erreur : une fois retiré, la suppression n'oublie pas l'indemnité, et laisse
+      // 2025 tel que déclaré, avec son annulation de 2026 (revue du 2026-12-27).
       const versement = (await lireReglements(acompte.id)).corps.reglements[0].id
       expect((await annulerReglementRoute(requete('DELETE', '/api/comptabilite/reglements', { id: versement, motif: 'Saisie erronée' }))).status).toBe(200)
+      const declare = await f.tva(2025)
       expect((await supprimer(f.id)).status).toBe(200)
-      expect(await f.ventes()).toEqual([])
+      expect(await f.resume()).toEqual([['acompte', '2025-12-10', 105.5], ['acompte:annulation', '2026-02-03', -105.5]])
+      expect(await f.tva(2025)).toEqual(declare)
+    })
+
+    it.skipIf(!CONTEXTE_FISCAL_VENTE_DISPONIBLE).each([
+      ['reel-normal', 'franchise-293b', [0, 0, 10550, -10000, -550], [100, 5.5]],
+      ['franchise-293b', 'reel-normal', [0, 0, 10550, -10550, 0], [0, 0]],
+    ] as const)('vendue en %s, annulée en %s : l’annulation reprend le régime de la vente (revue du 2026-12-27)', async (avant, apres, soldes, tva) => {
+      const f = await reserver({ statut: 'livree', montant: 105.5, dateLivraison: '2025-12-20' }, avant)
+      await prisma.regimeTvaPeriode.createMany({ data: [{ userId: f.userId, regimeTva: avant, dateEffet: null }, { userId: f.userId, regimeTva: apres, dateEffet: jour('2026-01-01') }] })
+      await prisma.exploitation.update({ where: { userId: f.userId }, data: { regimeTva: apres } })
+      nous('2026-01-03')
+      expect((await modifier({ id: f.id, statut: 'annulee' })).status).toBe(200)
+      expect(await soldesFec(2025)).toEqual(soldes)
+      expect(await soldesFec(2026)).toEqual(soldes.map((n) => (n ? -n : 0)))
+      expect([await f.tva(2025), await f.tva(2026)]).toEqual([tva, tva.map((n) => (n ? -n : 0))])
+    })
+
+    it('livrée et impayée en 2025 : la supprimer en 2026 renvoie vers l’annulation, qui laisse 2025 intact (revue du 2026-12-27)', async () => {
+      const f = await reserver({ statut: 'livree', montant: 120, dateLivraison: '2025-12-20' })
+      nous('2026-01-03')
+      expect(await supprimer(f.id)).toMatchObject({ status: 409, corps: { error: expect.stringMatching(/comptes de 2025 : annulez-la/) } })
+      expect(await f.creances('2025-12-31')).toBe(120)
+
+      expect((await modifier({ id: f.id, statut: 'annulee' })).status).toBe(200)
+      expect((await supprimer(f.id)).status).toBe(200)
+      expect([await f.creances('2025-12-31'), await f.creances('2026-01-31')]).toEqual([120, 0])
+      expect(await f.resume()).toEqual([['solde', '2025-12-20', 120], ['solde:annulation', '2026-01-03', -120]])
     })
 
     it('gardée sans prix ni mode connus : c’est une indemnité, une fois dit comment la somme a été reçue', async () => {

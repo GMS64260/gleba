@@ -12,6 +12,7 @@ vi.mock('@/lib/prisma', () => ({ default: {
   $transaction: (callback: (tx: unknown) => unknown) => callback({
     realisationTacheElevage: { create: mocks.realisationCreate },
     tacheTerrainElevage: { update: mocks.taskUpdate },
+    exploitation: { findUnique: async () => ({ territoire: 'METROPOLE' }) },
   }),
 } }))
 import { POST } from './route'

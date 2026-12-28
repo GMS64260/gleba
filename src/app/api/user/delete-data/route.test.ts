@@ -62,6 +62,7 @@ function transactionComplete() {
     recolteArbre: compteur(),
     operationArbre: compteur(),
     lotArbres: compteur(),
+    materielVegetal: compteur(),
     note: compteur(),
     commandeClient: compteur(),
     observationSante: compteur(),
@@ -69,6 +70,7 @@ function transactionComplete() {
     mouvementStockCommercial: compteur(),
     lotTransforme: compteur(),
     actionApplication: compteur(),
+    genericCache: compteur(),
   }
 }
 
@@ -109,7 +111,7 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(res.status).toBe(200)
     const json = await res.json()
     expect(json.success).toBe(true)
-    expect(json.message).toBe("30 enregistrements supprimés")
+    expect(json.message).toBe("32 enregistrements supprimés")
     expect(mocks.transaction).toHaveBeenCalledTimes(1)
   })
 
@@ -132,6 +134,8 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(tx.productionBois.updateMany).toHaveBeenCalledWith({ where: { userId: "u1", lotArbresId: { not: null } }, data: { lotArbresId: null, effectifConcerne: null } })
     expect(tx.productionBois.updateMany.mock.invocationCallOrder[0]).toBeLessThan(tx.lotArbres.deleteMany.mock.invocationCallOrder[0])
     expect(tx.lotArbres.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
+    // La pépinière part avec le verger.
+    expect(tx.materielVegetal.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
     // Ce que les applications connectées ont noté cite ces données.
     expect(tx.actionApplication.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } })
     expect(tx.userStockEspece.updateMany).toHaveBeenCalledWith({
@@ -154,7 +158,7 @@ describe("DELETE /api/user/delete-data — compte réel", () => {
     expect(mocks.executeRaw.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.connecteursDelete.mock.invocationCallOrder[0])
     const json = await res.json()
     expect(json.details.mesuresCapteurs).toBe(LOT_SUPPRESSION_MESURES + 7)
-    expect(json.message).toBe(`${30 + LOT_SUPPRESSION_MESURES + 7} enregistrements supprimés`)
+    expect(json.message).toBe(`${32 + LOT_SUPPRESSION_MESURES + 7} enregistrements supprimés`)
   })
 
   it("une panne de la base laisse les capteurs et leurs mesures en place", async () => {

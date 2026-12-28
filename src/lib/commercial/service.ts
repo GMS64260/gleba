@@ -3,12 +3,18 @@ import { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, versionFichePerimee, type VersionLue } from '@/lib/api/version-fiche'
 import { adresseDeFiche, identiteAcheteur } from '@/lib/comptabilite/rattachement-client'
-import { creerFacture, snapshotEmetteurForEmission, type EmetteurSnapshot } from '@/lib/facture-utils'
+import { creerFacture, emetteurAu, type EmetteurSnapshot } from '@/lib/facture-utils'
+import { refusIdentiteClient } from '@/lib/validations/client'
+import { jourParisIso } from '@/lib/comptabilite/regime-tva-historique'
+import { formatMontantDevise } from '@/lib/format-utils'
 import { dateIsoFacture } from '@/lib/facture-regles'
+import { estAHonorer, resteAServir } from '@/lib/commandes/regles'
+import { ErreurCommandePartielle } from '@/lib/commandes/commande-partielle'
 import {
-  arrondir, calculerDocument, dateCivile, ErreurCommerciale, factureSansTaxe,
+  arrondir, calculerDocument, dateCivile, ErreurCommerciale, ErreurFiscaliteChangee, factureSansTaxe,
   transitionDocument, verifierSourcesFacturables, type ContenuDocument,
 } from './regles'
+import { sansFactureAnnulee } from './facture-annulee'
 
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial, retournerStockCommercial } from './stock'
 
@@ -19,7 +25,7 @@ export const relationsDocument = {
   facture: { select: { id: true, numero: true, statut: true } },
   devisOrigine: { select: { id: true, numero: true } },
   bonLivraison: { select: { id: true, numero: true, statut: true } },
-  commandeClient: { select: { id: true } },
+  commandeClient: { select: { id: true, clientId: true, clientNom: true, statut: true } },
 } satisfies Prisma.DocumentCommercialInclude
 export type DocumentComplet = Prisma.DocumentCommercialGetPayload<{ include: typeof relationsDocument }>
 
@@ -30,8 +36,16 @@ async function verrouiller(tx: Tx, userId: string, ids: string[]) {
 async function lire(tx: Tx, userId: string, id: string) {
   const d = await tx.documentCommercial.findFirst({ where: { id, userId }, include: relationsDocument })
   if (!d) throw new ErreurCommerciale('Document introuvable', 404)
-  return d
+  return sansFactureAnnulee(d)
 }
+
+/**
+ * Jour dont le régime de TVA fait foi : celui de la livraison d'un bon, même
+ * notée après un changement (CGI, art. 269 ; BOI-TVA-DECLA-40-10-20). À venir ou
+ * inconnu, celui d'aujourd'hui ; un devis n'a rien livré.
+ */
+const jourDeLivraison = (type: string, livraison: Date | null | undefined) =>
+  type === 'livraison' && livraison && dateIsoFacture(livraison) < jourParisIso(new Date()) ? livraison : null
 
 async function preparer(tx: Tx, userId: string, contenu: ContenuDocument) {
   // Le rattachement ne doit pas retirer une référence entre sa vérification
@@ -39,8 +53,11 @@ async function preparer(tx: Tx, userId: string, contenu: ContenuDocument) {
   await verrouillerStocksDesLignes(tx, userId, contenu.lignes)
   const client = await tx.client.findFirst({ where: { id: contenu.clientId, userId, actif: true } })
   if (!client) throw new ErreurCommerciale('Choisissez une fiche client active de votre exploitation', 400)
-  const emetteur = await snapshotEmetteurForEmission(tx, userId)
-  const montants = calculerDocument(await verifierLignesStock(tx, userId, contenu.lignes, dateCivile(contenu.dateLivraison ?? contenu.date)), factureSansTaxe(emetteur.regimeTva) || client.exonererTVA)
+  // Le document fige cette identité : contradictoire, elle passait jusqu'à la facture (revue du 2026-12-28).
+  const refusIdentite = refusIdentiteClient(client)
+  if (refusIdentite) throw new ErreurCommerciale(`La fiche client « ${client.nom} » est à corriger avant d’établir ce document. ${refusIdentite.message}`)
+  const emetteur = await emetteurAu(tx, userId, jourDeLivraison(contenu.type, contenu.dateLivraison ? dateCivile(contenu.dateLivraison) : null))
+  const montants = calculerDocument(await verifierLignesStock(tx, userId, contenu.lignes, dateCivile(contenu.dateLivraison ?? contenu.date)), factureSansTaxe(emetteur.regimeTva) || client.exonererTVA, emetteur.devise)
   if (montants.totalTTC <= 0 || montants.totalTTC > 1_000_000_000) throw new ErreurCommerciale('Le total doit être positif et inférieur à un milliard', 400)
   return {
     type: contenu.type,
@@ -81,29 +98,54 @@ async function numeroDocument(tx: Tx, userId: string, type: string) {
   return `${prefixe}${String(n).padStart(4, '0')}`
 }
 
-async function verifierCommandeSansBon(tx: Tx, userId: string, commandeId: string, type: string) {
-  await tx.$queryRaw`SELECT id FROM commandes_clients WHERE id = ${commandeId} AND user_id = ${userId} FOR UPDATE`
-  const commande = await tx.commandeClient.findFirst({ where: { id: commandeId, userId }, select: { bon: { select: { statut: true } } } })
-  if (!commande) throw new ErreurCommerciale('Commande introuvable', 404)
-  if (type !== 'livraison') throw new ErreurCommerciale('Une commande se livre avec un bon de livraison', 400)
-  if (commande.bon && !['annule', 'retourne'].includes(commande.bon.statut)) throw new ErreurCommerciale('Cette commande a déjà son bon de livraison. Ouvrez-le depuis l’écran Commandes.')
+/**
+ * Un bon livre la commande de SON client : établi au nom d'un autre, sa
+ * livraison soldait la commande du premier (revue du 2026-12-27). Une commande
+ * dont la fiche client a été supprimée n'a plus de client à comparer.
+ */
+function verifierClientDeLaCommande(commande: { clientId: number | null; clientNom: string } | null, clientId: number) {
+  if (!commande?.clientId || commande.clientId === clientId) return
+  throw new ErreurCommerciale(`Ce bon livre la commande de ${commande.clientNom} : il reste à son nom. Pour un autre client, créez un bon sans passer par cette commande.`)
 }
 
-/** `commandeId` : commande d'un client (#14) dont ce bon est né. Une commande n'a qu'un bon en cours. */
-export async function creerDocument(userId: string, cle: string, contenu: ContenuDocument, commandeId?: string) {
+async function verifierCommandeSansBon(tx: Tx, userId: string, { id: commandeId, version }: CommandeALivrer, contenu: ContenuDocument) {
+  await tx.$queryRaw`SELECT id FROM commandes_clients WHERE id = ${commandeId} AND user_id = ${userId} FOR UPDATE`
+  const commande = await tx.commandeClient.findFirst({ where: { id: commandeId, userId }, select: { clientId: true, clientNom: true, version: true, statut: true, bon: { select: { statut: true } } } })
+  if (!commande) throw new ErreurCommerciale('Commande introuvable', 404)
+  if (contenu.type !== 'livraison') throw new ErreurCommerciale('Une commande se livre avec un bon de livraison', 400)
+  if (!estAHonorer(commande.statut)) throw new ErreurCommerciale('Cette commande est déjà livrée ou annulée. Rouvrez-la depuis l’écran Commandes avant de préparer son bon.')
+  if (commande.bon && !['annule', 'retourne'].includes(commande.bon.statut)) throw new ErreurCommerciale('Cette commande a déjà son bon de livraison. Ouvrez-le depuis l’écran Commandes.')
+  verifierClientDeLaCommande(commande, contenu.clientId)
+  // Bon préparé depuis une commande changée entre-temps : ses quantités sont celles d'avant.
+  if (version !== undefined && version !== commande.version) throw new ErreurCommerciale('Cette commande a changé depuis l’ouverture de ce bon. Rouvrez-la depuis l’écran Commandes pour préparer le bon à jour.')
+}
+
+/** Commande d'un client (#14) dont un bon est né ; `version` : celle que l'écran a lue. */
+export type CommandeALivrer = { id: string; version?: number }
+
+/** Une commande n'a qu'un bon en cours. */
+export async function creerDocument(userId: string, cle: string, contenu: ContenuDocument, commande?: CommandeALivrer) {
   return prisma.$transaction(async (tx) => {
     // Sérialise le double envoi avant tout effet ; une reprise rend le même brouillon.
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:${cle}`}, 0))`
     const existant = await tx.documentCommercial.findUnique({ where: { userId_cleCreation: { userId, cleCreation: cle } }, include: relationsDocument })
-    if (existant) return existant
-    if (commandeId) await verifierCommandeSansBon(tx, userId, commandeId, contenu.type)
+    // Réponse perdue, puis formulaire corrigé : le brouillon reprend la dernière
+    // saisie. Le premier contenu était rendu comme s'il venait d'être enregistré.
+    if (existant) return existant.statut === 'brouillon' && existant.type === contenu.type ? remplacerBrouillon(tx, userId, existant, contenu) : existant
+    if (commande) await verifierCommandeSansBon(tx, userId, commande, contenu)
     const { lignes, ...data } = await preparer(tx, userId, contenu)
     return tx.documentCommercial.create({ data: {
       ...data, userId, cleCreation: cle, numero: `BR-${cle}`,
-      ...(commandeId && { commandeClient: { connect: { id: commandeId } } }),
+      ...(commande && { commandeClient: { connect: { id: commande.id } } }),
       lignes: { create: lignes },
     }, include: relationsDocument })
   }, { timeout: 15_000 })
+}
+
+async function remplacerBrouillon(tx: Tx, userId: string, d: DocumentComplet, contenu: ContenuDocument) {
+  verifierClientDeLaCommande(d.commandeClient, contenu.clientId)
+  const { lignes, ...data } = await preparer(tx, userId, contenu)
+  return tx.documentCommercial.update({ where: { id: d.id }, data: { ...data, ...INCREMENT_VERSION, lignes: { deleteMany: {}, create: lignes } }, include: relationsDocument })
 }
 
 export async function modifierDocument(userId: string, id: string, contenu: ContenuDocument, versionLue?: VersionLue) {
@@ -114,21 +156,49 @@ export async function modifierDocument(userId: string, id: string, contenu: Cont
     if (versionFichePerimee(versionLue, d)) throw new FicheModifieeAilleurs('Document', d.version)
     if (d.statut !== 'brouillon' || d.devisOrigineId) throw new ErreurCommerciale('Seul un brouillon créé directement est modifiable. Dupliquez ce document pour le réviser.')
     if (contenu.type !== d.type) throw new ErreurCommerciale('Le type du document ne se modifie pas', 400)
-    const { lignes, ...data } = await preparer(tx, userId, contenu)
-    return tx.documentCommercial.update({ where: { id: d.id }, data: { ...data, ...INCREMENT_VERSION, lignes: { deleteMany: {}, create: lignes } }, include: relationsDocument })
+    return remplacerBrouillon(tx, userId, d, contenu)
   })
+}
+
+/** Le bon livré clôt la commande du client dont il est né. */
+async function solderCommande(tx: Tx, userId: string, bon: DocumentComplet, partielleConfirmee: boolean) {
+  if (!bon.commandeClient) return
+  await tx.$queryRaw`SELECT id FROM commandes_clients WHERE id = ${bon.commandeClient.id} AND user_id = ${userId} FOR UPDATE`
+  const commande = await tx.commandeClient.findFirst({ where: { id: bon.commandeClient.id, userId, bonId: bon.id }, include: { lignes: { include: { espece: { select: { nom: true } } } } } })
+  if (!commande || !estAHonorer(commande.statut)) return
+  // Bon établi au nom d'un autre client avant que ce soit refusé : la commande reste à livrer.
+  if (commande.clientId && commande.clientId !== bon.clientId) {
+    await tx.commandeClient.update({ where: { id: commande.id }, data: { bonId: null, ...INCREMENT_VERSION } })
+    return
+  }
+  const lots = bon.lignes.flatMap((l) => (l.articleStockType === 'recolte' && Number.isInteger(Number(l.articleStockId)) ? [Number(l.articleStockId)] : []))
+  const especeDuLot = new Map((await tx.recolte.findMany({ where: { userId, id: { in: lots } }, select: { id: true, especeId: true } })).map((r) => [String(r.id), r.especeId]))
+  const { reste, nonComparees } = resteAServir(
+    commande.lignes.map((l) => ({ ...l, produit: l.espece?.nom ?? (l.produit || l.especeId || '') })),
+    bon.lignes.map((l) => ({ quantite: l.quantite, unite: l.unite, produit: l.description, especeId: l.articleStockType === 'recolte' ? especeDuLot.get(String(l.articleStockId)) : null })),
+  )
+  if (reste.length && !partielleConfirmee) throw new ErreurCommandePartielle(commande.clientNom, reste, nonComparees)
+  await tx.commandeClient.update({ where: { id: commande.id }, data: { statut: 'livree', ...INCREMENT_VERSION } })
 }
 
 /**
  * `confirmations.laitEcarte` : livraison confirmée d'un fromage au lait écarté
- * (revue du 2026-12-19) ; `stockPromis` : d'un stock promis à la boutique.
+ * (revue du 2026-12-19) ; `stockPromis` : d'un stock promis à la boutique ;
+ * `commandePartielle` : commande close alors que le bon en livre moins.
  */
-export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean } = {}) {
+export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean; commandePartielle?: boolean } = {}) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
     const statut = transitionDocument(d, action)
+    // Tant qu'un écart de TVA se corrige : avant le numéro, puis avant la sortie de stock.
+    if (action === 'emettre' && await tvaChangee(tx, userId, d))
+      throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce brouillon. Ouvrez-le avec « Modifier », vérifiez ses taux et enregistrez-le : ses montants seront recalculés. Émettez-le ensuite.')
+    if (action === 'livrer' && await tvaChangee(tx, userId, d, livraison ? dateCivile(livraison) : null))
+      throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce bon. Annulez-le puis dupliquez-le : le nouveau bon garde vos prix hors taxes, avec la TVA à jour' + (d.commandeClient ? ', et livre la même commande.' : '.'))
     const data: Prisma.DocumentCommercialUpdateInput = { statut }
+    if (action === 'emettre' && await identiteContradictoire(tx, userId, d))
+      throw new ErreurCommerciale(`Ce brouillon porte une identité contradictoire pour ${d.clientNom} (SIRET, SIREN ou numéro de TVA). Vérifiez sa fiche client, puis ouvrez ce brouillon avec « Modifier » et enregistrez-le : il reprendra la fiche.`)
     if (action === 'emettre') {
       data.numero = await numeroDocument(tx, userId, d.type)
       data.date = new Date()
@@ -139,8 +209,7 @@ export async function agirSurDocument(userId: string, id: string, action: string
       data.dateLivraison = dateCivile(livraison)
       await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     }
-    // Le bon livré clôt la commande du client dont il est né.
-    if (action === 'livrer') await tx.commandeClient.updateMany({ where: { userId, bonId: d.id, statut: { in: ['a_confirmer', 'confirmee'] } }, data: { statut: 'livree', ...INCREMENT_VERSION } })
+    if (action === 'livrer') await solderCommande(tx, userId, d, confirmations.commandePartielle === true)
     if (action === 'retourner') await retournerStockCommercial(tx, userId, { documentId: d.id })
     return tx.documentCommercial.update({ where: { id }, data, include: relationsDocument })
   })
@@ -161,6 +230,7 @@ export async function convertirEnLivraison(userId: string, id: string) {
     const d = await lire(tx, userId, id)
     if (d.bonLivraison) return lire(tx, userId, d.bonLivraison.id)
     if (d.type !== 'devis' || d.statut !== 'accepte' || d.factureId || d.categorieOperation !== 'biens') throw new ErreurCommerciale('Choisissez un devis de biens accepté et non facturé')
+    if (await tvaChangee(tx, userId, d)) throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce devis. Dupliquez-le pour proposer les montants à jour.')
     const numero = await numeroDocument(tx, userId, 'livraison')
     return tx.documentCommercial.create({ data: {
       userId, cleCreation: randomUUID(), numero, type: 'livraison', statut: 'emis', devisOrigineId: d.id,
@@ -175,12 +245,59 @@ export async function convertirEnLivraison(userId: string, id: string) {
   })
 }
 
-function fiscalite(e: EmetteurSnapshot) { return JSON.stringify([e.territoire, e.devise, e.regimeTva]) }
+/** Ce qui décide des montants d'une pièce : TVA facturée ou non, et devise. Passer du réel simplifié au réel normal n'y change rien. */
+const fiscaliteDocument = (d: Pick<DocumentComplet, 'emetteurSnapshot' | 'clientExonere'>) => {
+  const e = d.emetteurSnapshot as unknown as EmetteurSnapshot
+  return { sansTaxe: factureSansTaxe(e.regimeTva) || d.clientExonere, devise: e.devise }
+}
+const fiscaliteActuelle = (emetteur: EmetteurSnapshot, client: { exonererTVA: boolean }) => ({ sansTaxe: factureSansTaxe(emetteur.regimeTva) || client.exonererTVA, devise: emetteur.devise })
 
-export async function facturerDocuments(userId: string, ids: string[], echeance: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean } = {}) {
+/** SIRET, SIREN et numéro de TVA que le document porte ne désignent pas la même entreprise, ou pas un client de ce type. */
+async function identiteContradictoire(tx: Tx, userId: string, d: Pick<DocumentComplet, 'clientId' | 'clientSiret' | 'clientSiren' | 'clientTvaIntra'>) {
+  const client = d.clientId ? await tx.client.findFirst({ where: { id: d.clientId, userId }, select: { type: true } }) : null
+  return client !== null && refusIdentiteClient({ type: client.type, siret: d.clientSiret, siren: d.clientSiren, tvaIntra: d.clientTvaIntra }) !== null
+}
+
+/** La facture de ce document serait refusée : la TVA ou la devise a changé depuis sa préparation. `livraison` : jour où un bon est livré. */
+async function tvaChangee(tx: Tx, userId: string, d: DocumentComplet, livraison: Date | null = d.dateLivraison) {
+  const client = d.clientId ? await tx.client.findFirst({ where: { id: d.clientId, userId } }) : null
+  if (!client) return false
+  const [avant, apres] = [fiscaliteDocument(d), fiscaliteActuelle(await emetteurAu(tx, userId, jourDeLivraison(d.type, livraison)), client)]
+  return avant.sansTaxe !== apres.sansTaxe || avant.devise !== apres.devise
+}
+
+type ConfirmationsFacture = { laitEcarte?: boolean; stockPromis?: boolean; fiscalite?: boolean; tauxTVA?: 2.1 | 5.5 | 10 | 20; tauxParLigne?: Record<string, 2.1 | 5.5 | 10 | 20> }
+
+/**
+ * Documents tels qu'ils se facturent. Un bon suit le régime du jour de sa
+ * livraison : il ne change que si l'exonération de son client a changé, ou s'il
+ * a été établi avec le régime d'un autre jour. Un devis suit celui
+ * d'aujourd'hui. L'exploitant accepte ici les montants recalculés, prix hors
+ * taxes inchangés ; la note de la facture garde ceux du document.
+ */
+function documentsALaTvaDuJour(docs: DocumentComplet[], apres: { sansTaxe: boolean; devise: string }, { fiscalite, tauxTVA, tauxParLigne }: ConfirmationsFacture) {
+  if (docs.some((d) => fiscaliteDocument(d).devise !== apres.devise)) throw new ErreurCommerciale('La devise de votre exploitation a changé depuis ce document : ses montants ne se convertissent pas. Créez la facture depuis « Nouvelle facture ».')
+  if (docs.every((d) => fiscaliteDocument(d).sansTaxe === apres.sansTaxe)) return { docs, trace: '' }
+  // Un taux par ligne : miel à 5,5 % et bougies à 20 % ne se taxent pas ensemble.
+  const tauxChoisi = (l: { id: string }) => tauxParLigne?.[l.id] ?? tauxTVA
+  const lignesSansTaux = apres.sansTaxe ? [] : docs.flatMap((d) => d.lignes.filter((l) => !l.tauxTVA && !tauxChoisi(l)).map((l) => ({ id: l.id, description: l.description })))
+  const recalcules = docs.map((d) => ({ ...d, ...calculerDocument(d.lignes.map((l) => ({ ...l, tauxTVA: (l.tauxTVA || tauxChoisi(l) || 0) as ContenuDocument['lignes'][number]['tauxTVA'] })) as unknown as ContenuDocument['lignes'], apres.sansTaxe, apres.devise) }) as unknown as DocumentComplet)
+  const montant = (ds: DocumentComplet[]) => formatMontantDevise(arrondir(ds.reduce((s, d) => s + d.totalTTC, 0)), apres.devise === 'XPF' ? 'XPF' : 'EUR')
+  const motif = `Établi avec une autre TVA, ${docs.length > 1 ? 'ces documents totalisent' : 'ce document totalise'} ${montant(docs)}.`
+  const tauxManquant = lignesSansTaux.length > 0
+  if (!fiscalite || tauxManquant) {
+    throw new ErreurFiscaliteChangee(tauxManquant
+      ? `${motif} La vente est maintenant soumise à la TVA : choisissez le taux de chaque ligne, il s’ajoute à vos prix hors taxes.`
+      : `${motif} Avec la TVA de cette vente, la facture sera de ${montant(recalcules)}, prix hors taxes inchangés.`, lignesSansTaux)
+  }
+  return { docs: recalcules, trace: `${docs.map((d) => d.numero).join(', ')} : ${montant(docs)} à l’origine, montant recalculé après un changement de TVA.` }
+}
+
+export async function facturerDocuments(userId: string, ids: string[], echeance: string, confirmations: ConfirmationsFacture = {}) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, ids)
-    const docs = await tx.documentCommercial.findMany({ where: { userId, id: { in: ids } }, orderBy: [{ dateLivraison: 'asc' }, { id: 'asc' }], include: relationsDocument })
+    const lus = (await tx.documentCommercial.findMany({ where: { userId, id: { in: ids } }, orderBy: [{ dateLivraison: 'asc' }, { id: 'asc' }], include: relationsDocument })).map(sansFactureAnnulee)
+    let docs = lus
     if (docs.length !== ids.length) throw new ErreurCommerciale('Document introuvable', 404)
     if (docs.every((d) => d.factureId && d.factureId === docs[0].factureId)) {
       return tx.facture.findFirstOrThrow({ where: { id: docs[0].factureId!, userId }, include: { lignes: true, client: true } })
@@ -189,24 +306,28 @@ export async function facturerDocuments(userId: string, ids: string[], echeance:
     if (echeance < dateIsoFacture(new Date())) throw new ErreurCommerciale('L’échéance ne peut pas précéder la date de facture', 400)
     const premier = docs[0]
     const client = await tx.client.findFirst({ where: { id: premier.clientId!, userId } })
-    const emetteur = await snapshotEmetteurForEmission(tx, userId)
-    if (!client || client.exonererTVA !== premier.clientExonere || docs.some((d) => fiscalite(d.emetteurSnapshot as unknown as EmetteurSnapshot) !== fiscalite(emetteur))) {
-      throw new ErreurCommerciale('L’identité ou le régime fiscal a changé. Révisez les documents avant de facturer, pour conserver les montants convenus.')
-    }
+    // Bons d'un même mois livrés de part et d'autre d'un changement de régime : deux factures.
+    const emetteurs = await Promise.all(docs.map((d) => emetteurAu(tx, userId, jourDeLivraison(d.type, d.dateLivraison))))
+    const emetteur = emetteurs.at(-1)!
+    if (new Set(emetteurs.map((e) => factureSansTaxe(e.regimeTva))).size > 1) throw new ErreurCommerciale('Votre régime de TVA a changé entre ces livraisons. Facturez séparément les bons livrés avant et après ce changement.')
+    if (!client) throw new ErreurCommerciale('La fiche de ce client n’existe plus. Créez la facture depuis « Nouvelle facture ».')
+    const aJour = documentsALaTvaDuJour(docs, fiscaliteActuelle(emetteur, client), confirmations)
+    docs = aJour.docs
     const lignes = docs.flatMap((d) => d.lignes.map((l) => ({
       description: `${d.numero}${d.dateLivraison ? ` du ${dateIsoFacture(d.dateLivraison)}` : ''} : ${l.description}`,
       quantite: l.quantite, unite: l.unite, prixUnitaire: l.prixUnitaire, tauxTVA: l.tauxTVA,
       montantHT: l.montantHT, montantTVA: l.montantTVA, montantTTC: l.montantTTC, statutBio: l.statutBio, articleStockType: l.articleStockType, articleStockId: l.articleStockId,
     })))
     if (lignes.length > 300) throw new ErreurCommerciale('Regroupez moins de bons : 300 lignes au plus par facture', 400)
-    const notes = docs.map((d) => [d.numero, d.adresseLivraison ? `Livraison : ${d.adresseLivraison}` : '', d.notes].filter(Boolean).join('\n')).join('\n\n')
-    if (notes.length > 5000) throw new ErreurCommerciale('Les conditions dépassent 5 000 caractères. Facturez les bons séparément.', 400)
+    const notes = [aJour.trace, ...docs.map((d) => [d.numero, d.adresseLivraison ? `Livraison : ${d.adresseLivraison}` : '', d.notes].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n')
+    // Seules les conditions saisies comptent : le numéro ajouté devant bloquait un bon livré, déjà seul (revue du 2026-12-27).
+    if (docs.length > 1 && docs.reduce((n, d) => n + (d.notes?.length ?? 0), 0) > 5000) throw new ErreurCommerciale('Les conditions de ces bons dépassent 5 000 caractères ensemble. Facturez-les séparément.', 400)
     if (premier.type === 'devis') await verrouillerStocksDesLignes(tx, userId, lignes)
     const facture = await creerFacture(tx, {
       userId, type: 'facture', statut: 'emise', clientId: premier.clientId,
       objet: docs.length === 1 ? premier.objet : `Livraisons ${docs.map((d) => d.numero).join(', ')}`,
       dateEcheance: dateCivile(echeance), notes, categorieOperation: premier.categorieOperation,
-      dateLivraison: docs.at(-1)!.dateLivraison,
+      dateLivraison: docs.at(-1)!.dateLivraison, jourVente: jourDeLivraison(premier.type, docs.at(-1)!.dateLivraison),
       totalHT: arrondir(docs.reduce((s, d) => s + d.totalHT, 0)),
       totalTVA: arrondir(docs.reduce((s, d) => s + d.totalTVA, 0)),
       totalTTC: arrondir(docs.reduce((s, d) => s + d.totalTTC, 0)), lignes,
@@ -220,9 +341,12 @@ export async function facturerDocuments(userId: string, ids: string[], echeance:
     // celle des documents fait foi ; code postal, ville, pays et type de
     // client, que le document ne porte pas, sont figés par `creerFacture`
     // depuis la fiche lue à la facturation (BX03).
+    // Celle du document est contradictoire (établi avant le contrôle, fiche
+    // corrigée depuis) : la fiche, déjà contrôlée, donne les identifiants.
+    const identite = await identiteContradictoire(tx, userId, premier) ? identiteAcheteur(client)
+      : { clientSiret: premier.clientSiret, clientSiren: premier.clientSiren, clientTvaIntra: premier.clientTvaIntra }
     const resultat = await tx.facture.update({ where: { id: facture.id }, data: {
-      clientNom: premier.clientNom, clientAdresse: premier.clientAdresse, clientEmail: premier.clientEmail?.trim() || null,
-      clientSiret: premier.clientSiret, clientSiren: premier.clientSiren, clientTvaIntra: premier.clientTvaIntra,
+      clientNom: premier.clientNom, clientAdresse: premier.clientAdresse, clientEmail: premier.clientEmail?.trim() || null, ...identite,
     }, include: { lignes: true, client: true } })
     await tx.documentCommercial.updateMany({ where: { userId, id: { in: [...ids, ...docs.flatMap((d) => d.devisOrigineId ? [d.devisOrigineId] : [])] } }, data: { factureId: facture.id } })
     return resultat

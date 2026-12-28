@@ -9,11 +9,15 @@
  * = ancienne + days. Sinon utilise `date` comme valeur absolue.
  */
 
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { z } from 'zod'
+
+// « Reporter de 7 jours » relancé après une réponse perdue décalait deux fois (revue du 2026-12-28).
+export const POST = creationRejouable(reporter)
 
 const schema = z
   .object({
@@ -23,7 +27,7 @@ const schema = z
   })
   .refine((d) => d.days != null || d.date != null, { message: 'days ou date requis' })
 
-export async function POST(request: NextRequest) {
+async function reporter(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

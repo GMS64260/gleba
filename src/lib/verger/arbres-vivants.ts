@@ -45,6 +45,7 @@ export function filtreOperationsArbresEnAttente(userId: string, maintenant: Date
     AND: [filtreCiblesVivantes(userId)],
     fait: false,
     abandonneeLe: null,
+    aConfirmer: false,
     datePrevue: { lte: maintenant },
     OR: [{ dateLimite: null }, { dateLimite: { gte: debutDeJour(maintenant) } }],
   }

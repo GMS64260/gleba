@@ -83,6 +83,33 @@ export async function chargerDevisesFigeesDepenses(userId: string, depenses: rea
   return resultat
 }
 
+/**
+ * Ventes déjà réglées en partie dans une autre devise que celle du moment :
+ * chacune porte celle de ses versements actifs, que lit `monnaieVente` faute de
+ * contexte figé. Une ferme passée aux francs relisait 80 € à recevoir comme
+ * 80 F, et le solde était refusé (revue du 2026-12-27). Un versement annulé ne
+ * compte pas : la vente se règle alors dans la devise du moment. Une lecture,
+ * vide pour une ferme qui n'a jamais changé de devise.
+ */
+export async function avecDeviseVersee<T extends IdentiteMiroir>(
+  userId: string,
+  ventes: readonly T[],
+  deviseCourante: Devise | null,
+  db: Pick<Prisma.TransactionClient, 'cibleReglement'> = prisma,
+): Promise<Array<T & { deviseVersee?: Devise | null }>> {
+  if (!ventes.length) return []
+  const cibles = await db.cibleReglement.findMany({
+    where: { userId, dossier: { userId, ...(deviseCourante ? { devise: { not: deviseCourante } } : {}), reglements: { some: { annuleLe: null } } } },
+    select: { cle: true, dossier: { select: { devise: true } } },
+  })
+  if (!cibles.length) return [...ventes]
+  const versees = new Map(cibles.map((c) => [c.cle, deviseDossier(c.dossier.devise)]))
+  return ventes.map((v) => {
+    const cle = cleMiroirReglement('vente', v)
+    return versees.has(cle) ? { ...v, deviseVersee: versees.get(cle) ?? null } : v
+  })
+}
+
 /** Une vente d'une table métier : son id, sa facture éventuelle et le `sourceType` de son miroir. */
 export interface VenteBrute {
   sourceType: 'vente_produit' | 'recolte' | 'recolte_arbre' | 'production_bois'
@@ -96,7 +123,8 @@ const cleVenteBrute = (v: Pick<VenteBrute, 'sourceType' | 'id'>) => `${v.sourceT
  * Devise de ventes d'atelier : facture liée (devise figée de son instantané ;
  * un brouillon n'a rien figé, il suit la devise courante ; une facture
  * introuvable pour cette exploitation est inconnue), sinon contexte figé du
- * miroir comptable, sinon devise courante. Deux lectures, scopées par `userId`.
+ * miroir comptable, sinon devise de ses versements actifs, sinon devise
+ * courante. Lectures scopées par `userId`.
  * Résultat indexé par `monnaieVenteBrute`.
  */
 export async function chargerMonnaiesVentesBrutes(
@@ -123,14 +151,15 @@ export async function chargerMonnaiesVentesBrutes(
   const miroirsParCle = new Map(
     (miroirs as Array<{ sourceType: string | null; sourceId: number | null }>).map((m) => [`${m.sourceType}:${m.sourceId}`, m]),
   )
+  const versees = new Map((await avecDeviseVersee(userId, sansFacture.map((v) => ({ id: v.id, auto: true, sourceType: v.sourceType as string, sourceId: v.id, sourceRef: null })), deviseCourante))
+    .map((v) => [`${v.sourceType}:${v.sourceId}`, v]))
   for (const v of ventes) {
     let monnaie: Devise | null
     if (v.factureId != null) {
       const f = facturesParId.get(v.factureId)
       monnaie = !f ? null : f.statut === 'brouillon' ? deviseCourante : monnaieFacture(f.emetteurSnapshot, f.date)
     } else {
-      const m = miroirsParCle.get(cleVenteBrute(v))
-      monnaie = m ? monnaieVente(m, deviseCourante) : deviseCourante
+      monnaie = monnaieVente({ ...versees.get(cleVenteBrute(v)), ...miroirsParCle.get(cleVenteBrute(v)) }, deviseCourante)
     }
     resultat.set(cleVenteBrute(v), monnaie)
   }

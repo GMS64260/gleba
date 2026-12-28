@@ -20,6 +20,8 @@ import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 export type StatutOperationArbre =
   | "faite"
   | "soldee"
+  /** Proposé par le référentiel, pas encore décidé : ni retard, ni travail prévu. */
+  | "a_confirmer"
   | "a_faire"
   | "a_venir"
   | "en_retard"
@@ -31,6 +33,7 @@ export interface OperationArbreStatutInput {
   fenetreDebut?: Date | string | null
   dateLimite?: Date | string | null
   abandonneeLe?: Date | string | null
+  aConfirmer?: boolean | null
 }
 
 /** Minuit local : une opération conseillée aujourd'hui n'est ni en retard ni à venir. */
@@ -52,6 +55,7 @@ export function statutOperationArbre(
 ): StatutOperationArbre {
   if (operation.fait) return "faite"
   if (versDate(operation.abandonneeLe)) return "soldee"
+  if (operation.aConfirmer) return "a_confirmer"
 
   // Comparaison en JOURS CIVILS, pas en instants. Une date prévue saisie à la
   // main est stockée à minuit UTC, une date générée à minuit local : comparée

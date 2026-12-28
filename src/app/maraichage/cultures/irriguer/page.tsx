@@ -242,6 +242,9 @@ function CulturesIrriguerContent() {
   React.useEffect(() => {
     fetchData()
   }, [fetchData])
+  // Toujours la lecture de la saison affichée, même si elle a changé pendant l'envoi.
+  const relire = React.useRef(fetchData)
+  relire.current = fetchData
 
   const toggleIrrigation = async (cultureId: number, currentValue: boolean | null) => {
     try {
@@ -261,7 +264,7 @@ function CulturesIrriguerContent() {
         description: currentValue ? "Irrigation désactivée" : "Irrigation activée",
       })
       // La tournée du jour dépend de la coche : on la relit du serveur.
-      fetchData(true)
+      relire.current(true)
     } catch {
       toast({
         variant: "destructive",
@@ -296,10 +299,10 @@ function CulturesIrriguerContent() {
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
           if (!annule.ok) throw new Error(annule.erreur)
-          await fetchData(true)
+          await relire.current(true)
         },
       })
-      void fetchData(true)
+      void relire.current(true)
     } catch (e) {
       toast({
         variant: "destructive",
@@ -342,10 +345,10 @@ function CulturesIrriguerContent() {
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
           if (!annule.ok) throw new Error(annule.erreur)
-          await fetchData(true)
+          await relire.current(true)
         },
       })
-      void fetchData(true)
+      void relire.current(true)
     } catch (e) {
       toast({
         variant: "destructive",
@@ -962,7 +965,8 @@ function CulturesIrriguerContent() {
                         )}
                       </div>
                       <span className="text-muted-foreground text-xs">
-                        {new Date(c.derniereIrrigation!).toLocaleDateString('fr-FR', {
+                        {/* Un arrosage est un instant : avec son heure, pas le midi d'un jour civil. */}
+                        {new Date(c.derniereIrrigation!).toLocaleString('fr-FR', {
                           day: 'numeric',
                           month: 'short',
                           hour: '2-digit',

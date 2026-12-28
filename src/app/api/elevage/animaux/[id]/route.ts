@@ -1,4 +1,5 @@
 import { jourChange, motifArriveeAvantNaissance, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
 import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -18,7 +19,7 @@ import { createDepenseFromAchatAnimal, deleteAutoEntry } from '@/lib/auto-compta
 import { isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
 import { ecarterTraitesApresChangementLot } from '@/lib/elevage/attente-lait'
 import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
-import { enregistrerChangementLot, isAssignableAnimalLot, isOwnedParcelle, redaterAffectationInitiale } from '@/lib/elevage/animal-lot'
+import { enregistrerChangementLot, isAssignableAnimalLot, isOwnedParcelle, redaterAffectationInitiale, regleAchatInclusLot } from '@/lib/elevage/animal-lot'
 import { verifierLienParenteSansCycle } from '@/lib/elevage/genealogie-validation'
 import { effacementSortieSiActif, erreurMereSortieAvantNaissance } from '@/lib/elevage/sortie-animal'
 import { normaliserSexe, SEXES_ANIMAL } from '@/lib/elevage/sexe'
@@ -382,29 +383,24 @@ export async function PUT(
       return NextResponse.json({ error: "Prix d'achat invalide" }, { status: 400 })
     }
     const lotCible = lotId === undefined ? existing.lotId : (lotId ? Number(lotId) : null)
-    let inclusFinal = prixAchatInclusDansLot === undefined
+    // Même règle que le PATCH de la collection et la composition d'un lot.
+    const inclusDemande = prixAchatInclusDansLot === undefined
       ? existing.prixAchatInclusDansLot
       : Boolean(prixAchatInclusDansLot)
-    if (lotCible === null) inclusFinal = false
-    const lotAchatCible = lotCible != null && (Number(prixFinal || 0) > 0 || inclusFinal)
+    const lotAchatCible = lotCible != null && (Number(prixFinal || 0) > 0 || inclusDemande)
       ? await prisma.lotAnimaux.findFirst({
           where: { id: lotCible, userId: session.user.id },
           select: { prixAchatTotal: true },
         })
       : null
-    const lotPorteAchat = Number(lotAchatCible?.prixAchatTotal || 0) > 0
-    if (inclusFinal && (!(Number(prixFinal || 0) > 0) || !lotPorteAchat)) {
-      return NextResponse.json(
-        { error: "Le prix ne peut être inclus dans le lot que si l'animal et le lot ont tous deux un prix d'achat." },
-        { status: 400 },
-      )
-    }
-    if (Number(prixFinal || 0) > 0 && lotPorteAchat && !inclusFinal) {
-      return NextResponse.json(
-        { error: "Ce lot possède déjà un prix d'achat total. Cochez « prix inclus dans le lot » ou retirez l'un des deux prix." },
-        { status: 400 },
-      )
-    }
+    const { inclus: inclusFinal, erreur: erreurAchat } = regleAchatInclusLot({
+      prixAchat: prixFinal,
+      inclusDemande,
+      lotCible,
+      lotPorteAchat: Number(lotAchatCible?.prixAchatTotal || 0) > 0,
+      dejaInclus: existing.prixAchatInclusDansLot,
+    })
+    if (erreurAchat) return NextResponse.json({ error: erreurAchat }, { status: 400 })
 
     // Même contrôle que le PATCH de la collection : le PUT écrivait l'espèce
     // reçue sans vérifier qu'elle est visible du compte (audit 2026-10-19).
@@ -468,6 +464,10 @@ export async function PUT(
       if (refusChronologie) {
         return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
       }
+    }
+    if (dateNaissance && jourChange(dateNaissance, existing.dateNaissance)) {
+      const contredite = await motifNaissanceContredite(prisma, session.user.id, existing.id, new Date(dateNaissance))
+      if (contredite) return NextResponse.json({ error: contredite, champ: 'dateNaissance' }, { status: 422 })
     }
 
     let fromagesEcartes: SignalementFromages | null = null

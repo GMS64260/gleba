@@ -384,32 +384,32 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
         })
 
       let response = await tryPost(false)
+      // Une seule lecture par réponse : la seconde échouait, et un refus expliqué
+      // devenait « Erreur lors de la création » (contre-revue du 2026-12-28).
+      let recu = await response.json().catch(() => null)
 
       // Bug #1 — Confirmation violation rotation (dialog déjà imbriqué :
       // on utilise confirm() natif pour ne pas empiler les Dialog shadcn).
-      if (response.status === 409) {
-        const payload = await response.json()
-        if (payload?.rotationViolation) {
-          const ok = await confirmDialog(
-            `⚠️ ${payload.rotationViolation.message}\n\nCréer la culture quand même ? Elle sera marquée « rotation violée ».`
-          )
-          if (!ok) {
-            setIsSubmitting(false)
-            return
-          }
-          response = await tryPost(true)
+      if (response.status === 409 && recu?.rotationViolation) {
+        const ok = await confirmDialog(
+          `⚠️ ${recu.rotationViolation.message}\n\nCréer la culture quand même ? Elle sera marquée « rotation violée ».`
+        )
+        if (!ok) {
+          setIsSubmitting(false)
+          return
         }
+        response = await tryPost(true)
+        recu = await response.json().catch(() => null)
       }
 
       if (!response.ok) {
-        const error = await response.json().catch(() => null)
         // QA cmv2r1v63 — un refus de largeur arrive avec ses ajustements
         // (« Réduire à 2 rangs ») : les taire laissait deviner quoi corriger.
-        const suggestions: string[] = Array.isArray(error?.suggestions) ? error.suggestions : []
-        throw new Error([error?.error || "Erreur lors de la création", ...suggestions].join(" · "))
+        const suggestions: string[] = Array.isArray(recu?.suggestions) ? recu.suggestions : []
+        throw new Error([recu?.error || "Erreur lors de la création", ...suggestions].join(" · "))
       }
 
-      const culture = await response.json()
+      const culture = recu
       const avertissements = avertissementsReponse(culture)
       if (avertissements.length > 0) {
         toast({ title: "Culture créée, à vérifier", description: avertissements.join(" · "), duration: 15000 })

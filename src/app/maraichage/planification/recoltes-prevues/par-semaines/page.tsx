@@ -7,6 +7,7 @@
 import * as React from "react"
 import { Suspense } from "react"
 import Link from "next/link"
+import { EspecePrevue, TotauxPartiels, type EspeceSansRendement } from "../rendement-manquant"
 import { useAnneePlanification, useChargementPlanification } from "@/hooks/use-annee-planification"
 import {
   ErreurChargementPlanification,
@@ -42,6 +43,7 @@ interface RecoltePrevue {
     especeCouleur: string | null
     quantite: number
     quantiteParUnite?: QuantiteParUnite
+    rendementInconnu?: boolean
     surface: number
   }[]
   totalKg: number
@@ -59,7 +61,7 @@ function RecoltesPrevuesParSemainesContent() {
   // réponse ne vaut que pour la saison qui l'a demandée.
   const { resultat, chargement: isLoading, erreur, recharger } = useChargementPlanification<{
     data: RecoltePrevue[]
-    stats?: { projectionParUnite?: QuantiteParUnite }
+    stats?: { projectionParUnite?: QuantiteParUnite; especesSansRendement?: EspeceSansRendement[] }
   }>(
     anneePrete ? `/api/planification/recoltes-prevues?annee=${annee}&groupBy=semaine` : null,
     "Impossible de charger les récoltes prévues",
@@ -76,7 +78,8 @@ function RecoltesPrevuesParSemainesContent() {
   // Filtrer les semaines avec des recoltes
   // « Semaine remplie » ne se lit plus sur les kilos : une semaine de 400 tiges
   // a un totalKg à zéro. On regarde la ventilation.
-  const remplie = (r: RecoltePrevue) => quantitesNonNulles(r.totalParUnite ?? {}).length > 0
+  // Une récolte sans rendement connu est bien prévue cette semaine-là.
+  const remplie = (r: RecoltePrevue) => quantitesNonNulles(r.totalParUnite ?? {}).length > 0 || r.especes.some((e) => e.rendementInconnu)
   const semainesAvecRecoltes = data.filter(remplie)
 
   return (
@@ -135,6 +138,8 @@ function RecoltesPrevuesParSemainesContent() {
           />
         )}
 
+        <TotauxPartiels especes={resultat?.stats?.especesSansRendement} />
+
         {/* Stats */}
         {resultat && (
           <div className="mb-4 text-sm text-muted-foreground">
@@ -172,20 +177,7 @@ function RecoltesPrevuesParSemainesContent() {
                         <TableCell>
                           {remplie(r) ? (
                             <div className="flex flex-wrap gap-1">
-                              {r.especes.map((e) => (
-                                <Badge
-                                  key={e.especeId}
-                                  variant="outline"
-                                  className="text-xs"
-                                  style={{
-                                    borderColor: e.especeCouleur || undefined,
-                                    backgroundColor: e.especeCouleur ? `${e.especeCouleur}20` : undefined,
-                                  }}
-                                >
-                                  {e.especeNom ?? e.especeId}:{" "}
-                                  {formatQuantiteParUnite(e.quantiteParUnite ?? {})}
-                                </Badge>
-                              ))}
+                              {r.especes.map((e) => <EspecePrevue key={e.especeId} espece={e} />)}
                             </div>
                           ) : (
                             <span className="text-muted-foreground">-</span>

@@ -15,6 +15,7 @@
 import * as React from "react"
 import { Suspense } from "react"
 import Link from "next/link"
+import { ModeSemisDeduit } from "@/components/maraichage/ModeSemisDeduit"
 import { useAnneePlanification, useChargementPlanification } from "@/hooks/use-annee-planification"
 import {
   ErreurChargementPlanification,
@@ -37,11 +38,12 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
 import type { StatutSemence } from "@/lib/semences/calcul"
-import { computeManquantsBreakdown } from "@/lib/semences/manquants"
+import { accorderReferences, computeManquantsBreakdown, phraseReferences } from "@/lib/semences/manquants"
 import { libelleStockEstime, type SourceStockSemences } from "@/lib/semences/stock-effectif"
 import { formatNombre } from "@/lib/format-utils"
 
 interface BesoinSemence extends QuantitesSemences<StatutSemence> {
+  modeDeduit?: boolean
   especeId: string
   especeNom?: string
   especeCouleur: string | null
@@ -535,6 +537,8 @@ const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
 
 const AUCUN_BESOIN: BesoinSemence[] = []
 
+const nomsDistincts = (lignes: BesoinSemence[]) => [...new Set(lignes.map((b) => b.especeNom ?? b.especeId))]
+
 function SemencesContent() {
   // QA cmswwu5cc — l'année du hub Planification vit dans une seule source
   // (URL, puis saison mémorisée du module) : voir useAnneePlanification.
@@ -730,6 +734,11 @@ function SemencesContent() {
           </Card>
         ) : null}
 
+        <ModeSemisDeduit
+          enPlants={nomsDistincts(plantRepique.filter((b) => b.modeDeduit))}
+          enPlace={nomsDistincts(graineDirecte.filter((b) => b.modeDeduit))}
+        />
+
         {/* QA 2026-09-28 — cause distincte : la dose est connue, la culture n'a
             ni planche ni dimensions exploitables (surface 0). */}
         {stats?.nbSurfaceManquante ? (
@@ -793,11 +802,7 @@ function SemencesContent() {
                     onglets (graines + plants à produire en pépinière).
                     On expose le breakdown pour lever l'ambiguïté. */}
                 <p className="text-[10px] text-muted-foreground mt-1">
-                  {stats.nbGraineDirecte} graine{stats.nbGraineDirecte > 1 ? 's' : ''}
-                  {' · '}
-                  {stats.nbPlantRepique} plant{stats.nbPlantRepique > 1 ? 's' : ''}
-                  {' · '}
-                  {stats.nbBulbeCaieu} caïeu{stats.nbBulbeCaieu > 1 ? 'x' : ''}
+                  Références : {stats.nbGraineDirecte} en semis direct, {stats.nbPlantRepique} en plants, {stats.nbBulbeCaieu} en bulbilles
                 </p>
               </CardContent>
             </Card>
@@ -828,7 +833,7 @@ function SemencesContent() {
                   </p>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    {stats.nbGraineDirecte + stats.nbPlantRepique} besoins (sans marge)
+                    {accorderReferences(stats.nbGraineDirecte + stats.nbPlantRepique)} (sans marge)
                   </p>
                 )}
               </CardContent>
@@ -842,7 +847,7 @@ function SemencesContent() {
               <CardContent>
                 <p className="text-2xl font-bold">{stats.totalCaieux.toLocaleString()}</p>
                 <p className="text-xs text-muted-foreground">
-                  {stats.nbBulbeCaieu} espèce(s) — caïeux (ail), bulbilles (oignon), tubercules (PdT)
+                  {accorderReferences(stats.nbBulbeCaieu)} : caïeux (ail), bulbilles (oignon), tubercules (PdT)
                 </p>
               </CardContent>
             </Card>
@@ -864,31 +869,7 @@ function SemencesContent() {
                   )}
                 </p>
                 {stats.nbMissing + stats.nbLow > 0 && (
-                  <p className="text-sm text-red-600">
-                    {/* BUG-15 + BUG #26 (audit Marc 2026-05-15) : breakdown
-                        explicite graines / caïeux. Accord en nombre :
-                        « manquant » au singulier si total = 1, « manquants »
-                        sinon. */}
-                    {stats.nbMissingGraines !== undefined && stats.nbMissingCaieux !== undefined
-                      ? (() => {
-                        const totalMiss = stats.nbMissingGraines + stats.nbMissingCaieux
-                        const totalLow = (stats.nbLowGraines ?? 0) + (stats.nbLowCaieux ?? 0)
-                        const manquantWord = totalMiss <= 1 ? 'manquant' : 'manquants'
-                        const insuffisantWord = totalLow <= 1 ? 'insuffisant' : 'insuffisants'
-                        return (
-                          <>
-                            {stats.nbMissingGraines} graine(s)
-                            {stats.nbMissingCaieux > 0 && ` + ${stats.nbMissingCaieux} caïeux`} {manquantWord}
-                            {totalLow > 0 && (
-                              <> · {(stats.nbLowGraines ?? 0)} graine(s)
-                                {(stats.nbLowCaieux ?? 0) > 0 && ` + ${stats.nbLowCaieux} caïeux`} {insuffisantWord}
-                              </>
-                            )}
-                          </>
-                        )
-                      })()
-                      : `${stats.nbMissing} ${stats.nbMissing <= 1 ? 'manquant' : 'manquants'} · ${stats.nbLow} ${stats.nbLow <= 1 ? 'insuffisant' : 'insuffisants'}`}
-                  </p>
+                  <p className="text-sm text-red-600">{phraseReferences(stats)}</p>
                 )}
               </CardContent>
             </Card>

@@ -153,7 +153,7 @@ export function resumeQuotidienEmail(
     const lignes = resume.stocksBas
       .map(
         (stock) =>
-          `<li style="padding:8px 0;color:#1e293b;font-size:14px;">${escapeHtml(formaterStockBas(stock))}</li>`
+          `<li style="padding:8px 0;color:#1e293b;font-size:14px;">${escapeHtml(formaterStockBas(stock))}${stock.lien ? ` <a href="${escapeHtml(`${APP_URL}${stock.lien}`)}" style="color:#b45309;font-size:13px;">Voir la variété</a>` : ""}</li>`
       )
       .join("")
     sections.push(`
@@ -292,7 +292,7 @@ export function alerteUrgenteEmail(
         <table cellpadding="0" cellspacing="0" style="margin:24px 0 0;">
           <tr>
             <td style="background:linear-gradient(135deg,#059669,#0d9488);border-radius:10px;">
-              <a href="${estStockBas ? `${APP_URL}/comptabilite/stocks` : `${APP_URL}${CHEMIN_TACHES}`}" style="display:inline-block;padding:12px 28px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;">
+              <a href="${escapeHtml(`${APP_URL}${estStockBas ? alerte.lien ?? "/comptabilite/stocks" : CHEMIN_TACHES}`)}" style="display:inline-block;padding:12px 28px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;">
                 ${estIrrigationRappel ? "Voir mes tâches →" : estStockBas ? "Gérer les stocks →" : "Gérer dans Gleba →"}
               </a>
             </td>

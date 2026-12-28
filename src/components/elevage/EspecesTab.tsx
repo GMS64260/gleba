@@ -185,13 +185,18 @@ export function EspecesTab() {
   // (rente + modes activés) : sans ça, les espèces compagnie/équin/NAC du
   // catalogue officiel partagé pollueraient la liste d'un éleveur 100 % rente.
   // Le sélecteur d'atelier restreint ensuite à l'intérieur de ce périmètre.
-  const displayedEspeces = React.useMemo(
-    () =>
-      filtrerParOrigine(filteredEspeces, filtreOrigine, proprietaireId).filter(
-        (e) => filieres.includes((e.filiere || "rente") as Filiere) && filiereMatch(filiereSel, e.filiere)
-      ),
-    [filteredEspeces, filtreOrigine, proprietaireId, filiereSel, filieres]
+  const dansAtelier = React.useCallback(
+    (e: EspeceAnimale) => filieres.includes((e.filiere || "rente") as Filiere) && filiereMatch(filiereSel, e.filiere),
+    [filiereSel, filieres]
   )
+  const displayedEspeces = React.useMemo(
+    () => filtrerParOrigine(filteredEspeces, filtreOrigine, proprietaireId).filter(dansAtelier),
+    [filteredEspeces, filtreOrigine, proprietaireId, dansAtelier]
+  )
+  // La carte annonçait les animaux de toute la ferme sous « Chiens et chats ».
+  const especesAtelier = especes.filter(dansAtelier)
+  const nbAnimaux = especesAtelier.reduce((s, e) => s + e._count.animaux, 0)
+  const nbLots = especesAtelier.reduce((s, e) => s + e._count.lots, 0)
 
   const openCreate = () => {
     setEditingId(null)
@@ -249,6 +254,14 @@ export function EspecesTab() {
         return
       }
     }
+    // Des jours et des œufs entiers : 90,5 jours devenait 90 sans le dire.
+    for (const [champ, libelle] of [["dureeGestation", "Gestation"], ["dureeCouvaison", "Couvaison"], ["dureeElevage", "Élevage"], ["ponteAnnuelle", "Ponte par an"]] as const) {
+      const valeur = lireNombreSaisi(formData[champ])
+      if (valeur !== null && (!Number.isInteger(valeur) || valeur < 0)) {
+        setEspeceSubmitError(`${libelle} : indiquez un nombre entier${champ === "ponteAnnuelle" ? " d’œufs" : " de jours"}.`)
+        return
+      }
+    }
     const rendementSaisi = rendementCarcasseDepuisSaisie(formData.rendementCarcasse)
     if (!rendementSaisi.ok) {
       setEspeceSubmitError(rendementSaisi.erreur)
@@ -264,12 +277,12 @@ export function EspecesTab() {
         // Bug cmp8sg697 — pas de gestation pour les volailles
         dureeGestation: formData.type === 'volaille'
           ? null
-          : (formData.dureeGestation ? parseInt(formData.dureeGestation) : null),
-        dureeCouvaison: formData.dureeCouvaison ? parseInt(formData.dureeCouvaison) : null,
-        dureeElevage: formData.dureeElevage ? parseInt(formData.dureeElevage) : null,
+          : lireNombreSaisi(formData.dureeGestation),
+        dureeCouvaison: lireNombreSaisi(formData.dureeCouvaison),
+        dureeElevage: lireNombreSaisi(formData.dureeElevage),
         poidsAdulte: lireNombreSaisi(formData.poidsAdulte),
         rendementCarcasse: rendementSaisi.ratio,
-        ponteAnnuelle: formData.ponteAnnuelle ? parseInt(formData.ponteAnnuelle) : null,
+        ponteAnnuelle: lireNombreSaisi(formData.ponteAnnuelle),
         consommationJour: lireNombreSaisi(formData.consommationJour),
         prixAchat: lireNombreSaisi(formData.prixAchat),
         partageCommunaute: formData.partageCommunaute,
@@ -312,7 +325,7 @@ export function EspecesTab() {
   const NAV_CARDS = [
     {
       title: "Animaux par espèce",
-      description: `${especes.reduce((s, e) => s + e._count.animaux, 0)} animaux, ${especes.reduce((s, e) => s + e._count.lots, 0)} lots`,
+      description: `${nbAnimaux} ${nbAnimaux > 1 ? "animaux" : "animal"}, ${nbLots} lot${nbLots > 1 ? "s" : ""}`,
       icon: Bird,
       color: "text-amber-600",
       bgColor: "bg-amber-100",

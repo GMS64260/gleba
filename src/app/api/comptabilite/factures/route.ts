@@ -11,6 +11,7 @@ import { corpsRefusStockPromis } from '@/lib/boutique/stock-promis'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { enrichirFacturesReglements } from '@/lib/comptabilite/projection-reglements'
@@ -20,7 +21,10 @@ import { creerFacture, montantAvoirsEmis } from '@/lib/facture-utils'
 import { invalidateKpi } from '@/lib/kpi'
 import { clientDesigneParNom } from '@/lib/comptabilite/rattachement-client'
 import { noteLibreDeFacture } from '@/lib/facture-structuree'
-import { refusDateAvoir } from '@/lib/facture-regles'
+import { refusDateAvoir, refusEcheance } from '@/lib/facture-regles'
+import { libererDocumentsFactures } from '@/lib/commercial/facture-annulee'
+import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
+import { lireVersementsActifs } from '@/lib/comptabilite/versement-qui-solde'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
 import { suiviReglementActif, suiviReglementParCle } from '@/lib/comptabilite/suivi-reglement-source'
 import { projeterFactureCorrigee } from '@/lib/comptabilite/facture-corrigee'
@@ -70,6 +74,19 @@ async function verrouillerOrigineAvoir(tx: Prisma.TransactionClient, userId: str
   const origine = lignes[0]
   if (!origine || origine.type === 'avoir' || !['emise', 'payee'].includes(origine.statut)) throw new ErreurCommerciale('Facture d’origine introuvable, annulée ou invalide pour un avoir.')
   return origine
+}
+
+/**
+ * Le mode d'une facture réglée est celui de ses versements : la banque et le FEC
+ * lisent le journal, le PDF montrait l'autre (revue du 2026-12-27).
+ */
+async function verifierModeDesVersements(db: Prisma.TransactionClient, userId: string, facture: { id: number; modePaiement: string | null }, voulu: string | null) {
+  if ((voulu || null) === (facture.modePaiement || null)) return
+  const suivi = await suiviReglementActif(db, userId, cleFacture(facture.id))
+  if (!suivi) return
+  const mode = reglementDepuisModePaiement(voulu)
+  if ((await lireVersementsActifs(db, userId, suivi.dossierId)).some((v) => v.modeReglement !== mode))
+    throw new ErreurCommerciale('Les versements de cette facture portent déjà leur mode de paiement. Pour le changer, annulez le versement dans Règlements, puis notez-le de nouveau.')
 }
 
 /** Totaux d'une pièce : ceux de ses lignes. Les totaux reçus ne font pas foi (D341, FB-P2ZHOB). */
@@ -212,15 +229,22 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
   try {
     const body = await request.json()
     // POSTREVIEW — Validation Zod stricte (avant : parseFloat || 0 silencieux)
-    const { createFactureSchema } = await import('@/lib/validations/facture')
-    const parsed = createFactureSchema.safeParse(body)
+    const userId = session.user.id
+    const [{ schemaCreationFacture }, exploitation] = await Promise.all([
+      import('@/lib/validations/facture'),
+      prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
+    ])
+    const devise = deviseCouranteExploitation(exploitation)
+    const parsed = schemaCreationFacture(devise).safeParse(body)
     if (!parsed.success) {
       return NextResponse.json(
         { error: 'Données invalides', details: parsed.error.flatten() },
@@ -228,7 +252,8 @@ export async function POST(request: NextRequest) {
       )
     }
     const d = parsed.data
-    const userId = session.user.id
+    const refusDates = refusEcheance({ ...d, date: d.date ?? new Date() })
+    if (refusDates) return NextResponse.json({ error: refusDates, champ: 'dateEcheance' }, { status: 400 })
 
     // Audit compta 2026-06 — avoirs bornés côté serveur : un avoir doit
     // référencer une facture d'origine du même compte, émise ou payée, et la
@@ -349,7 +374,7 @@ export async function POST(request: NextRequest) {
       const factureOrigineId = d.type === 'avoir' ? d.factureOrigineId : null
       const lignesValidees = factureOrigineId
         ? await lignesAvoirControlees(tx, userId, { factureOrigineId, date: d.date ?? new Date(), lignes: lignesRecues })
-        : lignesRecues.map((l) => ({ ...l, ...montantsLigne(l.quantite, l.prixUnitaire, l.tauxTVA) }))
+        : lignesRecues.map((l) => ({ ...l, ...montantsLigne(l.quantite, l.prixUnitaire, l.tauxTVA, devise) }))
       const creee = await creerFacture(tx, {
         cleCreationStock: d.cleCreationStock,
         userId,
@@ -515,6 +540,21 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
+    if (updateData.modePaiement !== undefined && updateData.modePaiement !== null && (typeof updateData.modePaiement !== 'string' || updateData.modePaiement.length > 50)) {
+      return NextResponse.json({ error: 'Mode de paiement invalide', champ: 'modePaiement' }, { status: 400 })
+    }
+    // Un brouillon prend le jour de son émission : son échéance doit pouvoir suivre.
+    let dateEcheance: Date | null | undefined
+    if (updateData.dateEcheance !== undefined) {
+      if (existing.statut !== 'brouillon') {
+        return NextResponse.json({ error: 'L’échéance figure sur la facture émise : elle ne change plus.', champ: 'dateEcheance' }, { status: 409 })
+      }
+      dateEcheance = updateData.dateEcheance ? new Date(updateData.dateEcheance) : null
+      if (dateEcheance && !Number.isFinite(dateEcheance.getTime())) {
+        return NextResponse.json({ error: 'Échéance invalide', champ: 'dateEcheance' }, { status: 400 })
+      }
+    }
+
     const facture = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
       await tx.$queryRaw`SELECT id FROM factures WHERE id = ${existing.id} AND user_id = ${session.user.id} FOR UPDATE`
@@ -525,6 +565,7 @@ export async function PATCH(request: NextRequest) {
       }
       if (updateData.statut === 'annulee') {
         await verifierAnnulationFacture(tx, session.user.id, courante)
+        await libererDocumentsFactures(tx, session.user.id, courante.id)
       }
       if (updateData.statut === 'payee' || updateData.statut === 'emise') {
         const suivi = await suiviReglementParCle(tx, session.user.id, cleFacture(courante.id))
@@ -540,13 +581,20 @@ export async function PATCH(request: NextRequest) {
         // Retour payée → émise : le paiement pointé était une erreur
         if (existing.statut === 'payee' && updateData.statut === 'emise') data.datePaiement = null
       }
-      if (updateData.modePaiement !== undefined) data.modePaiement = updateData.modePaiement
+      if (updateData.modePaiement !== undefined) {
+        await verifierModeDesVersements(tx, session.user.id, courante, updateData.modePaiement)
+        data.modePaiement = updateData.modePaiement
+      }
+      if (dateEcheance !== undefined) data.dateEcheance = dateEcheance
       // Notes : écrites sur un brouillon seulement (émise : refusées plus haut si
       // le texte imprimé change, inutiles sinon).
       if (updateData.notes !== undefined && existing.statut === 'brouillon') data.notes = updateData.notes
 
       if (isEmission) {
         const dateEmission = new Date()
+        // Avant tout numéro définitif : émise ainsi, elle ne s'exporterait plus.
+        const refusDates = refusEcheance({ type: courante.type, statut: updateData.statut, date: dateEmission, dateEcheance: dateEcheance !== undefined ? dateEcheance : courante.dateEcheance })
+        if (refusDates) throw new ErreurCommerciale(`${refusDates} Indiquez la nouvelle échéance en émettant ce brouillon.`, 400)
         if (courante.type === 'avoir' && courante.factureOrigineId) {
           const lignes = await lignesAvoirControlees(tx, session.user.id, { id: courante.id, factureOrigineId: courante.factureOrigineId, date: dateEmission, lignes: courante.lignes })
           for (const l of lignes) await tx.ligneFacture.update({ where: { id: l.id }, data: { prixUnitaire: l.prixUnitaire, montantHT: l.montantHT, montantTVA: l.montantTVA, montantTTC: l.montantTTC } })
@@ -645,7 +693,9 @@ export async function DELETE(request: NextRequest) {
         await tx.facture.delete({ where: { id: existing.id, userId } })
         return 'deleted'
       }
+      if (existing.statut === 'annulee') return 'cancelled'
       await verifierAnnulationFacture(tx, userId, existing)
+      await libererDocumentsFactures(tx, userId, existing.id)
       await tx.facture.update({ where: { id: existing.id, userId }, data: { statut: 'annulee' } })
       if (existing.type === 'avoir' && existing.factureOrigineId) await projeterFactureCorrigee(tx, userId, existing.factureOrigineId)
       return 'cancelled'

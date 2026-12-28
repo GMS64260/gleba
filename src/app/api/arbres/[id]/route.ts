@@ -1,5 +1,10 @@
 import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
 import { ErreurVerger } from '@/lib/verger/erreur'
+import { lireMesures, MESURES_ARBRE } from '@/lib/verger/mesures'
+import { lireRepere } from '@/lib/verger/repere'
+import { autresALaPlace, avertissementPlace } from '@/lib/verger/repere.server'
+import { lireObtention } from '@/lib/verger/porte-greffe-situation'
+import { normalizeReferentielKey } from '@/lib/normalize'
 import { exigerPlantationAvantRecoltes } from '@/lib/verger/date-recolte-arbre'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { suiviReglementActif, verifierSuppressionSourceReglee } from '@/lib/comptabilite/suivi-reglement-source'
@@ -75,6 +80,9 @@ export async function GET(request: NextRequest, { params }: Params) {
             observationsSante: true,
           },
         },
+        lotOrigine: { select: { id: true, nom: true } },
+        materielOrigine: { select: { id: true, nom: true, nature: true } },
+        ligneCampagne: { select: { campagne: { select: { id: true, nom: true } } } },
       },
     })
 
@@ -83,7 +91,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     }
 
     const [visible] = await chargerPorteGreffesArbres(prisma, session!.user.id, [arbre])
-    return NextResponse.json(visible)
+    return NextResponse.json({ ...visible, memePlace: await autresALaPlace(prisma, session!.user.id, arbre) })
   } catch (err) {
     console.error("GET /api/arbres/[id] error:", err)
     return NextResponse.json(
@@ -189,6 +197,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // sous le verrou partagé avec les lots agrégés et bulk-parcelle.
       const avant = await tx.arbre.findUnique({ where: { id: arbreId, userId: session!.user.id } })
       if (!avant) throw new ErreurVerger("Arbre non trouvé", 404)
+      const mesures = lireMesures(body, MESURES_ARBRE, avant)
+      const repere = lireRepere(body)
+      const obtention = lireObtention(body)
       await exigerPlantationAvantRecoltes(tx, session!.user.id, [avant], datePlantation.value)
       const gpsLat =
         body.gpsLat !== undefined
@@ -240,13 +251,12 @@ export async function PUT(request: NextRequest, { params }: Params) {
         body.espece !== undefined ? (especeResolue?.espece ?? null) : avant.espece
       const rattachementChange =
         parcelleGeoId !== avant.parcelleGeoId ||
-        (espece ?? "").toLocaleLowerCase("fr") !==
-          (avant.espece ?? "").trim().toLocaleLowerCase("fr")
+        normalizeReferentielKey(espece ?? "") !== normalizeReferentielKey(avant.espece ?? "")
       // Un arbre mort ne compte plus dans l'inventaire : rien à contrôler tant
       // qu'il le reste, tout à recontrôler quand il redevient vivant.
       const mortApres = (body.etat !== undefined ? body.etat : avant.etat) === "mort"
       const redevientVivant = avant.etat === "mort" && !mortApres
-      if (!mortApres && (rattachementChange || redevientVivant) && espece) await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [espece])
+      if (!mortApres && (rattachementChange || redevientVivant) && espece) await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [espece], avant.lotOrigineId)
       const arbre = await tx.arbre.update({
       where: { id: arbreId },
       data: {
@@ -262,53 +272,48 @@ export async function PUT(request: NextRequest, { params }: Params) {
         // Bug #1 — Le PUT ignorait porte-greffe structuré + circonférence + GPS,
         // d'où le bug "fiche détail vide" alors que la création persistait bien.
         porteGreffeId: body.porteGreffeId !== undefined ? (body.porteGreffeId || null) : undefined,
-        circonferenceCm: body.circonferenceCm !== undefined
-          ? (body.circonferenceCm != null ? parseFloat(body.circonferenceCm) : null)
-          : undefined,
+        modeObtention: obtention.modeObtention,
+        situationPorteGreffe: obtention.situationPorteGreffe,
+        rang: repere.rang,
+        place: repere.place,
+        circonferenceCm: mesures.circonferenceCm,
         gpsLat: body.gpsLat !== undefined ? gpsLat : undefined,
         gpsLng: body.gpsLng !== undefined ? gpsLng : undefined,
         fournisseur: normaliserLibelle(body.fournisseur),
         dateAchat: dateAchat.value,
-        prixAchat: body.prixAchat !== undefined
-          ? (body.prixAchat != null && body.prixAchat !== "" ? parseFloat(body.prixAchat) : null)
-          : undefined,
+        prixAchat: mesures.prixAchat,
         datePlantation: datePlantation.value,
-        age: body.age,
+        age: mesures.age,
         posX: body.posX,
         posY: body.posY,
-        envergure: body.envergure,
-        envergureAdulte: body.envergureAdulte !== undefined
-          ? (body.envergureAdulte != null && body.envergureAdulte !== "" ? parseFloat(body.envergureAdulte) : null)
-          : undefined,
-        hauteur: body.hauteur,
+        // Colonne obligatoire : vidée, elle reprend la valeur par défaut affichée.
+        envergure: mesures.envergure === null ? 2 : mesures.envergure,
+        envergureAdulte: mesures.envergureAdulte,
+        hauteur: mesures.hauteur,
         etat: body.etat,
         pollinisateur: body.pollinisateur,
         couleur: body.couleur,
         notes: body.notes,
         productif: body.productif !== undefined ? body.productif : undefined,
-        anneeProduction: body.anneeProduction !== undefined
-          ? (body.anneeProduction != null && body.anneeProduction !== "" ? parseInt(body.anneeProduction) : null)
-          : undefined,
-        rendementMoyen: body.rendementMoyen !== undefined
-          ? (body.rendementMoyen != null && body.rendementMoyen !== "" ? parseFloat(body.rendementMoyen) : null)
-          : undefined,
+        anneeProduction: mesures.anneeProduction,
+        rendementMoyen: mesures.rendementMoyen,
         especeId:
           body.espece !== undefined ? (especeResolue?.especeId ?? null) : body.especeId || undefined,
         // Champs verger enrichis
         formeTaille: body.formeTaille !== undefined ? (body.formeTaille || null) : undefined,
         vigueur: body.vigueur !== undefined ? (body.vigueur || null) : undefined,
-        distancePlantation: body.distancePlantation !== undefined ? (body.distancePlantation ? parseFloat(body.distancePlantation) : null) : undefined,
-        distanceRang: body.distanceRang !== undefined ? (body.distanceRang ? parseFloat(body.distanceRang) : null) : undefined,
+        distancePlantation: mesures.distancePlantation,
+        distanceRang: mesures.distanceRang,
         orientationRang: body.orientationRang !== undefined ? (body.orientationRang || null) : undefined,
         dateGreffe: dateGreffe.value,
         typeGreffe: body.typeGreffe !== undefined ? (body.typeGreffe || null) : undefined,
-        heuresFroidRequis: body.heuresFroidRequis !== undefined ? (body.heuresFroidRequis ? parseInt(body.heuresFroidRequis) : null) : undefined,
+        heuresFroidRequis: mesures.heuresFroidRequis,
         floraison: body.floraison !== undefined ? (body.floraison || null) : undefined,
         groupePollinisation: body.groupePollinisation !== undefined ? (body.groupePollinisation || null) : undefined,
         autofertile: body.autofertile !== undefined ? body.autofertile : undefined,
         periodeRecolte: body.periodeRecolte !== undefined ? (body.periodeRecolte || null) : undefined,
         conservation: body.conservation !== undefined ? (body.conservation || null) : undefined,
-        surfaceCanopee: body.surfaceCanopee !== undefined ? (body.surfaceCanopee ? parseFloat(body.surfaceCanopee) : null) : undefined,
+        surfaceCanopee: mesures.surfaceCanopee,
         zoneId: body.zoneId !== undefined ? (body.zoneId ? parseInt(body.zoneId) : null) : undefined,
         parcelleGeoId:
           body.parcelleGeoId !== undefined || parcelleGeoId !== avant.parcelleGeoId
@@ -319,11 +324,15 @@ export async function PUT(request: NextRequest, { params }: Params) {
       },
       include: {
         zone: { select: { id: true, nom: true } },
+        // Le GPS a pu rattacher l'arbre à une parcelle : l'écran montre la fiche écrite.
+        parcelleGeo: { select: { id: true, nom: true } },
       },
     })
 
       if (empreinteAchat(avant) !== empreinteAchat(arbre)) await createDepenseFromAchatArbre(session!.user.id, arbre, tx)
-      return arbre
+      // Seule une saisie qui touche au repère, à la parcelle ou à l'état fait relire la place.
+      const placeEnJeu = [body.rang, body.place, body.parcelleGeoId, body.etat].some((v) => v !== undefined)
+      return { ...arbre, avertissementPlace: placeEnJeu ? await avertissementPlace(tx, session!.user.id, arbre) : null }
     })
     invalidateKpi(session!.user.id)
     return NextResponse.json(arbre)

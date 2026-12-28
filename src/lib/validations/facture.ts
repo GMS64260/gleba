@@ -2,6 +2,7 @@
  * POSTREVIEW — Validation Zod facture (Sprint 3 review : bloquant validation manquante).
  */
 import { z } from "zod"
+import { quantitePrecise, REFUS_PRECISION_QUANTITE } from "@/lib/commercial/precision-quantite"
 import { champsArticleStock } from "@/lib/commercial/stock-types"
 import { caseInsensitiveEnum } from "./case-insensitive-enum"
 
@@ -27,16 +28,18 @@ export const mentionsFactureSchema = z.object({
 })
 
 const proche = (a: number, b: number) => Math.abs(a - b) <= 0.02
+/** Une pièce en francs CFP s'arrondit au franc : 1,5 kg à 333 F font 500 F. */
+const procheAuFranc = (a: number, b: number) => Number.isInteger(b) && Math.abs(a - b) <= 0.5
 
-/** TVA d'une ligne au taux qu'elle porte, à deux centimes près (arrondis). */
+/** TVA d'une ligne au taux qu'elle porte, à deux centimes près (arrondis) ; aucune à taux nul. */
 export const tvaAuTaux = (l: { montantHT: number; montantTVA: number; tauxTVA: number }) =>
-  proche(l.montantHT * l.tauxTVA / 100, l.montantTVA)
+  l.tauxTVA === 0 ? l.montantTVA === 0 : proche(l.montantHT * l.tauxTVA / 100, l.montantTVA)
 
-const ligneSchema = z
+const ligneSchema = (enFrancs: boolean) => z
   .object({
     ...champsArticleStock,
     description: z.string().min(1, "Description requise").max(500),
-    quantite: z.coerce.number().positive("La quantité doit être strictement positive").default(1),
+    quantite: z.coerce.number().positive("La quantité doit être strictement positive").refine(quantitePrecise, REFUS_PRECISION_QUANTITE).default(1),
     unite: z.string().max(20).optional().default("unité"),
     prixUnitaire: z.coerce.number().min(0),
     tauxTVA: z.coerce
@@ -50,12 +53,13 @@ const ligneSchema = z
     statutBio: z.string().optional().nullable(),
   })
   .superRefine((l, ctx) => {
-    if (!proche(l.quantite * l.prixUnitaire, l.montantHT)) {
+    if (!proche(l.quantite * l.prixUnitaire, l.montantHT) && !(enFrancs && procheAuFranc(l.quantite * l.prixUnitaire, l.montantHT))) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Quantité × prix unitaire doit être égal au montant HT", path: ["montantHT"] })
     }
   })
 
-export const createFactureSchema = z
+/** `devise` : celle de l'exploitation, qui dit à quoi s'arrondissent les montants. */
+export const schemaCreationFacture = (devise: string = "EUR") => z
   .object({
     // DEV1 T1 — Résilient à la casse.
     type: caseInsensitiveEnum(["facture", "avoir", "acompte"] as const).optional().default("facture"),
@@ -82,7 +86,7 @@ export const createFactureSchema = z
     codePostalLivraison: texteCourt(10),
     villeLivraison: texteCourt(100),
     paysLivraison: texteCourt(100),
-    lignes: z.array(ligneSchema).min(1, "Au moins une ligne requise"),
+    lignes: z.array(ligneSchema(devise === "XPF")).min(1, "Au moins une ligne requise"),
     // Facture émise d'un fromage au lait écarté, confirmée (422
     // FROMAGE_LAIT_ECARTE, revue du 2026-12-19).
     confirmerLaitEcarte: z.boolean().optional(),
@@ -105,7 +109,7 @@ export const createFactureSchema = z
     // celui qui la solde porte la TVA qui reste, au centime.
     if (f.type === "avoir") return
     f.lignes.forEach((l, i) => {
-      if (!tvaAuTaux(l)) {
+      if (!tvaAuTaux(l) && !(devise === "XPF" && procheAuFranc(l.montantHT * l.tauxTVA / 100, l.montantTVA))) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Le montant de TVA ne correspond pas au taux appliqué", path: ["lignes", i, "montantTVA"] })
       }
       if (!proche(l.montantHT + l.montantTVA, l.montantTTC)) {
@@ -113,3 +117,5 @@ export const createFactureSchema = z
       }
     })
   })
+
+export const createFactureSchema = schemaCreationFacture()

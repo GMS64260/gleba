@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { normaliserDateApi } from '@/lib/validations/date-api'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { snapshotStatutBio, STATUTS_BIO } from '@/lib/statut-bio'
 import { prochainNumeroLotVerger } from './numero-lot'
 import { alerteSaisonRecolteArbre, chargerPeriodesRecolteVarietes } from './saison-recolte-arbre'
@@ -11,6 +12,7 @@ import { ErreurVerger } from './erreur'
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { exigerDateRecolteArbre } from './date-recolte-arbre'
 import { exigerLotEnPlace, type LotCloturable } from './lot-clos'
+import { lienTravailRecolte } from './recolte-operation'
 
 export function dateRecolteApi(valeur: unknown, champ: string, defaut?: Date): Date | null {
   const r = normaliserDateApi(valeur)
@@ -90,6 +92,7 @@ export async function creerRecolteFruit(userId: string, saisie: Record<string, u
     const source = await chargerSourceRecolte(tx, userId, cible)
     exigerDateRecolteArbre(date, source.datePlantation, source.genre)
     exigerLotEnPlace(source.lot, date)
+    const operationArbreId = await lienTravailRecolte(tx, userId, saisie.operationArbreId, cible)
     const effectifConcerne = source.effectif == null ? null : lireEffectifConcerne(saisie.effectifConcerne, source.effectif)
     const parcelleId = texte('parcelleId') ?? source.parcelleGeoId
     const parcelle = parcelleId ? await tx.parcelleGeo.findFirst({ where: { id: parcelleId, userId },
@@ -100,13 +103,16 @@ export async function creerRecolteFruit(userId: string, saisie: Record<string, u
     const statutBioSnapshot = bioSaisi ?? (sourceBio ? snapshotStatutBio(sourceBio.statutBio, sourceBio.dateDebutConversion, date) : null)
     const avertissements: string[] = []
     if (!parcelleId) avertissements.push("Cet arbre n'est rattaché à aucune parcelle : le lot porte NA. Choisissez sa parcelle d'origine pour compléter la traçabilité.")
-    const doublon = await tx.recolteArbre.findFirst({ where: { userId, ...cible, quantite, createdAt: { gte: new Date(Date.now() - 15 * 60_000) } }, select: { id: true } })
-    if (doublon) avertissements.push('Une récolte identique a été enregistrée récemment. Pour une correction, modifiez la première récolte.')
+    // Une double saisie porte le même jour, et le même lot s'il est nommé : deux
+    // cueillettes pesées pareil un jour après l'autre n'en sont pas une.
+    const numLotSaisi = texte('numLot')
+    const recentes = await tx.recolteArbre.findMany({ where: { userId, ...cible, quantite, createdAt: { gte: new Date(Date.now() - 15 * 60_000) } }, select: { date: true, numLot: true } })
+    if (recentes.some((r) => jourCivilStocke(r.date) === jourCivilStocke(date) && (!numLotSaisi || r.numLot === numLotSaisi))) avertissements.push('Une récolte identique a été enregistrée récemment. Pour une correction, modifiez la première récolte.')
     const periodes = await chargerPeriodesRecolteVarietes(tx, userId, [source])
     const saison = alerteSaisonRecolteArbre({ espece: source.espece, variete: periodes.get(source), date })
-    const warnings = [...(saison ? [saison.message] : []), ...await avertissementsDarFruit(tx, userId, cible, parcelleId, date)]
-    const numLot = texte('numLot') ?? await prochainNumeroLotVerger(tx, userId, { date, parcelleNom: parcelle?.nom ?? null, espece: source.espece })
-    const recolte = await tx.recolteArbre.create({ data: { userId, ...cible, effectifConcerne, quantite, date, prixKg, datePeremption,
+    const warnings = [...await avertissementsDarFruit(tx, userId, cible, parcelleId, date), ...(saison ? [saison.message] : [])]
+    const numLot = numLotSaisi ?? await prochainNumeroLotVerger(tx, userId, { date, parcelleNom: parcelle?.nom ?? null, espece: source.espece })
+    const recolte = await tx.recolteArbre.create({ data: { userId, ...cible, operationArbreId, effectifConcerne, quantite, date, prixKg, datePeremption,
       qualite: texte('qualite'), notes: texte('notes'), statut: 'en_stock', parcelleId, numLot, statutBioSnapshot,
       categorieCommerciale: texte('categorieCommerciale'), destinationCommerce: texte('destinationCommerce'), conditionnement: texte('conditionnement'),
     }, include: { arbre: { select: { id: true, nom: true, type: true } }, lotArbres: { select: SELECT_LOT_CIBLE }, parcelle: { select: { id: true, nom: true } } } })

@@ -13,6 +13,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { decoderSegment } from '@/lib/segment-adresse'
@@ -31,7 +32,9 @@ type RouteParams = { params: Promise<{ id: string }> }
 /** Bornes de la création ordinaire : nom de 50 caractères, position dans le plan. */
 const copieSchema = plancheSchema.pick({ nom: true, posX: true, posY: true })
 
-export async function POST(request: NextRequest, { params }: RouteParams) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest, { params }: RouteParams) {
   const { error, session } = await requireAuthApi()
   if (error) return error
   const userId = session!.user.id

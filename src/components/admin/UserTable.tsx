@@ -4,6 +4,7 @@
  * Table des utilisateurs
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -299,7 +300,7 @@ export function UserTable({ users }: UserTableProps) {
                 {user._count.cultures} cultures / {user._count.planches} planches / {user._count.recoltes} récoltes
               </TableCell>
               <TableCell className="text-sm text-muted-foreground">
-                {new Date(user.createdAt).toLocaleDateString("fr-FR")}
+                {jourAffiche(user.createdAt)}
               </TableCell>
               <TableCell>
                 <DropdownMenu>

@@ -89,6 +89,8 @@ export interface AlerteUrgente {
   /** Titre court, repris dans l'objet de l'email (ex. « irrigation planche S4 »). */
   titre: string
   message: string
+  /** Page où agir, quand l'alerte porte sur une seule fiche. */
+  lien?: string
   /**
    * Clé stable anti-redondance propre à l'action
    * (ex. `retard:semis:1234`). Préfixée par l'id utilisateur dans le store.
@@ -116,6 +118,8 @@ export interface StockBas {
   ratio: number
   /** Localisation optionnelle (planche, ilot, etc.). */
   localisation?: string
+  /** Fiche de l'élément, quand elle existe. */
+  lien?: string
   /** Clé stable anti-redondance (ex. `stock-bas:variete:123:50`). */
   key: string
 }

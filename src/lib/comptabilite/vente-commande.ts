@@ -26,10 +26,17 @@ import type { Prisma, VenteManuelle } from '@prisma/client'
 import { cleMiroirReglement, cleSourceReglement, refAnnulationCommande, refIndemnite } from './cle-reglement'
 import { montantRegleDossier, projeterEtatReglement, resoudreCibleReglement } from './cibles-reglement'
 import { detailInverse, LIGNES_DETAIL, oppose } from './detail-vente'
+import { avecDeviseVersee } from './devise-ecritures'
+import { deviseCouranteExploitation } from './devise-reglement'
+import { CONTEXTE_FISCAL_VENTE_DISPONIBLE, monnaieVente } from './devise-vente'
 import { chargerSoldesReglements } from './lecture-reglements'
 import { enCentimes, ErreurReglement, soldeReglement } from './monnaie'
+import { chargerHistoriqueRegimeTva, regimeTvaAu } from './regime-tva-historique'
 import { ajouterReglementTx, assurerDossier, chercherDossier } from './reglements'
+import { schemaContexteFiscal } from './schema-contexte-fiscal'
+import { ventilationEcritureFec } from './fec'
 import { suiviReglementParCle } from './suivi-reglement-source'
+import { factureSansTaxe } from '@/lib/territoires'
 
 type Db = Prisma.TransactionClient
 type ModeEncaissement = Parameters<typeof ajouterReglementTx>[3]['modeReglement']
@@ -85,10 +92,45 @@ export function montantsInverses(vente: object, date: Date): Record<string, unkn
   return inverse
 }
 
-function ecritureInverse(source: SourceVendue, vente: VenteManuelle, date: Date) {
-  const reprise = Object.fromEntries(Object.entries(vente).filter(([champ, valeur]) => valeur !== null && !NON_REPRIS.has(champ)))
+/**
+ * Régime et ventilation d'une vente qui ne les a pas figés (réservation
+ * d'élevage) : l'annulation les porte toujours, un changement de régime se
+ * notant souvent après coup, avec une date d'effet passée. Lue au
+ * régime de sa propre date, celle d'une vente au réel annulée en franchise
+ * laissait la TVA au crédit du compte et la prenait sur les produits (revue du
+ * 2026-12-27). La base exige les deux ensemble. Une ancienne commande de
+ * boutique attend, elle, que ses taux soient précisés.
+ */
+async function fiscaliteDeLaVente(db: Db, vente: VenteManuelle): Promise<object> {
+  if (!CONTEXTE_FISCAL_VENTE_DISPONIBLE || vente.sourceType === 'commande_boutique' || (vente as { contexteFiscal?: unknown }).contexteFiscal) return {}
+  const ferme = await db.exploitation.findUnique({ where: { userId: vente.userId }, select: { regimeTva: true, territoire: true, devise: true } })
+  if (!ferme) return {}
+  const historique = await chargerHistoriqueRegimeTva(db, vente.userId)
+  const regimeTva = regimeTvaAu(historique, vente.date, ferme.regimeTva)
+  const [versee] = await avecDeviseVersee(vente.userId, [vente], deviseCouranteExploitation(ferme), db)
+  const contexteFiscal = schemaContexteFiscal.safeParse({
+    version: 1, territoire: ferme.territoire, date: vente.date.toISOString(), regimeTva,
+    devise: monnaieVente(versee, deviseCouranteExploitation(ferme)),
+  })
+  if (!contexteFiscal.success) return {}
+  // Sans taxe, le taux gardé sur l'écriture n'est qu'une valeur par défaut : tout est hors taxes, comme au FEC.
+  const sansTaxe = factureSansTaxe(regimeTva)
+  const ttc = enCentimes(vente.montant)
+  const ht = vente.montantHT ?? vente.montant / (1 + vente.tauxTVA / 100)
+  const tva = sansTaxe ? 0 : ventilationEcritureFec({ montant: vente.montant, ht, tva: vente.montantTVA ?? vente.montant - ht }, 'vente').tvaCentimes
+  const montants = { ht: (ttc - tva) / 100, tva: tva / 100, ttc: ttc / 100 }
+  const tauxTVA = sansTaxe ? 0 : vente.tauxTVA
   return {
-    ...reprise, ...montantsInverses(vente, date), date,
+    contexteFiscal: contexteFiscal.data, totauxParTauxTva: { [String(tauxTVA)]: montants }, tauxTVA,
+    montant: montants.ttc, montantHT: montants.ht, montantTVA: montants.tva,
+  }
+}
+
+async function ecritureInverse(db: Db, source: SourceVendue, vente: VenteManuelle, date: Date) {
+  const vendue = { ...vente, ...(await fiscaliteDeLaVente(db, vente)) }
+  const reprise = Object.fromEntries(Object.entries(vendue).filter(([champ, valeur]) => valeur !== null && !NON_REPRIS.has(champ)))
+  return {
+    ...reprise, ...montantsInverses(vendue, date), date,
     description: `Annulation · ${vente.description}`, numeroPiece: `${vente.numeroPiece ?? source.numero}-ANN`,
     // Jamais « à encaisser » : ce qui reste dû se lit sur la vente d'origine.
     sourceRef: source.refAnnulation, auto: true, paye: true,
@@ -135,7 +177,7 @@ export async function annulerVente(db: Db, acteurId: string, source: SourceVendu
   // L'annulation d'abord : c'est elle qui fait de l'acompte d'une réservation une pièce du journal.
   // Un solde daté de sa livraison prévue n'est pas encore dans les comptes : elle n'y entre pas avant lui.
   const date = vente.date > maintenant ? vente.date : maintenant
-  await db.venteManuelle.create({ data: { ...ecritureInverse(source, vente, date), lignes: { create: detailInverse(lignes) } } })
+  await db.venteManuelle.create({ data: { ...(await ecritureInverse(db, source, vente, date)), lignes: { create: detailInverse(lignes) } } })
   if (garde > 0) await db.venteManuelle.create({ data: ecritureIndemnite(source, vente, date, garde) })
   if (pointee && !mode) {
     if (remboursement) throw new ErreurReglement(source.sansEncaissement)

@@ -14,7 +14,7 @@
 
 ## Résumé
 
-190 modèles Prisma classés : 72 à effacer, 97 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
+195 modèles Prisma classés : 77 à effacer, 97 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
 
 Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la reprise des référentiels partagés par « Communauté Gleba » et la signature « Ancien membre » des versions publiées s’appliquent à la suppression du compte (`reprendreReferentielCommunaute`, `src/lib/account-lifecycle.ts`).
 
@@ -122,6 +122,11 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | `ZoneVerger` | Effacer | proprietaire | Zones de verger. | — | — | — | — |
 | `PollinisationArbre` | Effacer | parent : `Arbre` | Compatibilités de pollinisation entre arbres du compte. | — | — | — | — |
 | `CampagnePlantation` | Effacer | proprietaire | Campagnes de plantation. | — | — | — | — |
+| `LigneCampagne` | Effacer | proprietaire | Rangs d’une campagne : variété, provenance, porte-greffe, nombre de plants. Part en CASCADE avec sa campagne. | — | — | — | — |
+| `MouvementLotArbres` | Effacer | proprietaire | Pertes, ajouts et passages en fiches d’un lot d’arbres. Part en CASCADE avec son lot. | — | — | — | — |
+| `MaterielVegetal` | Effacer | proprietaire | Boutures, greffons et porte-greffes en pépinière ou en réserve. | — | — | — | — |
+| `MouvementMateriel` | Effacer | proprietaire | Comptages, pertes et utilisations de ce matériel. Part en CASCADE avec son lot de matériel. | — | — | — | — |
+| `Greffe` | Effacer | proprietaire | Greffes d’un arbre et leur reprise. Part en CASCADE avec l’arbre. | — | — | — | — |
 | `EtapeCampagne` | Effacer | proprietaire | Étapes de campagne. | — | — | — | — |
 | `ObservationCampagne` | Effacer | proprietaire | Observations de campagne. | — | — | — | — |
 | `SequenceLotVerger` | Effacer | proprietaire | Compteur de numéros de lots du verger. Garder le compteur tant qu’un lot numéroté est conservé (numéro non réutilisable). | — | — | — | — |
@@ -309,7 +314,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | Modèle | Catégorie | Rattachement | Motif et condition | Durée | Base légale | Fichiers | À valider |
 |---|---|---|---|---|---|---|---|
 | `Parametre` | Hors périmètre | instance | Réglages de l’instance. | — | — | — | — |
-| `GenericCache` | Effacer | cle | Cache technique mixte : caches partagés (météo par coordonnées arrondies, Hub’Eau, SoilGrids, alertes du journal d’erreurs) et traces d’envoi des notifications propres au compte. Seules les clés `notif:envoyee:<userId>:…` (traces d’envoi d’alertes, qui peuvent citer une planche ou une culture ; expiration à la fin du jour d’alerte, sinon sept jours) sont propres au compte : la phase 2 les sélectionne par ce préfixe et les efface avec les données. Les autres clés sont partagées entre comptes, hors périmètre, et expirent seules (`purgeExpired`). | — | — | — | — |
+| `GenericCache` | Effacer | cle | Cache technique mixte : caches partagés (météo par coordonnées arrondies, Hub’Eau, SoilGrids, alertes du journal d’erreurs), traces d’envoi des notifications et réponses de création gardées un jour, propres au compte. Seules les clés `notif:envoyee:<userId>:…` (traces d’envoi d’alertes, qui peuvent citer une planche ou une culture ; expiration à la fin du jour d’alerte, sinon sept jours) sont propres au compte : la phase 2 les sélectionne par ce préfixe et les efface avec les données. Les clés `creation:<userId>:…` (réponse d’une création, gardée vingt-quatre heures pour qu’un envoi répété après une coupure ne compte pas deux fois) sont propres à l’exploitation : effacées avec les données et avec le compte (`oublierCreations`). Les autres clés sont partagées entre comptes, hors périmètre, et expirent seules (`purgeExpired`). | — | — | — | — |
 | `MeteoCache` | Hors périmètre | instance | Cache météo par coordonnées. | — | — | — | — |
 | `ClimatMaille` | Hors périmètre | instance | Mailles SAFRAN de Météo-France (8 km), partagées entre exploitations, et état technique de leur import. Seul le centre de la maille est enregistré : aucun identifiant de compte ou de parcelle, aucune coordonnée précise de parcelle. La localisation de l’exploitation reste dans `ParcelleGeo`, classé à effacer. Un effacement individuel ne supprime pas cet historique commun. | — | — | — | — |
 | `ClimatMailleAnnee` | Hors périmètre | instance | Températures quotidiennes publiques SAFRAN, par année et par maille partagée. Rattachées uniquement à `ClimatMaille` par `mailleId` (CASCADE), sans lien vers un compte ou une parcelle. Même périmètre partagé que la maille. | — | — | — | — |

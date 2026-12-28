@@ -1,6 +1,10 @@
 import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
 import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
 import { ErreurVerger } from '@/lib/verger/erreur'
+import { lireMesures, MESURES_ARBRE } from '@/lib/verger/mesures'
+import { lireRepere } from '@/lib/verger/repere'
+import { avertissementPlace } from '@/lib/verger/repere.server'
+import { lireObtention } from '@/lib/verger/porte-greffe-situation'
 /**
  * API Routes pour les Arbres et arbustes
  * GET /api/arbres - Liste des arbres
@@ -8,6 +12,7 @@ import { ErreurVerger } from '@/lib/verger/erreur'
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { createDepenseFromAchatArbre } from "@/lib/auto-compta"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
@@ -143,7 +148,9 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/arbres
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
@@ -209,6 +216,9 @@ export async function POST(request: NextRequest) {
       body.gpsLat == null || body.gpsLat === "" ? null : Number(body.gpsLat)
     const gpsLng =
       body.gpsLng == null || body.gpsLng === "" ? null : Number(body.gpsLng)
+    const mesures = lireMesures(body, MESURES_ARBRE)
+    const repere = lireRepere(body)
+    const obtention = lireObtention(body)
     // Même message circonstancié qu'au PUT : nommer le champ et la valeur plutôt
     // qu'un « invalides » que l'utilisateur ne peut pas relier à sa saisie.
     const erreurGps = messageErreurCoordonnees(gpsLat, gpsLng)
@@ -240,7 +250,10 @@ export async function POST(request: NextRequest) {
 
     let parcelleGeoId = body.parcelleGeoId || null
     let parcelleAttribueeAuto = false
-    if (parcelleGeoId) {
+    // « Aucune parcelle » choisie à l'écran n'est pas une parcelle oubliée.
+    if (body.sansParcelle === true) {
+      parcelleGeoId = null
+    } else if (parcelleGeoId) {
       const parcelle = await prisma.parcelleGeo.findFirst({
         where: { id: parcelleGeoId, userId: session!.user.id },
       })
@@ -264,7 +277,7 @@ export async function POST(request: NextRequest) {
       parcelleGeoId = parcelleParDefautArbre(parcelles)
       parcelleAttribueeAuto = parcelleGeoId != null
     }
-    const { arbre, calendrierGenere } = await prisma.$transaction(async tx => {
+    const { arbre, calendrierGenere, placeOccupee } = await prisma.$transaction(async tx => {
       await verrouillerStockCommercial(tx, session!.user.id)
       // Une fiche ouverte pour un arbre déjà mort ne se compte pas : elle n'entre pas en conflit avec un lot.
       if (body.etat !== "mort") await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [String(body.espece).trim(), especeResolue.espece])
@@ -284,17 +297,14 @@ export async function POST(request: NextRequest) {
         portGreffe: normaliserLibelle(body.portGreffe),
         fournisseur: normaliserLibelle(body.fournisseur),
         dateAchat: dateAchat.value ?? null,
-        prixAchat: body.prixAchat ? parseFloat(body.prixAchat) : null,
+        prixAchat: mesures.prixAchat ?? null,
         datePlantation: datePlantation.value ?? null,
-        age: body.age || null,
+        age: mesures.age ?? null,
         posX: body.posX ?? 0,
         posY: body.posY ?? 0,
-        envergure: body.envergure ?? 2,
-        envergureAdulte:
-          body.envergureAdulte != null && body.envergureAdulte !== ""
-            ? parseFloat(body.envergureAdulte)
-            : null,
-        hauteur: body.hauteur || null,
+        envergure: mesures.envergure ?? 2,
+        envergureAdulte: mesures.envergureAdulte ?? null,
+        hauteur: mesures.hauteur ?? null,
         etat: body.etat || null,
         pollinisateur: body.pollinisateur || null,
         couleur: body.couleur || null,
@@ -309,17 +319,17 @@ export async function POST(request: NextRequest) {
           body.productif !== undefined
             ? body.productif
             : productifParDefaut(especeResolue.espece, body.datePlantation),
-        anneeProduction: body.anneeProduction ? parseInt(body.anneeProduction) : null,
-        rendementMoyen: body.rendementMoyen ? parseFloat(body.rendementMoyen) : null,
+        anneeProduction: mesures.anneeProduction ?? null,
+        rendementMoyen: mesures.rendementMoyen ?? null,
         // Nouveaux champs verger enrichi
         formeTaille: body.formeTaille || null,
         vigueur: body.vigueur || null,
-        distancePlantation: body.distancePlantation ? parseFloat(body.distancePlantation) : null,
-        distanceRang: body.distanceRang ? parseFloat(body.distanceRang) : null,
+        distancePlantation: mesures.distancePlantation ?? null,
+        distanceRang: mesures.distanceRang ?? null,
         orientationRang: body.orientationRang || null,
         dateGreffe: dateGreffe.value ?? null,
         typeGreffe: body.typeGreffe || null,
-        heuresFroidRequis: body.heuresFroidRequis ? parseInt(body.heuresFroidRequis) : null,
+        heuresFroidRequis: mesures.heuresFroidRequis ?? null,
         floraison: body.floraison || null,
         groupePollinisation: body.groupePollinisation || null,
         autofertile: body.autofertile || false,
@@ -329,7 +339,11 @@ export async function POST(request: NextRequest) {
         parcelleGeoId,
         // PROMPT 10 — porte-greffe FK + circonférence + GPS
         porteGreffeId: body.porteGreffeId || null,
-        circonferenceCm: body.circonferenceCm != null ? parseFloat(body.circonferenceCm) : null,
+        modeObtention: obtention.modeObtention ?? null,
+        situationPorteGreffe: obtention.situationPorteGreffe ?? null,
+        rang: repere.rang ?? null,
+        place: repere.place ?? null,
+        circonferenceCm: mesures.circonferenceCm ?? null,
         gpsLat,
         gpsLng,
       },
@@ -349,7 +363,7 @@ export async function POST(request: NextRequest) {
     // `src/lib/verger/creation-arbre.ts`.
       const calendrierGenere = await genererCalendrierEntretien(arbre, session!.user.id, tx)
       await createDepenseFromAchatArbre(session!.user.id, arbre, tx)
-      return { arbre, calendrierGenere }
+      return { arbre, calendrierGenere, placeOccupee: await avertissementPlace(tx, session!.user.id, arbre) }
     })
     invalidateKpi(session!.user.id)
 
@@ -384,13 +398,15 @@ export async function POST(request: NextRequest) {
         ...arbre,
         calendrierGenere,
         avertissementZone,
+        avertissementPlace: placeOccupee,
         especeHorsCatalogue: especeResolue.horsCatalogue,
         parcelleAttribueeAuto,
       },
       { status: 201 }
     )
   } catch (err) {
-    if (err instanceof ErreurVerger || err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres error:", err)
     return NextResponse.json(
       { error: "Erreur lors de la création de l'arbre" },

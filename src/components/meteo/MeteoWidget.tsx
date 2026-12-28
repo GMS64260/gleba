@@ -205,6 +205,8 @@ function MeteoWidgetInterne({ parcelleId, lat, lng, compact = false, defaultExpa
   const [expanded, setExpanded] = React.useState(defaultExpanded)
 
   React.useEffect(() => {
+    // La météo d'une autre parcelle, arrivée après coup, ne s'affiche pas sous celle-ci.
+    let perimee = false
     async function fetchMeteo() {
       try {
         setLoading(true)
@@ -229,15 +231,17 @@ function MeteoWidgetInterne({ parcelleId, lat, lng, compact = false, defaultExpa
           throw new Error(err?.error || "Météo momentanément indisponible")
         }
 
-        setData(await res.json())
+        const lue = await res.json()
+        if (!perimee) setData(lue)
       } catch (e: unknown) {
-        setError(e instanceof Error ? e.message : "Erreur API météo")
+        if (!perimee) setError(e instanceof Error ? e.message : "Erreur API météo")
       } finally {
-        setLoading(false)
+        if (!perimee) setLoading(false)
       }
     }
 
     fetchMeteo()
+    return () => { perimee = true }
   }, [parcelleId, lat, lng])
 
   if (loading) {

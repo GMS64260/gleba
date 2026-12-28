@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
-vi.mock('@/lib/elevage/animal-lot', () => ({ isOwnedParcelle: mocks.isOwnedParcelle }))
+vi.mock('@/lib/elevage/animal-lot', () => ({ isOwnedParcelle: mocks.isOwnedParcelle, animauxSortisInclusDansLot: async () => [], animauxSelonPrixDuLot: async () => [] }))
 vi.mock('@/lib/elevage/effectif', () => ({ reconstituerEffectifsLots: mocks.reconstituerEffectifsLots }))
 vi.mock('@/lib/elevage/pondeuses', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/elevage/pondeuses')>()),

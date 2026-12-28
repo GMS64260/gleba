@@ -1,5 +1,6 @@
 "use client"
 
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { formatJourPiece } from "@/lib/facture-regles"
 import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { rangeeAilleurs } from "@/lib/rangement-annee"
@@ -424,6 +425,8 @@ function TransactionsPageInner() {
     date: "",
     description: "",
     montant: "",
+    quantite: "",
+    unite: "",
     categorie: "",
     module: "",
     tauxTVA: "",
@@ -470,6 +473,8 @@ function TransactionsPageInner() {
       date: jourCivilStocke(t.date) ?? "",
       description: t.description ?? "",
       montant: String(t.montant ?? ""),
+      quantite: t.quantite == null ? "" : String(t.quantite),
+      unite: t.unite ?? "",
       // La liste affiche un libellé ; la valeur canonique n'est pas rendue, on
       // laisse donc le choix vide plutôt que de deviner une catégorie fausse.
       categorie: "",
@@ -495,12 +500,17 @@ function TransactionsPageInner() {
   })
 
   const saveEdit = async () => {
-    if (!editing || isSavingEdit) return
+    if (!editing || isSavingEdit || saisieInvalide()) return
     const change = (champ: keyof typeof editFormVide) => editForm[champ].trim() !== editInitial.current[champ].trim()
     // Même lecture qu'à la saisie : « 1 250,00 » s'enregistrait 1 €.
     const montant = lireNombreSaisi(editForm.montant) ?? NaN
     if (change("montant") && (!Number.isFinite(montant) || montant < 0)) {
       toast({ variant: "destructive", title: "Montant invalide", description: "Saisissez un montant, par exemple 2,50." })
+      return
+    }
+    const quantite = lireNombreSaisi(editForm.quantite)
+    if (change("quantite") && quantite !== null && !(quantite > 0)) {
+      toast({ variant: "destructive", title: "Quantité invalide", description: "Saisissez une quantité, par exemple 2,50, ou videz le champ." })
       return
     }
     if (!editForm.description.trim()) {
@@ -517,6 +527,9 @@ function TransactionsPageInner() {
       if (change("date")) body.date = new Date(editForm.date).toISOString()
       if (change("description")) body.description = editForm.description.trim()
       if (change("montant")) body.montant = montant
+      // Le prix unitaire se déduit de la quantité et du total enregistrés.
+      if (editing.source === "VenteManuelle" && change("quantite")) body.quantite = quantite
+      if (editing.source === "VenteManuelle" && change("unite")) body.unite = editForm.unite.trim() || null
       if (change("paye")) body.paye = editForm.paye === "true"
       if (editForm.categorie) body.categorie = editForm.categorie
       if (editForm.module && change("module")) body.module = editForm.module
@@ -925,7 +938,7 @@ function TransactionsPageInner() {
       description: formData.description,
       quantite: quantiteLue,
       unite: formData.unite || null,
-      prixUnitaire: formData.prixUnitaire ? parseFloat(formData.prixUnitaire) : null,
+      prixUnitaire: lireNombreSaisi(formData.prixUnitaire),
       montant: montantLu,
       clientNom: formData.client || null,
       module: formData.module,
@@ -1677,7 +1690,7 @@ function TransactionsPageInner() {
           <div className="space-y-3">
             <div>
               <Label htmlFor="edit-date">Date</Label>
-              <Input id="edit-date" type="date" min={bornesDates.min} max={bornesDates.max} value={editForm.date} onChange={(e) => setEditForm({ ...editForm, date: e.target.value })} />
+              <Input id="edit-date" type="date" required min={bornesDates.min} max={bornesDates.max} value={editForm.date} onChange={(e) => setEditForm({ ...editForm, date: e.target.value })} />
             </div>
             <div>
               <Label htmlFor="edit-description">Description</Label>
@@ -1687,6 +1700,18 @@ function TransactionsPageInner() {
               <Label htmlFor="edit-montant">Montant TTC ({libelleDeviseEdition})</Label>
               <ChampDecimal id="edit-montant" value={editForm.montant} onValeur={(montant) => setEditForm({ ...editForm, montant })} />
             </div>
+            {editing?.source === "VenteManuelle" && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label htmlFor="edit-quantite">Quantité</Label>
+                  <ChampDecimal id="edit-quantite" placeholder="Aucune" value={editForm.quantite} onValeur={(quantite) => setEditForm({ ...editForm, quantite })} />
+                </div>
+                <div>
+                  <Label htmlFor="edit-unite">Unité</Label>
+                  <Input id="edit-unite" placeholder="kg, pièce…" maxLength={50} value={editForm.unite} onChange={(e) => setEditForm({ ...editForm, unite: e.target.value })} />
+                </div>
+              </div>
+            )}
             <div>
               <Label htmlFor="edit-categorie">Catégorie</Label>
               <Select value={editForm.categorie} onValueChange={(v) => setEditForm({ ...editForm, categorie: v })}>

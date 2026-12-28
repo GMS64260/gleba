@@ -9,11 +9,12 @@ const m = vi.hoisted(() => {
     findFirst: vi.fn(async () => existante),
     findUnique: vi.fn(async () => existante),
   }
-  return { campagnePlantation }
+  const observationCampagne = { findMany: vi.fn(async () => [] as object[]), update: vi.fn(async () => ({})) }
+  return { campagnePlantation, observationCampagne }
 })
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: vi.fn(async () => ({ error: null, session: { user: { id: "u1" } } })) }))
 vi.mock("@/lib/prisma", () => {
-  const db = { campagnePlantation: m.campagnePlantation }
+  const db = { campagnePlantation: m.campagnePlantation, observationCampagne: m.observationCampagne }
   return { default: { ...db, $transaction: async (fn: (t: typeof db) => unknown) => fn(db) } }
 })
 vi.mock("@/lib/auto-compta", () => ({ createDepenseFromCampagnePlantation: vi.fn(), deleteAutoEntry: vi.fn() }))
@@ -52,6 +53,20 @@ describe("nombres d'une campagne de plantation (FB-3MFE88)", () => {
     expect((await put({ surfaceHa: -0.7, nombrePlants: "12" })).status).toBe(200)
     expect(m.campagnePlantation.update.mock.calls[0][0].data).toMatchObject({ surfaceHa: -0.7, nombrePlants: 12 })
     expect((await put({ statut: "suivi" })).status).toBe(200)
+  })
+
+  it("corriger le nombre de plants recalcule la reprise, et refuse moins que ce qui est déjà compté", async () => {
+    m.observationCampagne.findMany.mockResolvedValue([
+      { id: 5, date: new Date("2026-05-01"), tauxReprise: 90, nbVivants: 45, nbMorts: 3, nbManquants: 2 },
+    ])
+    expect((await put({ nombrePlants: "60" })).status).toBe(200)
+    expect(m.observationCampagne.update).toHaveBeenCalledWith({ where: { id: 5, userId: "u1" }, data: { tauxReprise: 75 } })
+    m.campagnePlantation.update.mockClear()
+    const refus = await put({ nombrePlants: "49" })
+    expect(refus.status).toBe(409)
+    expect(await refus.json()).toMatchObject({ champ: "nombrePlants", error: expect.stringContaining("50 plants") })
+    expect(m.campagnePlantation.update).not.toHaveBeenCalled()
+    m.observationCampagne.findMany.mockResolvedValue([])
   })
 })
 

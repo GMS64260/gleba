@@ -21,6 +21,8 @@
  * Module pur : importable côté écran comme côté route.
  */
 
+import { anneeCivile } from "@/lib/jour-civil"
+
 export interface OperationArbreDatee {
   fait: boolean
   date: Date | string | null
@@ -40,9 +42,10 @@ export function dateReferenceOperationArbre(op: OperationArbreDatee): Date | nul
     : versDate(op.datePrevue) ?? versDate(op.date)
 }
 
-/** Année civile (locale) de l'opération, ou null sans date exploitable. */
+/** Année civile de l'opération, ou null sans date exploitable. Un jour enregistré se lit tel quel : à l'ouest de Paris, le 1er janvier passait sous l'année d'avant. */
 export function anneeOperationArbre(op: OperationArbreDatee): number | null {
-  return dateReferenceOperationArbre(op)?.getFullYear() ?? null
+  const reference = dateReferenceOperationArbre(op)
+  return reference ? anneeCivile(reference) : null
 }
 
 export function operationArbreDansAnnee(op: OperationArbreDatee, annee: number): boolean {
@@ -64,13 +67,19 @@ export function whereOperationsArbreAnnee(annee: number) {
   }
 }
 
-/** Reste à faire : ni réalisée, ni soldée (fenêtre refermée sans réalisation). */
-export const resteAFaire = (op: { fait: boolean; abandonneeLe?: Date | string | null }): boolean =>
-  !op.fait && !op.abandonneeLe
+type EtatOperation = { fait: boolean; abandonneeLe?: Date | string | null; aConfirmer?: boolean | null }
+
+/** Reste à faire : ni réalisée, ni soldée (fenêtre refermée sans réalisation), ni simple proposition. */
+export const resteAFaire = (op: EtatOperation): boolean =>
+  !op.fait && !op.abandonneeLe && !op.aConfirmer
+
+/** Proposée par le calendrier, pas encore décidée. */
+export const resteADecider = (op: EtatOperation): boolean =>
+  !op.fait && !op.abandonneeLe && op.aConfirmer === true
 
 /** Coût des opérations listées : total, part réalisée, part prévue. Une opération soldée ne coûtera rien. */
 export function resumeCoutOperations(
-  operations: ReadonlyArray<{ fait: boolean; cout: number | null; abandonneeLe?: Date | string | null }>,
+  operations: ReadonlyArray<EtatOperation & { cout: number | null }>,
 ): { total: number; realise: number; prevu: number } {
   let realise = 0
   let prevu = 0

@@ -1,12 +1,12 @@
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
-import { chargerDevisesDossiers, monnaieParCle } from './devise-ecritures'
-import { deviseFactureReglement } from './devise-reglement'
+import { avecDeviseVersee, chargerDevisesDossiers, monnaieParCle } from './devise-ecritures'
+import { deviseCouranteExploitation, deviseFactureReglement } from './devise-reglement'
 import { monnaieVente } from './devise-vente'
 import { MODES_REGLEMENT, modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { Prisma } from '@prisma/client'
-import { deviseDuTerritoire, type Devise } from '@/lib/territoires'
+import type { Devise } from '@/lib/territoires'
 import type { CibleDeReglement } from '@/lib/validations/reglements'
-import { cleFacture, cleMiroirReglement, cleSourceReglement, estAcompteReservation, numeroSansPiece, venteAnnuleePar } from './cle-reglement'
+import { cleFacture, cleMiroirReglement, cleSourceReglement, estAcompteReservation, numeroSansPiece, venteAnnuleePar, type IdentiteMiroir } from './cle-reglement'
 import { chargerNetsVentesAnnulees, netVenteAnnulee } from './commandes-annulees'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
 import { lireVersementsActifs, versementQuiSolde } from './versement-qui-solde'
@@ -59,10 +59,13 @@ export async function resoudreCibleReglement(
     )
   const exploitation = await db.exploitation.findUnique({
     where: { userId },
-    select: { territoire: true },
+    select: { devise: true, territoire: true },
   })
-  // Devise du moment : seulement pour une pièce qui n'en a pas figé une.
-  const deviseCourante = deviseDuTerritoire(exploitation?.territoire)
+  // Devise du moment, la même que dans les indicateurs : seulement pour une
+  // pièce qui n'en a pas figé une et n'a encore reçu aucun versement.
+  const deviseCourante = deviseCouranteExploitation(exploitation)
+  const deviseVente = async (vente: IdentiteMiroir) =>
+    deviseConnue(monnaieVente((await avecDeviseVersee(userId, [vente], deviseCourante, db))[0], deviseCourante), 'vente')
   if (demande.type === 'Facture') {
     const f = await db.facture.findFirst({ where: { id: demande.id, userId } })
     if (!f) throw new ErreurReglement('Pièce introuvable.', 404)
@@ -112,7 +115,7 @@ export async function resoudreCibleReglement(
       sens: 'encaissement',
       total: enCentimes(v.prixTotal),
       brut: enCentimes(v.prixTotal),
-      devise: deviseConnue(monnaieVente(ecriture ?? {}, deviseCourante), 'vente'),
+      devise: await deviseVente(ecriture ?? { ...miroir, id: v.id, sourceRef: null }),
       libelle: v.description || 'Vente ' + v.type,
       tiers: v.client,
       piece: 'ELEV-' + v.id,
@@ -150,7 +153,7 @@ export async function resoudreCibleReglement(
       sens: 'encaissement',
       total: Math.max(0, enCentimes(v.montant) + enCentimes(annulation?.montant ?? 0)),
       brut: enCentimes(v.montant),
-      devise: deviseConnue(monnaieVente(v, deviseCourante), 'vente'),
+      devise: await deviseVente(v),
       libelle: v.description,
       tiers: v.clientNom,
       piece: v.numeroPiece || numeroSansPiece(cle, v.id),

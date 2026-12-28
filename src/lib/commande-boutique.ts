@@ -267,6 +267,9 @@ async function sortirStockLieCommande(
       const cle = cleStockLie(lie)
       const article = etats.get(cle)
       const demande = quantiteStockLie(ligne.quantite, lie.conditionnement)
+      // Quantité trop petite pour le stock, acceptée avant que la commande la refuse :
+      // rien à sortir, et le reste de la commande se prépare.
+      if (!(demande > 0)) continue
       const retenuAutres = lireModeStockLie(ligne.stockLieMode) === 'stock' ? retenuAvant.get(cle) ?? 0 : Math.max(0, (retenuTotal.get(cle) ?? 0) - (propre.get(cle) ?? 0))
       const disponible = Math.max(0, Math.round(((article?.disponible ?? 0) - retenuAutres - (consomme.get(cle) ?? 0)) * 1000) / 1000)
       if (!article || demande > disponible + 1e-6) {

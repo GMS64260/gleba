@@ -114,10 +114,17 @@ it('des quantités entièrement reprises ne laissent pas un prix fait d’un res
 const libre = (ttc: number, tauxTVA = 5.5) => ligne({ articleStockType: null, articleStockId: null, quantite: 1, unite: 'lot', montantTTC: ttc, tauxTVA })
 const avoir = (extra: Ligne = {}) => facture({ id: 11, type: 'avoir', factureOrigineId: 10, ...extra })
 
-it('un avoir total sur la facture d’un bon ramène la culture à zéro, sans retirer la quantité', async () => {
+// Lot remis en stock puis revendu : ses kilos comptaient deux fois (revue du 2026-12-28).
+it('un avoir total sur la facture d’un bon ramène la culture à zéro, quantité comprise', async () => {
   etat.recoltes = [lot()]
   etat.factures = [facture({ lignes: [ligne({ tauxTVA: 5.5 })] }), avoir({ totalTTC: 12, lignes: [libre(12)] })]
-  expect((await calcul()).get(7)).toEqual({ revenus: 0, quantiteVendueParUnite: { kg: 4 } })
+  expect((await calcul()).get(7)).toEqual({ revenus: 0, quantiteVendueParUnite: { kg: 0 } })
+})
+
+it('deux avoirs qui soldent la facture ne rendent la quantité qu’une fois', async () => {
+  etat.recoltes = [lot()]
+  etat.factures = [facture({ lignes: [ligne({ tauxTVA: 5.5 })] }), avoir({ totalTTC: 5, lignes: [libre(5)] }), avoir({ id: 12, date: new Date('2026-06-02'), totalTTC: 7, lignes: [libre(7)] })]
+  expect((await calcul()).get(7)).toEqual({ revenus: 0, quantiteVendueParUnite: { kg: 0 } })
 })
 
 it('un avoir partiel se répartit au prorata des lignes d’origine du même taux, la ligne libre reste non affectée', async () => {

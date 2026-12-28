@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { facturesCouvertes } from "@/lib/facture-utils"
 import { chargerSuiviDesLignes } from "@/lib/comptabilite/suivi-ecriture"
@@ -134,7 +135,9 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/arbres/bois
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 

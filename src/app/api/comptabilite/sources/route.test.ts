@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ auth: vi.fn(), ventes: vi.fn(), factures: vi.f
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.auth }))
 vi.mock('@/lib/prisma', () => ({ default: {
   venteManuelle: { findMany: mocks.ventes }, exploitation: { findUnique: mocks.exploitation },
+  cibleReglement: { findMany: async () => [] },
 } }))
 // Les factures viennent du même chargeur que la liste des revenus (D231).
 vi.mock('@/lib/kpi/compta', async (importOriginal) => ({

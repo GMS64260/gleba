@@ -54,6 +54,27 @@ beforeEach(() => {
   mocks.saillieUpdate.mockImplementation(async ({ data }: { data: object }) => ({ id: 's1', ...data }))
 })
 
+// Fiche du 2026-12-27 : saillie du 17/04 redatée au 15/10 alors que la mise-bas datait du 14/09.
+describe('PATCH /api/elevage/saillies — date et suites', () => {
+  const saillie = (plus: object) => mocks.saillieFindFirst.mockResolvedValue({
+    id: 's1', statut: 'Mise-bas réalisée', date: new Date('2026-04-17'), miseBas: null, confirmationGestation: null, femelle: { especeAnimale: { id: 'chevre' } }, ...plus,
+  })
+  it('refuse une date postérieure à la mise-bas rattachée', async () => {
+    saillie({ miseBas: { id: 4, date: new Date('2026-09-14') } })
+    const res = await patch({ id: 's1', date: '2026-10-15' })
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({ champ: 'date', error: expect.stringContaining('14/09/2026') })
+    expect(mocks.saillieUpdate).not.toHaveBeenCalled()
+    expect((await patch({ id: 's1', date: '2026-04-20' })).status).toBe(200)
+  })
+  it('refuse une date postérieure à la gestation constatée, et laisse corriger le reste d’une fiche ancienne', async () => {
+    saillie({ statut: 'Gestante', confirmationGestation: new Date('2026-05-21') })
+    expect((await patch({ id: 's1', date: '2026-06-01' })).status).toBe(422)
+    saillie({ date: new Date('2026-10-15'), miseBas: { id: 4, date: new Date('2026-09-14') } })
+    expect((await patch({ id: 's1', date: '2026-10-15', notes: 'IA' })).status).toBe(200)
+  })
+})
+
 describe('PATCH /api/elevage/saillies — campagneId', () => {
   it('refuse la campagne d’un autre compte, nomme le champ et n’écrit rien', async () => {
     mocks.campagneFindFirst.mockResolvedValue(null)

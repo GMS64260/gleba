@@ -38,6 +38,7 @@ import {
   type UniteQuantite,
 } from "@/lib/recolte/projection"
 import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
+import { avecEtatVu, vueRecolte } from "@/lib/api/etat-vu"
 
 interface RecolteFormData {
   date: string
@@ -72,6 +73,9 @@ export default function EditRecoltePage() {
      * ne la reçoit jamais du client) et la conserve.
      */
     unite: UniteQuantite
+    /** Ce que la fiche montrait du lot, joint à sa suppression. */
+    vue: string
+    vendue: boolean
   } | null>(null)
 
   const versionFiche = useVersionFiche()
@@ -102,6 +106,8 @@ export default function EditRecoltePage() {
             typeof data.unite === "string" && (UNITES_QUANTITE as readonly string[]).includes(data.unite)
               ? (data.unite as UniteQuantite)
               : "kg",
+          vue: vueRecolte(data),
+          vendue: data.statut === "vendu",
         })
         form.reset({
           // Jour civil de la date stockée (minuit UTC = jour saisi). La lecture
@@ -195,16 +201,17 @@ export default function EditRecoltePage() {
   }
 
   const handleDelete = async () => {
-    if (!(await confirmDialog(`Supprimer cette récolte ?`))) return
+    if (!recolteInfo) return
+    if (!(await confirmDialog(recolteInfo.vendue ? "Supprimer cette récolte et sa vente ? La recette correspondante est retirée de vos comptes." : "Supprimer cette récolte ?"))) return
 
     try {
-      const response = await fetch(`/api/recoltes/${recolteId}`, {
+      const response = await fetch(avecEtatVu(`/api/recoltes/${recolteId}`, recolteInfo.vue), {
         method: "DELETE",
       })
 
       if (!response.ok) {
-        const error = await response.json()
-        throw new Error(error.error || "Erreur lors de la suppression")
+        const error = await response.json().catch(() => null)
+        throw new Error(error?.error || "Erreur lors de la suppression")
       }
 
       toast({

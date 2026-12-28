@@ -10,7 +10,9 @@ import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultur
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import { noterRecolte } from "@/lib/accueil/client"
 import { formatNombre } from "@/lib/format-utils"
+import { jourLocalISO } from "@/lib/jour-civil"
 import * as React from "react"
+import Link from "next/link"
 import {
   Sprout,
   Leaf,
@@ -80,6 +82,7 @@ interface DashboardStats {
   recoltesRealiseesParUnite?: QuantiteParUnite
   recoltesProjectionParUnite?: QuantiteParUnite
   recoltesTotalAttenduParUnite?: QuantiteParUnite
+  culturesSansRendement?: number
 }
 
 interface TacheItem {
@@ -183,7 +186,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     setLoadingTaches(true)
     try {
       const res = await fetch(
-        `/api/taches?year=${year}&start=${weekStart.toISOString()}&end=${weekEnd.toISOString()}`
+        `/api/taches?year=${year}&start=${jourLocalISO(weekStart)}&end=${jourLocalISO(weekEnd)}`
       )
       if (res.ok) {
         const result = await res.json()
@@ -244,7 +247,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         return
       }
       setHarvestLoading(true)
-      const resultat = await noterRecolte({ cultureId, especeId }, quantite)
+      const resultat = await noterRecolte({ cultureId, especeId, unite }, quantite)
       setHarvestLoading(false)
       if (!resultat.ok) {
         toast({ variant: "destructive", title: "Récolte non enregistrée", description: resultat.error })
@@ -540,6 +543,11 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                   {stats?.recoltesTotalAttenduParUnite
                     ? ` (total attendu ${formatQuantiteParUnite(stats.recoltesTotalAttenduParUnite)})`
                     : ""}
+                </p>
+              )}
+              {(stats?.culturesSansRendement ?? 0) > 0 && (
+                <p className={`text-xs ${kpiSubtleClass("revenu")} mb-0.5`}>
+                  Total partiel : <Link href="/maraichage/planification/recoltes-prevues" className="underline underline-offset-2">{stats!.culturesSansRendement} culture{stats!.culturesSansRendement! > 1 ? "s" : ""} sans rendement</Link>
                 </p>
               )}
               {!stats ? null : aucuneRecolteN ? (

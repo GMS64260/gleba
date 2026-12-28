@@ -18,6 +18,8 @@ import type { MeteoActuelle, MeteoPrevision } from "@/lib/meteo"
 import { DUREE_CULTURE_DEFAUT } from "@/lib/plan-croissance"
 import { jourLocalISO } from "@/lib/jour-civil"
 import type { AlerteMeteoNotification, AlerteUrgente, TypeAlerteMeteo } from "./types"
+import { lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
+import { accorderGraines } from "@/lib/stocks/affichage-stock-variete"
 import { formatNombre } from "@/lib/format-utils"
 
 export const SEUILS_METEO = {
@@ -361,9 +363,14 @@ export interface StockVarieteInput {
   id: number
   varieteId: string
   varieteNom: string
+  /** Pour le lien vers sa fiche. */
+  especeId?: string
   stockGraines: number | null
+  /** Nombre de graines compté : null = jamais saisi, 0 = épuisé. */
+  stockNbGraines?: number | null
   stockPlants: number | null
   stockMinGraines: number | null
+  stockMinNbGraines?: number | null
   stockMinPlants: number | null
   uniteStock: string | null
 }
@@ -396,13 +403,15 @@ export interface StockBasDetecte {
   seuilMin: number
   ratio: number // quantite / seuilMin
   localisation?: string
+  /** Où le corriger ; à défaut, la page des stocks. */
+  lien?: string
   /** Clé stable : `stock-bas:<type>:<stockId>:<seuilMin>` */
   key: string
 }
 
 /**
  * Détecte les stocks de variétés passés sous leur seuil minimum.
- * Ne considère que les stocks ayant un seuil défini (stockMinGraines ou stockMinPlants > 0)
+ * Ne considère que les stocks ayant un seuil défini (poids, nombre de graines ou plants, > 0)
  * et une quantité actuelle strictement inférieure au seuil.
  */
 export function detecterStocksVarietesBas(
@@ -410,7 +419,8 @@ export function detecterStocksVarietesBas(
 ): StockBasDetecte[] {
   const bas: StockBasDetecte[] = []
   for (const stock of stocks) {
-    // Graines
+    const lien = stock.especeId ? lienVarieteFicheEspece(stock.especeId, stock.varieteId) : undefined
+    // Graines au poids
     if (stock.stockMinGraines != null && stock.stockMinGraines > 0 && stock.stockGraines != null) {
       if (stock.stockGraines < stock.stockMinGraines) {
         const unite = stock.uniteStock || "g"
@@ -421,8 +431,26 @@ export function detecterStocksVarietesBas(
           unite,
           quantite: stock.stockGraines,
           seuilMin: stock.stockMinGraines,
+          lien,
           ratio: stock.stockGraines / stock.stockMinGraines,
           key: `stock-bas:variete:${stock.id}:${stock.stockMinGraines}:graines`,
+        })
+      }
+    }
+    // Graines comptées : un seuil à part, sans conversion avec le poids. L'épuisement
+    // a sa propre clé : le rappel du passage sous le seuil ne le tait pas.
+    if (stock.stockMinNbGraines != null && stock.stockMinNbGraines > 0 && stock.stockNbGraines != null) {
+      if (stock.stockNbGraines < stock.stockMinNbGraines) {
+        bas.push({
+          type: "variete",
+          stockId: stock.id,
+          nom: stock.varieteNom,
+          unite: accorderGraines(stock.stockNbGraines),
+          quantite: stock.stockNbGraines,
+          seuilMin: stock.stockMinNbGraines,
+          lien,
+          ratio: stock.stockNbGraines / stock.stockMinNbGraines,
+          key: `stock-bas:variete:${stock.id}:${stock.stockMinNbGraines}:nbgraines${stock.stockNbGraines === 0 ? ":epuise" : ""}`,
         })
       }
     }
@@ -436,6 +464,7 @@ export function detecterStocksVarietesBas(
           unite: "plants",
           quantite: stock.stockPlants,
           seuilMin: stock.stockMinPlants,
+          lien,
           ratio: stock.stockPlants / stock.stockMinPlants,
           key: `stock-bas:variete:${stock.id}:${stock.stockMinPlants}:plants`,
         })
@@ -510,6 +539,10 @@ export function fusionnerStocksBas(...listes: StockBasDetecte[][]): StockBasDete
  * Formate un stock bas pour l'affichage dans l'email/résumé.
  */
 export function formaterStockBas(stock: StockBasDetecte): string {
+  if (stock.unite.startsWith("graine")) {
+    const seuil = `${formatNombre(stock.seuilMin, 0)} ${accorderGraines(stock.seuilMin)}`
+    return `${stock.nom} : ${stock.quantite > 0 ? `il reste ${formatNombre(stock.quantite, 0)} ${stock.unite}` : "plus aucune graine"} (seuil ${seuil})`
+  }
   const pct = Math.round(stock.ratio * 100)
   return `${stock.nom} : ${formatNombre(stock.quantite, 3)} ${stock.unite} (seuil ${formatNombre(stock.seuilMin, 3)} ${stock.unite}, ${pct}%)`
 }

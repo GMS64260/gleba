@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   productionBoisFindMany: vi.fn(),
   abattageFindMany: vi.fn(),
   depenseManuelleFindMany: vi.fn(),
+  cibleReglementFindMany: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({
@@ -25,6 +26,7 @@ vi.mock('@/lib/prisma', () => ({
     productionBois: { findMany: mocks.productionBoisFindMany },
     abattage: { findMany: mocks.abattageFindMany },
     depenseManuelle: { findMany: mocks.depenseManuelleFindMany },
+    cibleReglement: { findMany: mocks.cibleReglementFindMany },
   },
 }))
 
@@ -44,10 +46,11 @@ describe('TVA élevage réconciliée', () => {
     mocks.productionBoisFindMany.mockResolvedValue([])
     mocks.abattageFindMany.mockResolvedValue([])
     mocks.depenseManuelleFindMany.mockResolvedValue([])
+    mocks.cibleReglementFindMany.mockResolvedValue([])
   })
 
   it('utilise le taux réel de VenteProduit et exclut les coûts analytiques', async () => {
-    mocks.venteProduitFindMany.mockResolvedValue([{ prixTotal: 120, tauxTVA: 20 }])
+    mocks.venteProduitFindMany.mockResolvedValue([{ id: 1, prixTotal: 120, tauxTVA: 20, date: new Date('2026-06-15T10:00:00Z') }])
 
     const result = await computeTvaPeriode(
       'user-1',

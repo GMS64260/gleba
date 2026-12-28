@@ -11,7 +11,8 @@
  * centime, TVA = TTC − HT, donc HT + TVA = TTC exactement. Une ventilation
  * fournie par l'appelant n'est acceptée que si elle est cohérente : somme
  * égale au TTC au centime, TVA égale au HT × taux à un centime près (l'autre
- * sens d'arrondi d'une pièce calculée depuis le HT).
+ * sens d'arrondi d'une pièce calculée depuis le HT). À taux nul, aucun arrondi
+ * ne justifie un centime : il alimentait les comptes de TVA (2026-12-27).
  */
 import { formatNombre } from '@/lib/format-utils'
 import { arrondiCentimes as versCentimes } from './arrondi'
@@ -35,6 +36,21 @@ export function ventilerTTC(montantTTC: number, tauxTVA: number): Ventilation {
   return { montantHT: ht / 100, montantTVA: (ttc - ht) / 100 }
 }
 
+const TAXE_PAR_DIFFERENCE_DEPUIS = '2027-01-01'
+/**
+ * Taxe comprise dans un TTC, en centimes entiers (`tauxBp` : 550 pour 5,5 %).
+ * Depuis le 1er janvier 2027, la caisse et la boutique suivent la règle de
+ * `ventilerTTC` : le HT s'arrondit, la taxe est ce qui reste. Avant, elles
+ * arrondissaient d'abord la taxe : un article à 9,99 € et 20 % y portait un
+ * centime de plus que dans une vente directe (revue du 2026-12-27). Une pièce
+ * d'avant garde son calcul : la chaîne de caisse et les commandes figées se
+ * relisent à l'identique. `date` : celle de la pièce, ISO ; sans elle, la règle du jour.
+ */
+export function taxeComprise(ttcCentimes: number, tauxBp: number, date?: string): number {
+  if (date && date < TAXE_PAR_DIFFERENCE_DEPUIS) return Math.round((ttcCentimes * tauxBp) / (10_000 + tauxBp))
+  return ttcCentimes - Math.sign(ttcCentimes) * Math.round((Math.abs(ttcCentimes) * 10_000) / (10_000 + tauxBp))
+}
+
 /**
  * Motif de refus d'une ventilation fournie, ou `null` si elle est absente ou
  * cohérente avec le TTC et le taux.
@@ -55,7 +71,7 @@ export function refusVentilationFournie(
   if (ht + tva !== ttc) {
     return `HT (${enEuros(ht / 100)}) + TVA (${enEuros(tva / 100)}) doit égaler le montant TTC (${enEuros(ttc / 100)}).`
   }
-  if (ht < 0 || tva < 0 || Math.abs(tva - Math.round((ht * tauxTVA) / 100)) > 1) {
+  if (ht < 0 || tva < 0 || Math.abs(tva - Math.round((ht * tauxTVA) / 100)) > (tauxTVA === 0 ? 0 : 1)) {
     return `La TVA ne correspond pas au taux de ${formatNombre(tauxTVA, 2)} % : pour ${enEuros(ttc / 100)} TTC, attendu HT ${enEuros(canon.montantHT)} et TVA ${enEuros(canon.montantTVA)}.`
   }
   return null

@@ -17,6 +17,7 @@ import { todayLocalISO } from "@/lib/format-utils"
 import { formatJourPiece } from "@/lib/facture-regles"
 import { nombreArbres } from "@/lib/verger/cible"
 import { varieteDe } from "@/components/verger/ChoixCible"
+import { SuiviLot } from "@/components/verger/SuiviLot"
 
 interface LotAClore {
   id: number
@@ -129,6 +130,7 @@ export function LotsClos({ lots, peutEcrire, ouvert, onOuvert, onFait }: {
               <p className="font-medium [overflow-wrap:anywhere]">{lot.nom}</p>
               <p className="text-xs text-muted-foreground">{varieteDe(lot)}, {nombreArbres(lot.effectif)}, {lot.parcelleGeo.nom}. Clos le {formatJourPiece(lot.closLe)}.</p>
             </div>
+            <SuiviLot lot={lot} peutEcrire={peutEcrire} onFait={onFait} />
             {peutEcrire && (
               <Button size="sm" variant="outline" className="min-h-11" disabled={enCours !== null} aria-label={`Rouvrir le lot ${lot.nom}`} onClick={() => rouvrir(lot)}>
                 <RotateCcw className="mr-1 h-4 w-4" aria-hidden="true" />{enCours === lot.id ? "Réouverture…" : "Rouvrir"}

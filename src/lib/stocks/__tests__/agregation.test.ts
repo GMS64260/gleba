@@ -119,7 +119,8 @@ describe('moyennePrix (BUG #7)', () => {
     expect(moyennePrix([2, NaN, Infinity, 4])).toBe(3)
   })
 
-  it('arrondit à 2 décimales', () => {
-    expect(moyennePrix([3.333, 3.334])).toBe(3.33)
+  it('garde la précision du tarif jusqu’à la valeur : 1 200 œufs à 5 € la douzaine font 500 €', () => {
+    expect(1200 * moyennePrix([5 / 12])!).toBeCloseTo(500, 9)
+    expect(600 * moyennePrix([5 / 12, 2.6 / 6])!).toBeCloseTo(255, 9)
   })
 })

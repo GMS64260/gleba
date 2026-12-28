@@ -376,6 +376,7 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
                   <Input
                     id="date-sortie"
                     type="date"
+                    required
                     max={jourLocalISO(new Date())}
                     value={formData.date}
                     onChange={(e) => setFormData(prev => ({ ...prev, date: e.target.value }))}

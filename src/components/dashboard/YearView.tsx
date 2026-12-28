@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Sprout, Leaf, Package, Droplets } from "lucide-react"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
+import { moisCivil } from "@/lib/jour-civil"
 
 interface CalendarEvent {
   id: number
@@ -36,9 +37,8 @@ export function YearView({ events, onMonthClick }: YearViewProps) {
     }
 
     events.forEach(event => {
-      const eventDate = new Date(event.date)
-      const month = eventDate.getMonth()
-      if (months[month]) {
+      const month = moisCivil(event.date)
+      if (month !== null && months[month]) {
         months[month].push(event)
       }
     })

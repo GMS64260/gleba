@@ -5,6 +5,7 @@ import {
   detecterStocksAlimentsBas,
   detecterStocksFertilisantsBas,
   detecterStocksVarietesBas,
+  formaterStockBas,
   formaterTemporaliteAlerte,
   indicationHoraireAlerte,
 } from "./detect"
@@ -229,5 +230,31 @@ describe("détection des stocks bas", () => {
 
     expect(fertilisants[0].ratio).toBe(0.4)
     expect(aliments[0].ratio).toBe(0.4)
+  })
+})
+
+// Demande du 2026-12-27 : un seuil en graines, indépendant du poids.
+describe("seuil en nombre de graines", () => {
+  const variete = (stockNbGraines: number | null, plus: object = {}) => ({
+    id: 7, varieteId: "nantaise", varieteNom: "Nantaise", especeId: "Carotte", uniteStock: "g",
+    stockGraines: null, stockPlants: null, stockMinGraines: null, stockMinPlants: null, stockNbGraines, stockMinNbGraines: 40, ...plus,
+  })
+  const alerte = (stock: ReturnType<typeof variete>) => detecterStocksVarietesBas([stock])
+
+  it("prévient à 35 et à épuisement, pas à 40 ni quand rien n'a été compté", () => {
+    expect(alerte(variete(40))).toEqual([])
+    expect(alerte(variete(null))).toEqual([])
+    const [bas] = alerte(variete(35)), [epuise] = alerte(variete(0))
+    expect(formaterStockBas(bas)).toBe("Nantaise : il reste 35 graines (seuil 40 graines)")
+    expect(formaterStockBas(epuise)).toBe("Nantaise : plus aucune graine (seuil 40 graines)")
+    // L'épuisement prévient même si le passage sous le seuil a déjà été signalé.
+    expect(bas.key).not.toBe(epuise.key)
+    expect(bas.lien).toBe("/maraichage/especes/Carotte?tab=varietes&variete=nantaise")
+  })
+
+  it("laisse les seuils en poids et en plants à part", () => {
+    const stocks = alerte(variete(35, { stockGraines: 5, stockMinGraines: 10, stockPlants: 1, stockMinPlants: 4 }))
+    expect(stocks.map((s) => s.unite).sort()).toEqual(["g", "graines", "plants"])
+    expect(new Set(stocks.map((s) => s.key)).size).toBe(3)
   })
 })

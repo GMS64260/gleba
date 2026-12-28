@@ -5,6 +5,7 @@
  * Stats, alertes, graphiques, et soins à planifier
  */
 
+import { jourAffiche, jourLocalISO } from "@/lib/jour-civil"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
 import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
@@ -344,7 +345,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
       // QA 2026-09-28 — deux traitements en retard de 35 et 40 jours avaient
       // disparu des priorités : la fenêtre de 30 jours les excluait. `retards=1`
       // ramène tout soin planifié non fait antérieur à la fenêtre.
-      const res = await fetch(`/api/elevage/taches?start=${debut.toISOString()}&end=${fin.toISOString()}&retards=1`)
+      const res = await fetch(`/api/elevage/taches?start=${jourLocalISO(debut)}&end=${jourLocalISO(fin)}&retards=1`)
       if (res.ok) {
         const result = await res.json()
         // Une injection annulée n'est pas à faire (même périmètre que les
@@ -413,7 +414,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
           soin.injectionId
             ? validerSoin(`/api/elevage/soins/${soin.id}/injections`,
                 { injectionId: soin.injectionId, statut: 'realisee', dateRealisee: new Date().toISOString() }, libelleSoin(soin), garder)
-            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: new Date().toISOString() }, libelleSoin(soin), garder)
+            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: jourLocalISO(new Date()) }, libelleSoin(soin), garder)
         )
       )
       const res = resultats.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
@@ -467,11 +468,17 @@ export function DashboardTab({ year }: DashboardTabProps) {
       toast({ title: `${json.updated ?? ids.length} soin(s) reporté(s) ${libelle}`, description: noteInjections })
       fetchSoins()
     } catch (e) {
-      toast({ variant: 'destructive', title: 'Report impossible', description: e instanceof Error ? e.message : undefined })
+      const coupee = e instanceof TypeError
+      toast({
+        variant: 'destructive',
+        title: coupee ? 'Réponse non reçue' : 'Report impossible',
+        description: coupee ? 'Le report a pu être enregistré : vérifiez les dates de la liste avant de recommencer.' : e instanceof Error ? e.message : undefined,
+      })
+      if (coupee) fetchSoins()
     }
   }
   const bulkSoinsReport = (days: number) => reporterSoins({ days }, `de ${days} jour(s)`)
-  const bulkSoinsReportTo = (date: string) => reporterSoins({ date }, `au ${new Date(date).toLocaleDateString('fr-FR')}`)
+  const bulkSoinsReportTo = (date: string) => reporterSoins({ date }, `au ${jourAffiche(date)}`)
 
   // QA #5/#8 — un toucher OUVRE le détail (dose/voie) ; l'enregistrement passe
   // par un bouton explicite, jamais par le simple tap sur la carte.
@@ -697,7 +704,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                                     )}
                                   </div>
                                   <Badge variant={enRetard ? "destructive" : "outline"} className="shrink-0 text-[11px]">
-                                    {datePriorite.toLocaleDateString("fr-FR")}
+                                    {jourAffiche(datePriorite)}
                                   </Badge>
                                 </div>
                                 <div className="mt-2 flex flex-wrap gap-2">
@@ -752,17 +759,17 @@ export function DashboardTab({ year }: DashboardTabProps) {
                                   <div className="flex flex-wrap gap-1">
                                     {attente.lait && (
                                       <Badge variant="outline" className="border-blue-200 text-[11px] text-blue-700">
-                                        Lait {new Date(attente.lait.remiseVente).toLocaleDateString("fr-FR")}
+                                        Lait {jourAffiche(attente.lait.remiseVente)}
                                       </Badge>
                                     )}
                                     {attente.viande && (
                                       <Badge variant="outline" className="border-red-200 text-[11px] text-red-700">
-                                        Viande {new Date(attente.viande.remiseVente).toLocaleDateString("fr-FR")}
+                                        Viande {jourAffiche(attente.viande.remiseVente)}
                                       </Badge>
                                     )}
                                     {attente.oeufs && (
                                       <Badge variant="outline" className="border-amber-200 text-[11px] text-amber-700">
-                                        Œufs {new Date(attente.oeufs.remiseVente).toLocaleDateString("fr-FR")}
+                                        Œufs {jourAffiche(attente.oeufs.remiseVente)}
                                       </Badge>
                                     )}
                                   </div>
@@ -1395,21 +1402,21 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     <td className="p-2 text-slate-600">{a.traitement}</td>
                     <td className="p-2">
                       {a.lait ? (
-                        <span className="text-blue-700 font-medium">le {new Date(a.lait.remiseVente).toLocaleDateString('fr-FR')}</span>
+                        <span className="text-blue-700 font-medium">le {jourAffiche(a.lait.remiseVente)}</span>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
                     </td>
                     <td className="p-2">
                       {a.oeufs ? (
-                        <span className="text-amber-700 font-medium">le {new Date(a.oeufs.remiseVente).toLocaleDateString('fr-FR')}</span>
+                        <span className="text-amber-700 font-medium">le {jourAffiche(a.oeufs.remiseVente)}</span>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
                     </td>
                     <td className="p-2">
                       {a.viande ? (
-                        <span className="text-red-700 font-medium">le {new Date(a.viande.remiseVente).toLocaleDateString('fr-FR')}</span>
+                        <span className="text-red-700 font-medium">le {jourAffiche(a.viande.remiseVente)}</span>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
@@ -1533,7 +1540,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                   return (
                     <span className={`text-xs flex-shrink-0 flex items-center gap-1 ${isLate ? 'text-red-600 font-medium' : 'text-muted-foreground'}`}>
                       {isLate && <AlertTriangle className="h-3 w-3" />}
-                      {refDate.toLocaleDateString('fr-FR')}
+                      {jourAffiche(refDate)}
                       {isLate && ' (en retard)'}
                     </span>
                   )

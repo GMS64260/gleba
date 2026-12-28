@@ -12,14 +12,17 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  * écran de 520 px. Aucune de ces 125 opérations n'avait jamais été validée. Un
  * mécanisme qui génère en masse doit se solder en masse.
  *
- * Deux actions, volontairement distinctes :
- *  - `fait`   : les opérations ont été réalisées (historique + auto-comptabilité) ;
- *  - `solder` : la fenêtre est refermée sans réalisation. Ce n'est pas un « fait »
- *               et l'on ne supprime rien : on conserve la trace de ce qui n'a pas
- *               été fait cette saison.
+ * Trois actions, volontairement distinctes :
+ *  - `fait`      : les opérations ont été réalisées (historique + auto-comptabilité) ;
+ *  - `solder`    : la fenêtre est refermée sans réalisation, ou la proposition est
+ *                  écartée cette saison. Ce n'est pas un « fait » et l'on ne supprime
+ *                  rien : on conserve la trace de ce qui n'a pas été fait ;
+ *  - `planifier` : un geste proposé par le référentiel (greffe, traitement) est
+ *                  retenu. Il entre alors dans les travaux, le temps et le budget.
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { createDepenseFromOperationArbre } from "@/lib/auto-compta"
@@ -28,13 +31,21 @@ import { effectifRealise } from "@/lib/verger/cible"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 
-const ACTIONS = ["fait", "solder"] as const
+const ACTIONS = ["fait", "solder", "planifier"] as const
 type Action = (typeof ACTIONS)[number]
 
 /** Garde-fou : au-delà, c'est une erreur d'appel, pas un geste utilisateur. */
 const MAX_IDS = 1000
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+/** Jour de la ferme, dit par l'écran : à Fort-de-France, 19 h 30 le 31 décembre est déjà le lendemain à l'heure du serveur. */
+function jourDuGeste(saisi: unknown, maintenant: Date): Date {
+  const jour = typeof saisi === "string" && /^\d{4}-\d{2}-\d{2}$/.test(saisi) ? new Date(`${saisi}T00:00:00.000Z`) : null
+  return jour && Math.abs(jour.getTime() - maintenant.getTime()) < 2 * 86_400_000 ? jour : maintenant
+}
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
@@ -45,7 +56,7 @@ export async function POST(request: NextRequest) {
     const action = body?.action as Action | undefined
     if (!action || !ACTIONS.includes(action)) {
       return NextResponse.json(
-        { error: `Action invalide. Attendu : ${ACTIONS.join(" ou ")}` },
+        { error: `Action invalide. Attendu : ${ACTIONS.join(", ")}` },
         { status: 400 }
       )
     }
@@ -77,7 +88,7 @@ export async function POST(request: NextRequest) {
     const resultat = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, userId)
       const cibles = await tx.operationArbre.findMany({
-        where: { id: { in: ids }, userId, fait: false, abandonneeLe: null },
+        where: { id: { in: ids }, userId, fait: false, abandonneeLe: null, ...(action === 'planifier' ? { aConfirmer: true } : {}) },
         select: { id: true, type: true, description: true, cout: true, arbreId: true, lotArbresId: true, effectifConcerne: true, lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
       })
       if (!cibles.length) return { count: 0, action, ignored: ids.length }
@@ -87,11 +98,13 @@ export async function POST(request: NextRequest) {
         throw new ErreurVerger(`${negatives > 1 ? `${negatives} opérations sélectionnées portent` : 'Une opération sélectionnée porte'} un coût négatif. Corrigez ce coût dans Verger > Opérations, puis recommencez.`, 400, 'cout')
       }
       const cibleIds = cibles.map((operation) => operation.id)
-      const maintenant = new Date()
+      const maintenant = jourDuGeste(body?.jour, new Date())
       if (action === 'fait') for (const operation of cibles) exigerLotEnPlace(operation.lotArbres, maintenant)
       await tx.operationArbre.updateMany({
         where: { id: { in: cibleIds }, userId },
-        data: action === 'fait' ? { fait: true, date: maintenant } : { abandonneeLe: maintenant },
+        data: action === 'fait' ? { fait: true, aConfirmer: false, date: maintenant }
+          : action === 'planifier' ? { aConfirmer: false }
+          : { abandonneeLe: maintenant },
       })
       if (action === 'fait') for (const operation of cibles) {
         // Un travail prévu sur un lot prend l'effectif du jour où il est fait.

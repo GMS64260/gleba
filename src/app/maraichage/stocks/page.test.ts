@@ -55,8 +55,9 @@ describe("Stocks du maraîchage", () => {
     expect(await screen.findByRole("button", { name: "Nantaise 2 (Carotte), nombre de graines : 35 graines" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Nantaise 3 (Carotte), stock en grammes : 12,5 g" })).toBeTruthy()
     const noms = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label")).filter((n) => n?.includes("Nantaise"))
-    expect(noms).toHaveLength(6)
-    expect(new Set(noms).size).toBe(6)
+    // Le seuil d'alerte se propose dès qu'un nombre de graines est compté.
+    expect(noms).toHaveLength(7)
+    expect(new Set(noms).size).toBe(7)
 
     fireEvent.click(screen.getByRole("button", { name: "Cliquer pour ajouter : Nantaise 3 (Carotte), nombre de graines" }))
     const champ = screen.getByRole("textbox", { name: "Nantaise 3 (Carotte), nombre de graines" })
@@ -115,5 +116,45 @@ describe("Stocks du maraîchage", () => {
     fireEvent.change(screen.getByPlaceholderText(/Rechercher/), { target: { value: "zzz" } })
     expect(await screen.findByText("Aucune ligne ne correspond à cette recherche")).toBeTruthy()
     expect(screen.queryByText("Aucune récolte en stock")).toBeNull()
+  })
+
+  // Demande du 2026-12-27 : faire le tour des sachets sans lire les 387 lignes du catalogue.
+  it("« En stock » ne garde que les semences présentes, avec la recherche, et suit chaque saisie", async () => {
+    m.onglet = "graines"
+    graines = [
+      variete("v1", "Pesée", { stockGraines: 12 }), variete("v2", "Comptée", { stockNbGraines: 35 }), variete("v3", "Les deux", { stockGraines: 1, stockNbGraines: 9 }),
+      variete("v4", "Plants seuls", { stockPlants: 30 }), variete("v5", "Jamais eue"), variete("v6", "Épuisée", { stockNbGraines: 0 }),
+    ]
+    const noms = () => screen.queryAllByTitle("Ouvrir la fiche de la variété").map((l) => l.textContent)
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: "En stock (3)" }))
+    expect(noms()).toEqual(["Pesée", "Comptée", "Les deux"])
+    fireEvent.change(screen.getByPlaceholderText(/Rechercher/), { target: { value: "plants" } })
+    expect(noms()).toEqual([])
+    // Retour au catalogue en un geste, la recherche reste.
+    fireEvent.click(screen.getByRole("button", { name: "Chercher dans tout le catalogue" }))
+    expect(noms()).toEqual(["Plants seuls"])
+
+    graines = graines.map((g) => ((g as { id: string }).id === "v2" ? { ...g, stockNbGraines: 0 } : g))
+    fireEvent.change(screen.getByPlaceholderText(/Rechercher/), { target: { value: "" } })
+    fireEvent.click(screen.getByRole("button", { name: "En stock (3)" }))
+    fireEvent.click(screen.getByRole("button", { name: "Comptée (Carotte), nombre de graines : 35 graines" }))
+    const champ = screen.getByRole("textbox", { name: "Comptée (Carotte), nombre de graines" })
+    fireEvent.change(champ, { target: { value: "0" } })
+    fireEvent.blur(champ)
+    await waitFor(() => expect(noms()).toEqual(["Pesée", "Les deux"]))
+    expect(screen.getByRole("button", { name: "En stock (2)" }).getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("le seuil d'alerte en graines se règle à côté du comptage", async () => {
+    m.onglet = "graines"
+    graines = [variete("v1", "Nantaise 2", { stockNbGraines: 35 }), variete("v2", "Jamais comptée")]
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: "Cliquer pour ajouter : Nantaise 2 (Carotte), seuil d’alerte en graines" }))
+    const champ = screen.getByRole("textbox", { name: "Nantaise 2 (Carotte), seuil d’alerte en graines" })
+    fireEvent.change(champ, { target: { value: "40" } })
+    fireEvent.blur(champ)
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, i]) => i?.method === "PATCH" && String(i.body) === JSON.stringify({ type: "seuilNbGraines", id: "v1", stock: 40 }))).toBe(true))
+    expect(screen.queryByRole("button", { name: /Jamais comptée.*seuil/ })).toBeNull()
   })
 })

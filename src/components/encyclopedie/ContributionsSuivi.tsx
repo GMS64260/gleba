@@ -1,5 +1,6 @@
 "use client"
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
 import { useSession } from "next-auth/react"
@@ -70,7 +71,7 @@ export function ContributionsSuivi() {
         <article key={item.id} className="rounded-xl border border-lin bg-craie p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="rounded-md bg-sauge-doux px-2.5 py-1 text-xs font-medium text-foret">{LIBELLES[item.statut]}</span>
-            <time dateTime={item.createdAt} className="text-xs text-ardoise">{new Date(item.createdAt).toLocaleDateString("fr-FR")}</time>
+            <time dateTime={item.createdAt} className="text-xs text-ardoise">{jourAffiche(item.createdAt)}</time>
           </div>
           <h3 className="mt-3 font-medium text-encre">{item.espece.nom} · {item.correction?.titre ?? TITRES_SECTIONS[item.section]}</h3>
           <p className="mt-2 whitespace-pre-wrap text-sm text-ardoise">{item.motif}</p>
@@ -90,7 +91,7 @@ export function ContributionsSuivi() {
             <article key={photo.id} className="rounded-xl border border-lin bg-craie p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="rounded-md bg-sauge-doux px-2.5 py-1 text-xs font-medium text-foret">{LIBELLES_PHOTO[photo.statut]}</span>
-                <time dateTime={photo.createdAt} className="text-xs text-ardoise">{new Date(photo.createdAt).toLocaleDateString("fr-FR")}</time>
+                <time dateTime={photo.createdAt} className="text-xs text-ardoise">{jourAffiche(photo.createdAt)}</time>
               </div>
               <h4 className="mt-3 font-medium text-encre">{photo.espece.nom} · photo ({photo.organe})</h4>
               {photo.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-ardoise">{photo.description}</p>}

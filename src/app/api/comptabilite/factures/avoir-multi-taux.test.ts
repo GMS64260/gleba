@@ -53,6 +53,7 @@ vi.mock('@/lib/prisma', () => {
     default: {
       facture: { findFirst: async () => ({ ...ORIGINE }), aggregate: sommeAvoirs },
       client: { findFirst: async () => null, findMany: async () => [] },
+      exploitation: { findUnique: async () => ({ devise: 'EUR', territoire: 'METROPOLE' }) },
       $transaction: async (fn: (t: unknown) => unknown) => fn(tx),
     },
   }

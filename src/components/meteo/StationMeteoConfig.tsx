@@ -16,6 +16,7 @@ import {
 } from "lucide-react"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { Label } from "@/components/ui/label"
 
 // ============================================================
 // TYPES
@@ -252,7 +253,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
         <form onSubmit={handleSubmit} className="space-y-3 p-4 border rounded-lg bg-slate-50">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-medium text-slate-600">Nom</label>
+              <Label className="text-xs font-medium text-slate-600">Nom</Label>
               <input
                 type="text"
                 value={nom}
@@ -263,7 +264,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600">Plateforme</label>
+              <Label className="text-xs font-medium text-slate-600">Plateforme</Label>
               <select
                 value={provider}
                 onChange={(e) => setProvider(e.target.value)}
@@ -276,9 +277,9 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
           </div>
 
           <div>
-            <label className="text-xs font-medium text-slate-600">
+            <Label className="text-xs font-medium text-slate-600">
               {provider === "ecowitt" ? "Adresse MAC de la station" : "ID de la station"}
-            </label>
+            </Label>
             <input
               type="text"
               value={stationId}
@@ -291,7 +292,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-medium text-slate-600">API Key</label>
+              <Label className="text-xs font-medium text-slate-600">API Key</Label>
               <input
                 type="password"
                 value={apiKey}
@@ -302,7 +303,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
             </div>
             {provider === "ecowitt" && (
               <div>
-                <label className="text-xs font-medium text-slate-600">Application Key</label>
+                <Label className="text-xs font-medium text-slate-600">Application Key</Label>
                 <input
                   type="password"
                   value={appKey}
@@ -316,7 +317,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-medium text-slate-600">Latitude (optionnel)</label>
+              <Label className="text-xs font-medium text-slate-600">Latitude (optionnel)</Label>
               <ChampNombre negatif brut
                 step="any"
                 value={lat}
@@ -326,7 +327,7 @@ function StationMeteoConfigInterne({ onStationsChanged }: { onStationsChanged?: 
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600">Longitude (optionnel)</label>
+              <Label className="text-xs font-medium text-slate-600">Longitude (optionnel)</Label>
               <ChampNombre negatif brut
                 step="any"
                 value={lng}

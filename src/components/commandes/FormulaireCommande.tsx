@@ -104,7 +104,7 @@ export function FormulaireCommande({ initiale, produits, aujourdhui, onEnregistr
         </div>
         <div>
           <Label htmlFor="commande-date">À livrer le *</Label>
-          <Input id="commande-date" type="date" min={initiale ? undefined : aujourdhui} value={date} onChange={(e) => setDate(e.target.value)} />
+          <Input id="commande-date" type="date" required min={initiale ? undefined : aujourdhui} value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
       </div>
 

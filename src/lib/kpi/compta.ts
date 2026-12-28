@@ -38,11 +38,12 @@ import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/d
 import { atelierLienStock, repartirVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
 import { monnaieImpayee } from '@/lib/comptabilite/ventilation-impayees'
 import { sommerParDevise, soustraireParDevise, totalSiUneDevise, margeParDevise, verifierDeviseCalcul, ErreurDevisesIncompatibles, type TotalDevise } from '@/lib/comptabilite/totaux-devise'
-import { chargerMonnaiesDepenses, SELECT_IDENTITE_DEPENSE } from '@/lib/comptabilite/devise-ecritures'
+import { avecDeviseVersee, chargerMonnaiesDepenses, SELECT_IDENTITE_DEPENSE } from '@/lib/comptabilite/devise-ecritures'
 import type { Devise } from '@/lib/territoires'
 import type { KPICompta } from './types'
 import { shiftToPrevYear } from './types'
 import { asOfDayKey, memoize } from './cache'
+import { chargerAvoirsPrecedents } from '@/lib/comptabilite/avoirs-precedents.server'
 
 /**
  * Périmètre des revenus : toutes les ventes (saisies, miroirs automatiques,
@@ -216,7 +217,7 @@ async function chargerLignesRevenusDevise(
   const [ventes, factures] = await Promise.all([
     prisma.venteManuelle.findMany({
       where: whereVentesRevenus(userId, debut, fin),
-      select: { date: true, montant: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
+      select: { ...SELECT_IDENTITE_DEPENSE, date: true, montant: true, ...SELECT_CONTEXTE_FISCAL_VENTE },
     }),
     prisma.facture.findMany({
       where: whereFacturesRevenus(userId, debut, fin),
@@ -224,7 +225,7 @@ async function chargerLignesRevenusDevise(
     }),
   ])
   return [
-    ...ventes.map((v) => ({ date: v.date, montant: arrondiEuros(v.montant), monnaie: monnaieVente(v, deviseCourante) })),
+    ...(await avecDeviseVersee(userId, ventes, deviseCourante)).map((v) => ({ date: v.date, montant: arrondiEuros(v.montant), monnaie: monnaieVente(v, deviseCourante) })),
     ...factures.map((f) => ({
       date: f.date,
       montant: (f.type === 'avoir' ? -1 : 1) * arrondiEuros(f.totalTTC),
@@ -323,7 +324,7 @@ const VENTES_PORTEES = {
 
 /** Ce qui range chaque ligne d'une facture dans son atelier, et sa part ; dans l'ordre de la pièce, qui départage un centime. */
 const LIGNES_PAR_ATELIER = {
-  select: { articleStockType: true, articleStockId: true, atelier: true, tauxTVA: true, montantTTC: true },
+  select: { articleStockType: true, articleStockId: true, atelier: true, categorieComptable: true, tauxTVA: true, montantTTC: true },
   orderBy: [{ ordre: 'asc' as const }, { id: 'asc' as const }],
 }
 
@@ -384,7 +385,9 @@ export async function chargerFacturesRevenus(userId: string, debut: Date, fin: D
     const unique: ModuleCompta | null = new Set(lignes.map((l) => l.atelier)).size > 1 ? 'autre' : lignes[0]?.atelier ?? ventePortee
     return [f.id, {
       lignes,
-      module: typesStock.length || ventePortee ? unique : null,
+      module: typesStock.length || ventePortee || f.lignes.some((l) => l.atelier) ? unique : null,
+      // Catégorie gardée à l'émission, quand toute la pièce est du même compte.
+      categorieGardee: f.lignes.length && f.lignes.every((l) => l.categorieComptable === f.lignes[0].categorieComptable) ? f.lignes[0].categorieComptable : null,
       // Facture à ligne de stock qui ne porte aucune vente d'atelier : son revenu
       // n'existe dans aucune table de ventes (la sortie de stock ne crée ni vente
       // ni lot « vendu »). Le graphique des revenus la range par ce type (D395).
@@ -393,15 +396,17 @@ export async function chargerFacturesRevenus(userId: string, debut: Date, fin: D
   }))
 
   // Un avoir suit sa facture d'origine, pour les ateliers comme pour le type de stock.
+  const avoirsPrecedents = await chargerAvoirsPrecedents(prisma, userId, factures)
   return factures.map(f => {
     const reference = f.type === 'avoir' ? f.factureOrigineId : f.id
     const rangement = reference != null ? rangements.get(reference) : undefined
-    const ateliers = rangement ? partsFacture(f, rangement.lignes) : []
+    const ateliers = rangement ? partsFacture(f, rangement.lignes, avoirsPrecedents(f.id)) : []
     return {
       ...f,
       ateliers,
       moduleSource: atelierPrincipal(ateliers) ?? rangement?.module ?? null,
       stockSansVente: rangement?.stockSansVente ?? null,
+      categorieGardee: rangement?.categorieGardee ?? null,
     }
   })
 }
@@ -416,7 +421,7 @@ export async function chargerRevenusExercice(userId: string, debut: Date, fin: D
     chargerFacturesRevenus(userId, debut, fin),
   ])
   const parDevise = ventilerRevenusParDevise(
-    await repartirVentesEnLigne(prisma, userId, ventes), factures,
+    await repartirVentesEnLigne(prisma, userId, await avecDeviseVersee(userId, ventes, deviseCourante)), factures,
     v => monnaieVente(v, deviseCourante),
     f => monnaieFacture(f.emetteurSnapshot, f.date),
     deviseCourante,

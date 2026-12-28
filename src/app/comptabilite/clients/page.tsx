@@ -23,6 +23,7 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { fetchWithRetry } from "@/lib/fetch-retry"
 import { confirmDialog } from "@/lib/global-dialog"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 
 interface Client {
   /** Version de fiche, renvoyée à la modification. */
@@ -51,6 +52,12 @@ const TYPE_LABELS: Record<string, string> = {
   professionnel: "Professionnel",
   association: "Association",
   amap: "AMAP",
+}
+
+/** Champs nommés dans un refus du serveur. */
+const LIBELLES_CHAMPS: Record<string, string> = {
+  nom: "Nom", type: "Type", email: "Email", telephone: "Téléphone", adresse: "Adresse", ville: "Ville", codePostal: "Code postal",
+  siret: "SIRET", siren: "SIREN", tvaIntra: "N° de TVA", conditionsPaiement: "Conditions de paiement", notes: "Notes",
 }
 
 const TYPE_ICONS: Record<string, React.ReactNode> = {
@@ -84,6 +91,9 @@ export default function ClientsPage() {
   // n'était restitué que par un toast de 5 s hors de la modale : perçu comme
   // « aucun message ». L'erreur est désormais aussi affichée dans la modale.
   const [formError, setFormError] = React.useState<string | null>(null)
+  // Liste non lue : à distinguer d'une liste vide.
+  const [illisible, setIllisible] = React.useState(false)
+  const nouvelleDemande = useDerniereDemande()
 
   const [formData, setFormData] = React.useState({
     nom: "",
@@ -102,7 +112,9 @@ export default function ClientsPage() {
   })
 
   const fetchData = React.useCallback(async () => {
+    const estActuelle = nouvelleDemande()
     setIsLoading(true)
+    setIllisible(false)
     try {
       const params = new URLSearchParams()
       if (search) params.set('search', search)
@@ -117,27 +129,32 @@ export default function ClientsPage() {
           console.info(`[clients] retry ${attempt}/3 (status=${status ?? "network"})`)
         },
       })
+      if (!estActuelle()) return
       if (response.ok) {
         const result = await response.json()
+        if (!estActuelle()) return
         setClients(result.data)
         setStats(result.stats)
       } else {
+        setIllisible(true)
         toast({
           variant: "destructive",
           title: "Erreur",
           description: `Chargement clients impossible (HTTP ${response.status}). Réessayez dans quelques secondes.`,
         })
       }
-    } catch (error) {
+    } catch {
+      if (!estActuelle()) return
+      setIllisible(true)
       toast({
         variant: "destructive",
         title: "Erreur réseau",
-        description: error instanceof Error ? error.message : "Impossible de charger les clients",
+        description: "La liste des clients n’a pas pu être lue. Vérifiez votre connexion puis réessayez.",
       })
     } finally {
-      setIsLoading(false)
+      if (estActuelle()) setIsLoading(false)
     }
-  }, [search, showInactifs, toast])
+  }, [search, showInactifs, toast, nouvelleDemande])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -182,9 +199,32 @@ export default function ClientsPage() {
     setDialogOpen(true)
   }
 
+  // Lien d'une créance (Factures > Impayées) : la fiche s'ouvre, même désactivée.
+  const ficheDemandee = React.useRef<number | null>(null)
+  React.useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("client"))
+    if (Number.isInteger(id) && id > 0) ficheDemandee.current = id
+  }, [])
+  React.useEffect(() => {
+    if (ficheDemandee.current === null || isLoading || illisible) return
+    const fiche = clients.find((c) => c.id === ficheDemandee.current)
+    if (!fiche && !showInactifs) { setShowInactifs(true); return }
+    ficheDemandee.current = null
+    if (fiche) openEdit(fiche)
+    else toast({ variant: "destructive", title: "Fiche introuvable", description: "Ce client n’a plus de fiche." })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- une seule ouverture, à la première liste qui contient la fiche
+  }, [clients, isLoading, illisible, showInactifs])
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (isSubmitting) return
+    // Un particulier n'a pas d'identifiants d'entreprise. Masqués, ils partaient quand
+    // même avec la fiche, et la facture se présentait comme celle d'un professionnel.
+    const particulier = formData.type === "particulier"
+    if (particulier && editingClient && (editingClient.siret || editingClient.siren || editingClient.tvaIntra)
+      && !(await confirmDialog("Un particulier n’a ni SIRET, ni SIREN, ni numéro de TVA : ils seront effacés de cette fiche. Les factures déjà émises gardent les leurs.", {
+        title: `Enregistrer « ${editingClient.nom} » comme particulier ?`, confirmLabel: "Enregistrer",
+      }))) return
     setIsSubmitting(true)
     setFormError(null)
 
@@ -193,9 +233,9 @@ export default function ClientsPage() {
       // (Luhn refuse empty mais le transform "" passe ; on nettoie ici).
       const body = {
         ...formData,
-        siret: formData.siret || null,
-        siren: formData.siren || null,
-        tvaIntra: formData.tvaIntra || null,
+        siret: (!particulier && formData.siret) || null,
+        siren: (!particulier && formData.siren) || null,
+        tvaIntra: (!particulier && formData.tvaIntra) || null,
         conditionsPaiement: parseInt(formData.conditionsPaiement),
         ...(editingClient && { id: editingClient.id }),
       }
@@ -222,7 +262,7 @@ export default function ClientsPage() {
         const err = await response.json().catch(() => ({}))
         const msg = err?.details?.fieldErrors
           ? Object.entries(err.details.fieldErrors)
-              .map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`)
+              .map(([k, v]) => `${LIBELLES_CHAMPS[k] ?? k} : ${(v as string[]).join(', ')}`)
               .join(' · ')
           : err?.error || "Impossible d'enregistrer"
         setFormError(msg)
@@ -538,6 +578,11 @@ export default function ClientsPage() {
           <CardContent className="min-w-0 p-0">
             {isLoading ? (
               <div className="p-8 space-y-4">{[...Array(5)].map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+            ) : illisible ? (
+              <div role="alert" className="space-y-3 p-8 text-center text-sm">
+                <p>La liste des clients n’a pas pu être lue.</p>
+                <Button variant="outline" size="sm" onClick={fetchData}>Réessayer</Button>
+              </div>
             ) : (
               <Table>
                 <TableHeader>

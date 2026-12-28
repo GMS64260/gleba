@@ -1,5 +1,6 @@
 import { jourChange, motifArriveeAvantNaissance, motifSortieAvantEntree } from '@/lib/elevage/chronologie'
-import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
+import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
+import { MESSAGE_ARRIVEE_VIDEE, refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -10,6 +11,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import type { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -137,7 +139,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -471,6 +475,7 @@ export async function PATCH(request: NextRequest) {
       inclusDemande,
       lotCible,
       lotPorteAchat: Number(lotAchatCible?.prixAchatTotal || 0) > 0,
+      dejaInclus: existing.prixAchatInclusDansLot,
     })
     if (erreurAchat) {
       return NextResponse.json({ error: erreurAchat }, { status: 400 })
@@ -622,7 +627,15 @@ export async function PATCH(request: NextRequest) {
       ['dateArrivee', dateArrivee, "d'arrivée"],
     ] as const) {
       if (raw === undefined) continue
-      if (raw === null || raw === '') { updateData[field] = null; continue }
+      if (raw === null || raw === '') {
+        // Né ici, un animal n'a pas d'arrivée : sa naissance le fait entrer au registre.
+        const naissanceConnue = dateNaissance !== undefined ? dateNaissance : existing.dateNaissance
+        if (field === 'dateArrivee' && existing.dateArrivee && !naissanceConnue) {
+          return NextResponse.json({ error: MESSAGE_ARRIVEE_VIDEE('cet animal'), champ: 'dateArrivee' }, { status: 422 })
+        }
+        updateData[field] = null
+        continue
+      }
       const d = new Date(raw)
       if (!isPlausibleAnimalDate(d)) {
         return NextResponse.json(
@@ -654,6 +667,12 @@ export async function PATCH(request: NextRequest) {
         dateArrivee: 'dateArrivee' in updateData ? (updateData.dateArrivee as Date | null) : existing.dateArrivee,
       }, { evenement: 'Sortie', sujet: "de l'animal" }) : null
       if (refusSortie) return NextResponse.json({ error: refusSortie, champ: 'dateArrivee' }, { status: 400 })
+    }
+    // Ses petits, ses mises bas, ses saillies et ses pesées gardent leurs dates.
+    const naissanceCorrigee = 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : null
+    if (naissanceCorrigee && jourChange(naissanceCorrigee, existing.dateNaissance)) {
+      const contredite = await motifNaissanceContredite(prisma, session.user.id, existing.id, naissanceCorrigee)
+      if (contredite) return NextResponse.json({ error: contredite, champ: 'dateNaissance' }, { status: 422 })
     }
     if (pereIdentifiant !== undefined) updateData.pereIdentifiant = pereIdentifiant ?? null
     if (mereIdentifiant !== undefined) updateData.mereIdentifiant = mereIdentifiant ?? null

@@ -1,3 +1,4 @@
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -59,7 +60,7 @@ async function save(request: NextRequest, update: boolean) {
   return NextResponse.json({ data }, { status: 201 })
 }
 
-export const POST = (request: NextRequest) => save(request, false)
+export const POST = creationRejouable((request: NextRequest) => save(request, false))
 export const PATCH = (request: NextRequest) => save(request, true)
 
 export async function DELETE(request: NextRequest) {

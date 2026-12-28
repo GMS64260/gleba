@@ -4,6 +4,7 @@
  * Réglage de la double authentification (#12) : activer (mot de passe, codes de
  * secours, QR code, premier code), changer les codes de secours, retirer.
  */
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import { Copy, Download, Loader2, ShieldCheck } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -283,7 +284,7 @@ export function DoubleAuthentification() {
         ) : etat.active ? (
           <>
             <p className="text-sm">
-              Active depuis le {new Date(etat.depuis!).toLocaleDateString("fr-FR")}.{" "}
+              Active depuis le {jourAffiche(etat.depuis!)}.{" "}
               {texteCodesRestants(etat.codesRestants ?? 0)}
             </p>
             <p className="text-sm text-muted-foreground">

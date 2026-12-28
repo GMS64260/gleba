@@ -111,7 +111,7 @@ describe('transactions — fenêtre des règlements d’une vente (D374)', () =>
     expect(dialogue.getByText(/· Virement · 32,45\s€$/)).toBeTruthy()
 
     fireEvent.click(dialogue.getByRole('button', { name: 'Annuler la saisie' }))
-    fireEvent.change(dialogue.getByLabelText('Motif de correction de cette saisie'), { target: { value: 'Erreur de saisie fictive' } })
+    fireEvent.change(dialogue.getByLabelText('Motif'), { target: { value: 'Erreur de saisie fictive' } })
     fireEvent.click(dialogue.getByRole('button', { name: 'Confirmer l’annulation' }))
 
     expect(await screen.findByText('À encaisser')).toBeTruthy()

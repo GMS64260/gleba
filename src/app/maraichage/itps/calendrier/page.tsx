@@ -38,6 +38,7 @@ import type { ItpVue } from "@/components/itps/types"
 import { alertDialog } from "@/lib/global-dialog"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { Label } from "@/components/ui/label"
 
 interface ZoneOption {
   value: string
@@ -328,14 +329,14 @@ export default function ITCalendrierPage() {
 
               {/* Réglage fin précoce/tardif */}
               <div className="lg:w-72">
-                <label className="text-xs font-medium text-slate-700 mb-1 block">
+                <Label className="text-xs font-medium text-slate-700 mb-1 block">
                   Réglage fin :{" "}
                   <span className="font-semibold">
                     {reglageFin === 0
                       ? "aucun"
                       : `${reglageFin > 0 ? "+" : "−"}${Math.abs(reglageFin)} sem.`}
                   </span>
-                </label>
+                </Label>
                 <input
                   type="range"
                   min={-4}

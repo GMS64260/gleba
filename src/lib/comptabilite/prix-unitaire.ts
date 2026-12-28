@@ -34,7 +34,7 @@ import { symboleDevise } from '@/lib/format-utils'
 import type { Devise } from '@/lib/territoires'
 
 /** Décimales d'un montant dans la devise : 2 en euros, 0 en francs Pacifique. */
-function decimalesMontant(devise: string): number {
+export function decimalesMontant(devise: string): number {
   return devise === 'XPF' ? 0 : 2
 }
 
@@ -43,6 +43,12 @@ function estExactA(n: number, decimales: number): boolean {
   const echelle = 10 ** decimales
   return Math.abs(Math.round(n * echelle) - n * echelle) < 1e-6
 }
+
+/**
+ * Prix unitaire tel qu'il se lit dans un champ : quatre décimales au plus. Le
+ * prix exact part à l'enregistrement (7 € TTC font 6,6350710… HT).
+ */
+export const prixDansUnChamp = (prix: number) => Math.round(prix * 10_000) / 10_000
 
 /** Nombre de décimales à afficher pour ce prix unitaire. */
 export function decimalesPrixUnitaire(prix: number, devise: string = 'EUR'): number {

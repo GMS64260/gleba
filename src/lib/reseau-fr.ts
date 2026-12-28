@@ -1,3 +1,6 @@
+import { avecCleDeCreation } from "@/lib/creation-cliente"
+import { confirmDialog } from "@/lib/global-dialog"
+
 /**
  * Coupure de réseau dite en français, dans tous les écrans.
  *
@@ -22,10 +25,17 @@ export function fetchEnFrancais(brut: typeof fetch): typeof fetch {
   }
 }
 
+/** Même contenu qu'un envoi resté sans réponse : le même, ou un de plus ? Fermer la fenêtre répond « le même ». */
+export const demanderSiEncoreUne = (premier: Date): Promise<boolean> =>
+  confirmDialog(
+    `Un envoi identique, du ${premier.toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}, est déjà enregistré : sa réponse ne vous était pas parvenue. Voulez-vous en ajouter un second ?`,
+    { title: "Déjà enregistré", confirmLabel: "En ajouter un second", cancelLabel: "Non, c’est le même" },
+  )
+
 let installe = false
 
 export function installerReseauFr() {
   if (installe || typeof window === "undefined" || typeof window.fetch !== "function") return
   installe = true
-  window.fetch = fetchEnFrancais(window.fetch.bind(window))
+  window.fetch = fetchEnFrancais(avecCleDeCreation(window.fetch.bind(window), demanderSiEncoreUne))
 }

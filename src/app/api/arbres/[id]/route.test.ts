@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   arbreUpdate: vi.fn(),
   parcelleFindFirst: vi.fn(),
   parcelleFindMany: vi.fn(),
-  lotArbresFindFirst: vi.fn(),
+  lotArbresFindMany: vi.fn(),
   recolteFindMany: vi.fn(),
   recolteFindFirst: vi.fn(async () => null as unknown),
   boisFindMany: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: mocks.parcelleFindFirst,
       findMany: mocks.parcelleFindMany,
     },
-    lotArbres: { findFirst: mocks.lotArbresFindFirst },
+    lotArbres: { findMany: mocks.lotArbresFindMany },
     recolteArbre: { findMany: mocks.recolteFindMany },
     productionBois: { findMany: mocks.boisFindMany },
     intervention: { findMany: mocks.interventionFindMany },
@@ -56,7 +56,7 @@ vi.mock("@/lib/prisma", () => ({
           create: mocks.txInterventionCreate,
         },
         observationSante: { findMany: mocks.txObservationFindMany },
-        lotArbres: { findFirst: mocks.lotArbresFindFirst },
+        lotArbres: { findMany: mocks.lotArbresFindMany },
         operationArbre: { findMany: mocks.txOperationFindMany },
         arbre: { findUnique: mocks.arbreFindUnique, update: mocks.arbreUpdate, delete: mocks.txArbreDelete, findFirst: vi.fn(async () => null) },
         // Contexte du registre relu avant la suppression (CR-PHY-01).
@@ -98,7 +98,7 @@ describe("PUT /api/arbres/[id]", () => {
     })
     mocks.parcelleFindFirst.mockResolvedValue({ id: "parcelle-1" })
     mocks.parcelleFindMany.mockResolvedValue([])
-    mocks.lotArbresFindFirst.mockResolvedValue(null)
+    mocks.lotArbresFindMany.mockResolvedValue([])
     mocks.arbreUpdate.mockResolvedValue({
       id: 42,
       nom: "Pêcher",
@@ -162,7 +162,7 @@ describe("PUT /api/arbres/[id]", () => {
   })
 
   it("refuse le doublon avec un lot agrégé de la même espèce", async () => {
-    mocks.lotArbresFindFirst.mockResolvedValue({ id: 8 })
+    mocks.lotArbresFindMany.mockResolvedValue([{ espece: "pecher" }])
 
     const response = await PUT(
       request({ parcelleGeoId: "parcelle-1" }) as never,
@@ -170,14 +170,9 @@ describe("PUT /api/arbres/[id]", () => {
     )
 
     expect(response.status).toBe(409)
-    expect(mocks.lotArbresFindFirst).toHaveBeenCalledWith({
-      where: {
-        userId: "user-1",
-        closLe: null,
-        parcelleGeoId: "parcelle-1",
-        espece: { in: ["Pêcher"], mode: "insensitive" },
-      },
-      select: { id: true },
+    expect(mocks.lotArbresFindMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", closLe: null, parcelleGeoId: "parcelle-1" },
+      select: { espece: true },
     })
     expect(mocks.arbreUpdate).not.toHaveBeenCalled()
   })
@@ -188,16 +183,16 @@ describe("PUT /api/arbres/[id]", () => {
     ["vivant, il est archivé comme mort", { etat: "bon", parcelleGeoId: "parcelle-1" }, { etat: "mort" }, 200],
   ])("arbre archivé et lot de la même espèce : %s", async (_, avant, saisie, statut) => {
     mocks.arbreFindUnique.mockResolvedValue({ id: 42, userId: "user-1", espece: "Pêcher", ...avant })
-    mocks.lotArbresFindFirst.mockResolvedValue({ id: 8 })
+    mocks.lotArbresFindMany.mockResolvedValue([{ espece: "pecher" }])
     expect((await PUT(request(saisie) as never, params)).status).toBe(statut)
   })
 
   it("tolère un conflit historique quand le couple relu sous verrou reste inchangé", async () => {
     mocks.arbreFindUnique.mockResolvedValue({ id: 42, userId: "user-1", espece: "Pêcher", parcelleGeoId: "parcelle-1" })
-    mocks.lotArbresFindFirst.mockResolvedValue({ id: 8 })
+    mocks.lotArbresFindMany.mockResolvedValue([{ espece: "pecher" }])
     const response = await PUT(request({ parcelleGeoId: "parcelle-1", notes: "Correction" }) as never, params)
     expect(response.status).toBe(200)
-    expect(mocks.lotArbresFindFirst).not.toHaveBeenCalled()
+    expect(mocks.lotArbresFindMany).not.toHaveBeenCalled()
     expect(mocks.arbreUpdate).toHaveBeenCalled()
   })
 
@@ -604,7 +599,7 @@ describe("PUT /api/arbres/[id] — type d'arbre (QA 2026-10-19)", () => {
       parcelleGeoId: null,
     })
     mocks.parcelleFindMany.mockResolvedValue([])
-    mocks.lotArbresFindFirst.mockResolvedValue(null)
+    mocks.lotArbresFindMany.mockResolvedValue([])
     mocks.arbreUpdate.mockResolvedValue({ id: 42, nom: "Kiwi", type: "liane" })
   })
 

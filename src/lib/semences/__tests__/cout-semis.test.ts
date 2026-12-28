@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { calculerBesoin, doseDeSemis } from '../calcul'
-import { coutSemis, texteSemencesAPreciser, valeurGraines } from '../cout-semis'
+import { coutSemis, texteSemencesAPreciser, valeurGraines, valeurStockGraines } from '../cout-semis'
 
 const carotte = { nom: 'Carotte', modeSemis: 'graine_directe', doseSemis: 2, uniteDose: 'g_m2', tauxGermination: 100, margeSecuritePct: 0 }
 const choux = { ...carotte, nom: 'Chou', modeSemis: 'plant_repique', doseSemis: 2, uniteDose: 'graines_plant' }
@@ -67,5 +67,36 @@ describe('dose de semis', () => {
     expect(doseDeSemis({ ...carotte, uniteDose: 'pieces_m2', doseSemis: 40 }, itp)).toEqual({ dose: 40, uniteDose: 'pieces_m2', deLItineraire: false })
     // Un godet reçoit au moins une graine.
     expect(doseDeSemis({ ...choux, doseSemis: null }, null)).toEqual({ dose: 1, uniteDose: 'graines_plant', deLItineraire: false })
+  })
+
+  it('C50 : 41 graines à 100 € le mille font 4,10 €, avec ou sans graines par gramme ; au poids, le calcul reste au poids', () => {
+    const laitue = { nom: 'Laitue fictive', modeSemis: 'plant_repique', doseSemis: null, uniteDose: null, tauxGermination: 100, margeSecuritePct: 15 }
+    const mesure = { surfaceM2: 2, nbPlants: 35 }
+    for (const nbGrainesG of [800, null]) {
+      expect(coutSemis({ espece: laitue, variete: { prixGraine: 100, unitePrixGraine: 'mille_graines', nbGrainesG }, mesure })).toEqual({ cout: 4.1, aPreciser: null })
+    }
+    expect(coutSemis({ espece: laitue, variete: { prixGraine: 1000, unitePrixGraine: 'kg', nbGrainesG: 800 }, mesure }).cout).toBeCloseTo(0.05, 2)
+    expect(coutSemis({ espece: laitue, variete: { prixGraine: 100, unitePrixGraine: 'mille_graines', nbGrainesG: null }, mesure: { surfaceM2: 0, nbPlants: 0 } }).aPreciser).toEqual({ etat: 'inconnu', raison: 'surface' })
+  })
+})
+
+// Demande du 2026-12-27 : 35 graines sans poids, à 20 € les 1 000, valent 0,70 €.
+describe('valeur d’un stock pesé, compté, ou les deux', () => {
+  const aux20 = { prixGraine: 20, unitePrixGraine: 'mille_graines', nbGrainesG: null }
+  it('un prix aux 1 000 graines se lit sur le nombre, sans poids de mille grains', () => {
+    expect(valeurStockGraines({ nombre: 35 }, aux20)).toEqual({ poids: { valeur: null, methode: null }, nombre: { valeur: 0.7, methode: null } })
+  })
+  it('poids et nombre décrivent le même stock : une seule des deux lignes porte la valeur', () => {
+    const converti = valeurStockGraines({ grammes: 2, nombre: 200 }, { ...aux20, nbGrainesG: 100 })
+    expect(converti.poids.valeur).toBe(4)
+    expect(converti.nombre).toEqual({ valeur: null, methode: 'comptée avec le poids' })
+    const compte = valeurStockGraines({ grammes: 2, nombre: 200 }, aux20)
+    expect(compte).toEqual({ poids: { valeur: null, methode: 'comptée avec le nombre de graines' }, nombre: { valeur: 4, methode: null } })
+  })
+  it('le prix au kilo reste au poids, et rien n’est deviné sans prix ni unité', () => {
+    expect(valeurStockGraines({ grammes: 250, nombre: 35 }, auKilo)).toEqual({ poids: { valeur: 25, methode: null }, nombre: { valeur: null, methode: 'comptée avec le poids' } })
+    expect(valeurStockGraines({ nombre: 35 }, auKilo).nombre).toEqual({ valeur: null, methode: null })
+    expect(valeurStockGraines({ nombre: 35 }, { ...aux20, unitePrixGraine: null }).nombre).toEqual({ valeur: null, methode: null })
+    expect(valeurStockGraines({ nombre: 35 }, { ...aux20, prixGraine: null }).nombre).toEqual({ valeur: null, methode: null })
   })
 })

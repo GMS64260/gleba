@@ -1,5 +1,6 @@
 "use client"
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import * as React from "react"
 import { Badge } from "@/components/ui/badge"
@@ -197,7 +198,7 @@ export function SignalementsModeration() {
                     </div>
                     <p className="text-sm mt-1 whitespace-pre-line">{s.motif}</p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Signalé par {s.auteur?.name || s.auteur?.email || "?"} · {new Date(s.createdAt).toLocaleDateString("fr-FR")}
+                      Signalé par {s.auteur?.name || s.auteur?.email || "?"} · {jourAffiche(s.createdAt)}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">

@@ -49,7 +49,7 @@ import {
   X,
 } from "lucide-react"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
-import { formatQuantite, formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
+import { formatQuantite, formatQuantiteParUnite, quantitesNonNulles, type QuantiteParUnite } from "@/lib/recolte/quantites"
 import { arrondiEuros } from "@/lib/comptabilite/arrondi"
 import type { CoutsParPoste } from "@/lib/comptabilite/postes-couts"
 import type { VentesUnite } from "@/lib/comptabilite/revenus-cultures"
@@ -67,6 +67,7 @@ interface EspeceData {
   nbCultures: number
   surface: number
   production: number
+  productionParUnite?: QuantiteParUnite
   revenus: number
   quantiteVendue: number
   coutSemences: number
@@ -88,6 +89,13 @@ interface EspeceData {
   rendement: number
 }
 
+/** Production d'une ligne, unité par unité quand elle en mêle plusieurs. */
+function texteProduction(l: { production: number; productionParUnite?: QuantiteParUnite; unite?: UniteQuantite }): string {
+  const unites = quantitesNonNulles(l.productionParUnite ?? {})
+  if (unites.length < 2) return formatQuantite(l.production || unites[0]?.quantite || 0, l.production ? l.unite ?? "kg" : unites[0]?.unite ?? l.unite ?? "kg")
+  return unites.map((u) => formatQuantite(u.quantite, u.unite)).join(" + ")
+}
+
 interface CultureData {
   cultureId: number
   especeId: string
@@ -98,6 +106,7 @@ interface CultureData {
   plancheNom: string | null
   surface: number
   production: number
+  productionParUnite?: QuantiteParUnite
   revenus: number
   quantiteVendue: number
   coutSemences: number
@@ -643,7 +652,7 @@ export default function CoutsProductionPage() {
                         </TableCell>
                         <TableCell className="text-right">{formatNumber(espece.surface)}</TableCell>
                         <TableCell className="text-right">
-                          {formatQuantite(espece.production, espece.unite ?? "kg")}
+                          {texteProduction(espece)}
                         </TableCell>
                         <TableCell className="text-right">
                           {formatNumber(espece.rendement, 2)} {libelleUniteQuantite(espece.unite ?? "kg")}/m²
@@ -737,7 +746,7 @@ export default function CoutsProductionPage() {
                                         <TableCell className="text-sm">{culture.variete || "-"}</TableCell>
                                         <TableCell className="text-sm">{culture.plancheNom || "-"}</TableCell>
                                         <TableCell className="text-right text-sm">{formatNumber(culture.surface)} m²</TableCell>
-                                        <TableCell className="text-right text-sm">{formatNumber(culture.production)}</TableCell>
+                                        <TableCell className="text-right text-sm">{texteProduction(culture)}</TableCell>
                                         <TableCell className="text-right text-sm text-green-600">
                                           {formatMontant(culture.revenus)}
                                           {culture.ventesParUnite && culture.ventesParUnite.length > 1 && culture.ventesParUnite.map((v) => (

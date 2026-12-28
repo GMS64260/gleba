@@ -37,6 +37,30 @@ export function motifRefusCampagne(champ: ChampNombreCampagne, saisie: string): 
  * champ vide devient `null`. Une ancienne valeur fautive renvoyée telle quelle
  * passe : elle ne doit pas empêcher de corriger le reste de la fiche.
  */
+/**
+ * Densité et budget quand le nombre de plants est corrigé : une valeur que
+ * Gleba avait calculée se recalcule, une valeur saisie à la main reste.
+ * 100 plants ramenés à 80 gardaient la densité et le budget de 100.
+ */
+export function valeursSuivantLesPlants(
+  existante: Partial<Record<ChampNombreCampagne, number | null>>,
+  lus: Partial<Record<ChampNombreCampagne, number | null>>,
+): Partial<Record<"densitePlantsParHa" | "budgetPrevu", number | null>> {
+  const avant = existante.nombrePlants, apres = lus.nombrePlants
+  if (apres == null || avant == null || apres === avant) return {}
+  const suivies: Partial<Record<"densitePlantsParHa" | "budgetPrevu", number | null>> = {}
+  const surface = existante.surfaceHa, densite = existante.densitePlantsParHa
+  if (surface && densite != null && Math.abs(densite - avant / surface) < 1 && (lus.densitePlantsParHa === undefined || lus.densitePlantsParHa === densite)) {
+    suivies.densitePlantsParHa = Math.round(apres / (lus.surfaceHa || surface))
+  }
+  const calcule = (n: number, prix: number | null | undefined) => (prix == null ? null : arrondiEuros(n * prix))
+  const budget = existante.budgetPrevu
+  if (budget != null && calcule(avant, existante.prixUnitaire) === budget && (lus.budgetPrevu === undefined || lus.budgetPrevu === budget)) {
+    suivies.budgetPrevu = calcule(apres, lus.prixUnitaire !== undefined ? lus.prixUnitaire : existante.prixUnitaire)
+  }
+  return suivies
+}
+
 export function lireNombresCampagne(
   saisie: Record<string, unknown>,
   existante?: Partial<Record<ChampNombreCampagne, number | null>>,

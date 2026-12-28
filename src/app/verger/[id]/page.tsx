@@ -31,11 +31,17 @@ import { nomEspeceArbre } from "@/lib/verger/espece-arbre"
 import { EchecChargement } from "@/components/verger/EchecChargement"
 import { varieteAConfirmer, varietesAProposer } from "@/lib/verger/variete-arbre"
 import { VarieteAConfirmer } from "@/components/verger/VarieteAConfirmer"
-import { lienOperationsArbre } from "@/lib/verger/lien-operations-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
+import { ChampsObtention } from "@/components/verger/ChampsObtention"
+import { GreffesDeLArbre } from "@/components/verger/GreffesDeLArbre"
+import { OperationsDeLArbre } from "@/components/verger/OperationsDeLArbre"
+import { RepereArbre, type ArbreALaPlace } from "@/components/verger/RepereArbre"
+import { libellePorteGreffe } from "@/lib/verger/porte-greffe-situation"
+import { RANG_MAX } from "@/lib/verger/repere"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 interface Arbre {
   id: number
@@ -59,12 +65,23 @@ interface Arbre {
   age: number | null
   posX: number
   posY: number
-  envergure: number
+  envergure: number | null
   hauteur: number | null
   etat: string | null
   pollinisateur: string | null
   couleur: string | null
   parcelleGeoId: string | null
+  parcelleGeo?: { id: string; nom: string } | null
+  modeObtention?: string | null
+  situationPorteGreffe?: string | null
+  rang?: string | null
+  place?: number | null
+  dateSuppression?: string | null
+  /** Autres arbres passés par la même place, et ce dont celui-ci est issu. */
+  memePlace?: ArbreALaPlace[]
+  lotOrigine?: { id: number; nom: string } | null
+  materielOrigine?: { id: number; nom: string } | null
+  ligneCampagne?: { campagne: { id: string; nom: string } } | null
   notes: string | null
   productif: boolean
   anneeProduction: number | null
@@ -116,7 +133,9 @@ function optionsTypesArbre(typeCourant: string | null | undefined) {
 
 
 /** Champs rendus par le serveur que la fiche ne modifie pas. */
-const CHAMPS_LECTURE_ARBRE = new Set(["id", "userId", "createdAt", "updatedAt", "_count", "porteGreffeRef", "zone", "parcelleGeo"])
+const CHAMPS_LECTURE_ARBRE = new Set(["id", "userId", "createdAt", "updatedAt", "_count", "porteGreffeRef", "zone", "parcelleGeo", "memePlace", "lotOrigine", "materielOrigine", "ligneCampagne", "avertissementPlace"])
+
+const ONGLETS = ["fiche", "recoltes", "operations", "greffes"]
 
 export default function DetailArbrePage() {
   const peutEcrire = usePeutEcrire()
@@ -128,6 +147,14 @@ export default function DetailArbrePage() {
   const connecte = Boolean(session?.user)
   const { toast } = useToast()
   const [arbre, setArbre] = React.useState<Arbre | null>(null)
+  // Un rappel ou un QR peut mener droit à un onglet : `/verger/12#greffes`.
+  const [onglet, setOnglet] = React.useState("fiche")
+  const [greffer, setGreffer] = React.useState(false)
+  const saisieGreffeOuverte = React.useCallback(() => setGreffer(false), [])
+  React.useEffect(() => {
+    const demande = window.location.hash.slice(1)
+    if (ONGLETS.includes(demande)) setOnglet(demande)
+  }, [id])
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
   const [suggestions, setSuggestions] = React.useState<{especes: string[], fournisseurs: string[], portGreffes: string[]}>({especes: [], fournisseurs: [], portGreffes: []})
@@ -297,8 +324,12 @@ export default function DetailArbrePage() {
   // Fiche telle que le serveur l'a rendue en dernier, pour n'envoyer que les champs changés.
   const arbreLu = React.useRef<unknown>(null)
 
+  const [porteGreffeIncertain, setPorteGreffeIncertain] = React.useState(false)
+
   const handleSave = async () => {
     if (!arbre) return
+    // Hors d'un formulaire, rien n'arrêtait une valeur signalée en rouge.
+    if (saisieInvalide()) return
     // Seuls les champs changés depuis le chargement partent (la route garde un
     // champ absent). Envoyée entière, la fiche d'un onglet resté ouvert
     // réécrivait la date de plantation enregistrée ailleurs (équipe debug, D241).
@@ -313,6 +344,10 @@ export default function DetailArbrePage() {
     }
     if (varieteIncertaine) {
       toast({ title: "Variété à confirmer", description: `Gardez ou retirez « ${arbre.variete} » : elle a été choisie pour ${varieteChoisiePour}.`, variant: "destructive" })
+      return
+    }
+    if (porteGreffeIncertain) {
+      toast({ title: "Porte-greffe à confirmer", description: `L’espèce a changé : gardez ou retirez le porte-greffe avant de sauvegarder.`, variant: "destructive" })
       return
     }
     setSaving(true)
@@ -330,7 +365,13 @@ export default function DetailArbrePage() {
         arbreLu.current = { ...arbre, ...updated }
         setArbre((current) => current ? { ...current, ...updated } : current)
         setVarieteChoisiePour(updated.espece ?? "")
-        toast({ title: "Arbre mis à jour" })
+        toast({ title: "Arbre mis à jour", description: updated.avertissementPlace ?? undefined })
+        // Repère, parcelle ou état changés : ses voisins de place aussi.
+        if (["rang", "place", "parcelleGeoId", "etat"].some((champ) => champ in modifies)) {
+          void fetch(`/api/arbres/${id}`).then((r) => (r.ok ? r.json() : null)).then((relu) => {
+            if (relu) setArbre((courant) => courant && { ...courant, memePlace: relu.memePlace, parcelleGeo: relu.parcelleGeo })
+          }).catch(() => {})
+        }
         if (lu?.etat === "mort" && updated.etat !== "mort" && updated.espece) proposerRecalcul = true
       } else {
         const data = await res.json().catch(() => null)
@@ -421,7 +462,10 @@ export default function DetailArbrePage() {
               <h1 className="text-xl font-semibold">{arbre.nom}</h1>
             </div>
           </div>
-          {peutEcrire && <div className="flex gap-2">
+          {peutEcrire && <div className="flex flex-wrap gap-2">
+            {arbre.etat !== "mort" && (
+              <Button variant="outline" onClick={() => { setOnglet("greffes"); setGreffer(true) }}>Greffer</Button>
+            )}
             <Button
               variant="outline"
               onClick={handleDelete}
@@ -437,12 +481,22 @@ export default function DetailArbrePage() {
           </div>}
         </div>
 
+        <RepereArbre arbre={arbre} peutEcrire={peutEcrire} />
+        {(arbre.lotOrigine || arbre.materielOrigine || arbre.ligneCampagne) && (
+          <p className="mb-4 flex flex-wrap gap-x-3 text-sm text-muted-foreground">
+            {arbre.lotOrigine && <span>Issu du lot <Link className="underline" href={`/verger?tab=arbres#lot-${arbre.lotOrigine.id}`}>{arbre.lotOrigine.nom}</Link></span>}
+            {arbre.materielOrigine && <span>Multiplié à partir de <Link className="underline" href={`/verger?tab=plantations#materiel-${arbre.materielOrigine.id}`}>{arbre.materielOrigine.nom}</Link></span>}
+            {arbre.ligneCampagne && <span>Planté dans la campagne « {arbre.ligneCampagne.campagne.nom} »</span>}
+          </p>
+        )}
+
         {/* Contenu */}
-        <Tabs defaultValue="fiche">
-          <TabsList className="mb-4">
+        <Tabs value={onglet} onValueChange={setOnglet}>
+          <TabsList className="mb-4 h-auto flex-wrap">
             <TabsTrigger value="fiche">Fiche</TabsTrigger>
             <TabsTrigger value="recoltes">Récoltes</TabsTrigger>
             <TabsTrigger value="operations">Opérations</TabsTrigger>
+            <TabsTrigger value="greffes">Greffes</TabsTrigger>
           </TabsList>
 
           <TabsContent value="fiche" className="space-y-4">
@@ -525,6 +579,7 @@ export default function DetailArbrePage() {
                       portGreffe={arbre.portGreffe}
                       porteGreffeNom={arbre.porteGreffeRef?.nom ?? null}
                       suggestions={suggestions.portGreffes}
+                      onAConfirmer={setPorteGreffeIncertain}
                       onChange={(v) =>
                         setArbre({
                           ...arbre,
@@ -535,6 +590,8 @@ export default function DetailArbrePage() {
                     />
                   </div>
                 </div>
+
+                <ChampsObtention id="arbre" arbre={arbre} onChange={(valeurs) => setArbre({ ...arbre, ...valeurs })} />
 
                 <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
                   <Label htmlFor="arbre-parcelle-du-verger">Parcelle du verger</Label>
@@ -567,6 +624,16 @@ export default function DetailArbrePage() {
                     Vous pouvez rattacher, déplacer ou retirer cet arbre d’une parcelle,
                     puis enregistrer avec « Sauvegarder ».
                   </p>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <Label htmlFor="arbre-rang">Rang</Label>
+                      <Input id="arbre-rang" maxLength={RANG_MAX} value={arbre.rang ?? ""} onChange={(e) => setArbre({ ...arbre, rang: e.target.value || null })} placeholder="B" />
+                    </div>
+                    <div>
+                      <Label htmlFor="arbre-place">Place dans le rang</Label>
+                      <ChampNombre id="arbre-place" entier min="1" value={arbre.place ?? ""} onChange={(e) => setArbre({ ...arbre, place: e.target.value ? parseInt(e.target.value) : null })} placeholder="8" />
+                    </div>
+                  </div>
                   {!parcellesLoading && parcellesVerger.length === 0 && (
                     <p className="text-xs text-amber-700">
                       Aucune parcelle catégorisée Verger n’est disponible dans votre plan.
@@ -733,9 +800,11 @@ export default function DetailArbrePage() {
                     <ChampNombre id="arbre-envergure"
                       step="any"
                       min="0"
-                      value={arbre.envergure}
+                      placeholder="2"
+                      value={arbre.envergure ?? ""}
+                      // « 0,5 » passe par « 0 » : un repli sur 2 en cours de frappe donnait 2,5 m.
                       onChange={(e) =>
-                        setArbre({ ...arbre, envergure: parseFloat(e.target.value) || 2 })
+                        setArbre({ ...arbre, envergure: e.target.value ? parseFloat(e.target.value) : null })
                       }
                     />
                   </div>
@@ -899,7 +968,7 @@ export default function DetailArbrePage() {
                           return (
                           <tr key={r.id} className="border-b hover:bg-slate-50">
                             <td className="p-2 whitespace-nowrap">
-                              {new Date(r.date).toLocaleDateString("fr-FR")}
+                              {jourAffiche(r.date)}
                             </td>
                             <td className="p-2 text-right whitespace-nowrap">{formatNombre(r.quantite, 3)} kg</td>
                             <td className="p-2 text-right font-medium whitespace-nowrap">{formatNombre(etat.reste, 3)} kg</td>
@@ -930,15 +999,22 @@ export default function DetailArbrePage() {
                 <CardTitle className="text-base">Opérations sur cet arbre</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-muted-foreground mb-4">
-                  Consultez les opérations de cet arbre dans la page dédiée.
-                </p>
-                {/* QA cmvnorxov — le lien porte l'identifiant de l'arbre : l'onglet
-                    Opérations s'ouvre filtré sur lui, et non sur tout le verger,
-                    sur l'année civile en cours (pas l'année mémorisée). */}
-                <Link href={lienOperationsArbre(arbre.id, new Date().getFullYear())}>
-                  <Button variant="outline">Voir les opérations</Button>
-                </Link>
+                <OperationsDeLArbre arbreId={arbre.id} />
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="greffes">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Greffes</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <GreffesDeLArbre
+                  arbre={{ id: arbre.id, nom: arbre.nom, espece: arbre.espece, variete: arbre.variete, porteGreffe: libellePorteGreffe(arbre), retire: arbre.etat === "mort" || Boolean(arbre.dateSuppression) }}
+                  ouvrirSaisie={greffer}
+                  onSaisieOuverte={saisieGreffeOuverte}
+                />
               </CardContent>
             </Card>
           </TabsContent>

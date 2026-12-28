@@ -8,10 +8,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
+import { convientAuProfilRation } from '@/lib/elevage/ration-lot'
 import { whereAlimentAccessible } from '@/lib/elevage/aliment-accessible'
 
 const ligneSchema = z.object({
@@ -38,20 +40,24 @@ async function rationValide(
   userId: string,
   lotId: number | null | undefined,
   animalId: number | null | undefined,
-  composition: Array<{ alimentId: string; quantiteKg: number }>
+  composition: Array<{ alimentId: string; quantiteKg: number }>,
+  /** `null` : cible et profil inchangés, un plan ancien reste modifiable. */
+  profil: string | null,
 ): Promise<string | null> {
-  let lot: { id: number; especeAnimaleId: string } | null = null
+  let lot: { id: number; especeAnimaleId: string; especeAnimale: { id: string; nom: string } } | null = null
   if (lotId != null) {
     lot = await prisma.lotAnimaux.findFirst({
-      where: { id: lotId, userId }, select: { id: true, especeAnimaleId: true },
+      where: { id: lotId, userId }, select: { id: true, especeAnimaleId: true, especeAnimale: { select: { id: true, nom: true } } },
     })
     if (!lot) return 'Lot introuvable dans votre cheptel.'
+    if (profil && !convientAuProfilRation(lot, profil)) return `Ce lot (${lot.especeAnimale.nom}) ne correspond pas à une ration de profil ${profil}. Choisissez un autre lot, ou « Sans lot ».`
   }
   if (animalId != null) {
     const a = await prisma.animal.findFirst({
-      where: { id: animalId, userId }, select: { id: true, lotId: true, especeAnimaleId: true },
+      where: { id: animalId, userId }, select: { id: true, lotId: true, especeAnimaleId: true, especeAnimale: { select: { id: true, nom: true } } },
     })
     if (!a) return 'Animal introuvable dans votre cheptel.'
+    if (profil && !convientAuProfilRation(a, profil)) return `Cet animal (${a.especeAnimale.nom}) ne correspond pas à une ration de profil ${profil}.`
     if (lot && (a.lotId !== lot.id || a.especeAnimaleId !== lot.especeAnimaleId)) {
       return 'L’animal n’appartient pas au lot ciblé.'
     }
@@ -86,7 +92,9 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ data: rations })
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   try {
@@ -95,7 +103,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
     }
     const d = parsed.data
-    const invalide = await rationValide(session.user.id, d.lotId ?? null, d.animalId ?? null, d.composition)
+    const invalide = await rationValide(session.user.id, d.lotId ?? null, d.animalId ?? null, d.composition, d.profilEspece)
     if (invalide) return NextResponse.json({ error: invalide }, { status: 400 })
 
     const ration = await prisma.planRation.create({
@@ -131,7 +139,7 @@ export async function PATCH(request: NextRequest) {
     if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const id = typeof body?.id === 'string' ? body.id : null
     if (!id) return NextResponse.json({ error: 'ID requis' }, { status: 400 })
-    const existing = await prisma.planRation.findFirst({ where: { id, userId: session.user.id }, select: { id: true, animalId: true } })
+    const existing = await prisma.planRation.findFirst({ where: { id, userId: session.user.id }, select: { id: true, animalId: true, lotId: true, profilEspece: true } })
     if (!existing) return NextResponse.json({ error: 'Ration introuvable' }, { status: 404 })
 
     const parsed = rationSchema.safeParse(body)
@@ -142,7 +150,8 @@ export async function PATCH(request: NextRequest) {
     // L'écran des rations n'envoie pas l'animal : absent du corps, il garde sa
     // valeur au lieu d'être effacé à chaque modification.
     const animalId = d.animalId === undefined ? existing.animalId : d.animalId
-    const invalide = await rationValide(session.user.id, d.lotId ?? null, animalId, d.composition)
+    const invalide = await rationValide(session.user.id, d.lotId ?? null, animalId, d.composition,
+      (d.lotId ?? null) === existing.lotId && animalId === existing.animalId && d.profilEspece === existing.profilEspece ? null : d.profilEspece)
     if (invalide) return NextResponse.json({ error: invalide }, { status: 400 })
 
     const ration = await ecrireFicheVersionnee(prisma, 'plans_ration', id, lecture.version, 'Ration', (db) => db.planRation.update({

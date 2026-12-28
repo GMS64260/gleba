@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   arbreCreate: vi.fn(),
   parcelleFindFirst: vi.fn(),
   parcelleFindMany: vi.fn(),
-  lotArbresFindFirst: vi.fn(),
+  lotArbresFindMany: vi.fn(),
   especeFindFirst: vi.fn(),
   especeFindMany: vi.fn(),
   zoneFindFirst: vi.fn(),
@@ -29,7 +29,7 @@ vi.mock("@/lib/prisma", () => {
       findFirst: mocks.parcelleFindFirst,
       findMany: mocks.parcelleFindMany,
     },
-    lotArbres: { findFirst: mocks.lotArbresFindFirst },
+    lotArbres: { findMany: mocks.lotArbresFindMany },
     espece: { findFirst: mocks.especeFindFirst, findMany: mocks.especeFindMany },
     zoneVerger: { findFirst: mocks.zoneFindFirst },
     porteGreffe: { findFirst: mocks.porteGreffeFindFirst },
@@ -64,7 +64,7 @@ beforeEach(() => {
     error: null,
     session: { user: { id: "user-1" } },
   })
-  mocks.lotArbresFindFirst.mockResolvedValue(null)
+  mocks.lotArbresFindMany.mockResolvedValue([])
   mocks.especeFindFirst.mockResolvedValue(null)
   mocks.especeFindMany.mockResolvedValue([
     { id: "Pommier", nom: "Pommier", userId: null, type: "arbre_fruitier" },
@@ -220,7 +220,7 @@ describe("POST /api/arbres — porte-greffe visible du compte", () => {
 describe("POST /api/arbres : espèce suivie en lot sur la parcelle", () => {
   beforeEach(() => {
     mocks.parcelleFindMany.mockResolvedValue([{ id: "p1", usage: "verger", couches: [] }])
-    mocks.lotArbresFindFirst.mockResolvedValue({ id: 3 })
+    mocks.lotArbresFindMany.mockResolvedValue([{ espece: arbreValide.espece }])
   })
   it("refuse un arbre vivant, accepte la fiche d'un arbre déjà mort", async () => {
     // Une seule parcelle verger : l'arbre lui est rattaché d'office.

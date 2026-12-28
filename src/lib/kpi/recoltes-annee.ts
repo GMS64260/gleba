@@ -54,6 +54,8 @@ export interface RecoltesAnneeAggregat {
   realiseesParUnite: QuantiteParUnite
   projectionParUnite: QuantiteParUnite
   totalAttenduParUnite: QuantiteParUnite
+  /** Cultures à récolter dont l'espèce n'a pas de rendement : le total attendu ne les compte pas. */
+  culturesSansRendement: number
   parMois: {
     mois: number               // 1..12
     realiseesKg: number
@@ -169,6 +171,7 @@ export async function getRecoltesAnneeAggregat(
   ])
 
   // Projection
+  let culturesSansRendement = 0
   for (const c of cultures) {
     if (!c.especeId || !c.dateRecolte) continue
     const realises = realisesParCulture.get(c.id) ?? []
@@ -178,7 +181,10 @@ export async function getRecoltesAnneeAggregat(
     const date = c.recolteFaite ? dateDuReste(c, maintenant) : c.dateRecolte
     if (!date || date < startOfYear || date > endOfYear) continue
     const effectif = rendementEffectif(c.espece, surcharges.get(c.especeId))
-    if (!effectif.rendement) continue
+    if (!effectif.rendement) {
+      culturesSansRendement++
+      continue
+    }
     const surface = surfacePrevisionCulture(c, c.plancheId ? occupants.get(c.plancheId) ?? [] : [])
     if (surface <= 0) continue
     const prevu = projectionRecolte(surface, effectif.rendement, effectif.uniteRendement)
@@ -209,6 +215,7 @@ export async function getRecoltesAnneeAggregat(
     realiseesParUnite,
     projectionParUnite,
     totalAttenduParUnite,
+    culturesSansRendement,
     parMois: moisBuckets.map((b, i) => {
       const realisees = arrondirQuantites(b.realisees)
       const projection = arrondirQuantites(b.projection)

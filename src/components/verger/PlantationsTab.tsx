@@ -4,6 +4,7 @@
  * Onglet Plantations - Gestion des campagnes de plantation forestière, haie, agroforesterie
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import * as React from "react"
 import Link from "next/link"
@@ -31,8 +32,11 @@ import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
 import { EchecChargement } from "./EchecChargement"
 import { CampagneDetailDialog } from "./CampagneDetailDialog"
+import { ReserveVegetale } from "./ReserveVegetale"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
 import { formatNombre } from "@/lib/format-utils"
+import { avecEtatVu, vueCampagne } from "@/lib/api/etat-vu"
 
 const TYPES_LIBELLE: Record<string, { label: string; icon: React.ComponentType<{ className?: string }>; color: string }> = {
   verger: { label: "Verger", icon: Apple, color: "text-lime-600" },
@@ -84,9 +88,31 @@ interface Campagne {
   zoneVerger: { id: number; nom: string } | null
   espece: { id: string; nom: string | null; nomLatin: string | null } | null
   _count: { etapes: number; observations: number }
+  updatedAt: string
 }
 
 export function PlantationsTab() {
+  const [vue, setVue] = React.useState("campagnes")
+  // Étiquette ou rappel d'un lot de pépinière : la réserve s'ouvre d'elle-même.
+  React.useEffect(() => {
+    const suivre = () => { if (window.location.hash.startsWith("#materiel-")) setVue("multiplier") }
+    suivre()
+    window.addEventListener("hashchange", suivre)
+    return () => window.removeEventListener("hashchange", suivre)
+  }, [])
+  return (
+    <Tabs value={vue} onValueChange={setVue} className="space-y-4">
+      <TabsList className="h-auto flex-wrap">
+        <TabsTrigger value="campagnes" className="min-h-11">Planter</TabsTrigger>
+        <TabsTrigger value="multiplier" className="min-h-11">Multiplier</TabsTrigger>
+      </TabsList>
+      <TabsContent value="campagnes"><CampagnesDePlantation /></TabsContent>
+      <TabsContent value="multiplier"><ReserveVegetale /></TabsContent>
+    </Tabs>
+  )
+}
+
+function CampagnesDePlantation() {
   const { toast } = useToast()
   const peutEcrire = usePeutEcrire()
   const [campagnes, setCampagnes] = React.useState<Campagne[]>([])
@@ -125,12 +151,20 @@ export function PlantationsTab() {
 
   const confirmDelete = async () => {
     if (!campagneToDelete) return
-    const res = await fetch(`/api/arbres/campagnes/${campagneToDelete.id}`, { method: "DELETE" })
-    if (res.ok) {
-      toast({ title: "Campagne supprimée" })
+    try {
+      // La question annonçait ces étapes et ces observations : si la campagne a
+      // changé depuis, rien ne part et la liste se relit.
+      const res = await fetch(avecEtatVu(`/api/arbres/campagnes/${campagneToDelete.id}`, vueCampagne(campagneToDelete)), { method: "DELETE" })
+      if (res.ok) {
+        toast({ title: "Campagne supprimée" })
+      } else {
+        const data = await res.json().catch(() => null)
+        toast({ title: "Suppression impossible", description: data?.error || "Réessayez dans un instant.", variant: "destructive" })
+        if (res.status !== 409 && res.status !== 404) return
+      }
       load()
-    } else {
-      toast({ title: "Erreur", description: "Suppression impossible", variant: "destructive" })
+    } catch {
+      toast({ title: "Suppression non confirmée", description: "La réponse n’est pas arrivée : relisez la liste avant de recommencer.", variant: "destructive" })
     }
   }
 
@@ -142,7 +176,8 @@ export function PlantationsTab() {
     // encore planifiée (ou rouverte) n'a rien planté (équipe debug, D274).
     const surfaceTotale = campagnes.filter((c) => c.datePlantationReelle != null).reduce((s, c) => s + (c.surfaceHa || 0), 0)
     const plantsTotal = campagnes.reduce((s, c) => s + (c.nombrePlants || 0), 0)
-    const reprises = campagnes.filter((c) => c.tauxReprise !== null).map((c) => c.tauxReprise as number)
+    // Sans plant, un taux n'a pas de dénominateur : il ne pèse pas dans la moyenne.
+    const reprises = campagnes.filter((c) => c.tauxReprise !== null && c.nombrePlants !== 0).map((c) => c.tauxReprise as number)
     const tauxMoyen = reprises.length > 0 ? reprises.reduce((a, b) => a + b, 0) / reprises.length : null
     return { total, enCours, surfaceTotale, plantsTotal, tauxMoyen }
   }, [campagnes])
@@ -333,7 +368,7 @@ export function PlantationsTab() {
 
                   {c.datePlantationPrevue && (
                     <p className="text-xs text-muted-foreground">
-                      Prévue : {new Date(c.datePlantationPrevue).toLocaleDateString("fr-FR")}
+                      Prévue : {jourAffiche(c.datePlantationPrevue)}
                     </p>
                   )}
 

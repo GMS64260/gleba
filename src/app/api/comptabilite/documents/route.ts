@@ -7,6 +7,7 @@ import prisma from '@/lib/prisma'
 import { lireAnnee } from '@/lib/api/annee'
 import { creationDocumentSchema } from '@/lib/commercial/regles'
 import { creerDocument, relationsDocument } from '@/lib/commercial/service'
+import { sansFactureAnnulee } from '@/lib/commercial/facture-annulee'
 import { erreurCommerciale } from '@/lib/commercial/http'
 
 export async function GET(request: NextRequest) {
@@ -26,13 +27,13 @@ export async function GET(request: NextRequest) {
     const where = {
       userId: session.user.id, ...(type ? { type } : {}), ...(id ? { id } : bornes ? { date: bornes } : {}),
       ...(recherche ? { OR: ['numero', 'clientNom', 'objet'].map((champ): Prisma.DocumentCommercialWhereInput => ({ [champ]: contientLitteral(recherche) })).concat(sansAccent.length ? { id: { in: sansAccent } } : []) } : {}),
-      ...(statut === 'a_facturer' ? { statut: 'livre', factureId: null } : statut ? { statut } : {}),
+      ...(statut === 'a_facturer' ? { statut: 'livre', AND: [{ OR: [{ factureId: null }, { facture: { statut: 'annulee' } }] }] } : statut ? { statut } : {}),
     }
     const [data, total] = await Promise.all([
       prisma.documentCommercial.findMany({ where, include: relationsDocument, orderBy: [{ date: 'desc' }, { id: 'desc' }], take: 50, skip: (page - 1) * 50 }),
       prisma.documentCommercial.count({ where }),
     ])
-    return NextResponse.json({ data, total, page }, { headers: { 'Cache-Control': 'private, no-store' } })
+    return NextResponse.json({ data: data.map(sansFactureAnnulee), total, page }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) { return erreurCommerciale(error) }
 }
 
@@ -41,6 +42,6 @@ export async function POST(request: NextRequest) {
   if (error) return error
   try {
     const d = creationDocumentSchema.parse(await request.json())
-    return NextResponse.json({ data: await creerDocument(session.user.id, d.cle, d.contenu, d.commandeId) }, { status: 201 })
+    return NextResponse.json({ data: await creerDocument(session.user.id, d.cle, d.contenu, d.commandeId ? { id: d.commandeId, version: d.commandeVersion } : undefined) }, { status: 201 })
   } catch (error) { return erreurCommerciale(error) }
 }

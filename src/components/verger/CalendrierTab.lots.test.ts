@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { CalendrierTab } from "./CalendrierTab"
 import { OperationsTab } from "./OperationsTab"
+import { todayLocalISO } from "@/lib/format-utils"
 
 const stables = vi.hoisted(() => ({ toast: vi.fn(), confirmer: vi.fn(async () => true), grille: null as null | (() => void) }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: stables.toast }) }))
@@ -27,7 +28,7 @@ const fenetre = (id: number, annee: number) => operation(id, {
 const stats = { arbresTotal: 21, arbresFruitiers: 1, arbresEnLot: 20, nbLots: 1, surfaceVergerHa: 0.004, arbresLianes: 0, productionBoisAnnee: 0, productionBoisKg: 0, venteBoisAnnee: 0 }
 
 let operations: object[] = []
-const envois: { ids: number[]; action: string }[] = []
+const envois: { ids: number[]; action: string; jour?: string }[] = []
 const rang = (id: number, nom: string) => ({ arbreId: null, arbre: null, lotArbresId: id, effectifConcerne: null, lotArbres: { id, nom, espece: "Pommier", variete: null, effectif: 20, parcelleGeo: { nom: "Verger nord" } } })
 const traitement = (id: number, plus: object) => operation(id, { type: "traitement", description: "Tavelure", produit: "Produit fictif", datePrevue: jour(0), ...plus })
 beforeAll(() => { globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver })
@@ -56,7 +57,7 @@ it("deux contrôles de reprise sur un arbre se valident séparément", async () 
   expect(screen.queryByRole("button", { name: /Fait sur les 2/ })).toBeNull()
   expect(document.body.textContent).toContain("Verger nord")
   fireEvent.click(boutons[0])
-  await waitFor(() => expect(envois).toEqual([{ ids: [1], action: "fait" }]))
+  await waitFor(() => expect(envois).toEqual([{ ids: [1], action: "fait", jour: todayLocalISO() }]))
 })
 
 it("solder une saison laisse les autres, après confirmation", async () => {
@@ -74,7 +75,7 @@ it("solder une saison laisse les autres, après confirmation", async () => {
   expect(envois).toEqual([])
 
   fireEvent.click(bouton)
-  await waitFor(() => expect(envois).toEqual([{ ids: [2, 3], action: "solder" }]))
+  await waitFor(() => expect(envois).toEqual([{ ids: [2, 3], action: "solder", jour: todayLocalISO() }]))
   await waitFor(() => expect(screen.queryByRole("button", { name: `Solder ${an} (2)` })).toBeNull())
   expect(screen.getByRole("button", { name: `Solder ${an - 1} (1)` })).toBeTruthy()
 })
@@ -146,6 +147,6 @@ it("groupé avec des arbres : les arbres se cochent, le lot reste à noter et on
   operations = [traitement(1, {}), traitement(2, rang(3, "Rang B"))]
   render(createElement(CalendrierTab, { year: 2026 }))
   fireEvent.click(await screen.findByRole("button", { name: /^Fait \(2|^Fait sur les/ }))
-  await waitFor(() => expect(envois).toEqual([{ ids: [1], action: "fait" }]))
+  await waitFor(() => expect(envois).toEqual([{ ids: [1], action: "fait", jour: todayLocalISO() }]))
   await waitFor(() => expect(stables.toast).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining("1 lot d’arbres se note à part") })))
 })

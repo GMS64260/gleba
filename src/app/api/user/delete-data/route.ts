@@ -5,6 +5,7 @@
 
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
+import { oublierCreations } from '@/lib/api/creation-traces'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { getUserId, refusSiPasProprietaire } from '@/lib/exploitation/garde-session'
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from '@/lib/demo-garde'
@@ -61,6 +62,7 @@ export async function DELETE() {
       // du 2026-10-30). Puis les produits transformés jamais livrés, issus de
       // ces fruits.
       await tx.mouvementStockCommercial.deleteMany({ where: { userId, nature: { not: 'livraison' } } })
+      await oublierCreations(tx, userId)
       const lotsTransformes = await tx.lotTransforme.deleteMany({ where: { userId } })
 
       // 1. Irrigations planifiées (dépendent de cultures)
@@ -129,6 +131,8 @@ export async function DELETE() {
       await tx.operationArbre.deleteMany({ where: { userId, lotArbresId: { not: null } } })
       await tx.observationSante.deleteMany({ where: { userId, lotArbresId: { not: null } } })
       const lotsArbres = await tx.lotArbres.deleteMany({ where: { userId } })
+      // Boutures, greffons et porte-greffes de la pépinière, avec leurs comptages.
+      const materielVegetal = await tx.materielVegetal.deleteMany({ where: { userId } })
 
       // 8 bis. Commandes des clients : des promesses sur ces récoltes, pas des
       // pièces comptables.
@@ -154,6 +158,7 @@ export async function DELETE() {
         objets: objets.count,
         arbres: arbres.count,
         lotsArbres: lotsArbres.count,
+        materielVegetal: materielVegetal.count,
         commandes: commandes.count,
         notes: notes.count,
         saisiesApplications: saisiesApplications.count,

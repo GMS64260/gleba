@@ -31,6 +31,7 @@ import { AssistantStepPlante } from "./AssistantStepPlante"
 import { AssistantStepDates } from "./AssistantStepDates"
 import { AssistantStepRecap } from "./AssistantStepRecap"
 import { AssistantStepSuccess } from "./AssistantStepSuccess"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 // ---- Types pour l'état de l'assistant ----
 
@@ -678,7 +679,7 @@ export function AssistantDialog({ open, onOpenChange, onCreation }: AssistantDia
                 Annuler
               </Button>
               {state.step < 4 && (
-                <Button onClick={nextStep} disabled={!canContinue(state.step)}>
+                <Button onClick={() => { if (!saisieInvalide()) nextStep() }} disabled={!canContinue(state.step)}>
                   Suivant
                   <ChevronRight className="h-4 w-4 ml-1" />
                 </Button>

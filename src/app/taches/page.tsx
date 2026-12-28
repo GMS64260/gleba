@@ -5,9 +5,11 @@
  * Affiche les taches urgentes avec actions rapides
  */
 
+import { libelleJourCivil } from "@/lib/jour-civil"
 import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { Suspense } from "react"
@@ -45,7 +47,9 @@ import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { LigneArrosage, LigneTache } from "@/components/potager/LigneTache"
 import { SaisieArrosage } from "@/components/potager/SaisieArrosage"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { formatNombre } from "@/lib/format-utils"
+import { formatNombre, todayLocalISO } from "@/lib/format-utils"
+import { jourLocalISO } from "@/lib/jour-civil"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 interface TacheItem {
   id: number
@@ -124,13 +128,16 @@ function TachesContent() {
     }
   }, [weekOffset, anneeChoisie])
 
-  // Créer les strings ISO une seule fois pour éviter les re-renders
-  const startIso = React.useMemo(() => weekStart.toISOString(), [weekStart])
-  const endIso = React.useMemo(() => weekEnd.toISOString(), [weekEnd])
+  // Jours civils de la ferme : l'instant du lundi minuit, à l'ouest de Paris,
+  // laissait dehors les semis du lundi (contre-revue du 2026-12-28).
+  const startIso = React.useMemo(() => jourLocalISO(weekStart), [weekStart])
+  const endIso = React.useMemo(() => jourLocalISO(weekEnd), [weekEnd])
 
   // `silencieux` : recharger sans remplacer la page par le squelette (arrosage
   // noté avec sa quantité : on reste à sa place dans la liste).
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async ({ silencieux = false }: { silencieux?: boolean } = {}) => {
+    const actuelle = derniereDemande()
     if (!silencieux) setIsLoading(true)
     try {
       const response = await fetch(
@@ -138,17 +145,19 @@ function TachesContent() {
       )
       if (!response.ok) throw new Error("Erreur")
       const result = await response.json()
+      if (!actuelle()) return
       setData(result)
     } catch {
+      if (!actuelle()) return
       toast({
         variant: "destructive",
         title: "Erreur",
         description: "Impossible de charger les tâches",
       })
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [startIso, endIso, anneeChoisie, toast])
+  }, [startIso, endIso, anneeChoisie, toast, derniereDemande])
 
   // Autre semaine : l'ancienne liste ne reste pas sous le nouveau titre si la lecture échoue.
   React.useEffect(() => {
@@ -176,6 +185,7 @@ function TachesContent() {
   }
 
   const enregistrerRecolte = async (cultureId: number, especeId: string) => {
+      if (saisieInvalide()) return
       const quantiteStr = actionValue
 
       // Accepte la virgule décimale française ("2,5" → 2.5) — parseFloat seul
@@ -198,8 +208,9 @@ function TachesContent() {
           body: JSON.stringify({
             cultureId,
             especeId,
-            date: new Date().toISOString(),
+            date: todayLocalISO(),
             quantite,
+            uniteAttendue: pendingAction?.unite,
           }),
         })
         if (!recolteRes.ok) {
@@ -367,7 +378,7 @@ function TachesContent() {
       }
       const payload = await res.json().catch(() => null)
       const fmt = (d: string | Date) =>
-        new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })
+        (libelleJourCivil(d, { day: "2-digit", month: "2-digit" }) ?? "")
       const decalages: Array<{ etape: string; a: string }> = payload?.decalages ?? []
       const suite = decalages
         .slice(1)

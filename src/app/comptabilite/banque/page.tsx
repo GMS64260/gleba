@@ -20,6 +20,7 @@ import { MODES_REGLEMENT } from '@/lib/validations/reglement'
 import { ReglementsDialog } from '@/components/comptabilite/ReglementsDialog'
 import { useCandidatsBancaires } from '@/components/comptabilite/use-candidats-bancaires'
 import type { TypeCibleReglement } from '@/lib/comptabilite/cle-reglement'
+import { confirmDialog } from "@/lib/global-dialog"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 interface Compte {
   id: string
@@ -41,6 +42,8 @@ interface Connexion {
 interface Operation {
   virementId: string | null
   virementRapproche: boolean
+  especes: boolean
+  reglements: Array<{ id: string; libelle: string; montant: number }>
   id: string
   compteId: string
   date: string
@@ -323,6 +326,16 @@ export default function BanquePage() {
       setOperation(null)
       setMessage('Rapprochement enregistré, reste à payer actualisé.')
     })
+  const defaireReglement = async (o: Operation, r: Operation['reglements'][number]) => {
+    if (!(await confirmDialog(
+      `« ${r.libelle} » reste réglé, à la même date et du même montant. Seul son lien avec la ligne « ${o.libelle} » du ${formatJourPiece(o.date)} est retiré.`,
+      { title: 'Défaire ce rapprochement ?', confirmLabel: 'Défaire le lien' },
+    ))) return
+    await executer(async () => {
+      await action({ action: 'defaire-rapprochement', operationId: o.id, reglementId: r.id })
+      setMessage('Lien défait. Le règlement et la ligne bancaire sont de nouveau proposés au rapprochement.')
+    })
+  }
   const importer = (file?: File) =>
     executer(async () => {
       if (!file || !compteId) throw new Error('Choisissez d’abord le compte du relevé.')
@@ -334,7 +347,8 @@ export default function BanquePage() {
         nomFichier: file.name,
       })
       setMessage(
-        d.importees + ' opérations importées, ' + d.dejaPresentes + ' déjà présentes.',
+        d.importees + ' opérations importées, ' + d.dejaPresentes + ' déjà présentes.'
+          + (d.corrigees ? ' ' + d.corrigees + (d.corrigees > 1 ? ' lignes importées' : ' ligne importée') + ' auparavant dans le mauvais sens : ' + (d.corrigees > 1 ? 'elles sont redressées.' : 'elle est redressée.') : ''),
       )
     })
   return (
@@ -621,7 +635,7 @@ export default function BanquePage() {
                 )}
               </div>
               <p className="text-xs text-muted-foreground">
-                CSV UTF-8 : Date, Libellé, Montant (ou Débit et Crédit), Référence facultative.
+                CSV UTF-8 : Date, Libellé, Montant signé (ou Débit et Crédit, ou Montant et Sens), Référence facultative.
                 Sans référence bancaire, vérifiez les lignes identiques entre plusieurs
                 relevés.
               </p>
@@ -681,6 +695,44 @@ export default function BanquePage() {
                                 Défaire le rapprochement
                               </Button>
                             )}
+                            {o.especes && !lectureSeule && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={enCours || charge}
+                                onClick={() =>
+                                  executer(async () => {
+                                    await action({ action: 'especes', operationId: o.id, annuler: true })
+                                    setMessage('Ce mouvement est de nouveau disponible pour le rapprochement.')
+                                  })
+                                }
+                              >
+                                Ce n’était pas des espèces
+                              </Button>
+                            )}
+                            {o.reglements.length > 0 && (
+                              <ul className="w-full space-y-1 text-xs">
+                                {o.reglements.map((r) => (
+                                  <li key={r.id} className="flex flex-wrap items-center gap-x-2">
+                                    <span className="min-w-0 break-words">
+                                      {r.libelle} · {argent(r.montant, compte(o.compteId)?.devise)}
+                                    </span>
+                                    {!lectureSeule && (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-auto px-2 py-1 text-xs underline"
+                                        disabled={enCours || charge}
+                                        aria-label={`Défaire le rapprochement de ${r.libelle}`}
+                                        onClick={() => void defaireReglement(o, r)}
+                                      >
+                                        Défaire le lien
+                                      </Button>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
                             {o.aVerifier ? (
                               <>
                                 <span className="text-amber-800">
@@ -729,7 +781,7 @@ export default function BanquePage() {
                               <>
                                 {o.restePrincipal === 0 && o.resteFrais === 0 ? (
                                   <span className="text-green-700">
-                                    {o.virementRapproche ? 'Virement rapproché' : 'Rapprochée'}
+                                    {o.especes ? (o.brut > 0 ? 'Dépôt d’espèces' : 'Retrait d’espèces') : o.virementRapproche ? 'Virement rapproché' : 'Rapprochée'}
                                   </span>
                                 ) : (
                                   <>
@@ -774,6 +826,25 @@ export default function BanquePage() {
                                           }}
                                         >
                                           Virement entre comptes
+                                        </Button>
+                                      )}
+                                    {o.famille === 'releve' &&
+                                      compte(o.compteId)?.source === 'releve' &&
+                                      !lectureSeule &&
+                                      !o.reglements.length &&
+                                      o.restePrincipal > 0 && (
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          disabled={enCours || charge}
+                                          onClick={() =>
+                                            executer(async () => {
+                                              await action({ action: 'especes', operationId: o.id })
+                                              setMessage('Mouvement noté entre la caisse et la banque, sans recette ni dépense.')
+                                            })
+                                          }
+                                        >
+                                          {o.brut > 0 ? 'Dépôt d’espèces' : 'Retrait d’espèces'}
                                         </Button>
                                       )}
                                     {!lectureSeule &&
@@ -989,7 +1060,8 @@ export default function BanquePage() {
                 onChange={(e) => setMode(e.target.value)}
               >
                 <option value="">Choisir…</option>
-                {MODES_REGLEMENT.filter((m) => m !== 'À crédit').map((m) => (
+                {/* Les espèces restent en caisse : leur dépôt est un mouvement à part. */}
+                {MODES_REGLEMENT.filter((m) => m !== 'À crédit' && m !== 'Espèces').map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>

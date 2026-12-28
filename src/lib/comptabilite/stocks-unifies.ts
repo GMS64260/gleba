@@ -1,3 +1,5 @@
+import { prixFertilisant } from './valorisation-fertilisation'
+import { prixFermeAliment } from '@/lib/elevage/cout-consommation'
 import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
 /**
  * Stocks unifiés multi-modules — source unique de vérité de l'écran
@@ -13,6 +15,7 @@ import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
 
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { chargerCaveEnStock } from '@/lib/elevage/stock-cave'
+import { arrondiEuros } from './arrondi'
 import prisma from '@/lib/prisma'
 import { disponibleCommercial, quantiteBois } from '@/lib/commercial/stock-types'
 import { concilierRecoltes } from './conciliation-recoltes'
@@ -35,7 +38,7 @@ import {
 } from '@/lib/recolte/projection'
 import { partKg, formatQuantiteParUnite } from '@/lib/recolte/quantites'
 import { prixReferenceKg, PRIX_REF_OEUF_UNITAIRE } from '@/lib/stocks/prix-reference'
-import { texteSemencesAPreciser, valeurGraines } from '@/lib/semences/cout-semis'
+import { valeurStockGraines } from '@/lib/semences/cout-semis'
 import {
   chargerPrixVentesMoyens,
   libelleMethodesValorisation,
@@ -78,6 +81,21 @@ export interface StockUnifieItem {
   valeurMethode?: string | null
 }
 
+/**
+ * Aliment ou engrais en stock, au prix qui valorise déjà ce qui en est
+ * consommé ou épandu (`prixDuJourAliment`, `prixFertilisant`) : coût unitaire
+ * de la ferme, sinon son ancien prix, sinon le catalogue. La méthode se dit ;
+ * un prix de zéro est connu, un prix absent laisse la valeur vide (revue du
+ * 2026-12-27). Un stock passé sous zéro (plus consommé que saisi) ne vaut rien :
+ * il retirait de l'argent aux autres.
+ */
+function valeurIntrant(quantite: number | null, prixFerme: number | null, catalogue: number | null | undefined): { valeur: number | null; valeurMethode: string | null } {
+  if ((quantite ?? 0) < 0) return { valeur: 0, valeurMethode: 'stock à initialiser : il a été consommé plus que saisi' }
+  const prix = prixFerme ?? catalogue ?? null
+  if (prix === null) return { valeur: null, valeurMethode: 'sans prix d’achat' }
+  return { valeur: arrondiEuros((quantite ?? 0) * prix), valeurMethode: prixFerme !== null ? 'coût unitaire de la ferme' : 'prix du catalogue' }
+}
+
 export async function computeStocksUnifies(userId: string, maintenant: Date = new Date()) {
 
   // Récupérer tous les stocks (per-user via UserStock*)
@@ -109,6 +127,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         OR: [
           { stockGraines: { gt: 0 } },
           { stockNbGraines: { gt: 0 } },
+          { stockNbGraines: { not: null }, stockMinNbGraines: { gt: 0 } },
           { stockPlants: { gt: 0 } },
         ],
       },
@@ -339,9 +358,9 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
 
   // Variétés -> stocks graines (per-user)
   userVarietes.forEach(uv => {
+    // Le prix se lit dans son unité, comme dans les coûts de production (FB-X7RLIX).
+    const valeurs = valeurStockGraines({ grammes: uv.stockGraines, nombre: uv.stockNbGraines }, uv.variete)
     if (uv.stockGraines && uv.stockGraines > 0) {
-      // Le prix se lit dans son unité, comme dans les coûts de production (FB-X7RLIX).
-      const { valeur, aPreciser } = valeurGraines(uv.stockGraines, uv.variete)
       stocks.push({
         id: `variete-graines-${uv.varieteId}`,
         module: 'potager',
@@ -351,12 +370,14 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         unite: 'g',
         stockMin: 100,
         alerteBas: uv.stockGraines < 100,
-        valeur,
-        valeurMethode: aPreciser && texteSemencesAPreciser(aPreciser, 'valeur inconnue'),
+        valeur: valeurs.poids.valeur,
+        valeurMethode: valeurs.poids.methode,
       })
     }
-    // Graines comptées à l'unité : indépendantes du poids, ni seuil ni valeur.
-    if (uv.stockNbGraines && uv.stockNbGraines > 0) {
+    // Graines comptées à l'unité : le seuil est celui que la personne a choisi.
+    // Épuisée, la variété reste listée tant qu'un seuil la surveille.
+    const seuilGraines = uv.stockMinNbGraines || null
+    if (uv.stockNbGraines !== null && (uv.stockNbGraines > 0 || seuilGraines !== null)) {
       stocks.push({
         id: `variete-nbgraines-${uv.varieteId}`,
         module: 'potager',
@@ -364,9 +385,10 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         nom: `${uv.variete.nom ?? uv.variete.id} (${uv.variete.espece.nom ?? uv.variete.espece.id})`,
         stock: uv.stockNbGraines,
         unite: accorderGraines(uv.stockNbGraines),
-        stockMin: null,
-        alerteBas: false,
-        valeur: null,
+        stockMin: seuilGraines,
+        alerteBas: seuilGraines !== null && uv.stockNbGraines < seuilGraines,
+        valeur: valeurs.nombre.valeur,
+        valeurMethode: valeurs.nombre.methode,
       })
     }
     if (uv.stockPlants && uv.stockPlants > 0) {
@@ -395,7 +417,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       unite: 'kg',
       stockMin: 10,
       alerteBas: (uf.stock || 0) < 10,
-      valeur: uf.prix ? (uf.stock || 0) * uf.prix : null,
+      ...valeurIntrant(uf.stock, prixFertilisant({ userStocks: [uf] }), uf.fertilisant?.prix),
     })
   })
 
@@ -455,7 +477,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       unite: libelleUniteQuantite(data.unite, data.total),
       stockMin: null,
       alerteBas: false,
-      valeur: data.hasPrix ? Math.round(data.valeur * 100) / 100 : null,
+      valeur: data.hasPrix ? arrondiEuros(data.valeur) : null,
       valeurMethode: data.hasPrix
         ? libelleMethodesValorisation(data.valorisations)
         : `sans prix de vente en ${libelleUniteQuantite(data.unite, 2)}`,
@@ -558,7 +580,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         : 'cultures',
       stockMin: null,
       alerteBas: false,
-      valeur: acc.hasPrix ? Math.round(acc.valeurEstimee * 100) / 100 : null,
+      valeur: acc.hasPrix ? arrondiEuros(acc.valeurEstimee) : null,
       // Comme les récoltes : la méthode, ou l'absence de prix dans l'unité.
       valeurMethode: acc.hasPrix
         ? libelleMethodesValorisation(acc.valorisations.filter((v) => v.source !== 'aucune'))
@@ -581,7 +603,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       unite: 'kg',
       stockMin: ua.stockMin,
       alerteBas,
-      valeur: ua.prix ? (ua.stock || 0) * ua.prix : null,
+      ...valeurIntrant(ua.stock, prixFermeAliment(ua), ua.aliment.prix),
     })
   })
 
@@ -624,7 +646,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
     // bloqués étaient valorisés au prix de vente (≈ 180 €). L'alerte de stock
     // bas suit aussi le vendable.
     const nonVendables = Math.max(0, stockOeufs.stockNet - stockOeufs.stockVendable)
-    const valeurOeufs = prixOeufUnit ? stockOeufs.stockVendable * prixOeufUnit : null
+    const valeurOeufs = prixOeufUnit ? arrondiEuros(stockOeufs.stockVendable * prixOeufUnit) : null
     stocks.push({
       id: 'oeufs-stock',
       module: 'elevage',
@@ -674,7 +696,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       alerteBas: false,
       valeur: prixMoyen === null
         ? null
-        : Math.round(stock.disponible * prixMoyen * 100) / 100,
+        : arrondiEuros(stock.disponible * prixMoyen),
     })
   }
 
@@ -752,7 +774,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       unite: 'kg',
       stockMin: null,
       alerteBas: false,
-      valeur: data.hasPrix ? data.valeur : null,
+      valeur: data.hasPrix ? arrondiEuros(data.valeur) : null,
     })
   })
 
@@ -772,7 +794,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       unite: q.unite,
       stockMin: null,
       alerteBas: false,
-      valeur: b.prixVente && q.quantite > 0 ? b.prixVente * volume / q.quantite : null,
+      valeur: b.prixVente && q.quantite > 0 ? arrondiEuros(b.prixVente * volume / q.quantite) : null,
     })
   })
 
@@ -796,12 +818,12 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       unite: t.unite,
       stockMin: null,
       alerteBas: false,
-      valeur: t.prixUnitaire != null ? Math.round(t.stockDisponibleCommercial * t.prixUnitaire * 100) / 100 : null,
+      valeur: t.prixUnitaire != null ? arrondiEuros(t.stockDisponibleCommercial * t.prixUnitaire) : null,
     })
   }
 
   const produitsBoutique = await prisma.produitBoutique.findMany({ where: { userId, stockDispo: { gt: 0 } } })
-  for (const p of produitsBoutique) stocks.push({ id: `boutique-${p.id}`, module: atelierProduitBoutique(p), categorie: 'Stock boutique', nom: p.nom, stock: p.stockDispo!, unite: p.unite, stockMin: null, alerteBas: false, valeur: p.stockDispo! * p.prix })
+  for (const p of produitsBoutique) stocks.push({ id: `boutique-${p.id}`, module: atelierProduitBoutique(p), categorie: 'Stock boutique', nom: p.nom, stock: p.stockDispo!, unite: p.unite, stockMin: null, alerteBas: false, valeur: arrondiEuros(p.stockDispo! * p.prix) })
 
   // Stats
   // BUG #7 : on utilise le sélecteur testé `computeStocksTotaux` au lieu

@@ -5,6 +5,7 @@ import prisma from '@/lib/prisma'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { ugbParTete } from '@/lib/elevage/ugb'
 import { chargeParParcelle } from '@/lib/elevage/charge-parcelles'
+import { estLotApicole } from '@/lib/elevage/produits-ruche'
 import { occupationParcelle, type MouvementUnite, type UniteAuPre } from '@/lib/elevage/occupation-parcelle'
 
 const patchSchema = z.object({
@@ -17,13 +18,13 @@ export async function GET() {
   const { session, error } = await requireAuthApi()
   if (error) return error
   const userId = session.user.id
-  const [parcelles, lotsBruts, mouvements, fiches] = await Promise.all([
+  const [parcelles, lotsBruts, mouvements, fichesBrutes] = await Promise.all([
     prisma.parcelleGeo.findMany({
       where: { userId, OR: [{ couches: { has: 'PATURAGE' } }, { usage: { contains: 'prairie', mode: 'insensitive' } }, { lotsAnimaux: { some: {} } }, { animaux: { some: { statut: 'actif' } } }] },
       select: { id: true, nom: true, surface: true, disponibiliteFourragereKgMsHa: true, eauDisponible: true, etatCloture: true },
       orderBy: { nom: 'asc' },
     }),
-    prisma.lotAnimaux.findMany({ where: { userId, statut: 'actif' }, select: { id: true, nom: true, quantiteInitiale: true, quantiteActuelle: true, parcelleGeoId: true, createdAt: true, especeAnimale: { select: { id: true, nom: true } } } }),
+    prisma.lotAnimaux.findMany({ where: { userId, statut: 'actif' }, select: { id: true, nom: true, quantiteInitiale: true, quantiteActuelle: true, parcelleGeoId: true, createdAt: true, especeAnimale: { select: { id: true, nom: true, production: true } } } }),
     // Déplacements de lots ET d'animaux suivis en fiche : un animal déplacé seul
     // occupait le paddock sans date d'entrée, affiché « Libre ». Une bête vendue
     // ou un lot terminé libère aussi sa parcelle : leur date de sortie est lue ici.
@@ -31,25 +32,30 @@ export async function GET() {
       where: { userId, OR: [{ lotId: { not: null } }, { animalId: { not: null } }] },
       select: {
         lotId: true, animalId: true, parcelleAvantId: true, parcelleApresId: true, date: true,
-        lot: { select: { dateReforme: true, createdAt: true } },
-        animal: { select: { dateSortie: true, createdAt: true } },
+        lot: { select: { dateReforme: true, createdAt: true, especeAnimale: { select: { id: true, nom: true, production: true } } } },
+        animal: { select: { dateSortie: true, createdAt: true, especeAnimale: { select: { id: true, nom: true, production: true } } } },
       },
       orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
     }),
     // D361 — animaux suivis en fiche et posés sur une parcelle (comme la carte).
-    prisma.animal.findMany({ where: { userId, statut: 'actif', parcelleGeoId: { not: null } }, select: { id: true, parcelleGeoId: true, lotId: true, createdAt: true, especeAnimale: { select: { id: true, nom: true } } } }),
+    prisma.animal.findMany({ where: { userId, statut: 'actif', parcelleGeoId: { not: null } }, select: { id: true, parcelleGeoId: true, lotId: true, createdAt: true, especeAnimale: { select: { id: true, nom: true, production: true } } } }),
   ])
   // Revue 2026-10-20 — têtes et UGB sur l'effectif reconstitué (écran Lots),
   // pas sur le compteur stocké qui dérive (champ `quantiteActuelle` conservé).
   const effectifs = await reconstituerEffectifsLots(userId, lotsBruts)
+  // Un rucher est posé quelque part sans pâturer : il s'affiche sur sa parcelle,
+  // hors des têtes, des UGB, de l'occupation et du repos.
   const lots = lotsBruts.map((l) => ({
     ...l,
+    rucher: estLotApicole(l),
     quantiteActuelle: effectifs.get(l.id)?.effectifCalcule ?? l.quantiteActuelle,
   }))
+  const lotsAuPre = lots.filter((l) => !l.rucher)
+  const fiches = fichesBrutes.filter((f) => !estLotApicole(f))
   const now = new Date()
   const jours = (d: Date) => Math.max(0, Math.floor((now.getTime() - d.getTime()) / 86_400_000))
   const charges = chargeParParcelle(
-    lots.map((l) => ({ id: l.id, parcelleGeoId: l.parcelleGeoId, effectif: l.quantiteActuelle, ugbParTete: ugbParTete(l.especeAnimale) })),
+    lotsAuPre.map((l) => ({ id: l.id, parcelleGeoId: l.parcelleGeoId, effectif: l.quantiteActuelle, ugbParTete: ugbParTete(l.especeAnimale) })),
     fiches.map((f) => ({ parcelleGeoId: f.parcelleGeoId, lotId: f.lotId, ugbParTete: ugbParTete(f.especeAnimale) })),
   )
   // Chaque lot et chaque animal en fiche, avec ses déplacements dans l'ordre.
@@ -57,9 +63,10 @@ export async function GET() {
   // Un lot vendu en entier mais pas encore clôturé n'occupe plus rien, ni celui
   // dont toutes les bêtes suivies en fiche sont posées ailleurs.
   const occupe = (l: (typeof lots)[number]) => l.quantiteActuelle > 0 && !!l.parcelleGeoId && (charges.get(l.parcelleGeoId)?.tetes ?? 0) > 0
-  for (const l of lots) unites.set(`lot-${l.id}`, { parcelleId: occupe(l) ? l.parcelleGeoId : null, connueDepuis: l.createdAt, sortieLe: null, mouvements: [] })
+  for (const l of lotsAuPre) unites.set(`lot-${l.id}`, { parcelleId: occupe(l) ? l.parcelleGeoId : null, connueDepuis: l.createdAt, sortieLe: null, mouvements: [] })
   for (const f of fiches) unites.set(`animal-${f.id}`, { parcelleId: f.parcelleGeoId, connueDepuis: f.createdAt, sortieLe: null, mouvements: [] })
   for (const m of mouvements) {
+    if (estLotApicole(m.lot ?? m.animal ?? {})) continue
     const cle = m.lotId ? `lot-${m.lotId}` : `animal-${m.animalId}`
     let unite = unites.get(cle)
     if (!unite) {

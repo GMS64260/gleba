@@ -5,9 +5,11 @@
  * Pattern inspire du CalendrierTab potager
  */
 
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { useSearchParams } from "next/navigation"
 import {
   Stethoscope,
@@ -45,7 +47,7 @@ import { PastilleEtat } from "@/components/accueil/PastilleEtat"
 import { etatEcheance } from "@/lib/accueil/elevage"
 import type { EcheanceElevage } from "@/lib/elevage/agenda.server"
 import { libelleDatePrevue, libelleRetard } from "@/lib/accueil/etat-tache"
-import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
+import { jourCivilStocke, jourLocalISO, jourAffiche } from "@/lib/jour-civil"
 import { formatNombre } from "@/lib/format-utils"
 
 // ============================================================
@@ -203,10 +205,8 @@ function libelleEcheance(e: Pick<AgendaEcheance, 'joursRestants' | 'gravite'>): 
 
 /** Jours entiers écoulés depuis la date prévue (0 si à venir ou aujourd'hui). */
 function joursDeRetard(date: string): number {
-  const prevue = new Date(date)
-  if (Number.isNaN(prevue.getTime())) return 0
-  const debutJour = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  return Math.max(0, Math.round((debutJour(new Date()) - debutJour(prevue)) / 86_400_000))
+  const prevue = jourCivilStocke(date)
+  return prevue ? Math.max(0, Math.round((Date.parse(jourLocalISO(new Date())) - Date.parse(prevue)) / 86_400_000)) : 0
 }
 
 function libelleCibleSoin(soin: Pick<SoinTask, 'animal' | 'lot'>): string {
@@ -259,17 +259,20 @@ export function CalendrierTab() {
   const [delaisNonCharges, setDelaisNonCharges] = React.useState(false)
 
   React.useEffect(() => {
+    let annule = false
     const fp = filiereSel !== "toutes" ? `&filiere=${filiereSel}` : ""
     Promise.all([
       fetch(`/api/elevage/agenda?jours=21${fp}`).then((r) => (r.ok ? r.json() : null)),
       fetch("/api/elevage/attentes").then((r) => (r.ok ? r.json() : null)),
     ])
       .then(([agenda, attentes]) => {
+        if (annule) return
         if (agenda?.echeances) setEcheances(agenda.echeances)
         if (attentes?.data) setAttentesActives(attentes.data)
         setDelaisNonCharges(!agenda?.echeances || !attentes?.data)
       })
-      .catch(() => setDelaisNonCharges(true))
+      .catch(() => { if (!annule) setDelaisNonCharges(true) })
+    return () => { annule = true }
   }, [filiereSel])
 
   const weekStart = React.useMemo(() => getWeekStart(weekOffset), [weekOffset])
@@ -289,23 +292,28 @@ export function CalendrierTab() {
     })
   }, [weekStart])
 
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setIsLoading(true)
     try {
       const res = await fetch(
-        `/api/elevage/taches?start=${weekStart.toISOString()}&end=${weekEnd.toISOString()}${filiereSel !== "toutes" ? `&filiere=${filiereSel}` : ""}`
+        `/api/elevage/taches?start=${jourLocalISO(weekStart)}&end=${jourLocalISO(weekEnd)}${filiereSel !== "toutes" ? `&filiere=${filiereSel}` : ""}`
       )
       if (!res.ok) throw new Error("semaine non chargée")
-      setData(await res.json())
+      const lu = await res.json()
+      if (!actuelle()) return
+      setData(lu)
       setNonCharge(false)
     } catch {
+      if (!actuelle()) return
       // L'ancienne semaine ne reste pas affichée sous la nouvelle.
       setData(null)
       setNonCharge(true)
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [weekStart, weekEnd, filiereSel])
+  }, [weekStart, weekEnd, filiereSel, derniereDemande])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -389,21 +397,22 @@ export function CalendrierTab() {
     const map = new Map<string, { soins: SoinTask[]; productions: ProductionEntry[]; consommations: ConsoEntry[]; reproduction: ReproEntry[] }>()
     weekDays.forEach(d => map.set(d.dateKey, { soins: [], productions: [], consommations: [], reproduction: [] }))
 
+    // Le jour enregistré : lu à l'heure du navigateur, un vaccin prévu lundi passait au dimanche aux Antilles.
     data.soins.forEach(s => {
-      const key = localDateKey(new Date(s.date))
+      const key = jourCivilStocke(s.date) ?? ""
       if (map.has(key)) map.get(key)!.soins.push(s)
     })
     data.productions.forEach(p => {
-      const key = localDateKey(new Date(p.date))
+      const key = jourCivilStocke(p.date) ?? ""
       if (map.has(key)) map.get(key)!.productions.push(p)
     })
     data.consommations.forEach(c => {
-      const key = localDateKey(new Date(c.date))
+      const key = jourCivilStocke(c.date) ?? ""
       if (map.has(key)) map.get(key)!.consommations.push(c)
     })
     // QA caprin cms1vevyb — mises-bas prévues et tarissements dans la grille.
     data.reproduction?.forEach(r => {
-      const key = localDateKey(new Date(r.date))
+      const key = jourCivilStocke(r.date) ?? ""
       if (map.has(key)) map.get(key)!.reproduction.push(r)
     })
 
@@ -485,17 +494,17 @@ export function CalendrierTab() {
                     <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
                       {attente.lait && (
                         <span className="font-medium text-blue-700">
-                          Remise en vente du lait le {new Date(attente.lait.remiseVente).toLocaleDateString("fr-FR")}
+                          Remise en vente du lait le {jourAffiche(attente.lait.remiseVente)}
                         </span>
                       )}
                       {attente.viande && (
                         <span className="font-medium text-red-700">
-                          Remise en vente de la viande le {new Date(attente.viande.remiseVente).toLocaleDateString("fr-FR")}
+                          Remise en vente de la viande le {jourAffiche(attente.viande.remiseVente)}
                         </span>
                       )}
                       {attente.oeufs && (
                         <span className="font-medium text-amber-700">
-                          Remise en vente des œufs le {new Date(attente.oeufs.remiseVente).toLocaleDateString("fr-FR")}
+                          Remise en vente des œufs le {jourAffiche(attente.oeufs.remiseVente)}
                         </span>
                       )}
                     </div>
@@ -525,22 +534,21 @@ export function CalendrierTab() {
                 échéance se lit en verbe (« En retard », « Aujourd'hui »,
                 « Sous 5 j »), plus seulement par la couleur d'un point. */}
             <div className="rounded-lg border border-lin-doux bg-craie">
-              {echeances.slice(0, 15).map((e) => {
+              <ListeRepliable elements={echeances} limite={15} nom="échéances" enveloppe={(bouton) => <div className="p-2">{bouton}</div>}>
+                {(e) => {
                 const etat = etatEcheance(e)
                 return (
                   <LigneRegistre
                     key={e.id}
                     etat={etat}
                     titre={e.titre}
-                    meta={[e.detail ?? "", e.date ? new Date(e.date).toLocaleDateString("fr-FR") : ""]}
+                    meta={[e.detail ?? "", e.date ? jourAffiche(e.date) : ""]}
                     pastille={<PastilleEtat etat={etat} libelle={libelleEcheance(e)} />}
                   />
                 )
-              })}
+              }}
+              </ListeRepliable>
             </div>
-            {echeances.length > 15 && (
-              <p className="text-xs text-slate-400 mt-2">+{echeances.length - 15} autre(s) échéance(s)…</p>
-            )}
           </CardContent>
         </Card>
       )}

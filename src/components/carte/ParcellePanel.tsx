@@ -1,5 +1,6 @@
 "use client"
 
+import { jourLocalISO } from '@/lib/jour-civil'
 import { formatSurface as formatSurfaceParcelle } from '@/components/parcelles/parcelle-constants'
 import { useState } from 'react'
 import Link from 'next/link'
@@ -157,7 +158,7 @@ export default function ParcellePanel({
           [movingSubject.type === 'lot' ? 'lotId' : 'animalId']: movingSubject.id,
           parcelleAvantId: parcelle.id,
           parcelleApresId: destinationId,
-          date: new Date().toISOString(),
+          date: jourLocalISO(new Date()),
           motif: 'Changement de parcelle depuis la cartographie',
         }),
       })

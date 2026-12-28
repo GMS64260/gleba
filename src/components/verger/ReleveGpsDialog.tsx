@@ -33,7 +33,15 @@ interface ReleveGpsDialogProps {
   /** Arbres sans coordonnées, dans l'ordre de relevé. */
   arbres: ArbreAReleve[]
   /** Notifié après chaque enregistrement réussi (mise à jour de la liste parent). */
-  onSaved: (arbreId: number, lat: number, lng: number) => void
+  onSaved: (arbreId: number, fiche: FicheReleve) => void
+}
+
+/** Ce que le relevé a réellement écrit : la position, et la parcelle qu'elle a pu désigner. */
+export interface FicheReleve {
+  gpsLat: number
+  gpsLng: number
+  parcelleGeoId?: string | null
+  parcelleGeo?: { id: string; nom: string } | null
 }
 
 interface LiveFix {
@@ -121,7 +129,12 @@ export function ReleveGpsDialog({ open, onOpenChange, arbres, onSaved }: ReleveG
         body: JSON.stringify({ gpsLat: lat, gpsLng: lng }),
       })
       if (!res.ok) throw new Error("save failed")
-      onSaved(current.id, lat, lng)
+      const ecrite = await res.json().catch(() => null) as Partial<FicheReleve> | null
+      onSaved(current.id, {
+        gpsLat: lat,
+        gpsLng: lng,
+        ...(ecrite && "parcelleGeoId" in ecrite ? { parcelleGeoId: ecrite.parcelleGeoId, parcelleGeo: ecrite.parcelleGeo ?? null } : {}),
+      })
       setSavedCount((c) => c + 1)
       setIndex((i) => i + 1)
     } catch {

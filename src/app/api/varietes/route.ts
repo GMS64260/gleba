@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { createVarieteSchema } from '@/lib/validations'
 import { Prisma } from '@prisma/client'
@@ -161,7 +162,9 @@ export async function GET(request: NextRequest) {
 // POST /api/varietes
 // - Admin : variété du catalogue Gleba officiel (userId null).
 // - Utilisateur : variété perso (userId = lui), proposée à la communauté ou privée.
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   const isAdmin = session!.user.role === 'ADMIN'

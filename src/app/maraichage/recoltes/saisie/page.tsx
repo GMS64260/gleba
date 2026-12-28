@@ -41,6 +41,7 @@ import { surfaceCultureM2 } from "@/lib/culture-surface"
 import { useJourNavigateur } from "@/hooks/use-jour-navigateur"
 import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
 import { formatNombre } from "@/lib/format-utils"
+import { Label } from "@/components/ui/label"
 
 interface Culture {
   id: number
@@ -442,6 +443,7 @@ export default function SaisieRecoltePage() {
                     ref={champDate}
                     id="saisie-recolte-date"
                     type="date"
+                    required
                     name="date"
                     value={date}
                     max={jourNavigateur ?? undefined}
@@ -669,7 +671,7 @@ export default function SaisieRecoltePage() {
 
               {/* Notes */}
               <div>
-                <label className="text-sm font-medium">Notes (optionnel)</label>
+                <Label className="text-sm font-medium">Notes (optionnel)</Label>
                 <Input
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

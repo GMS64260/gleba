@@ -38,7 +38,8 @@ import { bornesExerciceKpi, chargerLignesDepensesDevise } from "@/lib/kpi/compta
 import { jourLocalISO } from "@/lib/jour-civil"
 import { estMaterielImmobilise } from "@/lib/comptabilite/plan-comptable-agricole"
 import { computeTvaPeriode } from "@/lib/kpi/tva"
-import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
+import { chargerAvancesCompta, chargerEncoursCompta } from '@/lib/comptabilite/encours'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -60,7 +61,10 @@ export async function GET(request: NextRequest) {
   // (cf. lib/kpi/compta.ts). Les statuts "envoyee"/"partielle" n'existent pas
   // dans la machine à états des factures : on s'aligne sur "emise".
   const kpi = await getKpiCompta(userId, year, maintenant)
-  const encours = await chargerEncoursCompta(userId, null, fin)
+  const [encours, avances] = await Promise.all([
+    chargerEncoursCompta(userId, null, fin),
+    chargerAvancesCompta(userId, fin),
+  ])
   const creances = encours.creances.total
 
   // ─── PASSIF ─────────────────────────────────────────────────────────
@@ -75,7 +79,7 @@ export async function GET(request: NextRequest) {
   //
   // Désormais Bilan et Rapports utilisent le même helper
   // `computeTvaPeriode` → valeur identique sur les deux écrans.
-  const { collectee, deductible, solde } = await computeTvaPeriode(userId, debut, fin)
+  const { deductible, solde, facturee, enAttente } = await computeTvaPeriode(userId, debut, fin)
 
   // Matériel au prix payé, moins la TVA récupérable à la date de l'achat (FB-FPG4WB).
   const materiel = (await chargerLignesDepensesDevise(userId, debut, fin, kpi.deviseCourante))
@@ -86,7 +90,8 @@ export async function GET(request: NextRequest) {
   // Résultat du bilan : le bénéfice TTC des indicateurs, sans la TVA (déjà en
   // dette ou en crédit) ni le matériel (déjà à l'actif). Une commande dont le
   // taux reste à préciser y compte TTC : sa taxe n'est pas connue (FB-VY5BVE).
-  const resultatExercice = kpi.beneficeYtd - (collectee.total - deductible.total) + immobilisations
+  // La TVA retirée est celle des ventes de l'année, même due plus tard (réel simplifié agricole).
+  const resultatExercice = kpi.beneficeYtd - (facturee - deductible.total) + immobilisations
 
   // Récupérer Exploitation pour le capital social.
   const exploitation = await prisma.exploitation.findUnique({
@@ -101,6 +106,8 @@ export async function GET(request: NextRequest) {
     stocks: 0, // placeholder MVP
     creances: Math.round(creances * 100) / 100,
     creditTVA: Math.round(solde.creditTVA * 100) / 100,
+    // Trop versé, ou versé avant la date de l'achat : comme le 401 débiteur du FEC.
+    avancesFournisseurs: arrondiEuros(encours.aRecuperer.total + avances.fournisseurs.total),
     disponibilites: 0, // placeholder MVP (nécessite réconciliation bancaire)
   }
   const totalActif = Object.values(actif).reduce((s, v) => s + v, 0)
@@ -110,7 +117,11 @@ export async function GET(request: NextRequest) {
     resultatExercice: Math.round(resultatExercice * 100) / 100,
     dettesFournisseurs: Math.round((dettesFournisseurs._sum.montant ?? 0) * 100) / 100,
     clientsARembourser: encours.aRendre.total,
+    // Reçu avant la date de la vente : elle s'imputera dessus.
+    avancesClients: avances.clients.total,
     tvaAPayer: Math.round(solde.tvaAPayer * 100) / 100,
+    // Comprise dans les créances : elle se déclarera quand les clients paieront.
+    tvaEnAttente: enAttente?.tva ?? 0,
   }
   const totalPassifSansEcart = Object.values(passifSansEcart).reduce((s, v) => s + v, 0)
   // Écart d'équilibrage (compte 47x — souvent reflète disponibilités banque
@@ -157,7 +168,7 @@ export async function GET(request: NextRequest) {
     year,
     arreteAu: jourLocalISO(fin),
     // Une taxe retirée du résultat se dit à l'écran, dans tous les territoires et pour un exercice d'avant la franchise.
-    resultatHorsTaxes: collectee.total !== 0 || deductible.total !== 0,
+    resultatHorsTaxes: facturee !== 0 || deductible.total !== 0,
     actif,
     passif: {
       ...passifSansEcart,

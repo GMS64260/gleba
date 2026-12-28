@@ -26,7 +26,7 @@ import { dateIsoFacture } from '@/lib/facture-regles'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { createVenteFromRecolte, deleteAutoEntry } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
-import { creerFacture, annulerFactureLiee } from '@/lib/facture-utils'
+import { creerFacture, annulerFactureLiee, garderClassementFacture } from '@/lib/facture-utils'
 import {
   OPTIONS_TRANSACTION_CULTURE,
   SELECT_ETAPES,
@@ -39,6 +39,7 @@ import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recol
 import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremption'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies } from '@/lib/recolte/lignee'
+import { etatVu, etatVuPerime, messageFicheChangee, vueRecolte } from '@/lib/api/etat-vu'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { snapshotStatutBio } from '@/lib/statut-bio'
@@ -450,6 +451,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (existing.factureId && existing.statut === 'vendu' && statut !== 'vendu') {
         const annulation = await annulerFactureLiee(tx, userId, existing.factureId, body.prudent === true)
         if (!annulation.ok) return refuser(annulation.raison, 409)
+        await garderClassementFacture(tx, userId, existing.factureId, { articleStockType: 'recolte', articleStockId: String(recolteId), categorieComptable: 'legumes', atelier: 'potager' })
         updateData.factureId = null
       }
       if (statut === 'vendu' && donnees.creerFacture) {
@@ -467,6 +469,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           objet: `Vente de ${description}`, totalHT, totalTVA, totalTTC: prixTotal!,
           statut: suivi?.paye === false ? 'emise' : 'payee',
           datePaiement: suivi?.paye === false ? null : dateVenteRetenue,
+          jourVente: dateVenteRetenue,
           // La facture garde sa date d'émission (aujourd'hui) ; le jour réel
           // de la vente, s'il diffère, est sa date de livraison.
           ...(dateVenteRetenue && jourSortie(dateVenteRetenue) !== dateIsoFacture(new Date()) ? { dateLivraison: dateVenteRetenue } : {}),
@@ -476,6 +479,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
             prixUnitaire: prixKg! / 1.055, tauxTVA: 5.5,
             montantHT: totalHT, montantTVA: totalTVA, montantTTC: prixTotal!,
             statutBio: existing.statutBioSnapshot,
+            articleStockType: 'recolte', articleStockId: String(recolteId), categorieComptable: 'legumes', atelier: 'potager',
           }],
         })
         updateData.factureId = facture.id
@@ -544,9 +548,16 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       if (recolte.cultureId == null) throw new ErreurCommerciale(MESSAGE_LOT_INVENTAIRE, 409)
       if (recolte.statut === STATUT_ECART_INVENTAIRE) throw new ErreurCommerciale(MESSAGE_ECART_INVENTAIRE, 409)
       if (prudent && recolte.statut !== 'en_stock') throw new ErreurCommerciale(MESSAGE_PLUS_EN_STOCK, 409)
+      // L'écran supprime aussi une récolte vendue, avec sa recette, mais seulement
+      // s'il la montrait vendue : une question restée ouverte n'efface pas la
+      // vente faite entre-temps (fiche du 2026-12-27).
+      if (etatVu(request) === null ? recolte.statut !== 'en_stock' : etatVuPerime(request, vueRecolte(recolte))) {
+        throw new ErreurCommerciale(etatVu(request) === null ? MESSAGE_PLUS_EN_STOCK : messageFicheChangee('Cette récolte'), 409)
+      }
       if (recolte.factureId) {
         const liee = await annulerFactureLiee(tx, userId, recolte.factureId)
         if (!liee.ok) return liee
+        await garderClassementFacture(tx, userId, recolte.factureId, { articleStockType: 'recolte', articleStockId: String(recolteId), categorieComptable: 'legumes', atelier: 'potager' })
       }
       await deleteAutoEntry('recolte', recolteId, 'vente', userId, tx)
       // Lignée : la part la plus ancienne devient la récolte saisie des autres.

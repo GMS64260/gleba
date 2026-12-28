@@ -32,6 +32,7 @@ vi.mock('@/lib/prisma', () => ({
     facture: { findFirst: mocks.factureFindFirst },
     mouvementStockCommercial: { count: async () => 0 },
     client: { findMany: mocks.clientFindMany, findFirst: mocks.clientFindFirst },
+    exploitation: { findUnique: async () => ({ devise: 'EUR', territoire: 'METROPOLE' }) },
     $transaction: (callback: (tx: unknown) => unknown) =>
       callback({
         mouvementStockCommercial: { count: async () => 0 },
@@ -40,6 +41,7 @@ vi.mock('@/lib/prisma', () => ({
         $queryRaw: async (sql: TemplateStringsArray) => sql.join('?').includes('cibles_reglement') ? mocks.dossierFacture() : [{ id: 5 }],
         $executeRaw: async () => 0,
         venteProduit: { updateMany: mocks.txVenteProduitUpdateMany },
+        documentCommercial: { updateMany: async () => ({ count: 0 }) },
       }),
   },
 }))

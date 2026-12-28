@@ -11,6 +11,7 @@ import { CalendarClock, Plus, Trash2, Pencil, FileText } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
@@ -28,7 +29,7 @@ import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-charge
 import { useDevise } from "@/hooks/use-devise"
 import { formatMontantDevise, symboleDevise } from "@/lib/format-utils"
 import { argentInitial, ChampsRendu, corpsArgent, manqueArgent, manqueRendu, QuestionArgentReservation, type SommeRecue } from "./ArgentReservation"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 type Reservation = {
   id: string
@@ -128,7 +129,7 @@ export function ReservationsSubTab() {
     if (id == null) return null
     const n = naissances.find((x) => x.id === id)
     if (!n) return `Portée #${id}`
-    const d = new Date(n.date).toLocaleDateString("fr-FR")
+    const d = jourAffiche(n.date)
     const mere = n.mere?.nom || n.mere?.especeAnimale?.nom || "portée"
     return `${mere} · ${d}`
   }
@@ -164,6 +165,10 @@ export function ReservationsSubTab() {
     const acompte = lireNombreSaisi(form.acompte)
     const montant = lireNombreSaisi(form.montant)
     if (Number.isNaN(acompte) || Number.isNaN(montant)) { toast({ variant: "destructive", title: "Montant illisible", description: "Exemple de saisie : 150,50" }); return }
+    if (vue === "fiche" && acompte !== null && montant !== null && acompte > montant) {
+      toast({ variant: "destructive", title: "Acompte supérieur au prix", description: `L'acompte (${enDevise(acompte)}) dépasse le prix (${enDevise(montant)}). Corrigez l'un des deux, ou videz le prix s'il n'est pas encore fixé.` })
+      return
+    }
     // Argent reçu d'une réservation annulée : rien ne part sans dire ce qu'il devient (FB-IPJG9E).
     const demandeArgent = annulation && recu.montant > 0
     const manque = vue === "remboursement" ? manqueRendu(argent.rendu) : demandeArgent ? manqueArgent(argent, recu) : null
@@ -176,7 +181,8 @@ export function ReservationsSubTab() {
       ...(editingId ? { id: editingId } : {}),
       acquereurNom: form.acquereurNom, acquereurEmail: form.acquereurEmail || null, acquereurTel: form.acquereurTel || null,
       naissanceId: form.naissanceId ? Number(form.naissanceId) : null,
-      statut: form.statut, acompte: acompte || null, montant: montant || null,
+      // 0 est un prix saisi (cession gratuite), pas un prix absent.
+      statut: form.statut, acompte, montant,
       dateLivraison: form.dateLivraison || null, notes: form.notes || null,
     }
     const corps = demandeArgent ? { ...payload, ...corpsArgent(argent, recu) } : payload
@@ -278,7 +284,7 @@ export function ReservationsSubTab() {
                     <div className="text-xs text-muted-foreground">
                       {[r.acquereurTel, r.acquereurEmail].filter(Boolean).join(" · ")}
                       {r.acompte ? ` · acompte ${enDevise(r.acompte)}` : ""}
-                      {r.dateLivraison ? ` · livraison ${new Date(r.dateLivraison).toLocaleDateString("fr-FR")}` : ""}
+                      {r.dateLivraison ? ` · livraison ${jourAffiche(r.dateLivraison)}` : ""}
                     </div>
                   </div>
                   {!!r.aRembourser && (
@@ -361,7 +367,7 @@ export function ReservationsSubTab() {
               <ChampsRendu rendu={argent.rendu} onRendu={(rendu) => { setArgent((a) => ({ ...a, rendu })); setErreurArgent(null) }} />
               {erreurArgent && <p role="alert" className="text-sm text-destructive">{erreurArgent}</p>}
             </>)}
-            {vue === "fiche" && <div className="space-y-2"><Label>Notes</Label><Input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Préférences, délai de réflexion…" /></div>}
+            {vue === "fiche" && <div className="space-y-2"><Label>Notes</Label><Textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Préférences, délai de réflexion…" /></div>}
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>{annulation || vue !== "fiche" ? "Fermer" : "Annuler"}</Button>
               <Button type="submit" disabled={isSubmitting || !form.acquereurNom.trim()}>

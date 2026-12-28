@@ -10,6 +10,8 @@ import { FamilyBadge } from './RotationBadge'
 import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { formatNombre } from '@/lib/format-utils'
+import { anneeCivile } from '@/lib/jour-civil'
+import { Label } from '@/components/ui/label'
 
 interface PlancheHistoryProps {
   plancheId: string
@@ -58,7 +60,7 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
   const filteredFertilisations =
     selectedYear === 'all'
       ? history.fertilisations
-      : history.fertilisations.filter((f) => new Date(f.date).getFullYear() === selectedYear)
+      : history.fertilisations.filter((f) => anneeCivile(f.date) === selectedYear)
 
   // Grouper les cultures par annee
   const culturesByYear = filteredCultures.reduce(
@@ -96,7 +98,7 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
     <div className="space-y-6">
       {/* Filtre par annee */}
       <div className="flex items-center gap-2">
-        <label className="text-sm font-medium text-slate-700">Année :</label>
+        <Label className="text-sm font-medium text-slate-700">Année :</Label>
         <select
           value={selectedYear}
           onChange={(e) => setSelectedYear(e.target.value === 'all' ? 'all' : Number(e.target.value))}

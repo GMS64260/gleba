@@ -17,9 +17,9 @@ import { bucketModuleCompta } from '@/lib/comptabilite/modules'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
+import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
+import { avecDeviseVersee } from '@/lib/comptabilite/devise-ecritures'
 import { SELECT_CONTEXTE_FISCAL_VENTE, monnaieVente } from '@/lib/comptabilite/devise-vente'
-import { deviseDuTerritoire } from '@/lib/territoires'
 
 interface SourceBreakdown {
   module: string
@@ -63,9 +63,7 @@ export async function GET(request: NextRequest) {
       chargerFacturesRevenus(userId, startOfYear, endOfYear),
       prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
-    const deviseCourante = exploitation?.devise === 'EUR' || exploitation?.devise === 'XPF'
-      ? exploitation.devise
-      : deviseDuTerritoire(exploitation?.territoire)
+    const deviseCourante = deviseCouranteExploitation(exploitation)
 
     const labels: Record<string, string> = {
       vente_produit: 'Ventes produits élevage',
@@ -100,7 +98,7 @@ export async function GET(request: NextRequest) {
     // Boutique désigne le canal de vente, indépendamment de l'atelier d'imputation.
     const estVenteBoutique = (v: (typeof ventes)[number]) =>
       v.auto ? v.sourceType === 'commande_boutique' : v.module?.trim().toLowerCase() === 'boutique'
-    for (const vente of await repartirVentesEnLigne(prisma, userId, ventes)) {
+    for (const vente of await repartirVentesEnLigne(prisma, userId, await avecDeviseVersee(userId, ventes, deviseCourante))) {
       if (filtreBoutique && !estVenteBoutique(vente)) continue
       for (const part of ateliersDeVente(vente)) {
         if (moduleFiltre && part.module !== moduleFiltre) continue

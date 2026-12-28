@@ -11,6 +11,7 @@
  * Module pur, partagé par le serveur et les écrans.
  */
 import { ErreurVerger } from './erreur'
+import { repereCourt } from './repere'
 
 export interface ArbreCible {
   id: number
@@ -18,6 +19,8 @@ export interface ArbreCible {
   type?: string | null
   espece?: string | null
   variete?: string | null
+  rang?: string | null
+  place?: number | null
   parcelleGeo?: { nom: string } | null
 }
 
@@ -57,6 +60,8 @@ export interface CibleVerger {
   /** Arbres concernés : 1 pour un arbre. */
   effectif: number
   parcelle: string | null
+  /** Repère de terrain d'un arbre : « B-08 ». */
+  repere: string | null
   href: string
 }
 
@@ -70,13 +75,13 @@ export function cibleDe(ligne: LigneCiblee): CibleVerger {
     const effectif = ligne.effectifConcerne ?? lot.effectif
     return {
       genre: 'lot', id: lot.id, cle: `lot-${lot.id}`, nom: lot.nom, libelle: `${lot.nom} (${nombreArbres(effectif)})`,
-      espece: lot.espece, variete: lot.variete ?? null, type: 'fruitier', effectif, parcelle: lot.parcelleGeo?.nom ?? null, href: hrefLotArbres(lot.id),
+      espece: lot.espece, variete: lot.variete ?? null, type: 'fruitier', effectif, parcelle: lot.parcelleGeo?.nom ?? null, repere: null, href: hrefLotArbres(lot.id),
     }
   }
-  if (!arbre) return { genre: 'arbre', id: 0, cle: 'arbre-0', nom: 'Arbre introuvable', libelle: 'Arbre introuvable', espece: null, variete: null, type: 'fruitier', effectif: 1, parcelle: null, href: '/verger?tab=arbres' }
+  if (!arbre) return { genre: 'arbre', id: 0, cle: 'arbre-0', nom: 'Arbre introuvable', libelle: 'Arbre introuvable', espece: null, variete: null, type: 'fruitier', effectif: 1, parcelle: null, repere: null, href: '/verger?tab=arbres' }
   return {
     genre: 'arbre', id: arbre.id, cle: `arbre-${arbre.id}`, nom: arbre.nom, libelle: arbre.nom,
-    espece: arbre.espece ?? null, variete: arbre.variete ?? null, type: arbre.type ?? 'fruitier', effectif: 1, parcelle: arbre.parcelleGeo?.nom ?? null, href: `/verger/${arbre.id}`,
+    espece: arbre.espece ?? null, variete: arbre.variete ?? null, type: arbre.type ?? 'fruitier', effectif: 1, parcelle: arbre.parcelleGeo?.nom ?? null, repere: repereCourt(arbre), href: `/verger/${arbre.id}`,
   }
 }
 

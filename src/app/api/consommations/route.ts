@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { z } from 'zod'
@@ -88,7 +89,9 @@ export async function GET(request: NextRequest) {
 // POST /api/consommations
 // Une sortie prend les lots libres de l'espèce, du plus ancien au plus récent
 // (`enregistrerSortieConsommation`, même règle que l'assistant et le MCP).
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 

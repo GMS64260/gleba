@@ -93,14 +93,18 @@ export default function MeteoPage() {
   }, [chargerLocalisationExemple])
 
   React.useEffect(() => {
+    // Relue après un recalage : la lecture partie avant ne remet pas les anciens centres.
+    let perimee = false
     async function load() {
       try {
         const [res, stationRes] = await Promise.all([fetch("/api/carte"), fetch("/api/meteo/station")])
+        if (perimee) return
         // Un échec n'est pas « aucune parcelle géolocalisée » : l'écran le dit
         // et propose de réessayer.
         if (!res.ok) { setErreurParcelles(true); return }
         setErreurParcelles(false)
         const data = await res.json()
+        if (perimee) return
         const avecCoords = (data as Array<{ id: string; nom: string; surface?: number | null; centroidLat: number | null; centroidLng: number | null }>)
           .filter((p) => p.centroidLat && p.centroidLng)
           .map((p) => ({ id: p.id, nom: p.nom, surface: p.surface ?? null, centroidLat: p.centroidLat as number, centroidLng: p.centroidLng as number }))
@@ -125,12 +129,13 @@ export default function MeteoPage() {
         }
         if (stationRes.ok) setStations((await stationRes.json()).data || [])
       } catch {
-        setErreurParcelles(true)
+        if (!perimee) setErreurParcelles(true)
       } finally {
-        setLoading(false)
+        if (!perimee) setLoading(false)
       }
     }
     load()
+    return () => { perimee = true }
     // `parcellesVersion` : après un recalage, les centroïdes ont changé et sont
     // passés en props à IrrigationAdvisor — il faut les relire, pas seulement
     // remonter les widgets.

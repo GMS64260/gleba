@@ -146,7 +146,7 @@ describe('Clients : noms accessibles du formulaire partagé', () => {
       ? { error: 'Ce client existe déjà.', code: 'CLIENT_DOUBLON' }
       : { error: 'Données refusées', details: { fieldErrors: { siren: ['SIREN invalide'] } } }
     fireEvent.click(champs.getByRole('button', { name: 'Créer' }))
-    const message = cas === 'doublon' ? 'Ce client existe déjà.' : 'siren: SIREN invalide'
+    const message = cas === 'doublon' ? 'Ce client existe déjà.' : 'SIREN : SIREN invalide'
     expect((await champs.findByRole('alert')).textContent).toBe(message)
     expect((champs.getByLabelText('Nom *') as HTMLInputElement).value).toBe('Saisie conservée')
     verifierChamps()

@@ -1,4 +1,5 @@
 import { dateReferenceOperationArbre, type OperationArbreDatee } from "./annee-operation"
+import { jourAffiche } from "@/lib/jour-civil"
 import { cibleDe, type LigneCiblee } from "./cible"
 
 const OPERATION_LABELS: Record<string, string> = {
@@ -22,5 +23,5 @@ export function libelleOperationArbre(type: string): string {
  */
 export function nomOperationArbre(op: OperationArbreDatee & LigneCiblee & { type: string }): string {
   const jour = dateReferenceOperationArbre(op)
-  return [libelleOperationArbre(op.type), cibleDe(op).libelle, jour?.toLocaleDateString("fr-FR")].filter(Boolean).join(", ")
+  return [libelleOperationArbre(op.type), cibleDe(op).libelle, jour ? jourAffiche(jour) : null].filter(Boolean).join(", ")
 }

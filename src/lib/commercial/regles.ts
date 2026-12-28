@@ -1,7 +1,10 @@
 import { z } from 'zod'
+import { quantitePrecise, REFUS_PRECISION_QUANTITE } from './precision-quantite'
 import { champsArticleStock } from './stock-types'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { factureSansTaxe } from '@/lib/territoires'
+import { CODE_FISCALITE_CHANGEE } from '@/lib/elevage/lait-indisponible'
+import { decimalesMontant, prixUnitaireTTCSaisi } from '@/lib/comptabilite/prix-unitaire'
 
 export const TYPES_DOCUMENT = ['devis', 'livraison'] as const
 export const LABELS_STATUT: Record<string, string> = {
@@ -30,14 +33,15 @@ function fractionDecimale(n: number): [bigint, bigint] {
   return echelle >= 0 ? [entier, puissance] : [entier * puissance, BigInt(1)]
 }
 
-function arrondirFraction(numerateur: bigint, denominateur: bigint): number {
-  const centimes = numerateur * BigInt(100)
-  let entier = centimes / denominateur
-  const doubleReste = centimes % denominateur * BigInt(2)
+function arrondirFraction(numerateur: bigint, denominateur: bigint, decimales = 2): number {
+  const echelle = BigInt(10) ** BigInt(decimales)
+  const unites = numerateur * echelle
+  let entier = unites / denominateur
+  const doubleReste = unites % denominateur * BigInt(2)
   // Comme Math.round : le demi-centime va vers +∞, y compris en négatif.
   if (doubleReste >= denominateur) entier += BigInt(1)
   else if (doubleReste < -denominateur) entier -= BigInt(1)
-  return entier === BigInt(0) && numerateur < BigInt(0) ? -0 : Number(entier) / 100
+  return entier === BigInt(0) && numerateur < BigInt(0) ? -0 : Number(entier) / Number(echelle)
 }
 
 export function arrondir(n: number): number {
@@ -49,17 +53,24 @@ export function arrondir(n: number): number {
   return arrondirFraction(...fractionDecimale(n + Number.EPSILON))
 }
 
-function arrondirProduit(a: number, b: number, diviseur = 1): number {
+function arrondirProduit(a: number, b: number, diviseur = 1, decimales = 2): number {
   if (!Number.isFinite(a) || !Number.isFinite(b)) return arrondir(a * b / diviseur)
   const [na, da] = fractionDecimale(a)
   const [nb, db] = fractionDecimale(b)
-  return arrondirFraction(na * nb, da * db * BigInt(diviseur))
+  return arrondirFraction(na * nb, da * db * BigInt(diviseur), decimales)
+}
+
+/** HT d'un TTC à un taux, sur leurs écritures décimales : TTC × 100 / (100 + taux). */
+function horsTaxe(montantTTC: number, tauxTVA: number, decimales: number): number {
+  const [nt, dt] = fractionDecimale(montantTTC)
+  const [nx, dx] = fractionDecimale(tauxTVA)
+  return arrondirFraction(nt * BigInt(100) * dx, dt * (BigInt(100) * dx + nx), decimales)
 }
 
 const ligneSchema = z.object({
   ...champsArticleStock,
   description: z.string().trim().min(1, 'Description requise').max(500),
-  quantite: z.number().positive().max(1_000_000),
+  quantite: z.number().positive().max(1_000_000).refine(quantitePrecise, REFUS_PRECISION_QUANTITE),
   unite: z.string().trim().min(1).max(20),
   prixUnitaire: z.number().min(0).max(1_000_000),
   tauxTVA: z.union([z.literal(0), z.literal(2.1), z.literal(5.5), z.literal(10), z.literal(20)]),
@@ -85,7 +96,7 @@ export const contenuDocumentSchema = z.object({
     ctx.addIssue({ code: 'custom', path: ['categorieOperation'], message: 'Un bon de livraison concerne des biens' })
   }
 })
-export const creationDocumentSchema = z.object({ cle: z.string().uuid(), contenu: contenuDocumentSchema, commandeId: z.string().min(1).max(80).optional() }).strict()
+export const creationDocumentSchema = z.object({ cle: z.string().uuid(), contenu: contenuDocumentSchema, commandeId: z.string().min(1).max(80).optional(), commandeVersion: z.number().int().min(0).optional() }).strict()
 // `confirmerLaitEcarte` : sortie confirmée d'un fromage au lait écarté (422
 // FROMAGE_LAIT_ECARTE, revue du 2026-12-19). `confirmerStockPromis` : sortie
 // confirmée d'un stock promis à la boutique (422 STOCK_PROMIS_BOUTIQUE).
@@ -94,12 +105,19 @@ export const actionDocumentSchema = z.object({
   dateLivraison: dateCivileSchema.optional(),
   confirmerLaitEcarte: z.literal(true).optional(),
   confirmerStockPromis: z.literal(true).optional(),
+  confirmerCommandePartielle: z.literal(true).optional(),
 }).strict()
 export const facturationDocumentsSchema = z.object({
   ids: z.array(z.string().min(1).max(80)).min(1).max(20).refine((ids) => new Set(ids).size === ids.length, 'Sélection répétée'),
   dateEcheance: dateCivileSchema,
   confirmerLaitEcarte: z.literal(true).optional(),
   confirmerStockPromis: z.literal(true).optional(),
+  /** Pièce établie avant un changement de TVA : montants recalculés, acceptés par l'exploitant (422 FISCALITE_CHANGEE). */
+  confirmerFiscalite: z.literal(true).optional(),
+  /** Taux des lignes établies sans TVA, quand la vente y est désormais soumise. */
+  tauxTVA: z.union([z.literal(2.1), z.literal(5.5), z.literal(10), z.literal(20)]).optional(),
+  /** Le même, ligne par ligne : miel à 5,5 % et bougies à 20 % sur un même bon. */
+  tauxParLigne: z.record(z.string().max(80), z.union([z.literal(2.1), z.literal(5.5), z.literal(10), z.literal(20)])).optional(),
 }).strict()
 
 export type ContenuDocument = z.infer<typeof contenuDocumentSchema>
@@ -109,17 +127,29 @@ export type ContenuDocument = z.infer<typeof contenuDocumentSchema>
  * Montants d'une ligne de pièce commerciale, au centime décimal exact.
  * Seule règle d'arrondi des devis, bons et factures (D341 : l'écran des
  * factures arrondissait en binaire, 23 × 5,5 % donnait 1,26 au lieu de 1,27).
+ *
+ * Un prix HT issu d'un prix TTC (`prixUnitaireTTCSaisi` : 7 € TTC font
+ * 6,6350710… HT) garde ce prix TTC : arrondir le HT puis la TVA facturait
+ * 7,01 €. En francs CFP, sans centimes, les montants s'arrondissent au franc :
+ * le PDF demandait 500 F d'une facture de 499,50 (revue du 2026-12-27).
  */
-export function montantsLigne(quantite: number, prixUnitaire: number, tauxTVA: number) {
-  const montantHT = arrondirProduit(quantite, prixUnitaire)
-  const montantTVA = arrondirProduit(montantHT, tauxTVA, 100)
+export function montantsLigne(quantite: number, prixUnitaire: number, tauxTVA: number, devise = 'EUR') {
+  const decimales = decimalesMontant(devise)
+  const prixTTC = prixUnitaireTTCSaisi({ prixUnitaire, tauxTVA }, devise)
+  if (prixTTC !== null && Number.isFinite(quantite)) {
+    const montantTTC = arrondirProduit(quantite, prixTTC, 1, decimales)
+    const montantHT = horsTaxe(montantTTC, tauxTVA, decimales)
+    return { montantHT, montantTVA: arrondir(montantTTC - montantHT), montantTTC }
+  }
+  const montantHT = arrondirProduit(quantite, prixUnitaire, 1, decimales)
+  const montantTVA = arrondirProduit(montantHT, tauxTVA, 100, decimales)
   return { montantHT, montantTVA, montantTTC: arrondir(montantHT + montantTVA) }
 }
 
-export function calculerDocument(lignes: ContenuDocument['lignes'], sansTaxe = false) {
+export function calculerDocument(lignes: ContenuDocument['lignes'], sansTaxe = false, devise = 'EUR') {
   const calculees = lignes.map((l, ordre) => {
     const tauxTVA = sansTaxe ? 0 : l.tauxTVA
-    return { ...l, ordre, tauxTVA, ...montantsLigne(l.quantite, l.prixUnitaire, tauxTVA) }
+    return { ...l, ordre, tauxTVA, ...montantsLigne(l.quantite, l.prixUnitaire, tauxTVA, devise) }
   })
   return {
     lignes: calculees,
@@ -131,6 +161,13 @@ export function calculerDocument(lignes: ContenuDocument['lignes'], sansTaxe = f
 
 export class ErreurCommerciale extends Error {
   constructor(message: string, public status = 409) { super(message) }
+}
+
+/** Pièce établie avec une autre TVA que celle de la vente : refus confirmable (422). `lignesSansTaux` : celles dont le taux reste à choisir. */
+export class ErreurFiscaliteChangee extends ErreurCommerciale {
+  readonly code = CODE_FISCALITE_CHANGEE
+  get tauxRequis() { return this.lignesSansTaux.length > 0 }
+  constructor(message: string, readonly lignesSansTaux: Array<{ id: string; description: string }> = []) { super(message, 422) }
 }
 
 export function transitionDocument(d: { type: string; statut: string; dateValidite: Date | null; factureId: number | null; bonLivraison?: { id: string } | null }, action: string, maintenant = new Date()) {

@@ -71,8 +71,9 @@ export function ComposerLotDialog({
       .then((payload: { data: AnimalChoix[] }) => {
         if (annule) return
         const base = especeBaseId(lot.especeAnimaleId)
+        // Un membre d'une autre espèce (lot dont le profil a changé) reste à l'écran pour être retiré.
         const eligibles = payload.data
-          .filter((a) => especeBaseId(a.especeAnimale.id) === base)
+          .filter((a) => especeBaseId(a.especeAnimale.id) === base || a.lot?.id === lot.id)
           .sort((a, b) => libelle(a).localeCompare(libelle(b), "fr"))
         setAnimaux(eligibles)
         setCoches(new Set(eligibles.filter((a) => a.lot?.id === lot.id).map((a) => a.id)))

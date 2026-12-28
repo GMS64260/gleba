@@ -113,7 +113,7 @@ describe("formulaire complet des animaux (FRONT-09)", () => {
 
     expect(mocks.fetch).toHaveBeenCalledWith("/api/elevage/animaux", expect.objectContaining({ method: "POST" }))
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({
-      title: "Prérequis réglementaire à compléter", description: warning,
+      title: "Animal créé, prérequis réglementaire à compléter", description: warning,
     }))
   })
 

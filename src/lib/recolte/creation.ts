@@ -143,7 +143,9 @@ export async function creerRecoltes(userId: string, entrees: unknown[], uniteReq
   // Récolte datée du jour du dernier comptage de l'espèce ou d'avant : le
   // comptage l'a peut-être déjà comptée (décision B du 2026-11-25). Signalé,
   // jamais refusé : `avertissementComptage`, à part des délais avant récolte.
-  const comptages = await chargerDatesComptage(prisma, userId, ecrites.map(r => r.especeId))
+  // Lecture ratée : la récolte est déjà enregistrée, on tait l'avertissement au
+  // lieu d'annoncer un échec qui la ferait saisir deux fois.
+  const comptages = await chargerDatesComptage(prisma, userId, ecrites.map(r => r.especeId)).catch(() => new Map<string, Date>())
   const recoltes = ecrites.map(r => {
     const avertissementComptage = avertissementSaisieComptee('recolte', { date: r.date, nomEspece: r.espece?.nom ?? r.especeId }, comptages.get(r.especeId))
     return avertissementComptage ? { ...r, avertissementComptage } : r

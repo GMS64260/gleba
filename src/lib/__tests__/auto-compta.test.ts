@@ -78,7 +78,8 @@ describe('invariants auto-compta élevage', () => {
     mocks.alimentFindUnique.mockResolvedValue({
       nom: 'Foin',
       prix: 0.2,
-      userStocks: [{ prix: 0.25, coutUnitaire: 0.3 }],
+      // Le prix affiché dans Alimentation passe avant l'ancien coût unitaire.
+      userStocks: [{ prix: 0.3, coutUnitaire: 390 }],
     })
   })
 
@@ -344,6 +345,7 @@ describe('invariants auto-compta élevage', () => {
         deleteMany: mocks.venteDeleteMany,
         create: mocks.venteCreate,
         findFirst: mocks.venteFindFirst,
+        findMany: async () => [],
       },
     } as unknown as Parameters<typeof upsertVenteFromReservationElevage>[0]
 
@@ -372,7 +374,7 @@ describe('invariants auto-compta élevage', () => {
         : null)
     const tx = {
       $executeRaw: async () => 0, $queryRaw: async () => [],
-      venteManuelle: { deleteMany: mocks.venteDeleteMany, create: mocks.venteCreate, findFirst: mocks.venteFindFirst },
+      venteManuelle: { deleteMany: mocks.venteDeleteMany, create: mocks.venteCreate, findFirst: mocks.venteFindFirst, findMany: async () => [] },
     } as unknown as Parameters<typeof upsertVenteFromReservationElevage>[0]
 
     // Simple correction du nom de l'acquéreur après encaissement du solde.
@@ -434,6 +436,7 @@ describe('invariants auto-compta élevage', () => {
         deleteMany: mocks.venteDeleteMany,
         create: mocks.venteCreate,
         findFirst: mocks.venteFindFirst,
+        findMany: async () => [],
       },
     } as unknown as Parameters<typeof upsertVenteFromReservationElevage>[0]
 

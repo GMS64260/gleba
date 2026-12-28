@@ -6,6 +6,7 @@
  */
 
 import * as React from "react"
+import { DEJA_ENREGISTRE } from '@/lib/creation-cliente'
 import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { useDevise } from "@/hooks/use-devise"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
@@ -24,7 +25,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SelectNatif } from "@/components/ui/select-natif"
-import { CATEGORIES_OPERATION, LABELS_CATEGORIE_OPERATION, dateIsoFacture, formatJourPiece, refusDateAvoir } from "@/lib/facture-regles"
+import { CATEGORIES_OPERATION, LABELS_CATEGORIE_OPERATION, dateIsoFacture, formatJourPiece, refusDateAvoir, refusEcheance } from "@/lib/facture-regles"
 import { getAvailableYears } from "@/components/year-selector"
 import { useExploitation } from '@/hooks/use-exploitation'
 import { useToast } from "@/hooks/use-toast"
@@ -46,9 +47,12 @@ import { EnvoyerDocument } from '@/components/commercial/EnvoyerDocument'
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { lignesAvoirVentile, resteACrediter, ventilationOrigine } from '@/lib/comptabilite/ventilation-avoir'
 import { arrondir, montantsLigne } from '@/lib/commercial/regles'
+import { quantitePrecise, REFUS_PRECISION_QUANTITE } from '@/lib/commercial/precision-quantite'
+import { mentionPrixUnitaireTTC, prixDansUnChamp } from '@/lib/comptabilite/prix-unitaire'
 import { ChampDecimal, ChampDecimalNombre } from '@/components/ui/champ-decimal'
 import { lireNombreSaisi, motifRefusNombre } from '@/lib/saisie/nombre'
 import { jourLocalISO } from '@/lib/jour-civil'
+import { saisieInvalide } from '@/lib/saisie/saisies-invalides'
 
 interface LigneFacture {
   articleStockType?: string | null
@@ -57,7 +61,9 @@ interface LigneFacture {
   description: string
   quantite: number
   unite: string
-  prixUnitaire: number // HT
+  prixUnitaire: number // HT, exact
+  /** Prix repris du stock : le champ en montre quatre décimales, tant qu'il n'est pas retouché. */
+  prixAffiche?: number
   tauxTVA: number      // 0 | 2.1 | 5.5 | 10 | 20 (taux appliqué)
   /**
    * Taux choisi dans la ligne. Il est gardé à part du taux appliqué : un
@@ -285,7 +291,9 @@ export default function FacturesPage() {
   // (`exonererTVA`) impose aussi 0 % : creerFacture l'applique côté serveur
   // (le TTC saisi devenait le HT alors que l'écran affichait la TVA). L'écran
   // suit désormais la même règle que le serveur.
-  const sansTaxe = factureSansTaxe(regimeTva) || !!ficheRattachee?.exonererTVA
+  const fermeSansTaxe = factureSansTaxe(regimeTva)
+  const sansTaxe = fermeSansTaxe || !!ficheRattachee?.exonererTVA
+  const erreurEcheance = factureData.date ? refusEcheance({ date: factureData.date, dateEcheance: factureData.echeance }) : null
 
   // DEV1 #7 — État formulaire avoir refondu : sélecteur facture origine,
   // recopie auto client + montant, persistance via /api/comptabilite/factures
@@ -327,6 +335,10 @@ export default function FacturesPage() {
     [origineAvoir, avoirsConnus],
   )
   const avoirMultiTaux = tauxOrigineAvoir.length > 1
+  // Une ancienne facture en francs CFP peut porter des centimes : son avoir doit pouvoir les reprendre.
+  const resteAvoir = tauxOrigineAvoir.length === 1 ? resteACrediter(tauxOrigineAvoir[0]) : 0
+  const avoirEnFrancs = deviseAvoir === "XPF" && Number.isInteger(resteAvoir)
+  const formatReste = (n: number) => deviseAvoir === "XPF" && !Number.isInteger(n) ? `${n.toFixed(2).replace(".", ",")} F` : formatMontantDevise(n, deviseAvoir ?? "EUR")
   // Les lignes annoncées à l'écran sont celles envoyées. Un avoir total reprend
   // les lignes de l'origine (TVA arrondie ligne par ligne).
   const lignesAvoir = React.useMemo(() => {
@@ -555,23 +567,23 @@ export default function FacturesPage() {
   const calculerLigne = (l: LigneFacture, exonere: boolean): LigneFacture => {
     const tauxEffectif = exonere ? 0 : l.tauxChoisi
     // D341 — même arrondi décimal que les devis et les bons (23 × 5,5 % = 1,27).
-    return { ...l, tauxTVA: tauxEffectif, ...montantsLigne(l.quantite, l.prixUnitaire, tauxEffectif) }
+    return { ...l, tauxTVA: tauxEffectif, ...montantsLigne(l.quantite, l.prixUnitaire, tauxEffectif, devise ?? undefined) }
   }
   const recalcLigne = (l: LigneFacture): LigneFacture => calculerLigne(l, sansTaxe)
 
-  // Rattacher ou détacher une fiche exonérée (ou charger le régime) change le
-  // taux applicable : toutes les lignes sont recalculées.
+  // Rattacher ou détacher une fiche exonérée (ou charger le régime, la devise)
+  // change le taux ou l'arrondi applicable : toutes les lignes sont recalculées.
   React.useEffect(() => {
     setLignes((ls) => ls.map((l) => calculerLigne(l, sansTaxe)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sansTaxe])
+  }, [sansTaxe, devise])
 
   const updateLigne = <K extends keyof LigneFacture>(id: string, field: K, value: LigneFacture[K]) => {
     setLignes(lignes.map(l => {
       if (l.id !== id) return l
       const updated: LigneFacture = field === 'tauxTVA'
         ? { ...l, tauxTVA: value as number, tauxChoisi: value as number }
-        : { ...l, [field]: value }
+        : { ...l, [field]: value, ...(field === 'prixUnitaire' ? { prixAffiche: undefined } : {}) }
       if (field === 'quantite' || field === 'prixUnitaire' || field === 'tauxTVA') {
         return recalcLigne(updated)
       }
@@ -580,11 +592,15 @@ export default function FacturesPage() {
   }
 
   const ajouterStockFacture = (a: ArticleStockCommercial) => {
+    const prix = prixHTDuStock(a, fermeSansTaxe) ?? 0
     const ligne = recalcLigne({ id: crypto.randomUUID(), description: a.nom, quantite: 1, unite: a.unite,
-      prixUnitaire: prixHTDuStock(a, sansTaxe) ?? 0, tauxTVA: a.tauxTVA, tauxChoisi: a.tauxTVA,
+      prixUnitaire: prix, prixAffiche: prixDansUnChamp(prix), tauxTVA: a.tauxTVA, tauxChoisi: a.tauxTVA,
       montantHT: 0, montantTVA: 0, montantTTC: 0, articleStockType: a.type, articleStockId: a.id })
     setLignes((ls) => ls.length === 1 && !ls[0].description ? [ligne] : [...ls, ligne])
   }
+  /** « soit 7,00 € TTC » sous un prix repris du stock. */
+  const mentionTTC = (l: LigneFacture) =>
+    l.prixAffiche === undefined ? null : mentionPrixUnitaireTTC({ prixUnitaire: l.prixUnitaire, tauxTVA: l.tauxTVA }, devise ?? undefined)
   const removeLigne = (id: string) => {
     if (lignes.length > 1) {
       setLignes(lignes.filter(l => l.id !== id))
@@ -603,13 +619,19 @@ export default function FacturesPage() {
   }
 
   const enregistrerFacture = async () => {
-    if (savingFacture) return
+    if (savingFacture || saisieInvalide()) return
     if (!factureData.client.trim()) {
       toast({
         variant: "destructive",
         title: "Client requis",
         description: "Veuillez renseigner le nom du client avant d'enregistrer.",
       })
+      return
+    }
+    const tropPrecise = lignes.findIndex((l) => !quantitePrecise(l.quantite))
+    const refusSaisie = erreurEcheance ?? (tropPrecise >= 0 ? `Ligne ${tropPrecise + 1}. ${REFUS_PRECISION_QUANTITE}.` : null)
+    if (refusSaisie) {
+      toast({ variant: "destructive", title: "Facture à corriger", description: refusSaisie })
       return
     }
     setSavingFacture(true)
@@ -666,9 +688,12 @@ export default function FacturesPage() {
       }), { libelleConfirmerLaitEcarte: 'Facturer quand même', libelleConfirmerStockPromis: 'Facturer quand même' })
       if (!envoi) return
       const { res } = envoi
-      const json = envoi.json as { error?: string; data: { id: number; numero?: string | null; client?: { nom?: string | null } | null } }
+      const json = envoi.json as { error?: string; code?: string; details?: { fieldErrors?: Record<string, string[] | undefined> }; data: { id: number; numero?: string | null; client?: { nom?: string | null } | null } }
       if (!res.ok) {
-        toast({ variant: 'destructive', title: 'Erreur', description: json.error || 'Échec de la création' })
+        const precision = Object.values(json.details?.fieldErrors ?? {}).flat().find(Boolean)
+        toast({ variant: 'destructive', title: 'Facture non enregistrée', description: precision || json.error || 'Échec de la création' })
+        // La première est partie : une facture voulue ensuite est une autre facture.
+        if (json.code === DEJA_ENREGISTRE) { cleStockFacture.current = null; void fetchFacturesEmises() }
         return
       }
       toast({
@@ -702,6 +727,7 @@ export default function FacturesPage() {
   // vers la facture mère. Numéro AV-AAAA-XXXX généré côté serveur.
   // Le PDF est ensuite ouvert via la route /api/comptabilite/factures/[id]/pdf.
   const createAvoir = async () => {
+    if (saisieInvalide()) return
     if (!avoirData.factureOrigineId) {
       toast({ variant: "destructive", title: "Facture d'origine requise" })
       return
@@ -923,7 +949,11 @@ export default function FacturesPage() {
                               </Badge>
                             </TableCell>
                             <TableCell className="max-w-[200px] truncate">{item.description}</TableCell>
-                            <TableCell>{item.client || '-'}</TableCell>
+                            <TableCell>
+                              {item.clientId && item.client
+                                ? <Link href={`/comptabilite/clients?client=${item.clientId}`} className="underline underline-offset-2">{item.client}</Link>
+                                : item.client || '-'}
+                            </TableCell>
                             <TableCell className="text-right font-bold text-amber-600">
                               {item.monnaie === null ? "—" : formatMontantDevise(item.montant, item.monnaie)}
                             </TableCell>
@@ -1100,7 +1130,7 @@ export default function FacturesPage() {
                                 <Eye className="h-4 w-4 mr-1" />
                                 PDF
                               </Button>
-                              {f.statut !== "brouillon" && (
+                              {!["brouillon", "annulee"].includes(f.statut) && (
                                 <Button
                                   variant="outline"
                                   size="sm"
@@ -1111,7 +1141,7 @@ export default function FacturesPage() {
                                   UBL
                                 </Button>
                               )}
-                              {f.statut !== "brouillon" && (
+                              {!["brouillon", "annulee"].includes(f.statut) && (
                                 <Button
                                   variant="outline"
                                   size="sm"
@@ -1153,17 +1183,23 @@ export default function FacturesPage() {
                     <Label>Date</Label>
                     <Input
                       type="date"
+                      required
                       value={factureData.date}
                       onChange={(e) => setFactureData({ ...factureData, date: e.target.value })}
                     />
                   </div>
                   <div>
-                    <Label>Échéance</Label>
+                    <Label htmlFor="facture-echeance">Échéance</Label>
                     <Input
+                      id="facture-echeance"
                       type="date"
+                      min={factureData.date || undefined}
                       value={factureData.echeance}
                       onChange={(e) => setFactureData({ ...factureData, echeance: e.target.value })}
+                      aria-invalid={!!erreurEcheance}
+                      aria-describedby={erreurEcheance ? "facture-echeance-erreur" : undefined}
                     />
+                    {erreurEcheance && <p id="facture-echeance-erreur" role="alert" className="mt-1 text-sm text-destructive">{erreurEcheance}</p>}
                   </div>
                 </div>
 
@@ -1345,7 +1381,8 @@ export default function FacturesPage() {
                   </div>
                 )}
 
-                <ChoisirStock dateEffet={factureData.dateLivraison || factureData.date} onChoisir={ajouterStockFacture} />
+                {/* Le prix du stock est TTC : le régime de la ferme, encore en lecture, dit s'il contient de la TVA. */}
+                {exploitationOk !== null && <ChoisirStock dateEffet={factureData.dateLivraison || factureData.date} onChoisir={ajouterStockFacture} />}
                 <p className="text-sm text-muted-foreground">Les produits liés sont déduits du stock à l’émission de cette facture directe. Pour une livraison déjà enregistrée, facturez son bon depuis l’onglet Bons de livraison.</p>
                 <div>
                   <div className="flex items-center justify-between mb-2">
@@ -1412,10 +1449,12 @@ export default function FacturesPage() {
                             {/* D416 — « 4,80 » accepté quelle que soit la langue du navigateur. */}
                             <ChampDecimalNombre
                               aria-label="Prix unitaire HT"
-                              value={ligne.prixUnitaire}
+                              value={ligne.prixAffiche ?? ligne.prixUnitaire}
                               onNombre={(n) => updateLigne(ligne.id, 'prixUnitaire', n ?? 0)}
                               className="w-24"
+                              aria-describedby={mentionTTC(ligne) ? `facture-prix-ttc-${ligne.id}` : undefined}
                             />
+                            {mentionTTC(ligne) && <p id={`facture-prix-ttc-${ligne.id}`} className="mt-1 whitespace-nowrap text-xs text-muted-foreground">{mentionTTC(ligne)}</p>}
                           </TableCell>
                           <TableCell>
                             <select
@@ -1424,11 +1463,7 @@ export default function FacturesPage() {
                               value={ligne.tauxTVA}
                               onChange={(e) => updateLigne(ligne.id, 'tauxTVA', parseFloat(e.target.value))}
                             >
-                              <option value="0">0%</option>
-                              <option value="2.1">2.1%</option>
-                              <option value="5.5">5.5%</option>
-                              <option value="10">10%</option>
-                              <option value="20">20%</option>
+                              {[0, 2.1, 5.5, 10, 20].map((t) => <option key={t} value={String(t)}>{formatNombre(t, 1)} %</option>)}
                             </select>
                           </TableCell>
                           <TableCell className="text-sm">{formatMontant(ligne.montantHT)}</TableCell>
@@ -1560,6 +1595,7 @@ export default function FacturesPage() {
                     <Input
                       id="avoir-date"
                       type="date"
+                      required
                       min={origineAvoir ? dateIsoFacture(origineAvoir.date) : undefined}
                       value={avoirData.date}
                       onChange={(e) => setAvoirData({ ...avoirData, date: e.target.value })}
@@ -1576,11 +1612,22 @@ export default function FacturesPage() {
                             en francs Pacifique, sans décimales. */}
                         <ChampDecimal
                           value={avoirData.montant}
-                          onValeur={(v) => setAvoirData({ ...avoirData, montant: deviseAvoir === "XPF" ? v.replace(/[.,].*$/, '') : v })}
+                          onValeur={(v) => setAvoirData({ ...avoirData, montant: avoirEnFrancs ? v.replace(/[.,].*$/, '') : v })}
                           aria-invalid={Number.isNaN(lireNombreSaisi(avoirData.montant)) || undefined}
-                          placeholder={deviseAvoir === "XPF" ? "0" : "0.00"}
+                          placeholder={avoirEnFrancs ? "0" : "0,00"}
                           required
                         />
+                        {deviseAvoir && resteAvoir > 0 && (
+                          <Button
+                            type="button"
+                            variant="link"
+                            size="sm"
+                            className="h-auto min-h-8 p-0"
+                            onClick={() => setAvoirData({ ...avoirData, montant: String(resteAvoir).replace(".", ","), tauxTVA: String(tauxOrigineAvoir[0].taux) })}
+                          >
+                            Tout créditer : {formatReste(resteAvoir)}
+                          </Button>
+                        )}
                       </div>
                       <div>
                         <Label>Taux TVA (%)</Label>
@@ -1619,7 +1666,7 @@ export default function FacturesPage() {
                             onValeur={(v) =>
                               setAvoirData({ ...avoirData, ventilation: { ...avoirData.ventilation, [String(t.taux)]: v } })
                             }
-                            placeholder="0.00"
+                            placeholder="0,00"
                           />
                         </div>
                       ))}

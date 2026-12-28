@@ -27,6 +27,7 @@ import {
   ExternalLink,
   Save,
 } from "lucide-react"
+import { Label } from "@/components/ui/label"
 
 type BugType = "BUG" | "EVOLUTION" | "AUTRE"
 type BugStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED" | "EVOLUTION_PRODUIT" | "HORS_PERIMETRE"
@@ -501,9 +502,9 @@ function BugCard({
           {/* Actions */}
           <div className="grid md:grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+              <Label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
                 Statut
-              </label>
+              </Label>
               <select
                 value={bug.status}
                 disabled={saving}
@@ -524,9 +525,9 @@ function BugCard({
               </select>
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+              <Label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
                 Priorité
-              </label>
+              </Label>
               <select
                 value={bug.priority}
                 disabled={saving}
@@ -544,9 +545,9 @@ function BugCard({
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+            <Label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
               Note interne admin
-            </label>
+            </Label>
             <Textarea
               value={note}
               onChange={(e) => setNote(e.target.value)}

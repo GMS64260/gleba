@@ -15,7 +15,7 @@ import prisma from '@/lib/prisma'
 import { exportAccount, importAccount } from '@/lib/account-transfer'
 import { GET as lister, POST as creer } from '@/app/api/planification/commandes/route'
 import { GET as lire, PATCH as changer, PUT as modifier } from '@/app/api/planification/commandes/[id]/route'
-import { agirSurDocument, creerDocument, supprimerBrouillon } from '@/lib/commercial/service'
+import { agirSurDocument, creerDocument, modifierDocument, supprimerBrouillon } from '@/lib/commercial/service'
 import type { ContenuDocument } from '@/lib/commercial/regles'
 import { lundiDe } from './couverture'
 import type { CommandeVue, TableauCommandes } from './service'
@@ -88,7 +88,7 @@ describe.skipIf(!active)('commandes des clients', () => {
     await prisma.culture.create({ data: { userId, especeId, plancheId: planche.id, longueur: 4, annee: debut.getUTCFullYear(), datePlantation: new Date(`${jourDans(-30)}T12:00:00Z`), dateRecolte: debut, finRecolte: fin } })
     const lot = await prisma.recolte.create({ data: { userId, especeId, date: new Date(`${jourDans(-1)}T12:00:00Z`), unite: 'kg', statut: 'en_stock', quantite: 30 } })
     const boutique = await prisma.boutique.create({ data: { userId, slug: randomUUID(), nom: 'Boutique fictive' } })
-    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Navet en ligne', prix: 3, recolteId: lot.id } })
+    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Navet en ligne', prix: 3, unite: 'kg', recolteId: lot.id, stockDispo: 30 } })
     await commander()
     // 8 kg sur quatre semaines, et rien des 30 kg déjà proposés en ligne.
     expect((await tableau()).semaines[0].besoins[0]).toMatchObject({ prevu: 2, garde: 0, manque: 10, verdict: 'manque' })
@@ -101,6 +101,58 @@ describe.skipIf(!active)('commandes des clients', () => {
     expect(await prisma.commandeClient.count({ where: { userId } })).toBe(1)
   })
 
+  const exploitation = () => prisma.exploitation.create({ data: { userId, raisonSociale: 'Ferme fictive', formeJuridique: 'EI', regimeFiscal: 'micro-BA', regimeTva: 'reel-normal', territoire: 'METROPOLE', devise: 'EUR', adresseSiege: '1 rue fictive', codePostal: '64000', ville: 'Essai', emailContact: 'qa@example.invalid' } })
+  const bonLibre = (quantite: number, client = clientId): ContenuDocument => ({
+    type: 'livraison', clientId: client, date: jourDans(0), dateValidite: null, dateLivraison: jourDans(0), objet: 'Navets', notes: '', adresseLivraison: '', categorieOperation: 'biens',
+    lignes: [{ description: 'Navet', quantite, unite: 'kg', articleStockType: null, articleStockId: null, prixUnitaire: 2, tauxTVA: 5.5 }],
+  })
+
+  // Fiche du 2026-12-27 : livrer le bon du client B soldait la commande du client A.
+  it('un bon garde le client de sa commande, à la création, à la correction et à la livraison', async () => {
+    await exploitation()
+    const autre = (await prisma.client.create({ data: { userId, nom: 'Autre client' } })).id
+    const id = await commander({ dateLivraison: jourDans(0) })
+    await expect(creerDocument(userId, randomUUID(), bonLibre(12, autre), { id })).rejects.toThrow(/reste à son nom/)
+    const bon = await creerDocument(userId, randomUUID(), bonLibre(12), { id })
+    await expect(modifierDocument(userId, bon.id, bonLibre(12, autre))).rejects.toThrow(/reste à son nom/)
+    await expect(modifierDocument(userId, bon.id, bonLibre(12))).resolves.toMatchObject({ clientId })
+    // Bon établi avant ce refus : il se livre, mais ne solde pas la commande d'un autre.
+    await prisma.documentCommercial.update({ where: { id: bon.id }, data: { clientId: autre, clientNom: 'Autre client' } })
+    await agirSurDocument(userId, bon.id, 'emettre')
+    await agirSurDocument(userId, bon.id, 'livrer', jourDans(0))
+    expect((await tableau()).semaines[0].commandes).toMatchObject([{ id, statut: 'a_confirmer', bon: null }])
+  })
+
+  // Fiche du 2026-12-27 : passée de 3 à 30 kg, la commande se fermait sur un bon de 3 kg.
+  it('un bon en cours fige le client et les quantités de la commande, pas sa date', async () => {
+    await exploitation()
+    const lignes = (quantite: number) => [{ especeId, produit: '', quantite, unite: 'kg' }]
+    const id = await commander({ lignes: lignes(3) })
+    const bon = await creerDocument(userId, randomUUID(), bonLibre(3), { id, version: 0 })
+    const changee = async (plus: object) => { const r = await modifier(appel('PUT', { ...contenu(plus) }), de(id)); return { status: r.status, error: (await r.json()).error as string | undefined } }
+    expect(await changee({ lignes: lignes(30) })).toMatchObject({ status: 409, error: expect.stringContaining('en brouillon') })
+    await agirSurDocument(userId, bon.id, 'emettre')
+    expect(await changee({ lignes: lignes(30) })).toMatchObject({ status: 409, error: expect.stringMatching(/BL-\d{4}-\d+ est déjà émis/) })
+    expect(await changee({ lignes: lignes(3), dateLivraison: jourDans(21), notes: 'Sonner deux fois' })).toMatchObject({ status: 200 })
+    await agirSurDocument(userId, bon.id, 'annuler')
+    expect(await changee({ lignes: lignes(30) })).toMatchObject({ status: 200 })
+    // Bon préparé sur l'écran d'avant la correction : refusé.
+    await expect(creerDocument(userId, randomUUID(), bonLibre(3), { id, version: 0 })).rejects.toThrow(/a changé/)
+  })
+
+  it('un bon qui livre moins que la commande demande confirmation avant de la clore', async () => {
+    await exploitation()
+    const id = await commander({ dateLivraison: jourDans(0) })
+    const bon = await creerDocument(userId, randomUUID(), bonLibre(5), { id })
+    await agirSurDocument(userId, bon.id, 'emettre')
+    const refus = await agirSurDocument(userId, bon.id, 'livrer', jourDans(0)).catch((e) => e)
+    expect(refus).toMatchObject({ status: 422, code: 'COMMANDE_PARTIELLE', message: expect.stringContaining('il manque 7 kg') })
+    expect((await tableau()).semaines[0].commandes).toMatchObject([{ id, bon: { statut: 'emis' } }])
+    await agirSurDocument(userId, bon.id, 'livrer', jourDans(0), { commandePartielle: true })
+    expect(await passees()).toMatchObject([{ id, statut: 'livree' }])
+    await expect(creerDocument(userId, randomUUID(), bonLibre(7), { id })).rejects.toThrow(/déjà livrée/)
+  })
+
   it('un seul bon par commande, et le bon livré la clôt en sortant le stock', async () => {
     await prisma.exploitation.create({ data: { userId, raisonSociale: 'Ferme fictive', formeJuridique: 'EI', regimeFiscal: 'micro-BA', regimeTva: 'reel-normal', territoire: 'METROPOLE', devise: 'EUR', adresseSiege: '1 rue fictive', codePostal: '64000', ville: 'Essai', emailContact: 'qa@example.invalid' } })
     const lot = await prisma.recolte.create({ data: { userId, especeId, date: new Date(`${jourDans(-1)}T12:00:00Z`), unite: 'kg', statut: 'en_stock', quantite: 20 } })
@@ -110,20 +162,20 @@ describe.skipIf(!active)('commandes des clients', () => {
       type: 'livraison', clientId, date: jourDans(0), dateValidite: null, dateLivraison: jourDans(0), objet: 'Navets', notes: '', adresseLivraison: '', categorieOperation: 'biens',
       lignes: [{ description: 'Navet', quantite: 12, unite: 'kg', articleStockType: 'recolte', articleStockId: String(lot.id), prixUnitaire: 2, tauxTVA: 5.5 }],
     }
-    const premier = await creerDocument(userId, randomUUID(), bon, id)
+    const premier = await creerDocument(userId, randomUUID(), bon, { id })
     expect((await tableau()).semaines[0].commandes[0].bon).toMatchObject({ id: premier.id, statut: 'brouillon' })
-    await expect(creerDocument(userId, randomUUID(), bon, id)).rejects.toThrow(/déjà son bon/)
+    await expect(creerDocument(userId, randomUUID(), bon, { id })).rejects.toThrow(/déjà son bon/)
     // Brouillon supprimé : la commande peut en préparer un autre.
     await supprimerBrouillon(userId, premier.id)
     expect((await tableau()).semaines[0].commandes[0].bon).toBeNull()
-    const second = await creerDocument(userId, randomUUID(), bon, id)
+    const second = await creerDocument(userId, randomUUID(), bon, { id })
     await agirSurDocument(userId, second.id, 'emettre')
     await agirSurDocument(userId, second.id, 'livrer', jourDans(0))
     expect((await tableau()).semaines).toEqual([])
     expect(await passees()).toMatchObject([{ id, statut: 'livree', bon: { id: second.id, statut: 'livre' } }])
     expect((await prisma.recolte.findUniqueOrThrow({ where: { id: lot.id } })).stockDisponibleCommercial).toBe(8)
     // La commande d'une autre exploitation ne se rattache pas.
-    await expect(creerDocument(randomUUID(), randomUUID(), bon, id)).rejects.toThrow(/introuvable/)
+    await expect(creerDocument(randomUUID(), randomUUID(), bon, { id })).rejects.toThrow(/introuvable/)
   })
 
   it('refuse une saisie incomplète et tout ce qui vient d’une autre exploitation', async () => {

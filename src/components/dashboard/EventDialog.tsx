@@ -9,11 +9,9 @@ import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultur
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import { noterRecolte } from "@/lib/accueil/client"
 import { formatNombre } from "@/lib/format-utils"
-import { jourLocalISO } from "@/lib/jour-civil"
+import { jourEnLettres, jourLocalISO } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
-import { format } from "date-fns"
-import { fr } from "date-fns/locale"
 import {
   Dialog,
   DialogContent,
@@ -164,7 +162,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
       }
 
       setLoading(true)
-      const resultat = await noterRecolte({ cultureId: event.id, especeId: event.especeId }, parsedQuantite, new Date(dateRecolte))
+      const resultat = await noterRecolte({ cultureId: event.id, especeId: event.especeId }, parsedQuantite, dateRecolte)
       setLoading(false)
       if (!resultat.ok) {
         // Le refus du serveur dit quoi corriger (récolte avant la plantation, cmv2r19al).
@@ -197,7 +195,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             fait: !event.fait,
-            dateEffective: !event.fait ? new Date().toISOString() : null,
+            dateEffective: !event.fait ? jourLocalISO(new Date()) : null,
             notes: !event.fait ? notes.trim() || null : null,
           }),
         })
@@ -254,7 +252,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
             <div>
               <DialogTitle>{config.label}</DialogTitle>
               <DialogDescription>
-                {format(new Date(event.date), "EEEE d MMMM yyyy", { locale: fr })}
+                {jourEnLettres(event.date)}
               </DialogDescription>
             </div>
           </div>
@@ -342,6 +340,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
                 <Input
                   id="event-recolte-date"
                   type="date"
+                  required
                   value={dateRecolte}
                   max={jourLocalISO(new Date())}
                   onChange={(e) => setDateRecolte(e.target.value)}

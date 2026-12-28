@@ -7,7 +7,7 @@ import { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { createVenteFromRecolteArbre, createVenteFromProductionBois, deleteAutoEntry } from '@/lib/auto-compta'
-import { annulerFactureLiee, creerFacture } from '@/lib/facture-utils'
+import { annulerFactureLiee, creerFacture, garderClassementFacture } from '@/lib/facture-utils'
 import { ajouterReglementTx } from '@/lib/comptabilite/reglements'
 import { modeReglementSchema, modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { nouveauReglementSchema } from '@/lib/validations/reglements'
@@ -15,6 +15,8 @@ import { suiviReglementActif, suiviReglementParCle } from '@/lib/comptabilite/su
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
 import { finDuJourEnCours } from '@/lib/commercial/dates-stock'
 import { indisponibiliteLotVerger } from './disponibilite-lot'
+import { quantiteCanonique } from '@/lib/stocks/milliemes'
+import { formatNombre } from '@/lib/format-utils'
 import { quantiteBois } from '@/lib/commercial/stock-types'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { ErreurVerger } from './erreur'
@@ -28,6 +30,21 @@ import { verdictDarFruit } from './dar'
 import { cibleDe, refCible, SELECT_LOT_CIBLE } from './cible'
 import { exigerVenteHorsDar } from '@/lib/phyto/refus-dar'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from './tva-bois'
+import { categorieFecBois } from '@/lib/comptabilite/categorie-fec'
+
+/**
+ * La vente directe porte le lot entier : la fenêtre ouverte sur 11 kg en vendait
+ * 22 quand la récolte avait été corrigée entre-temps (fiche du 2026-12-27).
+ * L'écran joint la quantité qu'il affiche ; changée, elle se revoit avant de vendre.
+ */
+function exigerQuantiteLue(lue: unknown, lot: { quantite: number; unite: string }) {
+  if (lue === undefined || lue === null) return
+  if (typeof lue !== 'number' || !Number.isFinite(lue)) throw new ErreurVerger('Quantité lue invalide.', 400, 'quantiteLue')
+  if (quantiteCanonique(lue) === quantiteCanonique(lot.quantite)) return
+  const dire = (q: number) => `${formatNombre(q, 3)} ${lot.unite}`
+  throw new ErreurVerger(`Ce lot a été corrigé depuis l’ouverture de cette fenêtre : il contient ${dire(lot.quantite)}, et non ${dire(lue)}. Rien n’est vendu. Vérifiez le total, puis validez à nouveau.`,
+    409, undefined, 'LOT_CHANGE', { quantiteActuelle: lot.quantite })
+}
 
 /** Lecture et décision sous le même verrou que les BL et les règlements. */
 export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string, acteurId: string, id: number, saisie: Record<string, unknown>) {
@@ -76,6 +93,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const nouvelleVente = statut === 'vendu' && courant.statut !== 'vendu'
     const sourceType = fruit ? 'recolte_arbre' : 'production_bois'
     if (nouvelleVente && courant.statut !== 'en_stock') throw new ErreurVerger('Remettez ce lot en stock avant de le vendre.', 409)
+    if (nouvelleVente) exigerQuantiteLue(saisie.quantiteLue, fruit ? { quantite: fruit.quantite, unite: 'kg' } : quantiteBois(bois!))
     // Vendre un lot promis à une commande de la boutique demande confirmation, comme pour un BL.
     const promesses = nouvelleVente && saisie.confirmerStockPromis !== true ? await lirePromessesBoutique(tx, userId, [type]) : null
     if (nouvelleVente && await suiviReglementParCle(tx, userId, cleSourceReglement('vente', sourceType, id))) throw new ErreurVerger('Ce lot possède déjà un historique de vente et de règlements. Préparez un nouveau BL pour revendre le stock retourné avec son propre suivi.', 409)
@@ -94,6 +112,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     if (factureId && courant.statut === 'vendu' && statut !== 'vendu') {
       const annulation = await annulerFactureLiee(tx, userId, factureId, saisie.prudent === true)
       if (!annulation.ok) throw new ErreurVerger(annulation.raison, 409)
+      await garderClassementFacture(tx, userId, factureId, { articleStockType: type, articleStockId: String(id), categorieComptable: fruit ? 'fruits' : categorieFecBois(bois!.qualiteBois), atelier: 'verger' })
       factureId = null
     }
     const dateVente = statut === 'vendu'
@@ -128,13 +147,14 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       const textes = bois ? libellesVenteBois({ ...bois, arbreNom: (bois.lotArbres ?? bois.arbre)?.nom }) : null
       const origine = fruit ? cibleDe(fruit) : null
       const description = origine ? `${origine.nom}${origine.espece ? ` - ${origine.espece}` : ''}` : textes!.ligneFacture
-      const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, date: dateVente!,
+      const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, date: dateVente!, jourVente: dateVente!,
         objet: fruit ? `Vente de ${description}` : textes!.objetFacture,
         totalHT, totalTVA, totalTTC: total, statut: historique?.paye ? 'payee' : 'emise',
         datePaiement: historique?.paye ? dateVente! : null,
         modePaiement: historique ? modePaiementDepuisReglement(historique.modeReglement) : null,
         lignes: [{ description, quantite: q.quantite, unite: q.unite, prixUnitaire: total / (1 + tauxTVA / 100) / q.quantite, tauxTVA,
-          montantHT: totalHT, montantTVA: totalTVA, montantTTC: total }],
+          montantHT: totalHT, montantTVA: totalTVA, montantTTC: total,
+          articleStockType: type, articleStockId: String(id), categorieComptable: fruit ? 'fruits' : categorieFecBois(bois!.qualiteBois), atelier: 'verger' }],
       })
       factureId = f.id
     }
