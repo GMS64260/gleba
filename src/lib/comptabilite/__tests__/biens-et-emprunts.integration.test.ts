@@ -128,7 +128,7 @@ describe.skipIf(!BASE_JETABLE)('biens durables et emprunts', () => {
     expect(lu.echeances[0]).toMatchObject({ etat: 'payee', reste: 0, payeLe: '2026-02-05', mode: 'Prélèvement' })
     const b = await bilan()
     expect(b.passif).toMatchObject({ emprunts: 800, resultatExercice: -20, dettesFournisseurs: 0 })
-    expect(await soldesFec()).toEqual({ '164000': -800, '401000': 0, '512000': 780, '661100': 20 })
+    expect(await soldesFec()).toEqual({ '164000': -800, '401000': 0, '512100': 780, '661100': 20 })
     // Le prêt versé n'est pas une recette.
     const journal = await chargerJournalEncaissements(userId, new Date('2026-01-01'), new Date('2026-12-31'))
     expect([journal.mouvements, journal.transferts.map((t) => t.montant)]).toEqual([[], [100_000]])

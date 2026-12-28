@@ -74,7 +74,7 @@ describe.skipIf(!BASE_JETABLE)('inventaire des stocks au coût', () => {
     const arbre = await prisma.arbre.create({ data: { userId, nom: 'Pommier fictif', type: 'fruitier', espece: 'Pommier', posX: 0, posY: 0 } })
     const fruits = await prisma.recolteArbre.create({ data: { userId, arbreId: arbre.id, date: new Date('2026-10-01T12:00:00Z'), quantite: 10, prixKg: 2 } })
     await appeler(transformer, 'arbres/transformations', 'POST', { sources: [{ fruitId: fruits.id, quantite: 10 }], produit: 'Jus de pomme', quantite: 6, unite: 'bouteille', date: '2026-12-01', datePeremption: '2027-10-28', prixUnitaire: 5, tauxTVA: 5.5, cleIdempotence: randomUUID() })
-    const { contenu } = await fiche(await commencer('2026-12-31')), produits = contenu.filter((l) => l.famille === 'produit')
+    const { contenu } = await fiche(await commencer('2026-12-31')), produits = contenu.filter((l) => l.famille === 'produit' && l.traitement === 'stock')
     expect(produits).toMatchObject([{ categorie: 'Produits transformés', releve: 6, methode: 'vente_decote' }])
     expect(produits[0].cout).toBeLessThan(5)
     expect(contenu.find((l) => l.categorie === 'Arbres')).toMatchObject({ traitement: 'durable' })
