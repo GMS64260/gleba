@@ -40,6 +40,7 @@ export const CIBLES_AIDE: readonly CibleAide[] = [
   { href: "/comptabilite/tresorerie", libelle: "Trésorerie", menu: "comptabilite", suite: "Trésorerie" },
   { href: "/comptabilite/investissements", libelle: "Investissements", menu: "comptabilite", suite: "Investissements" },
   { href: "/comptabilite/emprunts", libelle: "Emprunts", menu: "comptabilite", suite: "Emprunts" },
+  { href: "/comptabilite/inventaires", libelle: "Inventaires", menu: "comptabilite", suite: "Stocks › Inventaires" },
   { href: "/comptabilite/export", libelle: "Export FEC", menu: "comptabilite", suite: "Export FEC" },
   { href: "/parametres?rubrique=carnet", libelle: "Mon carnet", menu: "parametres", suite: "Mon carnet" },
   { href: "/parametres?rubrique=notifications", libelle: "Assistant et notifications", menu: "parametres", suite: "Assistant et notifications" },

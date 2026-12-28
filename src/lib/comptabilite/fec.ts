@@ -257,7 +257,7 @@ export function genererFec(input: {
   factures: FecInputFacture[]
   reglements?: FecInputReglement[]
   mouvementsInternes?: FecInputMouvementInterne[]
-  /** Amortissements et sorties des biens durables. */
+  /** Amortissements et sorties des biens durables, variation des stocks entre deux inventaires. */
   ecrituresBiens?: EcritureBien[]
   exercice?: number
   // Exploitation hors champ TVA française (franchise 293B, non-assujetti,

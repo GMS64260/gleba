@@ -62,6 +62,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   tresorerie: "Trésorerie",
   investissements: "Investissements",
   emprunts: "Emprunts",
+  inventaires: "Inventaires",
   export: "Export",
   "couts-production": "Coûts de production",
   "ventes-manuelles": "Ventes manuelles",

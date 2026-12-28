@@ -10,7 +10,7 @@
  *   - 21x   Biens durables suivis par une fiche, à leur valeur nette (E66), et
  *           achats de l'année en catégorie 'materiel' sans fiche, au prix payé
  *           hors taxe récupérable
- *   - 31x   Stocks de matières premières (semences, intrants…) — placeholder
+ *   - 3xx   Stocks, au coût, du dernier inventaire validé à cette date (E64)
  *   - 411   Créances clients (factures émises non payées + ventesManuelles non payées)
  *   - 4456  Crédit de TVA, quand la TVA déductible dépasse la TVA collectée
  *   - 512   Disponibilités : banque et caisse, depuis le dernier solde relevé dans
@@ -21,7 +21,7 @@
  *   - 12    Résultat de l'exercice, hors taxe, où un bien durable pèse par son
  *           usure et non par son prix : bénéfice TTC − (TVA collectée − TVA
  *           déductible) + achats immobilisés − amortissements de l'année − valeur
- *           nette des biens sortis
+ *           nette des biens sortis + variation des stocks entre deux inventaires
  *   - 164   Emprunts : capital restant dû
  *   - 519   Découvert, quand la banque et la caisse tombent sous zéro
  *   - 401   Dettes fournisseurs (depenses non payées)
@@ -47,6 +47,7 @@ import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { capitalRestantAu } from '@/lib/comptabilite/emprunts.server'
 import { chargerSoldeAu } from '@/lib/comptabilite/tresorerie.server'
 import { achatsAvecFiche, situationBiens } from '@/lib/comptabilite/immobilisations.server'
+import { stocksAuxComptes } from '@/lib/comptabilite/inventaire-stocks.server'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -93,7 +94,7 @@ export async function GET(request: NextRequest) {
     .filter((d) => estMaterielImmobilise(d.categorie))
     .reduce((somme, d) => somme + d.montant, 0)
   const jourArrete = jourLocalISO(fin)
-  const [situation, prets, tresorerie] = await Promise.all([situationBiens(userId, year, jourArrete), capitalRestantAu(userId, fin), chargerSoldeAu(userId, jourArrete, kpi.deviseCourante)])
+  const [situation, prets, tresorerie, stocks] = await Promise.all([situationBiens(userId, year, jourArrete), capitalRestantAu(userId, fin), chargerSoldeAu(userId, jourArrete, kpi.deviseCourante), stocksAuxComptes(userId, `${year}-01-01`, jourArrete)])
   const enCaisse = (tresorerie.total ?? 0) / 100
   const avecFiche = await achatsAvecFiche(userId, debut, fin, situation.parAchat)
   // Sans fiche, un achat de matériel reste au bilan en entier, comme avant ; avec fiche, c'est elle qui parle.
@@ -107,7 +108,7 @@ export async function GET(request: NextRequest) {
   // dette ou en crédit) ni le matériel (déjà à l'actif). Une commande dont le
   // taux reste à préciser y compte TTC : sa taxe n'est pas connue (FB-VY5BVE).
   // La TVA retirée est celle des ventes de l'année, même due plus tard (réel simplifié agricole).
-  const resultatExercice = kpi.beneficeYtd - (facturee - deductible.total) + achatsImmobilises - amortissements - valeurDesSorties
+  const resultatExercice = kpi.beneficeYtd - (facturee - deductible.total) + achatsImmobilises - amortissements - valeurDesSorties + stocks.variation / 100
 
   // Récupérer Exploitation pour le capital social.
   const exploitation = await prisma.exploitation.findUnique({
@@ -119,7 +120,7 @@ export async function GET(request: NextRequest) {
   // ─── ASSEMBLAGE ─────────────────────────────────────────────────────
   const actif = {
     immobilisations: Math.round(immobilisations * 100) / 100,
-    stocks: 0, // placeholder MVP
+    stocks: stocks.valeur / 100,
     creances: Math.round(creances * 100) / 100,
     creditTVA: Math.round(solde.creditTVA * 100) / 100,
     // Trop versé, ou versé avant la date de l'achat : comme le 401 débiteur du FEC.
@@ -186,6 +187,7 @@ export async function GET(request: NextRequest) {
   if (ecartSeverity !== 'ok' && dispoSaisies) for (const m of tresorerie.manques) if (m.cle === 'orphelins' || m.cle.startsWith('solde:')) ecartReasons.push(m.texte)
   if (ecartSeverity !== 'ok' && (situation.biens.some((b) => b.acquisLe < debutAnnee) || prets.length > 0))
     ecartReasons.push('Des biens ou des emprunts viennent d’avant cette année : leur contrepartie d’ouverture n’est pas encore au bilan.')
+  if (ecartSeverity !== 'ok' && stocks.valeur > 0) ecartReasons.push('Le stock d’ouverture entre au bilan sans sa contrepartie.')
 
   return NextResponse.json({
     year,
@@ -195,6 +197,7 @@ export async function GET(request: NextRequest) {
     actif,
     /** Ce que les biens durables font au résultat, pour l'expliquer à l'écran. */
     biens: { achats: arrondiEuros(achatsImmobilises), amortissements: arrondiEuros(amortissements), valeurDesSorties: arrondiEuros(valeurDesSorties), sansFiche: arrondiEuros(immobilisations - (situation.brut - situation.amorti) / 100), pretsEnRetard: prets.reduce((n, p) => n + p.enRetard, 0) },
+    stocks: { date: stocks.date, variation: stocks.variation / 100, premier: stocks.premier },
     passif: {
       ...passifSansEcart,
       ecartEquilibrage,

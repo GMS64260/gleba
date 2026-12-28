@@ -50,6 +50,7 @@ import { ResponsiveContainer } from "@/components/ui/responsive-container"
 import { kpiCardClass } from "@/lib/kpi-theme"
 import { getAvailableYears } from "@/components/year-selector"
 import { TvaAPreciser } from "@/components/comptabilite/TvaAPreciser"
+import { jourAffiche } from "@/lib/jour-civil"
 
 /**
  * Réponse de GET /api/comptabilite/stats (lot devise-totaux-api) : un total
@@ -154,6 +155,8 @@ interface BilanData {
   }
   /** Ce que les biens durables font au résultat. */
   biens?: { achats: number; amortissements: number; valeurDesSorties: number; sansFiche: number; pretsEnRetard: number }
+  /** Dernier inventaire validé à cette date, et ce que sa variation fait au résultat. */
+  stocks?: { date: string | null; variation: number; premier: boolean }
   totalActif: number
   totalPassif: number
   // BUG #10 — diagnostic d'équilibrage exposé pour bannière UI
@@ -907,9 +910,9 @@ export default function RapportsPage() {
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Stocks</div>
-                              <div className="text-xs text-muted-foreground">31x · semences, intrants <span className="italic">(à valoriser)</span></div>
+                              <div className="text-xs text-muted-foreground">3xx · {bilanData.stocks?.date ? <>au coût, <Link href="/comptabilite/inventaires" className="underline">inventaire</Link> du {jourAffiche(bilanData.stocks.date)}</> : <>aucun <Link href="/comptabilite/inventaires" className="underline">inventaire</Link> validé à cette date</>}</div>
                             </TableCell>
-                            <TableCell className="text-right font-mono text-muted-foreground">
+                            <TableCell className="text-right font-mono">
                               {formatMontant(bilanData.actif.stocks)}
                             </TableCell>
                           </TableRow>
@@ -994,7 +997,7 @@ export default function RapportsPage() {
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Résultat de l&apos;exercice{bilanData.resultatHorsTaxes ? ' (hors taxes)' : ''}</div>
-                              <div className="text-xs text-muted-foreground">12 · {(bilanData.biens?.amortissements ?? 0) > 0 ? <>après {formatMontant(bilanData.biens!.amortissements)} d&apos;usure des biens durables</> : "aucune usure de biens durables déduite"}</div>
+                              <div className="text-xs text-muted-foreground">12 · {(bilanData.biens?.amortissements ?? 0) > 0 ? <>après {formatMontant(bilanData.biens!.amortissements)} d&apos;usure des biens durables</> : "aucune usure de biens durables déduite"}{!!bilanData.stocks?.variation && <>, variation des stocks de {formatMontant(bilanData.stocks.variation)} comprise</>}</div>
                             </TableCell>
                             <TableCell className={`text-right font-mono font-bold ${bilanData.passif.resultatExercice >= 0 ? 'text-emerald-600' : 'text-orange-600'}`}>
                               {formatMontant(bilanData.passif.resultatExercice)}
@@ -1098,7 +1101,7 @@ export default function RapportsPage() {
                   <CardContent className="py-4 text-sm text-blue-900">
                     <p className="font-medium mb-1">ℹ Notes méthodologiques (MVP)</p>
                     <ul className="list-disc ml-5 text-xs space-y-1">
-                      <li>Les <strong>stocks</strong> ne sont pas encore intégrés. L&apos;écart apparaît au compte <strong>47x</strong>.</li>
+                      <li>Les <strong>stocks</strong> viennent du dernier <Link href="/comptabilite/inventaires" className="underline">inventaire</Link> validé. Le résultat reprend leur variation depuis l&apos;inventaire précédent.</li>
                       <li>Les <strong>disponibilités</strong> partent du dernier solde relevé dans <Link href="/comptabilite/tresorerie" className="underline">Trésorerie</Link>.</li>
                       <li>Un <strong>bien durable</strong> compte à sa valeur après usure, suivie dans <Link href="/comptabilite/investissements" className="underline">Investissements</Link>. Un achat de matériel sans fiche y reste à son prix, hors taxes si sa TVA se récupère.</li>
                       <li>Le <strong>capital</strong> provient de Paramètres &gt; Exploitation. Renseignez-le pour équilibrer.</li>
