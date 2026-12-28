@@ -206,7 +206,7 @@ const VENTES_A_POINTER = { VenteProduit: 1, Abattage: 1, Recolte: 1, RecolteArbr
 const CATEGORIES_VENTE = [
   ["legumes", "Légumes"], ["fruits", "Fruits"], ["oeufs", "Œufs"], ["viande", "Viande"],
   ["transformation", "Transformation"], ["service", "Service / prestation"],
-  ["bois", "Bois et produits forestiers"], ["autre", "Autre"],
+  ["bois", "Bois et produits forestiers"], ["cession_materiel", "Vente d’un matériel"], ["autre", "Autre"],
 ] as const
 
 const CATEGORIES_DEPENSE = [
@@ -215,7 +215,7 @@ const CATEGORIES_DEPENSE = [
   ["energie", "Énergie (eau, élec, gaz)"], ["materiel", "Matériel agricole"],
   ["petit_outillage", "Petit outillage"], ["prestation", "Prestation / sous-traitance"],
   ["veterinaire", "Vétérinaire"], ["msa", "Cotisations MSA"],
-  ["main_oeuvre", "Main d'œuvre"], ["abonnement", "Abonnement / services"], ["autre", "Autre"],
+  ["main_oeuvre", "Main d'œuvre"], ["abonnement", "Abonnement / services"], ["assurance", "Assurance"], ["autre", "Autre"],
 ] as const
 
 const MODULE_ICONS: Record<string, React.ReactNode> = {

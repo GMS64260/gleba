@@ -7,19 +7,23 @@
  * pour l'année en cours, le 31 décembre pour une autre (FB-02YDYI).
  *
  * ACTIF (ressources) :
- *   - 215x  Immobilisations corporelles brutes (achats catégorie 'materiel'),
- *           hors taxe quand la TVA de l'achat se récupère
- *           [MVP : pas d'amortissements, à enrichir avec une vraie fiche
- *            Immobilisation et amortissement linéaire]
+ *   - 21x   Biens durables suivis par une fiche, à leur valeur nette (E66), et
+ *           achats de l'année en catégorie 'materiel' sans fiche, au prix payé
+ *           hors taxe récupérable
  *   - 31x   Stocks de matières premières (semences, intrants…) — placeholder
  *   - 411   Créances clients (factures émises non payées + ventesManuelles non payées)
  *   - 4456  Crédit de TVA, quand la TVA déductible dépasse la TVA collectée
- *   - 512   Disponibilités banque — placeholder (besoin réconciliation manuelle)
+ *   - 512   Disponibilités : banque et caisse, depuis le dernier solde relevé dans
+ *           Trésorerie (E61) ; zéro tant qu'aucun solde n'est relevé
  *
  * PASSIF (emplois) :
  *   - 101   Capital — placeholder (à saisir par l'exploitant)
- *   - 12    Résultat de l'exercice, hors taxe et sans le matériel immobilisé :
- *           bénéfice TTC − (TVA collectée − TVA déductible) + immobilisations
+ *   - 12    Résultat de l'exercice, hors taxe, où un bien durable pèse par son
+ *           usure et non par son prix : bénéfice TTC − (TVA collectée − TVA
+ *           déductible) + achats immobilisés − amortissements de l'année − valeur
+ *           nette des biens sortis
+ *   - 164   Emprunts : capital restant dû
+ *   - 519   Découvert, quand la banque et la caisse tombent sous zéro
  *   - 401   Dettes fournisseurs (depenses non payées)
  *   - 411   Sommes à rembourser aux clients (vente annulée ou corrigée après paiement)
  *   - 4457  TVA collectée à reverser − 4456 TVA déductible
@@ -40,6 +44,9 @@ import { estMaterielImmobilise } from "@/lib/comptabilite/plan-comptable-agricol
 import { computeTvaPeriode } from "@/lib/kpi/tva"
 import { chargerAvancesCompta, chargerEncoursCompta } from '@/lib/comptabilite/encours'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { capitalRestantAu } from '@/lib/comptabilite/emprunts.server'
+import { chargerSoldeAu } from '@/lib/comptabilite/tresorerie.server'
+import { achatsAvecFiche, situationBiens } from '@/lib/comptabilite/immobilisations.server'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -85,13 +92,22 @@ export async function GET(request: NextRequest) {
   const materiel = (await chargerLignesDepensesDevise(userId, debut, fin, kpi.deviseCourante))
     .filter((d) => estMaterielImmobilise(d.categorie))
     .reduce((somme, d) => somme + d.montant, 0)
-  const immobilisations = materiel - deductible.immobilisations
+  const jourArrete = jourLocalISO(fin)
+  const [situation, prets, tresorerie] = await Promise.all([situationBiens(userId, year, jourArrete), capitalRestantAu(userId, fin), chargerSoldeAu(userId, jourArrete, kpi.deviseCourante)])
+  const enCaisse = (tresorerie.total ?? 0) / 100
+  const avecFiche = await achatsAvecFiche(userId, debut, fin, situation.parAchat)
+  // Sans fiche, un achat de matériel reste au bilan en entier, comme avant ; avec fiche, c'est elle qui parle.
+  const achatsImmobilises = materiel - deductible.immobilisations - (avecFiche.retenu - avecFiche.fiches) / 100
+  const immobilisations = materiel - deductible.immobilisations - avecFiche.retenu / 100 + (situation.brut - situation.amorti) / 100
+  const amortissements = situation.dotations.reduce((s, d) => s + d.montant, 0) / 100
+  const valeurDesSorties = situation.sorties.reduce((s, x) => s + x.net, 0) / 100
+  const emprunts = prets.reduce((s, p) => s + p.restant, 0) / 100
 
   // Résultat du bilan : le bénéfice TTC des indicateurs, sans la TVA (déjà en
   // dette ou en crédit) ni le matériel (déjà à l'actif). Une commande dont le
   // taux reste à préciser y compte TTC : sa taxe n'est pas connue (FB-VY5BVE).
   // La TVA retirée est celle des ventes de l'année, même due plus tard (réel simplifié agricole).
-  const resultatExercice = kpi.beneficeYtd - (facturee - deductible.total) + immobilisations
+  const resultatExercice = kpi.beneficeYtd - (facturee - deductible.total) + achatsImmobilises - amortissements - valeurDesSorties
 
   // Récupérer Exploitation pour le capital social.
   const exploitation = await prisma.exploitation.findUnique({
@@ -108,13 +124,15 @@ export async function GET(request: NextRequest) {
     creditTVA: Math.round(solde.creditTVA * 100) / 100,
     // Trop versé, ou versé avant la date de l'achat : comme le 401 débiteur du FEC.
     avancesFournisseurs: arrondiEuros(encours.aRecuperer.total + avances.fournisseurs.total),
-    disponibilites: 0, // placeholder MVP (nécessite réconciliation bancaire)
+    disponibilites: Math.max(0, enCaisse),
   }
   const totalActif = Object.values(actif).reduce((s, v) => s + v, 0)
 
   const passifSansEcart = {
     capital,
     resultatExercice: Math.round(resultatExercice * 100) / 100,
+    emprunts: arrondiEuros(emprunts),
+    decouvert: Math.max(0, -enCaisse),
     dettesFournisseurs: Math.round((dettesFournisseurs._sum.montant ?? 0) * 100) / 100,
     clientsARembourser: encours.aRendre.total,
     // Reçu avant la date de la vente : elle s'imputera dessus.
@@ -142,7 +160,7 @@ export async function GET(request: NextRequest) {
   const seuilTolerance = 1
   const seuilError = 100
   const capitalSaisi = capital > 0
-  const dispoSaisies = actif.disponibilites > 0
+  const dispoSaisies = tresorerie.total !== null
   let ecartSeverity: 'ok' | 'info' | 'warning' | 'error' = 'ok'
   const ecartReasons: string[] = []
   const ecartAbs = Math.abs(ecartEquilibrage)
@@ -154,7 +172,7 @@ export async function GET(request: NextRequest) {
       ecartReasons.push('Capital social non renseigné — à saisir dans /parametres/exploitation.')
     }
     if (!dispoSaisies) {
-      ecartReasons.push('Disponibilités banque à 0 — réconciliation bancaire manuelle requise (MVP).')
+      ecartReasons.push('Aucun solde de banque ou de caisse relevé à cette date : relevez-le dans Trésorerie.')
     }
   } else if (ecartAbs >= seuilError) {
     ecartSeverity = 'error'
@@ -163,13 +181,20 @@ export async function GET(request: NextRequest) {
     ecartSeverity = 'info'
     ecartReasons.push('Écart d\'arrondi tolérable.')
   }
+  // Repris d'une autre année, un bien ou un prêt entre au bilan sans l'argent qui l'a payé.
+  const debutAnnee = `${year}-01-01`
+  if (ecartSeverity !== 'ok' && dispoSaisies) for (const m of tresorerie.manques) if (m.cle === 'orphelins' || m.cle.startsWith('solde:')) ecartReasons.push(m.texte)
+  if (ecartSeverity !== 'ok' && (situation.biens.some((b) => b.acquisLe < debutAnnee) || prets.length > 0))
+    ecartReasons.push('Des biens ou des emprunts viennent d’avant cette année : leur contrepartie d’ouverture n’est pas encore au bilan.')
 
   return NextResponse.json({
     year,
-    arreteAu: jourLocalISO(fin),
+    arreteAu: jourArrete,
     // Une taxe retirée du résultat se dit à l'écran, dans tous les territoires et pour un exercice d'avant la franchise.
     resultatHorsTaxes: facturee !== 0 || deductible.total !== 0,
     actif,
+    /** Ce que les biens durables font au résultat, pour l'expliquer à l'écran. */
+    biens: { achats: arrondiEuros(achatsImmobilises), amortissements: arrondiEuros(amortissements), valeurDesSorties: arrondiEuros(valeurDesSorties), sansFiche: arrondiEuros(immobilisations - (situation.brut - situation.amorti) / 100), pretsEnRetard: prets.reduce((n, p) => n + p.enRetard, 0) },
     passif: {
       ...passifSansEcart,
       ecartEquilibrage,

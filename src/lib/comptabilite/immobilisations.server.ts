@@ -1,13 +1,14 @@
 /** Biens durables (évolution E66) : lecture, saisie, et ce qu'ils pèsent dans les comptes. Règles : `amortissements.ts`. */
-import { Prisma, type Immobilisation } from '@prisma/client'
+import type { Immobilisation, Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import {
-  amortiAu, dotation, lirePartsAteliers, MOTIFS_SORTIE, natureImmobilisation, NATURES_IMMOBILISATION, planAmortissement, presentAu, resultatSortie,
+  amortiAu, dotation, lirePartsAteliers, MOTIFS_SORTIE, natureImmobilisation, planAmortissement, presentAu, resultatSortie,
   type AnneeAmortie, type BienDurable, type ImmobilisationDemandee, type MotifSortie, type NatureImmobilisation, type PartsAteliers, type SortieDemandee,
 } from './amortissements'
 import { deviseCouranteExploitation } from './devise-reglement'
+import { comptesDeLAchat, type ComptesAchat, type MouvementsBiens } from './ecritures-biens'
 import { bucketModuleCompta } from './modules'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
 import { estMaterielImmobilise } from './plan-comptable-agricole'
@@ -16,6 +17,8 @@ import { chargerCles } from './repartition-charges.server'
 import { lignesParAtelier } from './repartition-charges'
 
 type Db = Prisma.TransactionClient | typeof prisma
+/** Seule catégorie de dépense portée au bilan (`estMaterielImmobilise`). */
+const CATEGORIE_IMMOBILISEE = 'materiel'
 export const jourSql = (d: Date) => d.toISOString().slice(0, 10)
 const versDate = (jour: string) => new Date(`${jour}T00:00:00.000Z`)
 
@@ -56,7 +59,7 @@ export async function lireImmobilisations(userId: string, jour: string): Promise
     prisma.immobilisation.findMany({ where: { userId }, orderBy: [{ dateAcquisition: 'desc' }, { id: 'desc' }], include: { depense: true, vente: true, emprunts: { select: { id: true, libelle: true } } } }),
     prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true, regimeTva: true } }),
     chargerHistoriqueRegimeTva(prisma, userId),
-    prisma.depenseManuelle.findMany({ where: { userId, comptable: true, categorie: 'materiel', date: { lte: new Date(`${jour}T23:59:59.999Z`) } }, include: { immobilisations: { select: { montantCentimes: true } } }, orderBy: { date: 'desc' } }),
+    prisma.depenseManuelle.findMany({ where: { userId, comptable: true, categorie: CATEGORIE_IMMOBILISEE, date: { lte: new Date(`${jour}T23:59:59.999Z`) } }, include: { immobilisations: { select: { montantCentimes: true } } }, orderBy: { date: 'desc' } }),
     chargerCles(userId),
   ])
   const retenu = (d: { date: Date; montant: number; montantHT: number | null; tauxTVA: number }) => montantRetenu(prisma, userId, d, historiqueTva, exploitation?.regimeTva ?? null)
@@ -110,6 +113,9 @@ export async function enregistrerImmobilisation(userId: string, auteur: string |
       await tx.$queryRaw`SELECT id FROM depenses_manuelles WHERE id = ${d.depenseId} AND user_id = ${userId} FOR UPDATE`
       const achat = await tx.depenseManuelle.findFirst({ where: { id: d.depenseId, userId, comptable: true }, include: { immobilisations: { select: { id: true, montantCentimes: true } } } })
       if (!achat) throw new ErreurReglement('Cet achat n’existe plus. Rechargez la page.', 409)
+      // La TVA et le bilan d'un bien durable suivent la catégorie de son achat.
+      if (!estMaterielImmobilise(achat.categorie)) throw new ErreurReglement('Rangez d’abord cet achat dans « Matériel agricole » (Comptabilité > Transactions).', 409)
+      if (jourCivilStocke(achat.date) !== d.dateAcquisition) throw new ErreurReglement('La date d’achat est celle de la facture. Rechargez la page.', 409)
       if (d.reprise) throw new ErreurReglement('Un achat noté dans Gleba n’est pas une reprise : ses amortissements se calculent depuis la mise en service.', 400)
       const plafond = await montantRetenu(tx, userId, achat), ailleurs = achat.immobilisations.filter((i) => i.id !== id).reduce((s, i) => s + entierCentimes(i.montantCentimes), 0)
       if (ailleurs + enCentimes(d.montant) > plafond) throw new ErreurReglement(ailleurs > 0 ? 'Avec les autres biens de cette facture, le montant dépasse l’achat.' : 'Le montant dépasse celui de l’achat, hors taxe récupérée.', 400)
@@ -175,21 +181,65 @@ export async function refuserSiBienLie(db: Prisma.TransactionClient, userId: str
 }
 
 /**
+ * Un achat relié à une fiche garde sa catégorie (elle décide de sa TVA et de son
+ * compte) ; sa date reste celle du bien. À appeler avant d'écrire la dépense.
+ */
+export async function suivreAchatDuBien(db: Prisma.TransactionClient, userId: string, depenseId: number, change: { categorie?: string; date?: Date }): Promise<void> {
+  if (change.categorie === undefined && change.date === undefined) return
+  const biens = await db.immobilisation.findMany({ where: { userId, depenseId } })
+  if (!biens.length) return
+  if (change.categorie !== undefined && !estMaterielImmobilise(change.categorie)) throw new ErreurReglement(`Cet achat porte la fiche du bien « ${biens[0].libelle} » : il reste dans « Matériel agricole ». Supprimez d’abord la fiche dans Comptabilité > Investissements.`, 409)
+  const jour = change.date && jourCivilStocke(change.date)!
+  if (!jour || biens.every((b) => jourSql(b.dateAcquisition) === jour)) return
+  if (biens.some((b) => jourSql(b.miseEnService) < jour || (b.cedeLe && jourSql(b.cedeLe) < jour))) throw new ErreurReglement(`Le bien « ${biens[0].libelle} » a servi avant cette date. Corrigez d’abord sa mise en service dans Comptabilité > Investissements.`, 409)
+  await db.immobilisation.updateMany({ where: { userId, depenseId }, data: { dateAcquisition: versDate(jour), ...INCREMENT_VERSION } })
+}
+
+/**
  * Ce que les biens font aux comptes d'une année, à la date de ces comptes.
  * `parAchat` : centimes portés au bilan pour chaque dépense ; un achat de
  * matériel sans fiche y reste en entier, comme avant.
  */
-export async function situationBiens(userId: string, annee: number, au: string, db: Db = prisma) {
+export async function situationBiens(userId: string, annee: number, au: string, db: Db = prisma): Promise<MouvementsBiens & SituationBiens> {
   const biens = await chargerBiens(userId, db), presents = biens.filter((b) => presentAu(b, au))
-  const parAchat = new Map<number, number>()
-  for (const b of biens) if (b.depenseId) parAchat.set(b.depenseId, (parAchat.get(b.depenseId) ?? 0) + b.base)
+  const parAchat = new Map<number, number>(), comptesAchat = new Map<number, ComptesAchat>()
+  for (const b of biens) if (b.depenseId) {
+    parAchat.set(b.depenseId, (parAchat.get(b.depenseId) ?? 0) + b.base)
+    comptesAchat.set(b.depenseId, comptesDeLAchat(biens.filter((x) => x.depenseId === b.depenseId)))
+  }
   const debut = `${annee}-01-01`, sortis = biens.filter((b) => b.cedeLe && b.cedeLe >= debut && b.cedeLe <= au)
   return {
-    biens, parAchat,
+    biens, parAchat, comptesAchat,
     brut: presents.reduce((s, b) => s + b.base, 0), amorti: presents.reduce((s, b) => s + amortiAu(b, au), 0),
     dotations: biens.map((b) => ({ bien: b, montant: dotation(b, annee, au) })).filter((d) => d.montant > 0),
     /** Ce que valaient encore les biens sortis dans l'année : une charge, en face du prix de vente. */
     sorties: sortis.map((b) => ({ bien: b, net: b.base - amortiAu(b, b.cedeLe!), amorti: amortiAu(b, b.cedeLe!) })),
   }
 }
-export { estMaterielImmobilise, NATURES_IMMOBILISATION }
+
+export interface SituationBiens {
+  biens: BienLu[]; parAchat: Map<number, number>; comptesAchat: Map<number, ComptesAchat>
+  brut: number; amorti: number
+  dotations: { bien: BienLu; montant: number }[]; sorties: { bien: BienLu; net: number; amorti: number }[]
+}
+
+/** Part de chaque achat de l'exercice que ses fiches portent, de 0 à 1 : ce qui n'est plus une charge de l'année. */
+export async function achatsImmobilises(userId: string, debut: Date, fin: Date, parAchat: ReadonlyMap<number, number>, db: Db = prisma): Promise<Map<number, number>> {
+  const achats = parAchat.size ? await db.depenseManuelle.findMany({ where: { userId, id: { in: [...parAchat.keys()] }, comptable: true, date: { gte: debut, lte: fin } } }) : []
+  if (!achats.length) return new Map()
+  const historique = await chargerHistoriqueRegimeTva(db as Prisma.TransactionClient, userId), regime = (await db.exploitation.findUnique({ where: { userId }, select: { regimeTva: true } }))?.regimeTva ?? null
+  return new Map(await Promise.all(achats.map(async (a): Promise<[number, number]> => { const retenu = await montantRetenu(db, userId, a, historique, regime); return [a.id, retenu > 0 ? Math.min(1, parAchat.get(a.id)! / retenu) : 0] })))
+}
+
+/**
+ * Achats de l'exercice dont une fiche existe : ce qu'ils auraient porté au bilan
+ * en entier, et ce que leurs fiches y portent. L'écart reste en charge.
+ */
+export async function achatsAvecFiche(userId: string, debut: Date, fin: Date, parAchat: ReadonlyMap<number, number>, db: Db = prisma): Promise<{ retenu: number; fiches: number }> {
+  const achats = parAchat.size ? await db.depenseManuelle.findMany({ where: { userId, id: { in: [...parAchat.keys()] }, comptable: true, date: { gte: debut, lte: fin } } }) : []
+  if (!achats.length) return { retenu: 0, fiches: 0 }
+  const historique = await chargerHistoriqueRegimeTva(db as Prisma.TransactionClient, userId), regime = (await db.exploitation.findUnique({ where: { userId }, select: { regimeTva: true } }))?.regimeTva ?? null
+  const total = { retenu: 0, fiches: 0 }
+  for (const a of achats) { total.retenu += await montantRetenu(db, userId, a, historique, regime); total.fiches += parAchat.get(a.id)! }
+  return total
+}

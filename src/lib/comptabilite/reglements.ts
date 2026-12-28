@@ -253,6 +253,7 @@ export async function enregistrerReglement(
   acteurId: string,
   entree: EntreeReglement,
 ) {
+  if (entree.type === 'EcheanceEmprunt') throw new ErreurReglement('Une échéance se paie en une fois, capital et intérêts, depuis Comptabilité > Emprunts.')
   const r = await prisma.$transaction(async (db) => {
     await verrouillerReglements(db, userId)
     return ajouterReglementTx(db, userId, acteurId, entree)
@@ -271,84 +272,89 @@ export async function annulerReglement(
 ) {
   await prisma.$transaction(async (db) => {
     await verrouillerReglements(db, userId)
-    const r = await db.reglement.findFirst({
-      where: { id, userId },
-      include: { dossier: { include: { cibles: true } } },
-    })
-    if (!r) throw new ErreurReglement('Règlement introuvable.', 404)
-    if (r.annuleLe) return
-    const candidats = r.dossier.cibles.sort(
-      (a, b) => Number(b.type === 'Facture') - Number(a.type === 'Facture'),
-    )
-    let cible: CibleResolue | undefined
-    for (const c of candidats) {
-      try {
-        let idSource = Number(c.reference)
-        // Les miroirs automatiques sont régénérés : leur PK change, leur clé
-        // métier reste stable. Retrouver la pièce actuelle pour la correction.
-        if (['VenteManuelle', 'DepenseManuelle'].includes(c.type) && c.cle.startsWith('[')) {
-          const [nature, sourceType, mode, reference] = JSON.parse(c.cle) as string[]
-          const where = {
-            userId,
-            auto: true,
-            sourceType,
-            ...(mode === 'ref' ? { sourceRef: reference } : { sourceId: Number(reference) }),
-          }
-          const miroir =
-            nature === 'vente'
-              ? await db.venteManuelle.findFirst({ where, select: { id: true } })
-              : await db.depenseManuelle.findFirst({ where, select: { id: true } })
-          if (miroir) idSource = miroir.id
-        }
-        cible = await resoudreCibleReglement(
-          db,
-          userId,
-          { type: c.type as CibleDeReglement['type'], id: idSource },
-          true,
-        )
-        break
-      } catch (e) {
-        if (!(e instanceof ErreurReglement) || e.status !== 404) throw e
-      }
-    }
-    if (!cible)
-      throw new ErreurReglement('La pièce d’origine doit être régularisée avant son règlement.')
-    const apres =
-      (await montantRegleDossier(db, userId, r.dossierId)) - entierCentimes(r.montantCentimes)
-    if (apres < 0)
-      throw new ErreurReglement('Annulez d’abord le remboursement associé à ce règlement.')
-    // Sans ce remboursement, la pièce serait réglée au-delà de son montant : un versement l'a suivi (C19).
-    if (r.montantCentimes < BigInt(0) && apres > cible.brut)
-      throw new ErreurReglement('Cette pièce a été réglée de nouveau après ce remboursement : l’annuler la ferait payer deux fois. Annulez d’abord le dernier versement.')
-    const restants = (await db.reglement.findMany({ where: { userId, dossierId: r.dossierId, annuleLe: null, id: { not: r.id } }, select: { date: true, montantCentimes: true } }))
-    if (r.montantCentimes > BigInt(0) && jourDecouvert(restants, r.date))
-      throw new ErreurReglement('Un remboursement de cette pièce a été fait avec cet argent. Annulez d’abord ce remboursement.')
-    await db.reglement.update({
-      where: { id, userId },
-      data: { annuleLe: new Date(), annulePar: acteurId, motifAnnulation: motif, natureAnnulation: nature },
-    })
-    // Le dossier ne servait qu'à détailler un paiement déjà déclaré payé : sans
-    // saisie active, la pièce retrouve son état d'avant (« payée sans détail »,
-    // à son jour et dans son mode) au lieu de redevenir due. Le dossier est
-    // alors détaché de la pièce, une fois pour toutes : elle se lit partout
-    // comme une pièce sans dossier (listes, modification, FEC), et une nouvelle
-    // saisie ouvrira un dossier neuf, jugé sur l'état de la pièce à ce
-    // moment-là. Les saisies annulées restent en base, hors journal
-    // (`chargerFecReglements`).
-    // Un paiement rejeté dément le pointage : l'argent est venu puis reparti, la
-    // pièce est due de nouveau et garde son dossier, versement et rejet compris.
-    const actifsRestants = await db.reglement.count({
-      where: { userId, dossierId: r.dossierId, annuleLe: null },
-    })
-    if (r.dossier.historiqueDeclarePaye && nature === 'rejet') {
-      await db.dossierReglement.update({ where: { id: r.dossierId, userId }, data: { historiqueDeclarePaye: false, datePaiementDeclaree: null, modePaiementDeclare: null } })
-      await projeterEtatReglement(db, userId, cible, r.dossierId)
-    } else if (r.dossier.historiqueDeclarePaye && actifsRestants === 0) {
-      await rendrePointage(db, userId, cible, r.dossier)
-      await db.cibleReglement.deleteMany({ where: { userId, dossierId: r.dossierId } })
-    } else await projeterEtatReglement(db, userId, cible, r.dossierId, r.dossier.modePaiementDeclare)
+    await annulerReglementTx(db, userId, acteurId, id, motif, nature)
   })
   invalidateKpi(userId)
+}
+
+/** Annulation dans une transaction qui tient déjà le verrou des règlements. */
+export async function annulerReglementTx(db: DbReglement, userId: string, acteurId: string, id: string, motif: string, nature: 'erreur' | 'rejet' = 'erreur') {
+  const r = await db.reglement.findFirst({
+    where: { id, userId },
+    include: { dossier: { include: { cibles: true } } },
+  })
+  if (!r) throw new ErreurReglement('Règlement introuvable.', 404)
+  if (r.annuleLe) return
+  const candidats = r.dossier.cibles.sort(
+    (a, b) => Number(b.type === 'Facture') - Number(a.type === 'Facture'),
+  )
+  let cible: CibleResolue | undefined
+  for (const c of candidats) {
+    try {
+      let idSource = Number(c.reference)
+      // Les miroirs automatiques sont régénérés : leur PK change, leur clé
+      // métier reste stable. Retrouver la pièce actuelle pour la correction.
+      if (['VenteManuelle', 'DepenseManuelle'].includes(c.type) && c.cle.startsWith('[')) {
+        const [nature, sourceType, mode, reference] = JSON.parse(c.cle) as string[]
+        const where = {
+          userId,
+          auto: true,
+          sourceType,
+          ...(mode === 'ref' ? { sourceRef: reference } : { sourceId: Number(reference) }),
+        }
+        const miroir =
+          nature === 'vente'
+            ? await db.venteManuelle.findFirst({ where, select: { id: true } })
+            : await db.depenseManuelle.findFirst({ where, select: { id: true } })
+        if (miroir) idSource = miroir.id
+      }
+      cible = await resoudreCibleReglement(
+        db,
+        userId,
+        { type: c.type as CibleDeReglement['type'], id: idSource },
+        true,
+      )
+      break
+    } catch (e) {
+      if (!(e instanceof ErreurReglement) || e.status !== 404) throw e
+    }
+  }
+  if (!cible)
+    throw new ErreurReglement('La pièce d’origine doit être régularisée avant son règlement.')
+  const apres =
+    (await montantRegleDossier(db, userId, r.dossierId)) - entierCentimes(r.montantCentimes)
+  if (apres < 0)
+    throw new ErreurReglement('Annulez d’abord le remboursement associé à ce règlement.')
+  // Sans ce remboursement, la pièce serait réglée au-delà de son montant : un versement l'a suivi (C19).
+  if (r.montantCentimes < BigInt(0) && apres > cible.brut)
+    throw new ErreurReglement('Cette pièce a été réglée de nouveau après ce remboursement : l’annuler la ferait payer deux fois. Annulez d’abord le dernier versement.')
+  const restants = (await db.reglement.findMany({ where: { userId, dossierId: r.dossierId, annuleLe: null, id: { not: r.id } }, select: { date: true, montantCentimes: true } }))
+  if (r.montantCentimes > BigInt(0) && jourDecouvert(restants, r.date))
+    throw new ErreurReglement('Un remboursement de cette pièce a été fait avec cet argent. Annulez d’abord ce remboursement.')
+  await db.reglement.update({
+    where: { id, userId },
+    data: { annuleLe: new Date(), annulePar: acteurId, motifAnnulation: motif, natureAnnulation: nature },
+  })
+  // Le dossier ne servait qu'à détailler un paiement déjà déclaré payé : sans
+  // saisie active, la pièce retrouve son état d'avant (« payée sans détail »,
+  // à son jour et dans son mode) au lieu de redevenir due. Le dossier est
+  // alors détaché de la pièce, une fois pour toutes : elle se lit partout
+  // comme une pièce sans dossier (listes, modification, FEC), et une nouvelle
+  // saisie ouvrira un dossier neuf, jugé sur l'état de la pièce à ce
+  // moment-là. Les saisies annulées restent en base, hors journal
+  // (`chargerFecReglements`).
+  // Un paiement rejeté dément le pointage : l'argent est venu puis reparti, la
+  // pièce est due de nouveau et garde son dossier, versement et rejet compris.
+  const actifsRestants = await db.reglement.count({
+    where: { userId, dossierId: r.dossierId, annuleLe: null },
+  })
+  if (r.dossier.historiqueDeclarePaye && nature === 'rejet') {
+    await db.dossierReglement.update({ where: { id: r.dossierId, userId }, data: { historiqueDeclarePaye: false, datePaiementDeclaree: null, modePaiementDeclare: null } })
+    await projeterEtatReglement(db, userId, cible, r.dossierId)
+  } else if (r.dossier.historiqueDeclarePaye && actifsRestants === 0) {
+    await rendrePointage(db, userId, cible, r.dossier)
+    await db.cibleReglement.deleteMany({ where: { userId, dossierId: r.dossierId } })
+  } else await projeterEtatReglement(db, userId, cible, r.dossierId, r.dossier.modePaiementDeclare)
 }
 
 /**

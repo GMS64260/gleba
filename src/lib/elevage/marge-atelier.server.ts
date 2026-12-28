@@ -22,6 +22,7 @@ import { chargerCles } from '@/lib/comptabilite/repartition-charges.server'
 import { chargerPartsVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
 import { ateliersDeFacture, ateliersDeVente } from '@/lib/comptabilite/ventilation-revenus'
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { achatsImmobilises, situationBiens } from '@/lib/comptabilite/immobilisations.server'
 import { chargerFacturesRevenus, whereDepensesComptables, whereVentesRevenus } from '@/lib/kpi/compta'
 import {
   FENETRE_MAX, INCONNU, LIBELLES_PRODUIT, partsDeProduction, produitDe, rattacherParProduction,
@@ -224,11 +225,16 @@ export async function chargerLignesElevage(userId: string, annee: number, analyt
   const sansArrivee = await chargerAchatsSansArrivee(userId, depenses, debut, fin)
   const especes = await prisma.especeAnimale.findMany({ where: { OR: [{ lots: { some: { userId } } }, { animaux: { some: { userId } } }] }, select: { id: true, nom: true } })
   const seule: Rattachement = especes.length === 1 ? { lien: 'deduit', parts: [{ especeId: especes[0].id, lotId: null, part: 100 }], raison: 'Seule espèce de la ferme.' } : { ...INCONNU, raison: 'Cette charge ne nomme pas d’espèce.' }
+  // Un bien durable pèse par son usure de l'année, comme dans Coûts de production, et non par son prix d'achat.
+  const auSoir = jourCivilStocke(fin < new Date() ? fin : new Date())!, situation = await situationBiens(userId, annee, auSoir), portes = await achatsImmobilises(userId, debut, fin, situation.parAchat)
+  const partElevage = (centimes: number, ateliers: (typeof situation.biens)[number]['ateliers']) => repartirAuProrata(arrondiEuros(centimes / 100), ateliers.map((p) => p.part)).reduce((s, m, i) => s + (ateliers[i].atelier === 'elevage' ? m : 0), 0)
+  for (const { bien, montant } of situation.dotations) ajouter({ cle: `bien:${bien.id}`, sens: 'charge', jour: auSoir, canal: 'Bien durable', libelle: `Usure de l’année · ${bien.libelle}`, famille: 'Usure des biens', montant: partElevage(montant, bien.ateliers) }, seule)
+  for (const { bien, net } of situation.sorties) ajouter({ cle: `bien-sorti:${bien.id}`, sens: 'charge', jour: bien.cedeLe!, canal: 'Bien durable', libelle: `Valeur restante à la sortie · ${bien.libelle}`, famille: 'Usure des biens', montant: partElevage(net, bien.ateliers) }, seule)
   const charges = depenses.flatMap((d) => {
     const compte = compteAchat(d.categorie), animal = d.auto && d.sourceId != null ? sansArrivee.get(`${d.sourceType}:${d.sourceId}`) : undefined
     if (INTERNES.has(d.sourceType ?? '') || (d.auto && ['achat_animal', 'achat_animal_individuel'].includes(d.sourceType ?? '') && !animal)) return []
     const poste = (Object.keys(COMPTES) as PosteAnalytique[]).find((p) => COMPTES[p] === compte.num), choisi = bucketModuleCompta(d.module)
-    const part = lignesParAtelier({ montant: arrondiEuros(d.montant) }, choisi === 'autre' && poste ? 'elevage' : choisi, cles.get(d.id), decimales).find((p) => p.atelier === 'elevage')
+    const part = lignesParAtelier({ montant: arrondiEuros(d.montant * (1 - (portes.get(d.id) ?? 0))) }, choisi === 'autre' && poste ? 'elevage' : choisi, cles.get(d.id), decimales).find((p) => p.atelier === 'elevage')
     return part ? [{ d, compte, poste, montant: part.montant, canal: cles.has(d.id) ? 'Charge partagée' : animal ? 'Achat d’animaux' : 'Dépense', rattachement: animal ? direct(animal.especeId, animal.lotId, 'Achat de cet animal ou de ce lot.')! : seule }] : []
   })
   // 800 € de vétérinaire et 5 € de soins notés : l'espèce soignée porte 5 €, les 795 € qui restent attendent un choix.

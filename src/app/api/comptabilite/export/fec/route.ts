@@ -17,6 +17,9 @@ import prisma from '@/lib/prisma'
 import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type FecInputDepense, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
+import { ecrituresBiens } from '@/lib/comptabilite/ecritures-biens'
+import { situationBiens } from '@/lib/comptabilite/immobilisations.server'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { getTerritoire, collecteTvaFrancaise } from '@/lib/territoires'
 import { categorieFecBois, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage, lignesFacturePourFec } from '@/lib/comptabilite/categorie-fec'
 import { chargerContexteCategorieFec } from '@/lib/comptabilite/categorie-fec-lecture'
@@ -361,6 +364,9 @@ async function exporterFec(request: NextRequest) {
     })
   }
 
+  // Biens durables : le compte de chacun, leur usure et leurs sorties, arrêtés à ce soir pour l'année en cours.
+  const jourBiens = [`${exercice}-12-31`, jourCivilStocke(new Date())!].sort()[0]
+  const biens = await situationBiens(userId, exercice, jourBiens)
   const depensesIn: FecInputDepense[] = depenses.map((d) => ({
     id: d.id,
     date: d.date,
@@ -375,6 +381,7 @@ async function exporterFec(request: NextRequest) {
     fournisseurNom: d.fournisseurNom,
     paye: d.paye,
     reglementDetaille: soldesDetail.has(cleMiroirReglement('depense', d)),
+    comptesAchat: biens.comptesAchat.get(d.id),
   }))
 
   // Un avoir se classe comme la facture qu'il corrige : ses lignes ventilées
@@ -419,7 +426,7 @@ async function exporterFec(request: NextRequest) {
   // celui d'aujourd'hui : un changement de régime ne réécrit pas l'exercice passé.
   const historiqueTva = await chargerHistoriqueRegimeTva(prisma, userId)
   const sansTvaAu = (date: Date) => !collecteTvaAu(historiqueTva, date, exploitation?.regimeTva)
-  const lignes = genererFec({ ventes: ventesIn, depenses: depensesIn, factures: facturesIn, sansTva, sansTvaAu, exercice, ...journalReglements })
+  const lignes = genererFec({ ventes: ventesIn, depenses: depensesIn, factures: facturesIn, sansTva, sansTvaAu, exercice, ...journalReglements, ecrituresBiens: ecrituresBiens(biens, jourBiens) })
   const validation = validerEquilibre(lignes)
 
   if (check) {

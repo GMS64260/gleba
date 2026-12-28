@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest'
+import { appliquerHypothese, joursPrevus, mois, previsionSchema, projeter, SANS_HYPOTHESE, semaines, type Flux } from './tresorerie'
+
+const flux = (jour: string, montant: number, nature: Flux['nature'] = 'autre_sortie'): Flux => ({ cle: `${jour}:${montant}`, jour, montant, statut: 'prevu', libelle: 'x', nature, atelier: 'autre', enRetardDepuis: null, lien: null, prevision: null })
+/** Recette de la fiche : 2 000 € en janvier, 2 600 € de plants et d'aliment en février, 4 000 € au verger en septembre. */
+const FEVRIER = [flux('2027-02-10', -160_000, 'plants'), flux('2027-02-15', -100_000, 'aliments')], SEPTEMBRE = flux('2027-09-20', 400_000, 'recolte')
+
+describe('projection de trésorerie', () => {
+  it('alerte sur 600 € dès février, même si le verger rapporte 4 000 € en septembre', () => {
+    const p = projeter(200_000, [...FEVRIER, SEPTEMBRE], mois('2027-01-05'))
+    expect(p.premierDecouvert).toEqual({ jour: '2027-02-15', manque: 60_000 })
+    expect(p.besoinMaximal).toEqual({ jour: '2027-02-15', montant: 60_000 })
+    expect(p.periodes.map((x) => x.solde).slice(0, 9)).toEqual([200_000, -60_000, -60_000, -60_000, -60_000, -60_000, -60_000, -60_000, 340_000])
+    expect(projeter(200_000, [...FEVRIER, SEPTEMBRE], semaines('2027-01-05')).premierDecouvert).toEqual({ jour: '2027-02-15', manque: 60_000 })
+  })
+  it('payer février ne change pas septembre : la sortie passe du prévu au solde', () => {
+    const avant = projeter(200_000, [...FEVRIER, SEPTEMBRE], mois('2027-01-05')), apres = projeter(-60_000, [SEPTEMBRE], mois('2027-02-16'))
+    const septembre = (p: typeof avant) => p.periodes.find((x) => x.au === '2027-09-30')!
+    expect(septembre(apres)).toEqual(septembre(avant))
+  })
+  it('décaler la récolte déplace son argent, pas les dépenses', () => {
+    const decale = appliquerHypothese([...FEVRIER, SEPTEMBRE], { decalageJours: 28, ventesRecolte: 50 }, '2027-01-05')
+    expect(decale.map((f) => [f.jour, f.montant])).toEqual([['2027-02-10', -160_000], ['2027-02-15', -100_000], ['2027-10-18', 200_000]])
+    expect(appliquerHypothese([SEPTEMBRE], SANS_HYPOTHESE, '2027-01-05')).toEqual([SEPTEMBRE])
+    // Avancée avant aujourd'hui, elle ne se perd pas.
+    expect(appliquerHypothese([SEPTEMBRE], { decalageJours: -400, ventesRecolte: 100 }, '2027-01-05')[0].jour).toBe('2027-01-05')
+  })
+  it('le même jour, l’argent sort avant d’entrer', () => {
+    const p = projeter(10_000, [flux('2027-03-01', 50_000), flux('2027-03-01', -30_000)], mois('2027-03-01', 1))
+    expect(p.premierDecouvert).toEqual({ jour: '2027-03-01', manque: 20_000 })
+    expect(p.periodes[0]).toMatchObject({ entrees: 50_000, sorties: 30_000, solde: 30_000, plusBas: -20_000 })
+  })
+  it('un solde déjà négatif alerte dès le premier jour', () => {
+    expect(projeter(-5_000, [], mois('2027-03-10', 2)).premierDecouvert).toEqual({ jour: '2027-03-10', manque: 5_000 })
+  })
+  it('sans découvert, rien n’est annoncé', () => {
+    expect(projeter(100, [flux('2027-03-11', -100)], mois('2027-03-10', 1))).toMatchObject({ premierDecouvert: null, besoinMaximal: null, soldeFinal: 0 })
+  })
+})
+
+describe('périodes et rythmes', () => {
+  it('treize semaines pleines puis douze mois, le premier depuis aujourd’hui', () => {
+    expect(semaines('2027-01-05').at(-1)).toEqual({ du: '2027-03-30', au: '2027-04-05' })
+    expect(mois('2027-01-31', 3)).toEqual([{ du: '2027-01-31', au: '2027-01-31' }, { du: '2027-02-01', au: '2027-02-28' }, { du: '2027-03-01', au: '2027-03-31' }])
+  })
+  it('une charge du 31 tombe le dernier jour des mois courts et revient au 31', () => {
+    expect(joursPrevus({ jour: '2027-01-31', rythme: 'mois', jusquAu: '2027-04-30' }, '2027-01-01', '2027-12-31')).toEqual(['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30'])
+  })
+  it('chaque rythme avance de son pas, sans rien rendre avant le début demandé', () => {
+    expect(joursPrevus({ jour: '2027-01-04', rythme: 'semaine', jusquAu: null }, '2027-01-10', '2027-01-26')).toEqual(['2027-01-11', '2027-01-18', '2027-01-25'])
+    expect(joursPrevus({ jour: '2026-06-15', rythme: 'an', jusquAu: null }, '2027-01-01', '2028-12-31')).toEqual(['2027-06-15', '2028-06-15'])
+    expect(joursPrevus({ jour: '2027-05-01', rythme: 'unique', jusquAu: null }, '2027-01-01', '2027-04-30')).toEqual([])
+  })
+  it('refuse une fin avant le début et une fin sur une prévision unique', () => {
+    const base = { libelle: 'Plants', nature: 'plants', montant: 1600, jour: '2027-02-10', rythme: 'mois', jusquAu: null, engagee: false, atelier: 'potager', notes: null }
+    expect(previsionSchema.safeParse(base).success).toBe(true)
+    expect(previsionSchema.safeParse({ ...base, jusquAu: '2027-02-09' }).error?.issues[0].message).toBe('La fin vient avant la première date.')
+    expect(previsionSchema.safeParse({ ...base, rythme: 'unique', jusquAu: '2027-03-01' }).success).toBe(false)
+    expect(previsionSchema.safeParse({ ...base, montant: 0 }).success).toBe(false)
+  })
+})

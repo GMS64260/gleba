@@ -43,6 +43,7 @@ export function libelleCategorieVente(categorie: string): string {
     case 'animal_vivant': case 'animaux_vivants': return 'Animaux'
     case 'service': return 'Services'
     case 'indemnite': return 'Indemnités'
+    case 'cession_materiel': return 'Vente d’un matériel'
     case 'produits_ruche': return 'Produits de la ruche'
     case 'fromage': return 'Fromages'
     // Clés de la boutique et du détail des ventes : une seule part avec les ventes saisies à la main.

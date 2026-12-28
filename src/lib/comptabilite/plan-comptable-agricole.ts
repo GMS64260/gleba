@@ -53,6 +53,8 @@ export const COMPTES_VENTES: Record<string, { num: string; lib: string }> = {
   // Autres produits (708 / 758)
   autre: { num: '708000', lib: 'Autres produits d\'activité annexe' },
   indemnite: { num: '758000', lib: 'Indemnités et autres produits' },
+  // Vente d'un bien durable : 757 depuis le plan comptable 2025 (E66).
+  cession_materiel: { num: '757000', lib: 'Produits des cessions d\'immobilisations' },
   transformation: { num: '701500', lib: 'Ventes de produits transformés' },
   // Revue du 2026-12-19 : clés de catégorie de la boutique en ligne. Sans ces
   // alias, une tomme ou un pot de miel vendus en ligne sortaient au 708000
@@ -95,6 +97,9 @@ export const COMPTES_ACHATS: Record<string, { num: string; lib: string }> = {
   main_oeuvre: { num: '641000', lib: 'Rémunérations du personnel' },
   // Abonnements
   abonnement: { num: '628000', lib: 'Abonnements, divers services' },
+  assurance: { num: '616000', lib: 'Primes d\'assurances' },
+  // Part d'intérêts d'une échéance de prêt ; le capital n'est pas une charge (E66).
+  interets: { num: '661100', lib: 'Intérêts des emprunts et dettes' },
   // Autres
   autre: { num: '658000', lib: 'Charges diverses de gestion courante' },
 }

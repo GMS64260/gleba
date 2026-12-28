@@ -7,6 +7,7 @@ import { Prisma } from '@prisma/client'
 import type { Devise } from '@/lib/territoires'
 import type { CibleDeReglement } from '@/lib/validations/reglements'
 import { cleFacture, cleMiroirReglement, cleSourceReglement, estAcompteReservation, numeroSansPiece, venteAnnuleePar, type IdentiteMiroir } from './cle-reglement'
+import { resoudreCibleEmprunt } from './cibles-emprunt'
 import { chargerNetsVentesAnnulees, netVenteAnnulee } from './commandes-annulees'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
 import { lireVersementsActifs, versementQuiSolde } from './versement-qui-solde'
@@ -52,6 +53,8 @@ export async function resoudreCibleReglement(
     VenteProduit: 'ventes_produits',
     VenteManuelle: 'ventes_manuelles',
     DepenseManuelle: 'depenses_manuelles',
+    Emprunt: 'emprunts',
+    EcheanceEmprunt: 'echeances_emprunt',
   }[demande.type]
   if (verrou)
     await db.$queryRaw(
@@ -66,6 +69,7 @@ export async function resoudreCibleReglement(
   const deviseCourante = deviseCouranteExploitation(exploitation)
   const deviseVente = async (vente: IdentiteMiroir) =>
     deviseConnue(monnaieVente((await avecDeviseVersee(userId, [vente], deviseCourante, db))[0], deviseCourante), 'vente')
+  if (demande.type === 'Emprunt' || demande.type === 'EcheanceEmprunt') return resoudreCibleEmprunt(db, userId, { type: demande.type, id: demande.id })
   if (demande.type === 'Facture') {
     const f = await db.facture.findFirst({ where: { id: demande.id, userId } })
     if (!f) throw new ErreurReglement('Pièce introuvable.', 404)

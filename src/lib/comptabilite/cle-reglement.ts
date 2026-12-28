@@ -1,4 +1,4 @@
-export type TypeCibleReglement = 'Facture' | 'VenteProduit' | 'VenteManuelle' | 'DepenseManuelle'
+export type TypeCibleReglement = 'Facture' | 'VenteProduit' | 'VenteManuelle' | 'DepenseManuelle' | 'Emprunt' | 'EcheanceEmprunt'
 export interface IdentiteMiroir {
   id: number
   auto: boolean
@@ -7,6 +7,10 @@ export interface IdentiteMiroir {
   sourceRef: string | null
 }
 export const cleFacture = (id: number) => 'facture:' + id
+/** Versement d'un prêt, et capital que rend chacune de ses échéances (E66) : ni recette ni dépense. */
+export const cleEmprunt = (id: number) => 'emprunt:' + id
+export const cleEcheanceEmprunt = (id: number) => 'echeance-emprunt:' + id
+export const estCibleEmprunt = (c: { type: string }) => c.type === 'Emprunt' || c.type === 'EcheanceEmprunt'
 export const cleSourceReglement = (
   nature: 'vente' | 'depense',
   type: string,

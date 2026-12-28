@@ -7,11 +7,12 @@ import {
   type FecInputMouvementInterne,
 } from '../fec'
 import { enCentimes, entierCentimes, ErreurReglement } from '../monnaie'
-import { cleFacture, pieceDuDossier } from '../cle-reglement'
+import { cleFacture, estCibleEmprunt, pieceDuDossier } from '../cle-reglement'
 import { lireFacturesNeesDUneVente } from '../facture-nee-d-une-vente'
 import { monnaieFacture } from '../devise-reglement'
 import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
 import { deviseDuTerritoire } from '@/lib/territoires'
+import { COMPTE_EMPRUNTS } from '../ecritures-biens'
 import { COMPTES_BILAN } from '../plan-comptable-agricole'
 export function tresorerieCompte(c: Pick<CompteBancaire, 'connexionStripeId' | 'nom'>) {
   return {
@@ -235,6 +236,8 @@ export async function chargerFecReglements(userId: string, debut: Date, fin: Dat
       tiers: f
         ? { num: auxiliaireClient(f.clientId, f.clientNom), lib: f.clientNom }
         : undefined,
+      // Prêt reçu, capital rendu : la dette bouge, sans client ni fournisseur.
+      compteTiers: r.dossier.cibles.some(estCibleEmprunt) ? COMPTE_EMPRUNTS : undefined,
       // Des espèces restent en caisse, même rapprochées d'une ligne de banque avant que ce lien soit refusé.
       compteTresorerie: r.operationBancaire && r.modeReglement !== 'Espèces'
         ? tresorerieCompte(r.operationBancaire.compte)

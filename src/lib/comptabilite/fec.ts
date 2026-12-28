@@ -24,6 +24,7 @@ import {
   estMaterielImmobilise,
 } from './plan-comptable-agricole'
 import { creditsParCompte, type LigneDetail } from './detail-vente'
+import { debitsAchat, type ComptesAchat, type EcritureBien } from './ecritures-biens'
 import { ventilerTTC } from './ventilation-ttc'
 
 const COLS = [
@@ -100,6 +101,8 @@ export interface FecInputDepense {
   fournisseurNom: string | null
   paye: boolean
   reglementDetaille?: boolean
+  /** Achat relié à ses biens durables : le compte de chacun, au lieu de celui de la catégorie. */
+  comptesAchat?: ComptesAchat
 }
 
 /**
@@ -237,6 +240,8 @@ export interface FecInputReglement {
   id: string; date: Date; montant: number; sens: string; modeReglement: string
   piece: string; libelle: string; tiers?: { num: string; lib: string }
   compteTresorerie?: { num: string; lib: string }
+  /** Contrepartie qui n'est ni un client ni un fournisseur : la dette d'un prêt. */
+  compteTiers?: { num: string; lib: string }
   annuleLe: Date | null
 }
 export interface FecInputMouvementInterne {
@@ -252,6 +257,8 @@ export function genererFec(input: {
   factures: FecInputFacture[]
   reglements?: FecInputReglement[]
   mouvementsInternes?: FecInputMouvementInterne[]
+  /** Amortissements et sorties des biens durables. */
+  ecrituresBiens?: EcritureBien[]
   exercice?: number
   // Exploitation hors champ TVA française (franchise 293B, non-assujetti,
   // TGC) : aucune ligne de TVA ne doit apparaître au FEC et le HT = TTC.
@@ -408,7 +415,8 @@ export function genererFec(input: {
 
     const lignes: LigneTmp[] = []
     // Débit achat HT
-    if (ht !== 0) lignes.push({ compteNum: compteA.num, compteLib: compteA.lib, debit: ht, credit: 0 })
+    if (d.comptesAchat?.length) for (const c of debitsAchat(ht, d.comptesAchat)) lignes.push({ compteNum: c.num, compteLib: c.lib, debit: c.montant, credit: 0 })
+    else if (ht !== 0) lignes.push({ compteNum: compteA.num, compteLib: compteA.lib, debit: ht, credit: 0 })
     // Débit TVA déductible, à part pour un matériel immobilisé (FB-ALWWYE)
     const [compteTva, libTva] = estMaterielImmobilise(d.categorie)
       ? [COMPTES_BILAN.tvaDeductibleImmo, 'TVA déductible sur immobilisations'] : [COMPTES_BILAN.tvaDeductibleBiens, 'TVA déductible']
@@ -425,7 +433,7 @@ export function genererFec(input: {
     const contrepartie = contrepartieReglement(true, r.modeReglement, encaissement ? 'vente' : 'depense')
     const tresorerie = r.compteTresorerie ?? { num: contrepartie.compteNum, lib: contrepartie.compteLib }
     const journal = r.modeReglement === 'Espèces' && !r.compteTresorerie ? 'CA' : 'BQ'
-    const tiersCompte = encaissement ? COMPTES_BILAN.clients : COMPTES_BILAN.fournisseurs
+    const tiersCompte = r.compteTiers?.num ?? (encaissement ? COMPTES_BILAN.clients : COMPTES_BILAN.fournisseurs)
     const ajouter = (date: Date, montant: number, annulation: boolean) => {
       if (input.exercice && date.getFullYear() !== input.exercice) return
       const entre = encaissement ? montant > 0 : montant < 0
@@ -434,7 +442,7 @@ export function genererFec(input: {
         libelle: (annulation ? 'Annulation de saisie · ' : '') + 'Règlement · ' + r.libelle,
         lignes: [
           { compteNum: tresorerie.num, compteLib: tresorerie.lib, debit: entre ? somme : 0, credit: entre ? 0 : somme },
-          { compteNum: tiersCompte, compteLib: encaissement ? 'Créances clients' : 'Dettes fournisseurs', debit: entre ? 0 : somme, credit: entre ? somme : 0, tiers: r.tiers },
+          { compteNum: tiersCompte, compteLib: r.compteTiers?.lib ?? (encaissement ? 'Créances clients' : 'Dettes fournisseurs'), debit: entre ? 0 : somme, credit: entre ? somme : 0, tiers: r.tiers },
         ] })
     }
     ajouter(r.date, r.montant, false)
@@ -449,6 +457,9 @@ export function genererFec(input: {
         { compteNum: '580000', compteLib: 'Virements internes', debit: sortie ? montant : 0, credit: sortie ? 0 : montant },
       ] })
   }
+
+  for (const b of input.ecrituresBiens ?? [])
+    ecritures.push({ journal: 'OD', date: b.date, pieceRef: b.pieceRef, libelle: b.libelle, lignes: b.lignes.map((l) => ({ compteNum: l.compteNum, compteLib: l.compteLib, debit: l.debitCentimes / 100, credit: l.creditCentimes / 100 })) })
 
   // ============ TRI CHRONOLOGIQUE + NUMÉROTATION PAR JOURNAL ============
   const out: FecLine[] = []

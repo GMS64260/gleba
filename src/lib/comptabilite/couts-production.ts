@@ -42,11 +42,12 @@ import { POSTES_COUT, type CoutsParPoste } from './postes-couts'
 import { lignesParAtelier, type BaseRepartition } from './repartition-charges'
 import { chargerCles } from './repartition-charges.server'
 import { chargerVentesCultures, ventesParUnite, type VentesUnite } from './revenus-cultures'
+import { achatsImmobilises, situationBiens } from './immobilisations.server'
 import { selectPrixFertilisant, valeurFertilisation } from './valorisation-fertilisation'
 
 /** Une ligne du coût d'un atelier, jusqu'à sa pièce. `total` : la pièce entière, quand l'atelier n'en porte qu'une part. */
 export interface LigneCoutAtelier {
-  type: 'depense' | 'intervention' | 'operation' | 'valeur'
+  type: 'depense' | 'intervention' | 'operation' | 'valeur' | 'bien'
   id: number | null
   date: string | null
   libelle: string
@@ -54,7 +55,9 @@ export interface LigneCoutAtelier {
   total?: number
   piece?: { numero: string | null; url: string | null }
 }
-type ChargeAtelier = { montant: number; nature: string; id: number; date: string; description: string; piece: { numero: string | null; url: string | null }; total?: number }
+type ChargeAtelier = { montant: number; nature: string; id: number; date: string | null; description: string; piece?: { numero: string | null; url: string | null }; total?: number }
+/** Usure d'un bien durable, rangée au compte des dotations (E66). */
+const COMPTE_USURE = '681100'
 export interface ChargePartagee { id: number; date: string; description: string; montant: number; atelier: ModuleCompta; base: BaseRepartition; parts: { atelier: ModuleCompta; montant: number }[] }
 
 export interface CultureCost {
@@ -259,6 +262,9 @@ export async function computeCoutsProduction(userId: string, year: number) {
   const achatsSemences: ChargeAtelier[] = []
   // Charge partagée : elle entre au centime dans chaque atelier, et la pièce reste unique.
   const cles = await chargerCles(userId)
+  // Un bien durable coûte son usure de l'année, pas son prix : l'achat sort du coût pour la part que ses fiches portent.
+  const situation = await situationBiens(userId, year, jourCivilStocke(endOfYear)!), portes = await achatsImmobilises(userId, startOfYear, endOfYear, situation.parAchat)
+  const biens = { achats: 0, usure: 0, sorties: 0 }
   const chargesPartagees: ChargePartagee[] = []
   const interventionsAuVerger = new Set<number | null>()
   for (const d of lignesAuCentime(await prisma.depenseManuelle.findMany({
@@ -277,15 +283,28 @@ export async function computeCoutsProduction(userId: string, year: number) {
     // Semences et plants des cultures : du maraîchage ou sans atelier. Ceux du
     // verger et de l'élevage sont comptés chez eux (FB-4YUF17), et la part qu'un
     // partage laisse sans atelier reste dans les frais généraux.
-    const cle = cles.get(d.id), parts = lignesParAtelier({ montant: d.montant }, atelier, cle, enFrancs ? 0 : 2)
+    const cle = cles.get(d.id), porte = portes.get(d.id) ?? 0, reste = arrondir(d.montant * (1 - porte))
+    let parts = lignesParAtelier({ montant: d.montant }, atelier, cle, enFrancs ? 0 : 2)
+    if (porte > 0) {
+      biens.achats += d.montant - reste
+      if (reste === 0) continue
+      const parAtelier = partager(reste, parts.map((p) => p.montant))
+      parts = parts.map((p, i) => ({ ...p, montant: parAtelier[i] }))
+    }
     const commune = { id: d.id, date: jourCivilStocke(d.date)!, description: d.description }
     for (const part of parts) {
       const desCultures = cultures.some(semeeDansLAnnee) && (part.atelier === 'potager' || (part.atelier === 'autre' && !cle))
         && CATEGORIES_SEMENCES.includes(d.categorie) && !PLANTS_DU_VERGER.includes(d.sourceType ?? '')
       ;(desCultures ? achatsSemences : charges[part.atelier]).push({ montant: part.montant, nature, ...commune, piece: { numero: d.numeroPiece, url: d.pjUrl }, ...(cle && { total: d.montant }) })
     }
-    if (cle) chargesPartagees.push({ ...commune, montant: d.montant, atelier, base: cle.base, parts: parts.map((p) => ({ atelier: p.atelier, montant: p.montant })) })
+    if (cle) chargesPartagees.push({ ...commune, montant: reste, atelier, base: cle.base, parts: parts.map((p) => ({ atelier: p.atelier, montant: p.montant })) })
   }
+  const usure = (bien: (typeof situation.biens)[number], centimes: number, description: string, date: string | null) => {
+    const montants = partager(arrondir(centimes / 100), bien.ateliers.map((p) => p.part))
+    bien.ateliers.forEach((p, i) => { if (montants[i]) charges[p.atelier].push({ montant: montants[i], nature: COMPTE_USURE, id: bien.id, date, description, ...(bien.ateliers.length > 1 && { total: centimes / 100 }) }) })
+  }
+  for (const d of situation.dotations) { biens.usure += d.montant / 100; usure(d.bien, d.montant, `Usure de l’année · ${d.bien.libelle}`, null) }
+  for (const s of situation.sorties) if (s.net > 0) { biens.sorties += s.net / 100; usure(s.bien, s.net, `Valeur restante à la sortie · ${s.bien.libelle}`, s.bien.cedeLe) }
   const achats = (atelier: ModuleCompta, compte?: string) =>
     somme(charges[atelier].filter((d) => !compte || d.nature === compte), (d) => d.montant)
   // Un achat fait foi : il est dans les comptes. La valeur de ce qui a été
@@ -483,7 +502,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // ============================================================
   // DÉTAIL : chaque coût d'atelier jusqu'à sa pièce. La somme des lignes est ce coût.
   // ============================================================
-  const pieces = (liste: ChargeAtelier[]): LigneCoutAtelier[] => liste.map((c) => ({ type: 'depense', id: c.id, date: c.date, libelle: c.description, montant: c.montant, piece: c.piece, ...(c.total !== undefined && { total: c.total }) }))
+  const pieces = (liste: ChargeAtelier[]): LigneCoutAtelier[] => liste.map((c) => ({ type: c.nature === COMPTE_USURE ? 'bien' : 'depense', id: c.id, date: c.date, libelle: c.description, montant: c.montant, ...(c.piece && { piece: c.piece }), ...(c.total !== undefined && { total: c.total }) }))
   const valeur = (libelle: string, montant: number): LigneCoutAtelier[] => (arrondir(montant) !== 0 ? [{ type: 'valeur', id: null, date: null, libelle, montant: arrondir(montant) }] : [])
   const detail: Record<ModuleCompta, LigneCoutAtelier[]> = {
     potager: [
@@ -702,6 +721,8 @@ export async function computeCoutsProduction(userId: string, year: number) {
       // Dépenses du tableau de bord (cmsoez28o). Le coût total les compte toutes,
       // plus ce qui a été semé, épandu, mangé ou soigné sans achat enregistré.
       depensesComptables: round2(kpiCompta.depensesYtd),
+      /** Achats de biens durables retirés du coût, et ce que ces biens y mettent à la place. */
+      biens: { achats: round2(biens.achats), usure: round2(biens.usure), sorties: round2(biens.sorties) },
       ...coutsParPoste,
       coutAlimentation: elevageCoutAlim,
       coutSoins: elevageCoutSoins,

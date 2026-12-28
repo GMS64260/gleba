@@ -109,6 +109,8 @@ const LIBELLE_SOURCE: Record<string, string> = {
   intervention: 'une intervention culturale',
   intervention_travail: 'une intervention culturale',
   operation_arbre: 'une opération du verger',
+  emprunt_interets: 'une échéance d’emprunt',
+  emprunt_assurance: 'une échéance d’emprunt',
 }
 
 export function libelleSource(sourceType: string | null | undefined): string {

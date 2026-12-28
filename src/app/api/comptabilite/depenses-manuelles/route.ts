@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { refuserSiBienLie, suivreAchatDuBien } from '@/lib/comptabilite/immobilisations.server'
 import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
 import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
@@ -224,6 +225,7 @@ export async function PATCH(request: NextRequest) {
       await db.$queryRaw`SELECT id FROM depenses_manuelles WHERE id = ${id} AND user_id = ${session.user.id} FOR UPDATE`
       const courante = await db.depenseManuelle.findFirst({ where: { id, userId: session.user.id } })
       if (!courante) throw new ErreurReglement('Écriture introuvable. Actualisez les transactions.', 404)
+      await suivreAchatDuBien(db, session.user.id, id, { categorie: updates.categorie, date: updates.date })
       const retenu = accorderCredit(updateData, courante)
       const projection = await verifierPointageDetaille(db, session.user.id, cleMiroirReglement('depense', courante), updateData.montant ?? courante.montant, typeof retenu.paye === 'boolean' ? retenu.paye : undefined, { voulu: retenu.modeReglement as string | null | undefined, actuel: courante.modeReglement })
       // COM-03 (revue Codex du 2026-11-12) : HT et TVA se recalculent sur
@@ -280,6 +282,7 @@ export async function DELETE(request: NextRequest) {
       // Un dossier dont tous les versements sont annulés ne bloque plus la suppression.
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('depense', existing))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
+      await refuserSiBienLie(db, session.user.id, { depenseId: existing.id })
       await db.depenseManuelle.delete({ where: { id: existing.id, userId: session.user.id } })
     })
 
