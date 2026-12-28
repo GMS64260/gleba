@@ -5,7 +5,7 @@ import { refus, type ContexteId } from '@/lib/comptabilite/reponses-patrimoine'
 import { retirerSolde } from '@/lib/comptabilite/tresorerie.server'
 
 export async function DELETE(request: NextRequest, { params }: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const { id } = await params
   try {

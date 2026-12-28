@@ -9,7 +9,7 @@ import { AfficherPlus } from "@/components/ui/afficher-plus"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -25,10 +25,10 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { jourAffiche } from "@/lib/jour-civil"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { MODES_ENCAISSEMENT } from "@/lib/validations/reglement"
-import { Champ, ChampAteliers, Chiffre, decrireAteliers, enTexte, envoyerSaisie, lireParts, montantEn, partsEnSaisie, Refus, useEnvoi } from "./patrimoine-commun"
+import { Champ, ChampAteliers, Chiffre, decrireAteliers, DialogueSaisie, enTexte, envoyerSaisie, lireParts, montantEn, partsEnSaisie, Refus, useEnvoi } from "./patrimoine-commun"
 import { ReglementsDialog } from "./ReglementsDialog"
 
-type Lecture = { emprunts: FicheEmprunt[]; biens: { id: number; libelle: string }[]; devise: string; totaux: { restantDu: number; prochain: number; enRetard: number } }
+type Lecture = { emprunts: FicheEmprunt[]; biens: { id: number; libelle: string }[]; devise: string; totaux: { restantDu: number; prochain: number; enRetard: number; autreDevise: number } }
 type Ouverte = { type: "emprunt"; emprunt: FicheEmprunt | null } | { type: "paiement" | "annulation"; emprunt: FicheEmprunt; echeance: LigneEcheance }
 const ETATS: Record<LigneEcheance["etat"], string> = { payee: "Payée", partielle: "Payée en partie", retard: "En retard", a_venir: "À venir" }
 
@@ -55,14 +55,15 @@ export function Emprunts() {
             <Chiffre nom="Reste à rendre" note="Hors intérêts à venir">{argent(donnees.totaux.restantDu)}</Chiffre>
             <Chiffre nom="À payer sous 30 jours" note={donnees.totaux.enRetard > 0 ? <span className="text-amber-800">dont {argent(donnees.totaux.enRetard)} en retard</span> : undefined}>{argent(donnees.totaux.prochain)}</Chiffre>
           </dl>
+          {donnees.totaux.autreDevise > 0 && <p className="text-sm text-amber-800">Ces totaux laissent de côté les emprunts notés dans une autre devise.</p>}
           {donnees.emprunts.map((e) => <Pret key={e.id} e={e} peutEcrire={peutEcrire} ouvrir={setOuverte} onChange={() => void recharger()} />)}
         </>
       )}
-      <Dialog open={ouverte !== null} onOpenChange={(o) => !o && fermer()}>
+      <DialogueSaisie ouvert={ouverte !== null} onFermer={fermer}>
         {ouverte?.type === "emprunt" && donnees && <Fiche emprunt={ouverte.emprunt} biens={donnees.biens} devise={donnees.devise} onFait={changee} />}
         {ouverte?.type === "paiement" && <Paiement emprunt={ouverte.emprunt} echeance={ouverte.echeance} onFait={changee} />}
         {ouverte?.type === "annulation" && <Annulation emprunt={ouverte.emprunt} echeance={ouverte.echeance} onFait={changee} />}
-      </Dialog>
+      </DialogueSaisie>
     </main>
   )
 }
@@ -103,7 +104,7 @@ function Pret({ e, peutEcrire, ouvrir, onChange }: { e: FicheEmprunt; peutEcrire
                 <div className="min-w-0">
                   <p>{jourAffiche(l.date)} <span className={l.etat === "retard" || l.etat === "partielle" ? "text-amber-800" : "text-muted-foreground"}>{ETATS[l.etat]}{l.payeLe && l.payeLe !== l.date && ` le ${jourAffiche(l.payeLe)}`}{l.rapprochee && ", vue au relevé"}</span></p>
                   <p className="text-muted-foreground">Capital {argent(l.capital)}, intérêts {argent(l.interets)}{l.assurance > 0 && `, assurance ${argent(l.assurance)}`}. Reste {argent(l.restantDu)}</p>
-                  {peutEcrire && l.id !== prochaine?.id && (l.etat === "payee" || l.etat === "partielle"
+                  {peutEcrire && (l.id !== prochaine?.id || l.etat === "partielle") && (l.etat === "payee" || l.etat === "partielle"
                     ? <button type="button" className="py-2 text-primary underline underline-offset-2 sm:py-0.5" aria-label={`Annuler le paiement du ${jourAffiche(l.date)}`} onClick={() => ouvrir({ type: "annulation", emprunt: e, echeance: l })}>Annuler le paiement</button>
                     : <button type="button" className="py-2 text-primary underline underline-offset-2 sm:py-0.5" aria-label={`Noter le paiement du ${jourAffiche(l.date)}`} onClick={() => ouvrir({ type: "paiement", emprunt: e, echeance: l })}>Noter le paiement</button>)}
                 </div>
@@ -187,7 +188,7 @@ function Fiche({ emprunt, biens, devise, onFait }: { emprunt: FicheEmprunt | nul
   const argent = (n: number) => montantEn(n, emprunt?.devise ?? devise)
   const [f, setF] = React.useState(() => ({
     libelle: emprunt?.libelle ?? "", preteur: emprunt?.preteur ?? "", capital: emprunt ? enTexte(emprunt.capital) : "", deblocage: emprunt?.dateDeblocage ?? auj, taux: emprunt?.tauxAnnuel != null ? enTexte(emprunt.tauxAnnuel) : "",
-    enCours: emprunt?.reprise != null, repriseAu: emprunt?.reprise?.au ?? `${auj.slice(0, 4)}-01-01`, restant: emprunt?.reprise ? enTexte(emprunt.reprise.restant) : "", bien: emprunt?.bien ? String(emprunt.bien.id) : "", notes: emprunt?.notes ?? "",
+    enCours: emprunt?.reprise != null, repriseAu: emprunt?.reprise?.au ?? `${Number(auj.slice(0, 4)) - 1}-12-31`, restant: emprunt?.reprise ? enTexte(emprunt.reprise.restant) : "", bien: emprunt?.bien ? String(emprunt.bien.id) : "", notes: emprunt?.notes ?? "",
   }))
   const [ateliers, setAteliers] = React.useState(() => partsEnSaisie(emprunt?.ateliers ?? [{ atelier: "autre", part: 100 }]))
   const [lignes, setLignes] = React.useState<LigneSaisie[]>(() => (emprunt?.echeances ?? []).map((l) => ({ cle: String(l.id), id: l.id, date: l.date, capital: enTexte(l.capital), interets: enTexte(l.interets), assurance: enTexte(l.assurance), payee: l.etat === "payee" || l.etat === "partielle" })))
@@ -197,7 +198,7 @@ function Fiche({ emprunt, biens, devise, onFait }: { emprunt: FicheEmprunt | nul
   const payees = lignes.filter((l) => l.payee), rendu = payees.reduce((s, l) => s + cents(l.capital), 0)
   const du = f.enCours ? cents(f.restant) : cents(f.capital), prevu = lignes.reduce((s, l) => s + cents(l.capital), 0)
   /** Les échéances déjà payées ne bougent pas : un nouveau tableau remplace la suite. */
-  const remplacer = (nouvelles: Echeance[]) => { setLignes([...payees, ...nouvelles.map(enLigne)]); setErreur(null) }
+  const remplacer = (nouvelles: Echeance[]) => { setLignes([...payees, ...nouvelles.map(enLigne)].sort((a, b) => a.date.localeCompare(b.date))); setErreur(null) }
   const proposer = () => {
     const nombre = lireNombreSaisi(p.nombre), taux = f.taux.trim() ? lireNombreSaisi(f.taux) : 0
     if (!(du - rendu > 0)) return setErreur(f.enCours ? "Indiquez d’abord ce qu’il reste à rendre." : "Indiquez d’abord le capital emprunté.")
@@ -208,8 +209,9 @@ function Fiche({ emprunt, biens, devise, onFait }: { emprunt: FicheEmprunt | nul
   const coller = () => {
     const lu = lireEcheancierColle(colle ?? "")
     if (lu.erreur) return setErreur(lu.erreur)
-    const derniere = payees.at(-1)?.date
-    remplacer(lu.echeances.filter((e) => !derniere || e.date > derniere))
+    // Les échéances déjà payées sont gardées : leurs lignes du tableau ne comptent pas une seconde fois.
+    const dejaPayees = new Set(payees.map((x) => x.date))
+    remplacer(lu.echeances.filter((e) => !dejaPayees.has(e.date)))
     setColle(null)
   }
   const ligne = (cle: string, x: Partial<LigneSaisie>) => setLignes((l) => l.map((v) => (v.cle === cle ? { ...v, ...x } : v)))
@@ -247,8 +249,8 @@ function Fiche({ emprunt, biens, devise, onFait }: { emprunt: FicheEmprunt | nul
         <div className="space-y-3">
           <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0"><input type="checkbox" className="h-4 w-4" checked={f.enCours} disabled={payees.length > 0 || (emprunt?.verse?.recu ?? 0) > 0} onChange={(e) => changer({ enCours: e.target.checked })} />J’ai commencé à le rembourser avant de le suivre ici</label>
           {f.enCours && <div className="grid gap-4 sm:grid-cols-2">
-            <Champ id={`${id}-repris`} label="Suivi dans Gleba depuis le" aide="N’entrez que les échéances qui suivent ce jour, surtout si vous avez déjà noté les autres en dépenses."><Input id={`${id}-repris`} type="date" required value={f.repriseAu} onChange={(e) => changer({ repriseAu: e.target.value })} /></Champ>
-            <Champ id={`${id}-restant`} label="Capital restant ce jour-là"><ChampDecimal id={`${id}-restant`} required value={f.restant} onValeur={(v) => changer({ restant: v })} /></Champ>
+            <Champ id={`${id}-repris`} label="Comptes repris au soir du" aide="N’entrez que les échéances qui suivent ce jour, surtout si vous avez déjà noté les autres en dépenses."><Input id={`${id}-repris`} type="date" required value={f.repriseAu} onChange={(e) => changer({ repriseAu: e.target.value })} /></Champ>
+            <Champ id={`${id}-restant`} label="Capital restant ce soir-là"><ChampDecimal id={`${id}-restant`} required value={f.restant} onValeur={(v) => changer({ restant: v })} /></Champ>
           </div>}
         </div>
         <ChampAteliers id={`${id}-atelier`} valeur={ateliers} onChange={setAteliers} />

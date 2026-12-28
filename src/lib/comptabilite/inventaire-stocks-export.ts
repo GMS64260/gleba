@@ -11,7 +11,7 @@ export function csvInventaire(i: FicheInventaire): string {
   const lignes: (string | number | null)[][] = [
     ['Inventaire des stocks au', formatJourPiece(i.date)], ['État', STATUTS[i.statut] ?? i.statut], ['Édition', i.edition],
     ...(i.valideLe ? [['Validé le', formatJourPiece(i.valideLe), i.validePar]] : []), ...(i.motif ? [['Motif de la correction', i.motif]] : []), ...(i.notes ? [['Notes', i.notes]] : []),
-    [], ['Atelier', 'Famille', 'Catégorie', 'Article', 'Quantité selon Gleba', 'Quantité comptée', 'Écart', 'Unité', 'Coût unitaire', 'Méthode du coût', 'Valeur', 'Devise', 'Traitement', 'Note'],
+    [], ['Atelier', 'Famille', 'Catégorie', 'Article', `Quantité selon Gleba le ${formatJourPiece(i.releveLe)}`, 'Quantité comptée', 'Écart', 'Unité', 'Coût unitaire', 'Méthode du coût', 'Valeur', 'Devise', 'Traitement', 'Note'],
     ...i.contenu.map((l) => [
       MODULE_COMPTA_LABELS[l.atelier], FAMILLES_STOCK[l.famille].libelle, l.categorie, l.nom, l.releve, l.compte,
       l.releve !== null && l.compte !== null && i.releveLe === i.date ? Math.round((l.compte - l.releve) * 1000) / 1000 : null, l.unite,

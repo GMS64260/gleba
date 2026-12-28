@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appliquerHypothese, joursPrevus, mois, previsionSchema, projeter, SANS_HYPOTHESE, semaines, type Flux } from './tresorerie'
+import { appliquerHypothese, joursPrevus, mois, previsionSchema, projeter, reporterOccurrences, SANS_HYPOTHESE, semaines, type Flux } from './tresorerie'
 
 const flux = (jour: string, montant: number, nature: Flux['nature'] = 'autre_sortie'): Flux => ({ cle: `${jour}:${montant}`, jour, montant, statut: 'prevu', libelle: 'x', nature, atelier: 'autre', enRetardDepuis: null, lien: null, prevision: null, piece: null })
 /** Recette de la fiche : 2 000 € en janvier, 2 600 € de plants et d'aliment en février, 4 000 € au verger en septembre. */
@@ -35,6 +35,23 @@ describe('projection de trésorerie', () => {
   })
   it('sans découvert, rien n’est annoncé', () => {
     expect(projeter(100, [flux('2027-03-11', -100)], mois('2027-03-10', 1))).toMatchObject({ premierDecouvert: null, besoinMaximal: null, soldeFinal: 0 })
+  })
+})
+
+describe('échéances traitées, quand la prévision change', () => {
+  const reports = (jours: string[], p: Parameters<typeof reporterOccurrences>[1]) => [...reporterOccurrences(jours, p)]
+  it('du 5 au 10, du 5 au 28 : chacune reste dans son mois', () => {
+    expect(reports(['2027-02-05', '2027-03-05'], { jour: '2027-01-10', rythme: 'mois', jusquAu: null })).toEqual([['2027-02-05', '2027-02-10'], ['2027-03-05', '2027-03-10']])
+    expect(reports(['2027-02-05'], { jour: '2027-01-28', rythme: 'mois', jusquAu: null })).toEqual([['2027-02-05', '2027-02-28']])
+  })
+  it('sans jour voisin dans la nouvelle série, l’échéance n’a plus d’objet', () => {
+    expect(reports(['2027-02-05'], { jour: '2027-05-05', rythme: 'mois', jusquAu: null })).toEqual([['2027-02-05', null]])
+    expect(reports(['2027-02-05'], { jour: '2027-01-05', rythme: 'mois', jusquAu: '2027-01-31' })).toEqual([['2027-02-05', null]])
+  })
+  it('une prévision unique garde sa pièce où qu’elle aille ; deux échéances ne prennent pas le même jour', () => {
+    expect(reports(['2027-02-10'], { jour: '2027-09-01', rythme: 'unique', jusquAu: null })).toEqual([['2027-02-10', '2027-09-01']])
+    expect(reports(['2027-02-01', '2027-02-08'], { jour: '2027-02-08', rythme: 'mois', jusquAu: null })).toEqual([['2027-02-01', null], ['2027-02-08', '2027-02-08']])
+    expect(reports(['2027-02-01', '2027-02-08'], { jour: '2027-02-03', rythme: 'semaine', jusquAu: null })).toEqual([['2027-02-01', '2027-02-03'], ['2027-02-08', '2027-02-10']])
   })
 })
 

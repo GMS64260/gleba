@@ -5,7 +5,7 @@ import { refus } from '@/lib/comptabilite/reponses-patrimoine'
 import { chargerTresorerie } from '@/lib/comptabilite/tresorerie.server'
 
 export async function GET(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   try {
     return NextResponse.json({ data: await chargerTresorerie(session.user.id) })

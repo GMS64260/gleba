@@ -10,7 +10,7 @@ const motifSchema = z.object({ motif: z.string().trim().min(3, 'Indiquez pourquo
 
 export const POST = creationRejouable(corriger)
 async function corriger(request: NextRequest, contexte: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await lireId(contexte)
   if (!id) return INTROUVABLE('Inventaire')

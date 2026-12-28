@@ -154,6 +154,8 @@ interface BilanData {
     ecartEquilibrage: number
   }
   /** Ce que les biens durables font au résultat. */
+  /** Du bénéfice toutes taxes comprises au résultat du bilan, terme à terme. */
+  passage?: { benefice: number; taxe: number; achats: number; usure: number; sorties: number; stocks: number }
   biens?: { achats: number; amortissements: number; valeurDesSorties: number; sansFiche: number; pretsEnRetard: number }
   /** Dernier inventaire validé à cette date, et ce que sa variation fait au résultat. */
   stocks?: { date: string | null; variation: number; premier: boolean }
@@ -168,6 +170,16 @@ interface BilanData {
     capitalSaisi: boolean
     dispoSaisies: boolean
   }
+}
+
+/** Ce qui sépare le bénéfice affiché du résultat au bilan ; vide quand rien ne les sépare. */
+const LIBELLES_PASSAGE = {
+  taxe: 'TVA facturée, moins la TVA récupérée', achats: 'Achats de matériel durable, portés au bilan', usure: 'Usure de l’année des biens durables',
+  sorties: 'Valeur restante des biens vendus ou sortis', stocks: 'Variation des stocks inventoriés',
+} as const
+function lignesPassage(bilan: BilanData | null): { libelle: string; montant: number }[] {
+  const p = bilan?.passage
+  return p ? (Object.keys(LIBELLES_PASSAGE) as (keyof typeof LIBELLES_PASSAGE)[]).filter((c) => Math.abs(p[c]) >= 0.005).map((c) => ({ libelle: LIBELLES_PASSAGE[c], montant: p[c] })) : []
 }
 
 interface TVAData {
@@ -451,6 +463,12 @@ export default function RapportsPage() {
           csv += `Bénéfice${ttc};${d};${montantCsv(g.benefice)}\n`
         }
         if (stats.collecteTva) csv += `Note;;Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.\n`
+        const passage = groupes.length === 1 ? lignesPassage(bilanData) : []
+        if (passage.length) {
+          const d = libelleDevise(groupes[0].monnaie)
+          for (const l of passage) csv += `${celluleCsv(l.libelle)};${d};${montantCsv(l.montant)}\n`
+          csv += `Résultat de l'exercice au bilan;${d};${montantCsv(bilanData!.passif.resultatExercice)}\n`
+        }
         if (stats.margePercent !== null && groupes.length === 1) csv += `Marge;;${String(stats.margePercent).replace(".", ",")}%\n`
         for (const g of groupes) {
           csv += `\nRevenus par module;${libelleDevise(g.monnaie)};\n`
@@ -706,6 +724,25 @@ export default function RapportsPage() {
                 </div>
                 {stats.collecteTva && (
                   <p className="text-xs text-muted-foreground">Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.</p>
+                )}
+
+                {/* E66 — du bénéfice au résultat du bilan : une loupe sur ce que les cartes ne comptent pas. */}
+                {groupes.length === 1 && lignesPassage(bilanData).length > 0 && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Du bénéfice au résultat de l&apos;exercice</CardTitle>
+                      <CardDescription>Le bénéfice compte chaque achat en entier. Le bilan répartit le matériel durable sur ses années de service.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <Table>
+                        <TableBody>
+                          <TableRow><TableCell>{bilanData!.passage!.benefice >= 0 ? 'Bénéfice' : 'Perte'}{stats.collecteTva ? ', toutes taxes comprises' : ''}</TableCell><TableCell className="text-right tabular-nums">{formatEn(bilanData!.passage!.benefice, groupes[0].monnaie)}</TableCell></TableRow>
+                          {lignesPassage(bilanData).map((l) => <TableRow key={l.libelle}><TableCell>{l.libelle}</TableCell><TableCell className="text-right tabular-nums">{l.montant > 0 ? '+' : ''}{formatEn(l.montant, groupes[0].monnaie)}</TableCell></TableRow>)}
+                          <TableRow className="border-t-2"><TableCell className="font-bold">Résultat de l&apos;exercice au bilan</TableCell><TableCell className="text-right font-bold tabular-nums">{formatEn(bilanData!.passif.resultatExercice, groupes[0].monnaie)}</TableCell></TableRow>
+                        </TableBody>
+                      </Table>
+                    </CardContent>
+                  </Card>
                 )}
 
                 {/* Détail par module — TICKET cmsoevq3v/cmsoevq3q : « ventilation

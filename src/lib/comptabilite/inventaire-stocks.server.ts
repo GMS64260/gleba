@@ -4,7 +4,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION } from '@/lib/api/version-fich
 import { jourCivilStocke } from '@/lib/jour-civil'
 import prisma from '@/lib/prisma'
 import { deviseCouranteExploitation } from './devise-reglement'
-import { comparerInventaires, ligneInventaireSchema, manquesInventaire, proposerCout, fusionnerReleve, valeurInventaire, variationsEntre, type ComparaisonStocks, type FamilleStock, type InventaireValide, type LigneInventaire, type SaisieInventaire } from './inventaire-stocks'
+import { comparerInventaires, ligneInventaireSchema, manquesInventaire, NOTES_GLEBA, proposerCout, fusionnerReleve, valeurInventaire, variationsEntre, type ComparaisonStocks, type FamilleStock, type InventaireValide, type LigneInventaire, type SaisieInventaire } from './inventaire-stocks'
 import { MODULES_COMPTA, type ModuleCompta } from './modules'
 import { ErreurReglement } from './monnaie'
 import { computeStocksUnifies, type StockUnifieItem } from './stocks-unifies'
@@ -23,26 +23,35 @@ const famille = (categorie: string): FamilleStock => (APPROVISIONNEMENTS.include
 export function ligneDepuisStock(s: StockUnifieItem): LigneInventaire {
   const f = famille(s.categorie), quantite = Math.max(0, s.stock)
   const prix = s.valeur !== null && quantite > 0 ? s.valeur / quantite : null
-  const origine = prix === null ? null : f !== 'approvisionnement' ? 'vente' : s.valeurMethode === 'prix du catalogue' ? 'catalogue' : 'ferme'
+  // Seul un coût saisi pour ce stock est un prix d'achat ; le prix d'une fiche (catalogue, variété) reste indicatif.
+  const origine = prix === null ? null : f !== 'approvisionnement' ? 'vente' : s.valeurMethode === 'coût unitaire de la ferme' ? 'ferme' : 'catalogue'
   return {
     cle: s.id, categorie: s.categorie, famille: f, atelier: MODULES_COMPTA.includes(s.module as ModuleCompta) ? (s.module as ModuleCompta) : 'autre',
     nom: s.nom, unite: s.unite, releve: quantite, compte: null, ...proposerCout(prix, origine), accepte: false,
     // Un arbre planté est un bien durable ; une culture en terre ne se compte que si l'exploitant connaît ce qu'elle a coûté.
     // Un sachet pesé et compté a deux lignes dans Stocks, une seule valeur.
-    ...(s.valeurMethode?.startsWith('comptée avec') ? { traitement: 'exclu' as const, note: 'Même sachet que la ligne d’à côté.' }
-      : s.categorie === 'Arbres' ? { traitement: 'durable' as const, note: 'Plantation : sa valeur se suit dans Investissements.' }
-      : f === 'en_cours' ? { traitement: 'exclu' as const, note: 'Récolte à venir, pas encore un stock. Comptez-la si vous connaissez ce qu’elle a déjà coûté.', cout: null, methode: 'autre' as const }
+    ...(s.valeurMethode?.startsWith('comptée avec') ? { traitement: 'exclu' as const, note: NOTES_GLEBA.sachet }
+      : s.categorie === 'Arbres' ? { traitement: 'durable' as const, note: NOTES_GLEBA.plantation }
+      : f === 'en_cours' ? { traitement: 'exclu' as const, note: NOTES_GLEBA.en_cours, cout: null, methode: 'autre' as const }
       : { traitement: f === 'animaux' ? ('a_choisir' as const) : ('stock' as const), note: '' }),
   }
 }
-const relever = async (userId: string) => (await computeStocksUnifies(userId)).data.filter((s) => s.stock > 0).map(ligneDepuisStock)
+/** Médicaments en armoire : Comptabilité > Stocks ne les montre pas, une fin d'année les compte. */
+async function releverMedicaments(userId: string): Promise<LigneInventaire[]> {
+  const lots = await prisma.stockMedicamentElevage.findMany({ where: { userId, quantite: { gt: 0 } }, include: { produit: { select: { nom: true } } }, orderBy: [{ produit: { nom: 'asc' } }, { numeroLot: 'asc' }] })
+  return lots.map((m) => ({ cle: `medicament-${m.id}`, categorie: 'Médicaments', famille: 'approvisionnement', atelier: 'elevage', nom: `${m.produit.nom}, lot ${m.numeroLot}`, unite: m.unite, releve: m.quantite, compte: null, cout: null, methode: 'achat', accepte: false, traitement: 'stock', note: '' }))
+}
+const relever = async (userId: string) => {
+  const [stocks, medicaments] = await Promise.all([computeStocksUnifies(userId), releverMedicaments(userId)])
+  return [...stocks.data.filter((s) => s.stock > 0).map(ligneDepuisStock), ...medicaments]
+}
 
-export interface ResumeInventaire { id: number; date: string; statut: string; edition: number; valeur: number; lignes: number; auteur: string | null; valideLe: string | null; validePar: string | null; remplaceLe: string | null; motif: string | null }
-export interface FicheInventaire extends ResumeInventaire { devise: string; contenu: LigneInventaire[]; notes: string | null; version: number; releveLe: string; precedent: { id: number; date: string } | null; comparaison: ComparaisonStocks | null }
+export interface ResumeInventaire { id: number; date: string; devise: string; statut: string; edition: number; valeur: number; lignes: number; auteur: string | null; valideLe: string | null; validePar: string | null; remplaceLe: string | null; motif: string | null }
+export interface FicheInventaire extends ResumeInventaire { contenu: LigneInventaire[]; notes: string | null; version: number; releveLe: string; precedent: { id: number; date: string } | null; comparaison: ComparaisonStocks | null }
 
 type Ligne = Prisma.InventaireStockGetPayload<object>
 const resumer = (i: Ligne, contenu: LigneInventaire[]): ResumeInventaire => ({
-  id: i.id, date: jourSql(i.date), statut: i.statut, edition: i.edition, valeur: valeurInventaire(contenu) / 100, lignes: contenu.length, auteur: i.auteur,
+  id: i.id, date: jourSql(i.date), devise: i.devise, statut: i.statut, edition: i.edition, valeur: valeurInventaire(contenu) / 100, lignes: contenu.length, auteur: i.auteur,
   valideLe: i.valideLe?.toISOString() ?? null, validePar: i.validePar, remplaceLe: i.remplaceLe?.toISOString() ?? null, motif: i.motif,
 })
 export const lireInventaires = async (userId: string): Promise<ResumeInventaire[]> =>
@@ -55,9 +64,10 @@ export async function lireInventaire(userId: string, id: number): Promise<FicheI
   const i = await prisma.inventaireStock.findFirst({ where: { id, userId } })
   if (!i) return null
   const contenu = lireLignes(i.lignes)
-  const precedent = await prisma.inventaireStock.findFirst({ where: { userId, statut: 'valide', date: { lt: i.date } }, orderBy: { date: 'desc' } })
+  // Deux monnaies ne se comparent pas.
+  const avant = await prisma.inventaireStock.findFirst({ where: { userId, statut: 'valide', date: { lt: i.date } }, orderBy: { date: 'desc' } }), precedent = avant?.devise === i.devise ? avant : null
   return {
-    ...resumer(i, contenu), devise: i.devise, contenu, notes: i.notes, version: i.version, releveLe: jourCivilStocke(i.releveLe)!,
+    ...resumer(i, contenu), contenu, notes: i.notes, version: i.version, releveLe: jourCivilStocke(i.releveLe)!,
     precedent: precedent && { id: precedent.id, date: jourSql(precedent.date) }, comparaison: precedent && comparerInventaires(lireLignes(precedent.lignes), contenu),
   }
 }

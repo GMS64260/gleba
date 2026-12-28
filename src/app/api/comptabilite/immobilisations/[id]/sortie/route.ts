@@ -7,7 +7,7 @@ import { sortirImmobilisation } from '@/lib/comptabilite/immobilisations.server'
 import { INTROUVABLE, invalide, lireId, refus, versionDemandee, type ContexteId } from '@/lib/comptabilite/reponses-patrimoine'
 
 export async function PUT(request: NextRequest, contexte: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await lireId(contexte)
   if (!id) return INTROUVABLE('Bien')
@@ -21,7 +21,7 @@ export async function PUT(request: NextRequest, contexte: ContexteId) {
 }
 
 export async function DELETE(request: NextRequest, contexte: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await lireId(contexte)
   if (!id) return INTROUVABLE('Bien')

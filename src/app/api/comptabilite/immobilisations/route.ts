@@ -9,7 +9,7 @@ import { jourCivilStocke } from '@/lib/jour-civil'
 
 const ANNEE = /^(19[5-9]\d|20\d{2})$/
 export async function GET(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const annee = request.nextUrl.searchParams.get('annee'), ceSoir = jourCivilStocke(new Date())!
   if (annee !== null && !ANNEE.test(annee)) return NextResponse.json({ error: 'Choisissez une année valide.' }, { status: 400 })
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
 
 export const POST = creationRejouable(creer)
 async function creer(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const lu = immobilisationSchema.safeParse(await request.json().catch(() => null))
   if (!lu.success) return invalide(lu.error)

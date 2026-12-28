@@ -90,6 +90,17 @@ describe.skipIf(!BASE_JETABLE)('inventaire des stocks au coût', () => {
     expect((await fiche(id)).valeur).toBe(200)
   })
 
+  it('le prix d’une fiche variété reste à accepter, et les médicaments se comptent', async () => {
+    const espece = `radis-${randomUUID()}`, variete = `rose-${randomUUID()}`, produit = await prisma.produitVeterinaire.create({ data: { nom: `Vermifuge fictif ${randomUUID()}` } })
+    await prisma.espece.create({ data: { id: espece, nom: 'Radis fictif' } })
+    await prisma.variete.create({ data: { id: variete, especeId: espece, nom: 'Rose fictive', nomNormalise: variete, prixGraine: 80, unitePrixGraine: 'kg' } })
+    await prisma.userStockVariete.create({ data: { userId, varieteId: variete, stockGraines: 500 } })
+    await prisma.stockMedicamentElevage.create({ data: { userId, produitId: produit.id, numeroLot: 'L1', quantite: 3, unite: 'flacon' } })
+    const lignes = (await fiche(await commencer('2026-12-31'))).contenu
+    expect(lignes.find((l) => l.categorie === 'Graines')).toMatchObject({ cout: 0.08, methode: 'catalogue', accepte: false })
+    expect(lignes.find((l) => l.categorie === 'Médicaments')).toMatchObject({ releve: 3, unite: 'flacon', cout: null, traitement: 'stock', atelier: 'elevage' })
+  })
+
   it('une correction laisse deux éditions, et l’ancienne compte jusqu’à la validation', async () => {
     const { cloture } = await deuxInventaires()
     const nouvelle = (await appeler(corriger, `${I}/${cloture}/correction`, 'POST', { motif: 'Sac oublié' }, String(cloture))).data.id

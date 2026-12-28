@@ -4,7 +4,7 @@ import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import {
-  amortiAu, dotation, lirePartsAteliers, MOTIFS_SORTIE, natureImmobilisation, planAmortissement, presentAu, resultatSortie,
+  amortiAu, dotation, lirePartsAteliers, MOTIFS_SORTIE, natureImmobilisation, plafonnerSurAchat, planAmortissement, presentAu, resultatSortie,
   type AnneeAmortie, type BienDurable, type ImmobilisationDemandee, type MotifSortie, type NatureImmobilisation, type PartsAteliers, type SortieDemandee,
 } from './amortissements'
 import { deviseCouranteExploitation } from './devise-reglement'
@@ -18,7 +18,8 @@ import { lignesParAtelier } from './repartition-charges'
 
 type Db = Prisma.TransactionClient | typeof prisma
 /** Seule catégorie de dépense portée au bilan (`estMaterielImmobilise`). */
-const CATEGORIE_IMMOBILISEE = 'materiel'
+const CATEGORIE_IMMOBILISEE = 'materiel', CATEGORIE_CESSION = 'cession_materiel'
+const dit = (centimes: number) => `${(centimes / 100).toFixed(2).replace('.', ',')}`
 export const jourSql = (d: Date) => d.toISOString().slice(0, 10)
 const versDate = (jour: string) => new Date(`${jour}T00:00:00.000Z`)
 
@@ -29,16 +30,30 @@ export const lireBien = (i: Immobilisation): BienLu => ({
   reprise: i.repriseAu && i.repriseAmortiCentimes !== null ? { au: jourSql(i.repriseAu), amorti: entierCentimes(i.repriseAmortiCentimes) } : null,
   ateliers: lirePartsAteliers(i.ateliers), cedeLe: i.cedeLe ? jourSql(i.cedeLe) : null, motif: i.motifSortie && Object.hasOwn(MOTIFS_SORTIE, i.motifSortie) ? (i.motifSortie as MotifSortie) : null, venteId: i.venteId,
 })
-export const chargerBiens = async (userId: string, db: Db = prisma): Promise<BienLu[]> => (await db.immobilisation.findMany({ where: { userId }, orderBy: [{ dateAcquisition: 'desc' }, { id: 'desc' }] })).map(lireBien)
+/** Biens tels que les comptes les retiennent : jamais plus que leur achat. */
+export async function chargerBiens(userId: string, db: Db = prisma): Promise<BienLu[]> {
+  const lus = await db.immobilisation.findMany({ where: { userId }, orderBy: [{ dateAcquisition: 'desc' }, { id: 'desc' }] })
+  return plafonnerSurAchat(lus.map(lireBien), await montantsRetenus(db, userId, [...new Set(lus.flatMap((i) => (i.depenseId ? [i.depenseId] : [])))]))
+}
+/** Ce que chacun de ces achats porte au bilan, en centimes. */
+async function montantsRetenus(db: Db, userId: string, ids: readonly number[]): Promise<Map<number, number>> {
+  if (!ids.length) return new Map()
+  const [achats, historique, exploitation] = await Promise.all([
+    db.depenseManuelle.findMany({ where: { userId, id: { in: [...ids] }, comptable: true }, select: { id: true, date: true, montant: true, montantHT: true, tauxTVA: true } }),
+    chargerHistoriqueRegimeTva(db as Prisma.TransactionClient, userId), db.exploitation.findUnique({ where: { userId }, select: { regimeTva: true } }),
+  ])
+  return new Map(await Promise.all(achats.map(async (a): Promise<[number, number]> => [a.id, await montantRetenu(db, userId, a, historique, exploitation?.regimeTva ?? null)])))
+}
 
-/** Montant qu'un achat porte au bilan : hors taxe quand la ferme récupère la TVA, sinon tout le prix payé. */
+/** Montant qu'un achat ou une vente porte aux comptes : hors taxe quand la ferme est soumise à la TVA ce jour-là, sinon tout le prix. */
 export async function montantRetenu(db: Db, userId: string, d: { date: Date; montant: number; montantHT: number | null; tauxTVA: number }, historique?: Awaited<ReturnType<typeof chargerHistoriqueRegimeTva>>, regime?: string | null): Promise<number> {
   const h = historique ?? await chargerHistoriqueRegimeTva(db as Prisma.TransactionClient, userId)
   const actuel = regime !== undefined ? regime : (await db.exploitation.findUnique({ where: { userId }, select: { regimeTva: true } }))?.regimeTva
   return enCentimes(collecteTvaAu(h, d.date, actuel) ? d.montantHT ?? d.montant / (1 + d.tauxTVA / 100) : d.montant)
 }
 
-export interface AchatSansFiche { id: number; date: string; description: string; fournisseur: string | null; montant: number; montantRetenu: number; ateliers: PartsAteliers }
+/** `entame` : l'achat a déjà une fiche, et voici ce qu'elle laisse en charge de l'année. */
+export interface AchatSansFiche { id: number; date: string; description: string; fournisseur: string | null; montant: number; montantRetenu: number; entame: boolean; ateliers: PartsAteliers }
 export interface FicheBien extends Omit<BienLu, 'base' | 'reprise'> {
   montant: number; reprise: { au: string; amorti: number } | null; notes: string | null; version: number; auteur: string | null; creeLe: string
   plan: AnneeAmortie[]; amorti: number; net: number; dotationAnnee: number
@@ -50,10 +65,7 @@ export interface FicheBien extends Omit<BienLu, 'base' | 'reprise'> {
   historique: { le: string; par: string | null; quoi: string }[]
 }
 
-/** Prix de sortie hors taxe : celui de la vente reliée. */
-const prixVente = (v: { montant: number; montantHT: number | null } | null | undefined) => (v ? enCentimes(v.montantHT ?? v.montant) : 0)
-
-export async function lireImmobilisations(userId: string, jour: string): Promise<{ biens: FicheBien[]; aCompleter: AchatSansFiche[]; ventes: { id: number; date: string; description: string; montant: number }[]; devise: string; totaux: { brut: number; amorti: number; net: number; dotation: number } }> {
+export async function lireImmobilisations(userId: string, jour: string): Promise<{ biens: FicheBien[]; aCompleter: AchatSansFiche[]; ventes: { id: number; date: string; description: string; montant: number }[]; devise: string; totaux: { brut: number; amorti: number; net: number; dotation: number; autreDevise: number } }> {
   const annee = Number(jour.slice(0, 4))
   const [lues, exploitation, historiqueTva, achats, cles] = await Promise.all([
     prisma.immobilisation.findMany({ where: { userId }, orderBy: [{ dateAcquisition: 'desc' }, { id: 'desc' }], include: { depense: true, vente: true, emprunts: { select: { id: true, libelle: true } } } }),
@@ -63,35 +75,47 @@ export async function lireImmobilisations(userId: string, jour: string): Promise
     chargerCles(userId),
   ])
   const retenu = (d: { date: Date; montant: number; montantHT: number | null; tauxTVA: number }) => montantRetenu(prisma, userId, d, historiqueTva, exploitation?.regimeTva ?? null)
-  const parAchat = new Map<number, number>()
-  for (const i of lues) if (i.depenseId) parAchat.set(i.depenseId, (parAchat.get(i.depenseId) ?? 0) + entierCentimes(i.montantCentimes))
+  const parAchat = new Map<number, number>(), retenus = new Map<number, number>()
+  for (const i of lues) if (i.depense) {
+    parAchat.set(i.depense.id, (parAchat.get(i.depense.id) ?? 0) + entierCentimes(i.montantCentimes))
+    if (!retenus.has(i.depense.id)) retenus.set(i.depense.id, await retenu(i.depense))
+  }
+  const comptes = new Map(plafonnerSurAchat(lues.map(lireBien), retenus).map((b) => [b.id, b]))
+  // Le prix de sortie est celui que la vente porte aux comptes.
+  const prixVente = async (v: Parameters<typeof retenu>[0] | null) => (v ? retenu(v) : 0)
+  const devise = deviseCouranteExploitation(exploitation)
   const biens = await Promise.all(lues.map(async (i): Promise<FicheBien> => {
-    const b = lireBien(i), amorti = amortiAu(b, jour), present = presentAu(b, jour)
-    const plafond = i.depense ? await retenu(i.depense) : null
+    const b = comptes.get(i.id)!, prixSortie = await prixVente(i.vente), amorti = amortiAu(b, jour), present = presentAu(b, jour)
+    const plafond = i.depenseId ? retenus.get(i.depenseId) ?? null : null, fiche = entierCentimes(i.montantCentimes)
     const { base, ...reste } = b
     return {
-      ...reste, montant: base / 100, reprise: b.reprise && { au: b.reprise.au, amorti: b.reprise.amorti / 100 }, notes: i.notes, version: i.version, auteur: i.auteur, creeLe: i.createdAt.toISOString(),
+      ...reste, montant: fiche / 100, reprise: b.reprise && { au: b.reprise.au, amorti: b.reprise.amorti / 100 }, notes: i.notes, version: i.version, auteur: i.auteur, creeLe: i.createdAt.toISOString(),
       plan: planAmortissement(b).map((a) => ({ annee: a.annee, dotation: a.dotation / 100, amorti: a.amorti / 100, net: a.net / 100 })),
       amorti: amorti / 100, net: present ? (base - amorti) / 100 : 0, dotationAnnee: dotation(b, annee, jour) / 100,
       achat: i.depense && { id: i.depense.id, description: i.depense.description, date: jourCivilStocke(i.depense.date)!, montant: i.depense.montant, numeroPiece: i.depense.numeroPiece, pjUrl: i.depense.pjUrl },
-      sortie: b.cedeLe ? (() => { const prix = prixVente(i.vente), r = resultatSortie(b, prix); return { net: r.net / 100, prix: prix / 100, ecart: r.ecart / 100, vente: i.vente && { id: i.vente.id, description: i.vente.description, date: jourCivilStocke(i.vente.date)! } } })() : null,
+      sortie: b.cedeLe ? (() => { const prix = prixSortie, r = resultatSortie(b, prix); return { net: r.net / 100, prix: prix / 100, ecart: r.ecart / 100, vente: i.vente && { id: i.vente.id, description: i.vente.description, date: jourCivilStocke(i.vente.date)! } } })() : null,
       emprunts: i.emprunts,
-      alerte: plafond !== null && parAchat.get(i.depenseId!)! > plafond ? 'L’achat vaut maintenant moins que le montant retenu. Vérifiez l’un des deux.'
-        : b.motif === 'vente' && !i.vente ? 'La vente de ce bien n’est pas reliée : son prix compte pour zéro.' : null,
+      alerte: plafond !== null && parAchat.get(i.depenseId!)! > plafond ? `L’achat ne vaut plus que ${dit(plafond)} : les comptes retiennent ${dit(base)} pour ce bien. Corrigez sa fiche ou l’achat.`
+        : b.motif === 'vente' && !i.vente ? 'Vendu sur facture : son prix est dans vos ventes, le gain ou la perte n’est pas calculé ici.' : null,
       historique: (Array.isArray(i.historique) ? i.historique : []) as FicheBien['historique'],
     }
   }))
   const aCompleter: AchatSansFiche[] = []
-  for (const d of achats) if (d.immobilisations.length === 0) {
-    const montant = await retenu(d)
-    if (montant > 0) aCompleter.push({ id: d.id, date: jourCivilStocke(d.date)!, description: d.description, fournisseur: d.fournisseurNom, montant: d.montant, montantRetenu: montant / 100, ateliers: partsDeLAchat(d, cles.get(d.id)) })
+  for (const d of achats) {
+    const entame = d.immobilisations.length > 0, montant = await retenu(d) - d.immobilisations.reduce((s, i) => s + entierCentimes(i.montantCentimes), 0)
+    if (montant > 0) aCompleter.push({ entame, id: d.id, date: jourCivilStocke(d.date)!, description: d.description, fournisseur: d.fournisseurNom, montant: d.montant, montantRetenu: montant / 100, ateliers: partsDeLAchat(d, cles.get(d.id)) })
   }
-  const presents = lues.map(lireBien).filter((b) => presentAu(b, jour)), brut = presents.reduce((s, b) => s + b.base, 0), amorti = presents.reduce((s, b) => s + amortiAu(b, jour), 0)
+  // Un bien noté dans une autre monnaie s'affiche, sans entrer dans ces totaux.
+  const memeDevise = [...comptes.values()].filter((b) => b.devise === devise), presents = memeDevise.filter((b) => presentAu(b, jour)), brut = presents.reduce((s, b) => s + b.base, 0), amorti = presents.reduce((s, b) => s + amortiAu(b, jour), 0)
   const dejaReliees = new Set(lues.flatMap((i) => (i.venteId ? [i.venteId] : [])))
-  const ventes = (await prisma.venteManuelle.findMany({ where: { userId, auto: false, montant: { gt: 0 }, date: { gte: versDate(`${annee - 1}-01-01`) } }, select: { id: true, date: true, description: true, montant: true, montantHT: true, categorie: true }, orderBy: { date: 'desc' }, take: 300 }))
-    .filter((v) => !dejaReliees.has(v.id)).sort((a, b) => Number(b.categorie === 'cession_materiel') - Number(a.categorie === 'cession_materiel'))
-    .map((v) => ({ id: v.id, date: jourCivilStocke(v.date)!, description: v.description, montant: prixVente(v) / 100 }))
-  return { biens, aCompleter, ventes, devise: deviseCouranteExploitation(exploitation), totaux: { brut: brut / 100, amorti: amorti / 100, net: (brut - amorti) / 100, dotation: lues.map(lireBien).reduce((s, b) => s + dotation(b, annee, jour), 0) / 100 } }
+  // Les ventes de matériel d'abord, sans limite d'âge ; les autres, des deux dernières années.
+  const libres = { userId, auto: false, montant: { gt: 0 }, id: { notIn: [...dejaReliees] } }, champs = { id: true, date: true, description: true, montant: true, montantHT: true, tauxTVA: true } as const
+  const [cessions, autres] = await Promise.all([
+    prisma.venteManuelle.findMany({ where: { ...libres, categorie: CATEGORIE_CESSION }, select: champs, orderBy: { date: 'desc' }, take: 200 }),
+    prisma.venteManuelle.findMany({ where: { ...libres, categorie: { not: CATEGORIE_CESSION }, date: { gte: versDate(`${annee - 1}-01-01`) } }, select: champs, orderBy: { date: 'desc' }, take: 200 }),
+  ])
+  const ventes = await Promise.all([...cessions, ...autres].map(async (v) => ({ id: v.id, date: jourCivilStocke(v.date)!, description: v.description, montant: (await retenu(v)) / 100 })))
+  return { biens, aCompleter, ventes, devise, totaux: { autreDevise: comptes.size - memeDevise.length, brut: brut / 100, amorti: amorti / 100, net: (brut - amorti) / 100, dotation: memeDevise.reduce((s, b) => s + dotation(b, annee, jour), 0) / 100 } }
 }
 
 /** Ateliers de l'achat : sa clé de partage s'il en a une, sinon le sien. */
@@ -159,8 +183,11 @@ export async function sortirImmobilisation(userId: string, auteur: string | null
     if (demande.cedeLe < jourSql(i.dateAcquisition) || (i.repriseAu && demande.cedeLe <= jourSql(i.repriseAu))) throw new ErreurReglement(i.repriseAu ? 'La sortie doit suivre la reprise de ce bien.' : 'La sortie ne peut pas précéder l’achat.', 400)
     if (demande.cedeLe > jourCivilStocke(new Date())!) throw new ErreurReglement('La sortie ne peut pas être datée dans le futur.', 400)
     if (demande.venteId !== null) {
+      await tx.$queryRaw`SELECT id FROM ventes_manuelles WHERE id = ${demande.venteId} AND user_id = ${userId} FOR UPDATE`
       const vente = await tx.venteManuelle.findFirst({ where: { id: demande.venteId, userId, auto: false }, include: { biensCedes: { select: { id: true } } } })
       if (!vente || vente.biensCedes.length) throw new ErreurReglement('Cette vente n’est plus disponible. Rechargez la page.', 409)
+      const annee = jourCivilStocke(vente.date)!.slice(0, 4)
+      if (annee !== demande.cedeLe.slice(0, 4)) throw new ErreurReglement(`La vente est de ${annee} : la sortie tombe la même année, sinon le prix et la valeur du bien ne se compensent pas.`, 400)
     }
     await tx.immobilisation.update({ where: { id }, data: { cedeLe: versDate(demande.cedeLe), motifSortie: demande.motif, venteId: demande.venteId, ...INCREMENT_VERSION, historique: noter(i.historique, auteur, `${MOTIFS_SORTIE[demande.motif]} le ${demande.cedeLe.split('-').reverse().join('/')}.`) } })
   })
@@ -180,14 +207,25 @@ export async function refuserSiBienLie(db: Prisma.TransactionClient, userId: str
   if (i) throw new ErreurReglement('depenseId' in lien ? `Cet achat porte la fiche du bien « ${i.libelle} ». Supprimez d’abord la fiche dans Comptabilité > Investissements.` : `Cette vente est celle du bien « ${i.libelle} ». Annulez d’abord sa sortie dans Comptabilité > Investissements.`, 409)
 }
 
+/** Une vente reliée à la sortie d'un bien reste dans la même année. À appeler avant d'écrire la vente. */
+export async function suivreVenteDuBien(db: Db, userId: string, venteId: number, date: Date | undefined): Promise<void> {
+  const i = date && (await db.immobilisation.findFirst({ where: { userId, venteId }, select: { libelle: true, cedeLe: true } }))
+  if (i?.cedeLe && jourSql(i.cedeLe).slice(0, 4) !== jourCivilStocke(date!)!.slice(0, 4)) throw new ErreurReglement(`Cette vente est celle du bien « ${i.libelle} », sorti le ${jourSql(i.cedeLe).split('-').reverse().join('/')} : elle reste dans la même année. Annulez d’abord cette sortie dans Comptabilité > Investissements.`, 409)
+}
+
 /**
  * Un achat relié à une fiche garde sa catégorie (elle décide de sa TVA et de son
- * compte) ; sa date reste celle du bien. À appeler avant d'écrire la dépense.
+ * compte) ; sa date reste celle du bien, et son montant (`apres`) couvre toujours
+ * ses fiches. À appeler avant d'écrire la dépense.
  */
-export async function suivreAchatDuBien(db: Prisma.TransactionClient, userId: string, depenseId: number, change: { categorie?: string; date?: Date }): Promise<void> {
-  if (change.categorie === undefined && change.date === undefined) return
+export async function suivreAchatDuBien(db: Prisma.TransactionClient, userId: string, depenseId: number, change: { categorie?: string; date?: Date }, apres?: { date: Date; montant: number; montantHT: number | null; tauxTVA: number }): Promise<void> {
+  if (change.categorie === undefined && change.date === undefined && !apres) return
   const biens = await db.immobilisation.findMany({ where: { userId, depenseId } })
   if (!biens.length) return
+  if (apres) {
+    const retenu = await montantRetenu(db, userId, apres), fiches = biens.reduce((s, b) => s + entierCentimes(b.montantCentimes), 0)
+    if (retenu < fiches) throw new ErreurReglement(`Les biens de cet achat valent ${dit(fiches)}, et il n’en porterait plus que ${dit(retenu)} hors taxe récupérée. Corrigez d’abord leurs fiches dans Comptabilité > Investissements.`, 409)
+  }
   if (change.categorie !== undefined && !estMaterielImmobilise(change.categorie)) throw new ErreurReglement(`Cet achat porte la fiche du bien « ${biens[0].libelle} » : il reste dans « Matériel agricole ». Supprimez d’abord la fiche dans Comptabilité > Investissements.`, 409)
   const jour = change.date && jourCivilStocke(change.date)!
   if (!jour || biens.every((b) => jourSql(b.dateAcquisition) === jour)) return

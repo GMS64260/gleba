@@ -10,7 +10,7 @@ import { jourSchema } from '@/lib/comptabilite/tresorerie'
 const ouvertureSchema = z.object({ jour: jourSchema, vide: z.boolean().default(false) })
 
 export async function GET(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   try {
     return NextResponse.json({ data: await lireInventaires(session.user.id) })
@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
 
 export const POST = creationRejouable(creer)
 async function creer(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const lu = ouvertureSchema.safeParse(await request.json().catch(() => null))
   if (!lu.success) return invalide(lu.error)

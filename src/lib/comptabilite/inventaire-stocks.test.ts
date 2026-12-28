@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comparerInventaires, ecrituresStocks, fusionnerReleve, ligneInventaireSchema, manqueLigne, manquesInventaire, proposerCout, saisieInventaireSchema, valeurInventaire, valeurLigne, variationsEntre, type LigneInventaire } from './inventaire-stocks'
+import { comparerInventaires, ecrituresStocks, fusionnerReleve, ligneInventaireSchema, manqueLigne, manquesInventaire, NOTES_GLEBA, proposerCout, saisieInventaireSchema, valeurInventaire, valeurLigne, variationsEntre, type LigneInventaire } from './inventaire-stocks'
 
 const ligne = (plus: Partial<LigneInventaire> = {}): LigneInventaire => ({ cle: 'aliment-orge', categorie: 'Aliments', famille: 'approvisionnement', atelier: 'elevage', nom: 'Orge', unite: 'kg', releve: 400, compte: 400, cout: 0.5, methode: 'achat', accepte: false, traitement: 'stock', note: '', ...plus })
 
@@ -24,6 +24,7 @@ describe('ce qui manque avant de valider', () => {
     ['estimation acceptée', { methode: 'vente_decote', accepte: true }, null],
     ['prix du catalogue', { methode: 'catalogue' }, /accepter/],
     ['méthode libre sans explication', { methode: 'autre' }, /Expliquez/],
+    ['méthode libre, sous la note écrite par Gleba', { methode: 'autre', note: NOTES_GLEBA.en_cours }, /Expliquez/],
     ['méthode libre expliquée', { methode: 'autre', note: 'Facture de mars' }, null],
     ['animaux sans choix', { traitement: 'a_choisir' }, /élevage/],
     ['écartée, donc jamais bloquante', { traitement: 'exclu', compte: null, cout: null }, null],
@@ -85,7 +86,20 @@ describe('variation', () => {
   })
 })
 
+describe('homonymes', () => {
+  it('la clé passe avant le nom : chaque lot retrouve le sien', () => {
+    const c = comparerInventaires([ligne({ cle: 'a', compte: 10 }), ligne({ cle: 'b', compte: 20 })], [ligne({ cle: 'neuf', compte: 10 }), ligne({ cle: 'a', compte: 20 })])
+    expect(c.causes.map((x) => x.variation)).toEqual([500, -500])
+  })
+})
+
 describe('saisie', () => {
+  it('relue dans une autre unité, une ligne se recompte ; le pluriel n’y change rien', () => {
+    const [panier, graine] = fusionnerReleve([ligne({ cle: 'a', unite: 'panier', compte: 10, cout: 12, accepte: true }), ligne({ cle: 'b', unite: 'graines', compte: 5 })], [ligne({ cle: 'a', unite: 'kg', releve: 40, compte: null, cout: 2 }), ligne({ cle: 'b', unite: 'graine', releve: 1, compte: null })])
+    expect(panier).toMatchObject({ unite: 'kg', releve: 40, compte: null, cout: 2, accepte: false })
+    expect(graine).toMatchObject({ unite: 'graine', releve: 1, compte: 5 })
+  })
+
   it('relit Gleba sans perdre le comptage', () => {
     const lues = fusionnerReleve(
       [ligne({ compte: 390 }), ligne({ cle: 'disparu', nom: 'Son', compte: 5 }), ligne({ cle: 'libre:1', nom: 'Gazole', releve: null })],

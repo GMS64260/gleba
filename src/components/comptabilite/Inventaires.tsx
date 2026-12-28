@@ -13,7 +13,6 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EchecChargement } from "@/components/verger/EchecChargement"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
-import { useDevise } from "@/hooks/use-devise"
 import type { ResumeInventaire } from "@/lib/comptabilite/inventaire-stocks.server"
 import { todayLocalISO } from "@/lib/format-utils"
 import { jourAffiche } from "@/lib/jour-civil"
@@ -25,7 +24,7 @@ export const finDExercice = (aujourdhui: string) => (aujourdhui.endsWith("-12-31
 export function Inventaires() {
   const { donnees, erreur, recharger } = useChargement<ResumeInventaire[]>("inventaires", (signal) => lireJson<{ data: ResumeInventaire[] }>("/api/comptabilite/inventaires", signal).then((r) => r.data))
   const [ouvrir, setOuvrir] = React.useState(false)
-  const peutEcrire = usePeutEcrire(), devise = useDevise() ?? "EUR"
+  const peutEcrire = usePeutEcrire()
   const actifs = donnees?.filter((i) => i.statut !== "remplace") ?? [], remplaces = donnees?.filter((i) => i.statut === "remplace") ?? []
   return (
     <main className="container mx-auto max-w-4xl space-y-5 px-4 py-6">
@@ -45,10 +44,10 @@ export function Inventaires() {
             <ul className="divide-y">{actifs.map((i) => (
               <li key={i.id} className="flex items-center justify-between gap-3 py-3">
                 <div className="min-w-0"><p className="font-medium"><Link href={`/comptabilite/inventaires/${i.id}`} className="text-primary underline underline-offset-2">Stock au {jourAffiche(i.date)}</Link></p><p className="break-words text-sm text-muted-foreground">{i.statut === "valide" ? `Validé le ${jourAffiche(i.valideLe)}${i.validePar ? ` par ${i.validePar}` : ""}` : i.edition > 1 ? `Correction en cours : ${i.motif}` : "En cours de comptage"}{i.statut === "valide" && i.edition > 1 && `, édition ${i.edition}`}</p></div>
-                <p className="shrink-0 font-medium tabular-nums">{montantEn(i.valeur, devise)}</p>
+                <p className="shrink-0 font-medium tabular-nums">{montantEn(i.valeur, i.devise)}</p>
               </li>
             ))}</ul>
-            {remplaces.length > 0 && <details className="text-sm"><summary className="cursor-pointer py-2 text-primary">Éditions remplacées ({remplaces.length})</summary><ul className="space-y-1 text-muted-foreground">{remplaces.map((i) => <li key={i.id}><Link href={`/comptabilite/inventaires/${i.id}`} className="text-primary underline underline-offset-2">Stock au {jourAffiche(i.date)}, édition {i.edition}</Link>, {montantEn(i.valeur, devise)}, remplacée le {jourAffiche(i.remplaceLe)}</li>)}</ul></details>}
+            {remplaces.length > 0 && <details className="text-sm"><summary className="cursor-pointer py-2 text-primary">Éditions remplacées ({remplaces.length})</summary><ul className="space-y-1 text-muted-foreground">{remplaces.map((i) => <li key={i.id}><Link href={`/comptabilite/inventaires/${i.id}`} className="text-primary underline underline-offset-2">Stock au {jourAffiche(i.date)}, édition {i.edition}</Link>, {montantEn(i.valeur, i.devise)}, remplacée le {jourAffiche(i.remplaceLe)}</li>)}</ul></details>}
           </CardContent>
         </Card>
       )}

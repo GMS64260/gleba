@@ -9,7 +9,7 @@ import { AfficherPlus } from "@/components/ui/afficher-plus"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -21,11 +21,10 @@ import { useToast } from "@/hooks/use-toast"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
 import { appliquerHypothese, mois, NATURES_PREVISION, projeter, RYTHMES, semaines, STATUTS_FLUX, type Flux, type NaturePrevision, type Poche, type PrevisionLue, type Rythme, type Tresorerie as Lecture } from "@/lib/comptabilite/tresorerie"
 import type { CandidatPrevision } from "@/lib/comptabilite/tresorerie.server"
-import { todayLocalISO } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
 import { jourAffiche } from "@/lib/jour-civil"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
-import { Champ, enTexte, envoyerSaisie, montantEn, Refus, useEnvoi } from "./patrimoine-commun"
+import { Champ, DialogueSaisie, enTexte, envoyerSaisie, montantEn, Refus, useEnvoi } from "./patrimoine-commun"
 
 type Ouverte = { type: "solde"; poche: Poche | null } | { type: "prevision"; prevision: PrevisionLue | null } | { type: "traiter"; flux: Flux }
 const MOIS = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" })
@@ -61,11 +60,11 @@ export function Tresorerie() {
           )}
         </>
       )}
-      <Dialog open={ouverte !== null} onOpenChange={(o) => !o && fermer()}>
-        {ouverte?.type === "solde" && donnees && <Solde poche={ouverte.poche} poches={donnees.depart.poches} onFait={changee} />}
+      <DialogueSaisie ouvert={ouverte !== null} onFermer={fermer}>
+        {ouverte?.type === "solde" && donnees && <Solde poche={ouverte.poche} poches={donnees.depart.poches} auj={donnees.jour} onFait={changee} />}
         {ouverte?.type === "prevision" && <Prevision prevision={ouverte.prevision} onFait={changee} />}
-        {ouverte?.type === "traiter" && <Traiter flux={ouverte.flux} argent={argent} onFait={changee} />}
-      </Dialog>
+        {ouverte?.type === "traiter" && <Traiter flux={ouverte.flux} auj={donnees!.jour} argent={argent} onFait={changee} />}
+      </DialogueSaisie>
     </main>
   )
 }
@@ -89,7 +88,7 @@ function Projections({ t, argent, ouvrir }: { t: Lecture; argent: (c: number) =>
           <p className="text-sm text-muted-foreground">au {jourAffiche(t.jour)}{t.depart.horsReleve !== 0 && `, dont ${argent(t.depart.horsReleve)} pas encore au relevé`}</p>
           {annee.premierDecouvert ? (
             <p className="font-medium text-red-700">{annee.premierDecouvert.jour === t.jour ? "Il manque" : "Il manquera"} {argent(annee.premierDecouvert.manque)} {annee.premierDecouvert.jour === t.jour ? "aujourd’hui" : `le ${jourAffiche(annee.premierDecouvert.jour)}`}.{annee.besoinMaximal && annee.besoinMaximal.montant > annee.premierDecouvert.manque && ` Au plus fort, ${argent(annee.besoinMaximal.montant)} à trouver, le ${jourAffiche(annee.besoinMaximal.jour)}.`}</p>
-          ) : <p className="font-medium text-emerald-800">Aucun découvert prévu sur douze mois.</p>}
+          ) : <p className="font-medium text-emerald-800">Aucun découvert prévu jusqu’au {jourAffiche(annee.periodes.at(-1)!.au)}{t.manques.some((m) => m.cle.startsWith("solde:")) && ", sans compter les comptes sans solde relevé"}.</p>}
           {reference && <p className="text-sm text-muted-foreground">Sans cet essai : {reference.premierDecouvert ? `il manquerait ${argent(reference.premierDecouvert.manque)} le ${jourAffiche(reference.premierDecouvert.jour)}` : "aucun découvert"}. Rien n’est enregistré.</p>}
         </>}
       </section>
@@ -234,8 +233,9 @@ function Previsions({ t, argent, peutEcrire, ouvrir, onChange }: { t: Lecture; a
   )
 }
 
-function Solde({ poche, poches, onFait }: { poche: Poche | null; poches: Poche[]; onFait: () => void }) {
-  const id = React.useId(), { toast } = useToast(), { erreur, setErreur, envoi, envoyer } = useEnvoi(), auj = todayLocalISO()
+/** `auj` : le jour du serveur, qui décide ; celui de l'appareil peut le devancer outre-mer. */
+function Solde({ poche, poches, auj, onFait }: { poche: Poche | null; poches: Poche[]; auj: string; onFait: () => void }) {
+  const id = React.useId(), { toast } = useToast(), { erreur, setErreur, envoi, envoyer } = useEnvoi()
   const banques = poches.filter((p) => p.type === "banque")
   const [cible, setCible] = React.useState(poche ? poche.id ?? "caisse" : banques[0]?.id ?? "nouveau"), [nom, setNom] = React.useState("Compte courant"), [jour, setJour] = React.useState(auj), [montant, setMontant] = React.useState("")
   const enregistrer = () => {
@@ -306,10 +306,11 @@ function Prevision({ prevision, onFait }: { prevision: PrevisionLue | null; onFa
   )
 }
 
-function Traiter({ flux: f, argent, onFait }: { flux: Flux; argent: (c: number) => string; onFait: () => void }) {
-  const id = React.useId(), { toast } = useToast(), { erreur, setErreur, envoi, envoyer } = useEnvoi(), auj = todayLocalISO(), p = f.prevision
+function Traiter({ flux: f, auj, argent, onFait }: { flux: Flux; auj: string; argent: (c: number) => string; onFait: () => void }) {
+  const id = React.useId(), { toast } = useToast(), { erreur, setErreur, envoi, envoyer } = useEnvoi(), p = f.prevision
   const [geste, setGeste] = React.useState<"relier" | "deplacer" | "abandonner">(p ? "relier" : "deplacer"), [jour, setJour] = React.useState(""), [montant, setMontant] = React.useState(enTexte(Math.abs(f.montant) / 100)), [choix, setChoix] = React.useState("")
-  const { donnees: candidats, erreur: panne, recharger } = useChargement<CandidatPrevision[]>(p && geste === "relier" ? `candidats:${p.id}:${p.occurrence}` : null, (signal) => lireJson<{ data: CandidatPrevision[] }>(`/api/comptabilite/tresorerie/occurrences?previsionId=${encodeURIComponent(p!.id)}&occurrence=${p!.occurrence}`, signal).then((r) => r.data))
+  const { donnees: lus, erreur: panne, recharger } = useChargement<{ candidats: CandidatPrevision[]; autres: number }>(p && geste === "relier" ? `candidats:${p.id}:${p.occurrence}` : null, (signal) => lireJson<{ data: { candidats: CandidatPrevision[]; autres: number } }>(`/api/comptabilite/tresorerie/occurrences?previsionId=${encodeURIComponent(p!.id)}&occurrence=${p!.occurrence}`, signal).then((r) => r.data))
+  const candidats = lus?.candidats
   const enregistrer = () => {
     const n = lireNombreSaisi(montant)
     if (geste === "deplacer" && (!jour || jour < auj)) return setErreur("Choisissez un jour à venir.")
@@ -334,7 +335,7 @@ function Traiter({ flux: f, argent, onFait }: { flux: Flux; argent: (c: number) 
           {!!panne && <EchecChargement message="Les pièces n’ont pas pu être lues." onReessayer={() => void recharger()} />}
           {!candidats && !panne && <Skeleton className="h-10 w-full" />}
           {candidats && (candidats.length === 0 ? <p className="text-sm text-muted-foreground">Aucune pièce proche de cette date. Notez-la d’abord dans <Link href="/comptabilite/transactions" className="text-primary underline">Transactions</Link>, ou importez le relevé.</p>
-            : <Champ id={`${id}-piece`} label="Pièce"><SelectNatif id={`${id}-piece`} value={choix} onChange={(e) => setChoix(e.target.value)}><option value="">Choisir…</option>{candidats.map((c) => <option key={`${c.type}|${c.reference}`} value={`${c.type}|${c.reference}`}>{jourAffiche(c.jour)} · {argent(c.montant)} · {c.libelle}</option>)}</SelectNatif></Champ>)}
+            : <Champ id={`${id}-piece`} label="Pièce" aide={lus!.autres > 0 ? `Les 40 plus proches par la date et le montant. ${lus!.autres} autres ne sont pas montrées.` : undefined}><SelectNatif id={`${id}-piece`} value={choix} onChange={(e) => setChoix(e.target.value)}><option value="">Choisir…</option>{candidats.map((c) => <option key={`${c.type}|${c.reference}`} value={`${c.type}|${c.reference}`}>{jourAffiche(c.jour)} · {argent(c.montant)} · {c.libelle}</option>)}</SelectNatif></Champ>)}
         </>}
         {geste === "deplacer" && <div className="grid grid-cols-2 gap-3">
           <Champ id={`${id}-jour`} label="Attendu le"><Input id={`${id}-jour`} type="date" required min={auj} value={jour} onChange={(e) => setJour(e.target.value)} /></Champ>

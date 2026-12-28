@@ -7,7 +7,7 @@ import { enregistrerEmprunt, lireEmprunts } from '@/lib/comptabilite/emprunts.se
 import { invalide, refus } from '@/lib/comptabilite/reponses-patrimoine'
 
 export async function GET(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   try {
     return NextResponse.json({ data: await lireEmprunts(session.user.id) })
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
 
 export const POST = creationRejouable(creer)
 async function creer(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const lu = empruntSchema.safeParse(await request.json().catch(() => null))
   if (!lu.success) return invalide(lu.error)

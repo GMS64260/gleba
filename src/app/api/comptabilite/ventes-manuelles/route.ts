@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { refuserSiBienLie } from '@/lib/comptabilite/immobilisations.server'
+import { refuserSiBienLie, suivreVenteDuBien } from '@/lib/comptabilite/immobilisations.server'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
@@ -304,6 +304,8 @@ export async function PATCH(request: NextRequest) {
     if (updates.modeReglement !== undefined) updateData.modeReglement = updates.modeReglement
     if (updates.numeroPiece !== undefined) updateData.numeroPiece = updates.numeroPiece
     if (updates.pjUrl !== undefined) updateData.pjUrl = updates.pjUrl || null
+
+    await suivreVenteDuBien(prisma, session.user.id, existing.id, updates.date)
 
     // COM-03 (revue Codex du 2026-11-12) : HT et TVA se recalculent sur
     // l'écriture relue sous le verrou, pas sur la lecture d'avant : deux

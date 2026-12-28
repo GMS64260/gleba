@@ -21,18 +21,18 @@ import { EchecChargement } from "@/components/verger/EchecChargement"
 import { useAffichageProgressif } from "@/hooks/use-affichage-progressif"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
-import { FAMILLES_STOCK, manqueLigne, METHODES_COUT, TRAITEMENTS, valeurInventaire, valeurLigne, type ComparaisonStocks, type FamilleStock, type LigneInventaire, type MethodeCout, type Traitement } from "@/lib/comptabilite/inventaire-stocks"
+import { FAMILLES_STOCK, manqueLigne, METHODES_COUT, NOTES_GLEBA, TRAITEMENTS, valeurInventaire, valeurLigne, type ComparaisonStocks, type FamilleStock, type LigneInventaire, type MethodeCout, type Traitement } from "@/lib/comptabilite/inventaire-stocks"
 import type { FicheInventaire } from "@/lib/comptabilite/inventaire-stocks.server"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
 import { formatNombre } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
 import { jourAffiche } from "@/lib/jour-civil"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
-import { Champ, enTexte, envoyerSaisie, montantEn, Refus, useEnvoi } from "./patrimoine-commun"
+import { Champ, enTexte, envoyerSaisie, montantEn, Refus, useEnvoi, useSaisieNonEnregistree } from "./patrimoine-commun"
 
 type Changer = (cle: string, x: Partial<LigneInventaire>) => void
 /** Les autres traitements n'ont de sens que pour leur famille ; un achat ou une récolte se compte, ou pas. */
-const traitementsDe = (l: LigneInventaire) => (Object.keys(TRAITEMENTS) as Traitement[]).filter((t) => t === l.traitement || t === "stock" || t === "exclu" || (t === "durable" && l.famille === "animaux"))
+const traitementsDe = (l: LigneInventaire) => (Object.keys(TRAITEMENTS) as Traitement[]).filter((t) => t === l.traitement || t === "stock" || t === "exclu" || (t === "durable" && (l.famille === "animaux" || l.categorie === "Arbres")))
 
 export function InventaireStock({ id }: { id: number }) {
   const { donnees, erreur, recharger } = useChargement<FicheInventaire>(`inventaire:${id}`, (signal) => lireJson<{ data: FicheInventaire }>(`/api/comptabilite/inventaires/${id}`, signal).then((r) => r.data))
@@ -41,7 +41,7 @@ export function InventaireStock({ id }: { id: number }) {
       <Link href="/comptabilite/inventaires" className="text-sm text-primary underline">Inventaires</Link>
       {!!erreur && !donnees && <EchecChargement message="Cet inventaire n’a pas pu être lu." onReessayer={() => void recharger()} />}
       {!donnees && !erreur && <Skeleton className="h-96 w-full" />}
-      {donnees && (donnees.statut === "brouillon" ? <Comptage key={`${donnees.id}:${donnees.version}`} i={donnees} recharger={() => void recharger()} /> : <Fige i={donnees} />)}
+      {donnees && (donnees.statut === "brouillon" ? <Comptage key={`${donnees.id}:${donnees.version}`} i={donnees} recharger={recharger} /> : <Fige i={donnees} />)}
     </main>
   )
 }
@@ -54,16 +54,13 @@ const Entete = ({ i, children }: { i: FicheInventaire; children?: React.ReactNod
   </div>
 )
 
-function Comptage({ i, recharger }: { i: FicheInventaire; recharger: () => void }) {
+function Comptage({ i, recharger }: { i: FicheInventaire; recharger: () => Promise<void> }) {
   const [lignes, setLignes] = React.useState(i.contenu), [notes, setNotes] = React.useState(i.notes ?? ""), [ajout, setAjout] = React.useState(false), [aCompleter, setACompleter] = React.useState(false)
-  const { erreur, setErreur, envoi, envoyer } = useEnvoi(), { toast } = useToast(), routeur = useRouter(), peutEcrire = usePeutEcrire()
-  const modifie = lignes !== i.contenu || notes !== (i.notes ?? "")
-  React.useEffect(() => {
-    if (!modifie) return
-    const retenir = (e: BeforeUnloadEvent) => e.preventDefault()
-    window.addEventListener("beforeunload", retenir)
-    return () => window.removeEventListener("beforeunload", retenir)
-  }, [modifie])
+  /** Ce que le serveur a reçu en dernier : ce qui est tapé pendant l'envoi reste à l'écran, et reste à enregistrer. */
+  const [enregistre, setEnregistre] = React.useState({ lignes: i.contenu, notes: i.notes ?? "", version: i.version }), [gele, setGele] = React.useState(false)
+  const { erreur, setErreur, envoi, envoyer } = useEnvoi(), { toast } = useToast(), routeur = useRouter(), peutEcrire = usePeutEcrire() && !gele
+  const modifie = lignes !== enregistre.lignes || notes !== enregistre.notes
+  useSaisieNonEnregistree(modifie)
   const changer: Changer = React.useCallback((cle, x) => setLignes((l) => l.map((v) => (v.cle === cle ? { ...v, ...x } : v))), [])
   const manques = lignes.filter((l) => manqueLigne(l)), memeJour = i.releveLe === i.date
   const aReprendre = lignes.filter((l) => l.traitement === "stock" && l.compte === null && l.releve !== null), estimees = lignes.filter((l) => l.traitement === "stock" && METHODES_COUT[l.methode].estime && !l.accepte && l.cout !== null && l.compte !== 0)
@@ -73,15 +70,20 @@ function Comptage({ i, recharger }: { i: FicheInventaire; recharger: () => void 
       if (manques.length) { setACompleter(true); return setErreur(`${manques.length === 1 ? "Une ligne reste" : `${manques.length} lignes restent`} à compléter.`) }
       if (!(await confirmDialog(`${montantEn(valeurInventaire(lignes) / 100, i.devise)} de stock au ${jourAffiche(i.date)}. Validé, l’inventaire ne bouge plus ; une erreur se corrige par une nouvelle édition.`, { title: "Valider l’inventaire", confirmLabel: "Valider" }))) return
     }
+    setGele(valider)
     await envoyer(async () => {
-      await envoyerSaisie(`/api/comptabilite/inventaires/${i.id}`, "PUT", { lignes, notes: notes.trim() || null, valider, versionLue: i.version })
+      await envoyerSaisie(`/api/comptabilite/inventaires/${i.id}`, "PUT", { lignes, notes: notes.trim() || null, valider, versionLue: enregistre.version })
+      setEnregistre({ lignes, notes, version: enregistre.version + 1 })
       toast({ title: valider ? "Inventaire validé" : "Comptage enregistré" })
-      recharger()
+      if (valider) await recharger()
     })
+    setGele(false)
   }
   const relire = async () => {
     if (modifie) return setErreur("Enregistrez d’abord votre comptage.")
-    await envoyer(async () => { await envoyerSaisie(`/api/comptabilite/inventaires/${i.id}/releve`, "PUT", { versionLue: i.version }); toast({ title: "Quantités relues" }); recharger() })
+    setGele(true)
+    await envoyer(async () => { await envoyerSaisie(`/api/comptabilite/inventaires/${i.id}/releve`, "PUT", { versionLue: enregistre.version }); toast({ title: "Quantités relues" }); await recharger() })
+    setGele(false)
   }
   const abandonner = async () => {
     if (await confirmDialog("Ce comptage sera perdu. Vos stocks ne changent pas.", { title: "Abandonner ce comptage", confirmLabel: "Abandonner", variant: "destructive" })) await envoyer(async () => {
@@ -90,11 +92,11 @@ function Comptage({ i, recharger }: { i: FicheInventaire; recharger: () => void 
   }
   return (
     <>
-      <Entete i={i}><p className="max-w-2xl text-sm text-muted-foreground">{memeJour ? "Comptez ce qui reste, puis donnez à chaque article ce qu’il vous a coûté." : `Notez ce qui restait ce jour-là. Les quantités de Gleba sont celles du ${jourAffiche(i.releveLe)}, pas du ${jourAffiche(i.date)}.`}</p></Entete>
+      <Entete i={i}><p className="max-w-2xl text-sm text-muted-foreground">{memeJour ? "Comptez ce qui reste, puis donnez à chaque article ce qu’il vous a coûté." : `Notez ce qui restait ce jour-là. Les quantités de Gleba sont celles du ${jourAffiche(i.releveLe)}, pas du ${jourAffiche(i.date)}. Un article épuisé entre-temps n’est pas dans la liste : ajoutez-le.`}</p></Entete>
       <div className="flex flex-wrap items-baseline justify-between gap-3"><p className="text-3xl font-bold tabular-nums">{montantEn(valeurInventaire(lignes) / 100, i.devise)}</p><p role="status" className="text-sm text-muted-foreground">{manques.length ? `${manques.length} ligne${manques.length > 1 ? "s" : ""} à compléter` : "Tout est renseigné"}</p></div>
       {peutEcrire && (
         <div className="flex flex-wrap gap-2">
-          {aReprendre.length > 0 && <Button variant="outline" onClick={() => setLignes((l) => l.map((v) => (v.traitement === "stock" && v.compte === null && v.releve !== null ? { ...v, compte: v.releve } : v)))}>Reprendre {aReprendre.length === 1 ? "la quantité" : `les ${aReprendre.length} quantités`} de Gleba</Button>}
+          {aReprendre.length > 0 && <Button variant="outline" onClick={() => setLignes((l) => l.map((v) => (v.traitement === "stock" && v.compte === null && v.releve !== null ? { ...v, compte: v.releve } : v)))}>Reprendre {aReprendre.length === 1 ? "la quantité" : `les ${aReprendre.length} quantités`} {memeJour ? "de Gleba" : `du ${jourAffiche(i.releveLe)}`}</Button>}
           {estimees.length > 0 && <Button variant="outline" onClick={() => setLignes((l) => l.map((v) => (METHODES_COUT[v.methode].estime && v.cout !== null ? { ...v, accepte: true } : v)))}>Accepter {estimees.length === 1 ? "l’estimation" : `les ${estimees.length} estimations`} de coût</Button>}
           <Button variant="outline" onClick={() => setAjout(true)}>Ajouter un article</Button>
           {manques.length + (aCompleter ? 1 : 0) > 0 && <Button variant="outline" aria-pressed={aCompleter} onClick={() => setACompleter((v) => !v)}>{aCompleter ? "Tout afficher" : "Seulement à compléter"}</Button>}
@@ -141,10 +143,10 @@ const Article = React.memo(function Article({ l, devise, memeJour, peutEcrire, c
       </div>
       <fieldset disabled={!peutEcrire} className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <legend className="sr-only">{l.nom}</legend>
-        <div className="col-span-2 sm:col-span-1"><Label htmlFor={`${id}-t`}>Traitement</Label><SelectNatif id={`${id}-t`} value={l.traitement} onChange={(e) => changer(l.cle, { traitement: e.target.value as Traitement, note: l.famille === "animaux" && e.target.value === "durable" && !l.note ? "Animaux gardés pour produire." : l.note })}>{traitementsDe(l).map((t) => <option key={t} value={t} disabled={t === "a_choisir"}>{TRAITEMENTS[t]}</option>)}</SelectNatif></div>
+        <div className="col-span-2 sm:col-span-1"><Label htmlFor={`${id}-t`}>Traitement</Label><SelectNatif id={`${id}-t`} value={l.traitement} onChange={(e) => changer(l.cle, { traitement: e.target.value as Traitement, note: l.famille === "animaux" && e.target.value === "durable" && !l.note ? NOTES_GLEBA.reproducteurs : l.note })}>{traitementsDe(l).map((t) => <option key={t} value={t} disabled={t === "a_choisir"}>{TRAITEMENTS[t]}</option>)}</SelectNatif></div>
         {compte && <>
           <div><Label htmlFor={`${id}-q`}>Compté{l.unite && `, ${l.unite}`}</Label><ChampDecimal id={`${id}-q`} value={quantite} onValeur={(v) => { setQuantite(v); changer(l.cle, { compte: nombre(v) }) }} /></div>
-          <div><Label htmlFor={`${id}-c`}>Coût unitaire</Label><ChampDecimal id={`${id}-c`} value={cout} onValeur={(v) => { setCout(v); changer(l.cle, { cout: nombre(v), accepte: true }) }} /></div>
+          <div><Label htmlFor={`${id}-c`}>Coût unitaire</Label><ChampDecimal id={`${id}-c`} value={cout} onValeur={(v) => { setCout(v); changer(l.cle, { cout: nombre(v), accepte: true, ...(METHODES_COUT[l.methode].estime && { methode: "autre" as const }) }) }} /></div>
           <div className="col-span-2 sm:col-span-1"><Label htmlFor={`${id}-m`}>D’où vient ce coût</Label><SelectNatif id={`${id}-m`} value={l.methode} onChange={(e) => changer(l.cle, { methode: e.target.value as MethodeCout })}>{Object.entries(METHODES_COUT).map(([cle, m]) => <option key={cle} value={cle}>{m.libelle}</option>)}</SelectNatif></div>
         </>}
         {(l.methode === "autre" || !compte || l.note) && l.traitement !== "a_choisir" && <div className="col-span-2 sm:col-span-4"><Label htmlFor={`${id}-n`}>{compte && l.methode === "autre" ? "Comment vous l’avez calculé" : "Note"}</Label><Input id={`${id}-n`} maxLength={500} value={l.note} onChange={(e) => changer(l.cle, { note: e.target.value })} /></div>}
@@ -175,7 +177,7 @@ function Ajout({ onAjout }: { onAjout: (l: LigneInventaire) => void }) {
   }
   return (
     <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
-      <DialogHeader><DialogTitle>Ajouter un article</DialogTitle><DialogDescription>Ce que Gleba ne suit pas : emballages, gazole, bocaux. Pour un total donné par votre comptable, mettez une quantité de 1.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Ajouter un article</DialogTitle><DialogDescription>Ce que Gleba ne suit pas : emballages, gazole, bocaux. Ou un article épuisé depuis. Pour un total donné par votre comptable, mettez une quantité de 1.</DialogDescription></DialogHeader>
       <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); ajouter() }}>
         <Champ id={`${id}-nom`} label="Article"><Input id={`${id}-nom`} required maxLength={300} value={f.nom} onChange={(e) => x({ nom: e.target.value })} /></Champ>
         <div className="grid grid-cols-2 gap-3">

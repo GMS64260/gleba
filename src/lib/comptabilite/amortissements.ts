@@ -75,6 +75,27 @@ export function amortiAu(bien: BienDurable, jour: string): number {
   return amorti + lineaire(bien.base - amorti, jours360(debut, au), jours360(debut, finAmortissement(bien)!))
 }
 
+/**
+ * Un bien ne pèse jamais plus que son achat : quand la facture baisse, ou que sa TVA
+ * devient récupérable, ses fiches se partagent ce qu'il en reste, au prorata.
+ */
+export function plafonnerSurAchat<T extends { base: number; depenseId: number | null }>(biens: readonly T[], retenus: ReadonlyMap<number, number>): T[] {
+  const totaux = new Map<number, number>()
+  for (const b of biens) if (b.depenseId !== null) totaux.set(b.depenseId, (totaux.get(b.depenseId) ?? 0) + b.base)
+  const poses = new Map<number, { base: number; retenu: number }>()
+  return biens.map((b) => {
+    const plafond = b.depenseId === null ? undefined : retenus.get(b.depenseId), total = b.depenseId === null ? 0 : totaux.get(b.depenseId)!
+    if (plafond === undefined || total <= plafond) return b
+    const p = poses.get(b.depenseId!) ?? { base: 0, retenu: 0 }
+    p.base += b.base
+    // Cumul arrondi : la somme des parts redonne le plafond, au centime.
+    const cumul = Math.round((plafond * p.base) / total), base = cumul - p.retenu
+    p.retenu = cumul
+    poses.set(b.depenseId!, p)
+    return { ...b, base }
+  })
+}
+
 /** Le bien est à l'actif ce jour-là : acquis (ou repris), et pas encore sorti. */
 export const presentAu = (bien: BienDurable & { acquisLe: string }, jour: string) => (bien.reprise?.au ?? bien.acquisLe) <= jour && (!bien.cedeLe || bien.cedeLe > jour)
 

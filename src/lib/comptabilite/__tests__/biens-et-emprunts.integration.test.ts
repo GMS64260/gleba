@@ -19,7 +19,8 @@ import { DELETE as annulerPaiement, POST as payer } from '@/app/api/comptabilite
 import { GET as lireBiens, POST as creerBien } from '@/app/api/comptabilite/immobilisations/route'
 import { DELETE as supprimerBien, PUT as modifierBien } from '@/app/api/comptabilite/immobilisations/[id]/route'
 import { DELETE as annulerSortie, PUT as sortir } from '@/app/api/comptabilite/immobilisations/[id]/sortie/route'
-import { POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { PATCH as modifierVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { GET as lireCibles } from '@/app/api/comptabilite/reglements/cibles/route'
 import { computeCoutsProduction } from '@/lib/comptabilite/couts-production'
 import { ecrireChargesEchues } from '@/lib/comptabilite/emprunts.server'
 import { chargerJournalEncaissements } from '@/lib/comptabilite/journal-encaissements.server'
@@ -39,6 +40,10 @@ const emprunter = async (plus: object = {}): Promise<number> => (await appeler(c
 const prets = async () => (await appeler(lirePrets, P)).data
 const regler = (id: number, corps: object = {}) => appeler(payer, `${P}/echeances/x/paiement`, 'POST', { date: '2026-02-05', modeReglement: 'Prélèvement', cleIdempotence: randomUUID(), ...corps }, String(id))
 const bilan = (annee = 2026) => appeler(bilanRoute, `comptabilite/bilan?year=${annee}`)
+const vendre = async (corps: object = {}) => {
+  await appeler(creerVente, 'comptabilite/ventes-manuelles', 'POST', { date: '2026-06-30', categorie: 'cession_materiel', description: 'Vente du tracteur', quantite: null, unite: null, prixUnitaire: null, montant: 3500, clientNom: null, module: 'verger', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
+  return prisma.venteManuelle.findFirstOrThrow({ orderBy: { id: 'desc' } })
+}
 const au = (jour: string) => vi.setSystemTime(new Date(`${jour}T10:00:00.000Z`))
 const refuse = async (geste: Promise<unknown>, texte: RegExp) => expect(geste).rejects.toThrow(texte)
 
@@ -111,6 +116,65 @@ describe.skipIf(!BASE_JETABLE)('biens durables et emprunts', () => {
     await appeler(modifierBien, `${B}/x`, 'PUT', { ...bien(achat.id, { dureeMois: 48 }), versionLue: version }, String(id))
     await refuse(appeler(modifierBien, `${B}/x`, 'PUT', { ...bien(achat.id), versionLue: version }, String(id)), /modifiée depuis son ouverture/)
     expect((await appeler(lireBiens, B)).data.biens[0]).toMatchObject({ dotationAnnee: 1500, historique: [{ quoi: 'Avant : montant 4000,00, durée de 60 mois.' }] })
+  })
+
+  it('une facture peut porter plusieurs biens, et ne descend pas sous leur total', async () => {
+    const achat = await acheter()
+    await suivre(achat.id, { montant: 4000 })
+    const reste = async () => (await appeler(lireBiens, `${B}?annee=2026`)).data.aCompleter
+    expect(await reste()).toMatchObject([{ id: achat.id, entame: true, montantRetenu: 2000 }])
+    await suivre(achat.id, { libelle: 'Remorque', montant: 2000 })
+    expect(await reste()).toEqual([])
+    const modifier = (corps: object) => appeler(modifierDepense, 'comptabilite/depenses-manuelles', 'PATCH', { id: achat.id, ...corps })
+    await refuse(modifier({ montant: 5000 }), /valent 6000,00, et il n’en porterait plus que 5000,00/)
+    await modifier({ montant: 6500 })
+    expect(await bilan()).toMatchObject({ actif: { immobilisations: 4800 }, passif: { resultatExercice: -1700, ecartEquilibrage: 0 } })
+  })
+
+  it('la TVA de l’achat devenue récupérable, les fiches se partagent le hors taxe au bilan comme au FEC', async () => {
+    const achat = await acheter({ montant: 6000, tauxTVA: 20 })
+    await suivre(achat.id)
+    // Régime corrigé après coup : l'achat ne vaut plus que 5 000 € hors taxe.
+    await prisma.exploitation.update({ where: { userId }, data: { regimeTva: 'reel-normal' } })
+    await prisma.regimeTvaPeriode.deleteMany({ where: { userId } })
+    const b = await bilan()
+    expect(b).toMatchObject({ actif: { immobilisations: 4000, creditTVA: 1000 }, passif: { resultatExercice: -1000, ecartEquilibrage: 0 } })
+    expect(await soldesFec()).toEqual({ '215400': 5000, '281540': -1000, '401000': -6000, '445620': 1000, '681100': 1000 })
+    expect((await appeler(lireBiens, `${B}?annee=2026`)).data.biens[0].alerte).toMatch(/ne vaut plus que 5000,00/)
+  })
+
+  it('le prix de sortie est celui des comptes, et la vente reste dans l’année de la sortie', async () => {
+    const id = await suivre((await acheter()).id), sortirLe = (cedeLe: string, venteId: number | null) => appeler(sortir, `${B}/x/sortie`, 'PUT', { cedeLe, motif: 'vente', venteId }, String(id))
+    // Franchise : pas de TVA facturée, même si la vente porte un taux ; tout le prix est un produit.
+    const vente = await vendre({ montant: 3000, tauxTVA: 20 })
+    expect((await appeler(lireBiens, `${B}?annee=2026`)).data.ventes).toMatchObject([{ id: vente.id, montant: 3000 }])
+    au('2027-01-10')
+    await refuse(sortirLe('2027-01-05', vente.id), /La vente est de 2026/)
+    au('2026-12-31')
+    await sortirLe('2026-06-30', vente.id)
+    expect((await appeler(lireBiens, `${B}?annee=2026`)).data.biens[0].sortie).toMatchObject({ prix: 3000, net: 5400, ecart: -2400 })
+    await refuse(appeler(modifierVente, 'comptabilite/ventes-manuelles', 'PATCH', { id: vente.id, date: '2025-12-31' }), /reste dans la même année/)
+    await appeler(modifierVente, 'comptabilite/ventes-manuelles', 'PATCH', { id: vente.id, date: '2026-07-02' })
+  })
+
+  it('le bilan explique le passage du bénéfice au résultat, terme à terme', async () => {
+    await suivre((await acheter()).id)
+    const { passage, passif } = await bilan()
+    expect(passage).toEqual({ benefice: -6000, taxe: 0, achats: 6000, usure: -1200, sorties: 0, stocks: 0 })
+    expect(Object.values(passage as Record<string, number>).reduce((s, n) => s + n, 0)).toBe(passif.resultatExercice)
+  })
+
+  it('un versement de prêt pas noté se dit au bilan ; en banque, l’échéance ouverte passe avant celle notée payée', async () => {
+    au('2026-02-06')
+    await emprunter()
+    await prisma.compteBancaire.create({ data: { userId, nom: 'Compte fictif', devise: 'EUR', soldes: { create: { userId, jour: new Date('2026-02-05T00:00:00.000Z'), montantCentimes: BigInt(10_000), devise: 'EUR' } } } })
+    const b = await bilan()
+    expect(b.passif.emprunts).toBe(1000)
+    expect(b.diagnostic.reasons.join(' ')).toMatch(/Le versement du prêt « Prêt tracteur » n’est pas noté/)
+    expect(b.diagnostic.reasons.join(' ')).not.toMatch(/viennent d’avant cette année/)
+    await regler((await prets()).emprunts[0].echeances[0].id)
+    const cibles = (await appeler(lireCibles, 'comptabilite/reglements/cibles?q=tracteur')).data.filter((c: { type: string }) => c.type === 'EcheanceEmprunt')
+    expect(cibles.map((c: { libelle: string }) => c.libelle)).toEqual(['Prêt · Prêt tracteur, échéance du 05/03/2026', 'Prêt · Prêt tracteur, échéance du 05/02/2026, notée payée'])
   })
 
   it('une échéance de 220 € rend 200 € de dette, coûte 20 €, et sort 220 € d’un coup', async () => {

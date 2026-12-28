@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { amortiAu, amortiTheorique, dotation, finAmortissement, immobilisationSchema, jours360, planAmortissement, presentAu, resultatSortie, type BienDurable } from './amortissements'
+import { amortiAu, amortiTheorique, dotation, finAmortissement, immobilisationSchema, jours360, plafonnerSurAchat, planAmortissement, presentAu, resultatSortie, type BienDurable } from './amortissements'
 
 const bien = (plus: Partial<BienDurable> = {}): BienDurable => ({ base: 600_000, miseEnService: '2026-01-01', dureeMois: 60, reprise: null, cedeLe: null, ...plus })
 
@@ -51,6 +51,19 @@ describe('amortissement linéaire', () => {
 
   it('ne compte que jusqu’à la date des comptes en cours', () => {
     expect(dotation(bien(), 2026, '2026-06-30')).toBe(60_000)
+  })
+})
+
+describe('biens d’un même achat', () => {
+  const b = (base: number, depenseId: number | null = 1) => ({ base, depenseId })
+  it('garde les montants tant que l’achat les couvre, et les biens sans achat toujours', () => {
+    expect(plafonnerSurAchat([b(300), b(200), b(900, null), b(50, 2)], new Map([[1, 500]])).map((x) => x.base)).toEqual([300, 200, 900, 50])
+  })
+  it('partage au centime ce que vaut encore l’achat quand sa TVA devient récupérable', () => {
+    const plafonnes = plafonnerSurAchat([b(100_000), b(100_000), b(100_000), b(70_000, 2)], new Map([[1, 250_000], [2, 70_000]])).map((x) => x.base)
+    expect(plafonnes.slice(0, 3).reduce((s, n) => s + n, 0)).toBe(250_000)
+    expect(plafonnes).toEqual([83_333, 83_334, 83_333, 70_000])
+    expect(plafonnerSurAchat([b(100)], new Map([[1, 0]]))[0].base).toBe(0)
   })
 })
 

@@ -44,6 +44,7 @@ import { estMaterielImmobilise } from "@/lib/comptabilite/plan-comptable-agricol
 import { computeTvaPeriode } from "@/lib/kpi/tva"
 import { chargerAvancesCompta, chargerEncoursCompta } from '@/lib/comptabilite/encours'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { ErreurDevisesIncompatibles } from '@/lib/comptabilite/totaux-devise'
 import { capitalRestantAu } from '@/lib/comptabilite/emprunts.server'
 import { chargerSoldeAu } from '@/lib/comptabilite/tresorerie.server'
 import { achatsAvecFiche, situationBiens } from '@/lib/comptabilite/immobilisations.server'
@@ -95,7 +96,13 @@ export async function GET(request: NextRequest) {
     .reduce((somme, d) => somme + d.montant, 0)
   const jourArrete = jourLocalISO(fin)
   const [situation, prets, tresorerie, stocks] = await Promise.all([situationBiens(userId, year, jourArrete), capitalRestantAu(userId, fin), chargerSoldeAu(userId, jourArrete, kpi.deviseCourante), stocksAuxComptes(userId, `${year}-01-01`, jourArrete)])
-  const enCaisse = (tresorerie.total ?? 0) / 100
+  // Un bien, un prêt ou un inventaire noté dans une autre monnaie ne s'additionne pas.
+  if ([...situation.biens.filter((b) => !b.cedeLe || b.cedeLe >= jourLocalISO(debut)).map((b) => b.devise), ...prets.filter((p) => p.restant !== 0).map((p) => p.devise), ...stocks.devises].some((d) => d !== kpi.deviseCourante)) {
+    const refus = new ErreurDevisesIncompatibles()
+    return NextResponse.json({ error: refus.message }, { status: refus.status })
+  }
+  // Banque et caisse se lisent à part : un découvert reste une dette, même avec des espèces en caisse.
+  const positif = (n: number) => Math.max(0, n) / 100, disponible = positif(tresorerie.banque) + positif(tresorerie.caisse), decouvert = positif(-tresorerie.banque) + positif(-tresorerie.caisse)
   const avecFiche = await achatsAvecFiche(userId, debut, fin, situation.parAchat)
   // Sans fiche, un achat de matériel reste au bilan en entier, comme avant ; avec fiche, c'est elle qui parle.
   const achatsImmobilises = materiel - deductible.immobilisations - (avecFiche.retenu - avecFiche.fiches) / 100
@@ -125,7 +132,7 @@ export async function GET(request: NextRequest) {
     creditTVA: Math.round(solde.creditTVA * 100) / 100,
     // Trop versé, ou versé avant la date de l'achat : comme le 401 débiteur du FEC.
     avancesFournisseurs: arrondiEuros(encours.aRecuperer.total + avances.fournisseurs.total),
-    disponibilites: Math.max(0, enCaisse),
+    disponibilites: arrondiEuros(disponible),
   }
   const totalActif = Object.values(actif).reduce((s, v) => s + v, 0)
 
@@ -133,7 +140,7 @@ export async function GET(request: NextRequest) {
     capital,
     resultatExercice: Math.round(resultatExercice * 100) / 100,
     emprunts: arrondiEuros(emprunts),
-    decouvert: Math.max(0, -enCaisse),
+    decouvert: arrondiEuros(decouvert),
     dettesFournisseurs: Math.round((dettesFournisseurs._sum.montant ?? 0) * 100) / 100,
     clientsARembourser: encours.aRendre.total,
     // Reçu avant la date de la vente : elle s'imputera dessus.
@@ -184,9 +191,10 @@ export async function GET(request: NextRequest) {
   }
   // Repris d'une autre année, un bien ou un prêt entre au bilan sans l'argent qui l'a payé.
   const debutAnnee = `${year}-01-01`
-  if (ecartSeverity !== 'ok' && dispoSaisies) for (const m of tresorerie.manques) if (m.cle === 'orphelins' || m.cle.startsWith('solde:')) ecartReasons.push(m.texte)
-  if (ecartSeverity !== 'ok' && (situation.biens.some((b) => b.acquisLe < debutAnnee) || prets.length > 0))
+  if (ecartSeverity !== 'ok' && dispoSaisies) for (const m of tresorerie.manques) if (['orphelins', 'avant-solde', 'a-rapprocher', 'chez-stripe'].includes(m.cle) || m.cle.startsWith('solde:')) ecartReasons.push(m.texte)
+  if (ecartSeverity !== 'ok' && (situation.biens.some((b) => b.acquisLe < debutAnnee) || prets.some((p) => p.depuis < debutAnnee)))
     ecartReasons.push('Des biens ou des emprunts viennent d’avant cette année : leur contrepartie d’ouverture n’est pas encore au bilan.')
+  for (const p of ecartSeverity === 'ok' ? [] : prets) if (p.aRecevoir > 0) ecartReasons.push(`Le versement du prêt « ${p.libelle} » n’est pas noté : sa dette est au bilan, pas l’argent reçu.`)
   if (ecartSeverity !== 'ok' && stocks.valeur > 0) ecartReasons.push('Le stock d’ouverture entre au bilan sans sa contrepartie.')
 
   return NextResponse.json({
@@ -195,6 +203,8 @@ export async function GET(request: NextRequest) {
     // Une taxe retirée du résultat se dit à l'écran, dans tous les territoires et pour un exercice d'avant la franchise.
     resultatHorsTaxes: facturee !== 0 || deductible.total !== 0,
     actif,
+    /** Du bénéfice TTC des indicateurs au résultat du bilan : chaque terme, pour l'expliquer à l'écran. */
+    passage: { benefice: arrondiEuros(kpi.beneficeYtd), taxe: arrondiEuros(-(facturee - deductible.total)), achats: arrondiEuros(achatsImmobilises), usure: arrondiEuros(-amortissements), sorties: arrondiEuros(-valeurDesSorties), stocks: arrondiEuros(stocks.variation / 100) },
     /** Ce que les biens durables font au résultat, pour l'expliquer à l'écran. */
     biens: { achats: arrondiEuros(achatsImmobilises), amortissements: arrondiEuros(amortissements), valeurDesSorties: arrondiEuros(valeurDesSorties), sansFiche: arrondiEuros(immobilisations - (situation.brut - situation.amorti) / 100), pretsEnRetard: prets.reduce((n, p) => n + p.enRetard, 0) },
     stocks: { date: stocks.date, variation: stocks.variation / 100, premier: stocks.premier },

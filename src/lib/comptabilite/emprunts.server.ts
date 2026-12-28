@@ -120,12 +120,15 @@ export async function ecrireChargesEchues(): Promise<number> {
     ORDER BY e.id LIMIT 5000`
   const parCompte = new Map<string, number[]>()
   for (const d of dues) parCompte.set(d.user_id, [...(parCompte.get(d.user_id) ?? []), d.id])
-  for (const [userId, ids] of parCompte) {
+  for (const [userId, ids] of parCompte) try {
     await prisma.$transaction(async (db) => {
       await verrouillerReglements(db, userId)
       await synchroniserCharges(db, userId, await db.echeanceEmprunt.findMany({ where: { userId, id: { in: ids } }, include: { emprunt: true } }))
     }, { timeout: 30_000 })
     invalidateKpi(userId)
+  } catch (e) {
+    // Un compte en échec ne prive pas les autres de leurs échéances ; le prochain passage le reprend.
+    console.warn('[emprunts] Échéances d’un compte différées :', e instanceof Error ? e.name : 'inconnue')
   }
   return dues.length
 }
@@ -143,7 +146,7 @@ export interface FicheEmprunt {
   echeances: LigneEcheance[]
 }
 
-export async function lireEmprunts(userId: string, jour = aujourdhui()): Promise<{ emprunts: FicheEmprunt[]; biens: { id: number; libelle: string }[]; devise: string; totaux: { restantDu: number; prochain: number; enRetard: number } }> {
+export async function lireEmprunts(userId: string, jour = aujourdhui()): Promise<{ emprunts: FicheEmprunt[]; biens: { id: number; libelle: string }[]; devise: string; totaux: { restantDu: number; prochain: number; enRetard: number; autreDevise: number } }> {
   const [lus, biens, exploitation] = await Promise.all([
     prisma.emprunt.findMany({ where: { userId }, include: { echeances: { orderBy: [{ date: 'asc' }, { id: 'asc' }] }, immobilisation: { select: { id: true, libelle: true } } }, orderBy: [{ dateDeblocage: 'desc' }, { id: 'desc' }] }),
     prisma.immobilisation.findMany({ where: { userId, cedeLe: null }, select: { id: true, libelle: true }, orderBy: { dateAcquisition: 'desc' } }),
@@ -173,18 +176,19 @@ export async function lireEmprunts(userId: string, jour = aujourdhui()): Promise
     }
   })
   // Trente jours, retards compris : ce que la banque va prélever.
-  const horizon = jourSql(new Date(Date.parse(jour) + 30 * 86_400_000)), proches = emprunts.flatMap((e) => e.echeances).filter((l) => l.etat !== 'payee' && l.date <= horizon)
+  const devise = deviseCouranteExploitation(exploitation), memeDevise = emprunts.filter((e) => e.devise === devise)
+  const horizon = jourSql(new Date(Date.parse(jour) + 30 * 86_400_000)), proches = memeDevise.flatMap((e) => e.echeances).filter((l) => l.etat !== 'payee' && l.date <= horizon)
   const somme = (l: { reste: number }[]) => l.reduce((s, x) => s + enCentimes(x.reste), 0) / 100
-  return { emprunts, biens, devise: deviseCouranteExploitation(exploitation), totaux: { restantDu: emprunts.reduce((s, e) => s + enCentimes(e.restantDu), 0) / 100, prochain: somme(proches), enRetard: somme(proches.filter((l) => l.date < jour)) } }
+  return { emprunts, biens, devise, totaux: { autreDevise: emprunts.length - memeDevise.length, restantDu: memeDevise.reduce((s, e) => s + enCentimes(e.restantDu), 0) / 100, prochain: somme(proches), enRetard: somme(proches.filter((l) => l.date < jour)) } }
 }
 
 /** Capital que chaque prêt doit encore à la fin de ce jour, pour le bilan : ce qui est réglé à cette date fait foi. */
-export async function capitalRestantAu(userId: string, fin: Date, db: Tx = prisma): Promise<{ id: number; libelle: string; devise: string; restant: number; enRetard: number }[]> {
+export async function capitalRestantAu(userId: string, fin: Date, db: Tx = prisma): Promise<{ id: number; libelle: string; devise: string; restant: number; enRetard: number; /** Premier jour suivi dans Gleba. */ depuis: string; /** Versement attendu et pas encore noté. */ aRecevoir: number }[]> {
   const jour = jourCivilStocke(fin)!
   const lus = await db.emprunt.findMany({ where: { userId, OR: [{ repriseAu: null, dateDeblocage: { lte: versDate(jour) } }, { repriseAu: { lte: versDate(jour) } }] }, include: { echeances: true } })
-  const soldes = await chargerSoldesReglements(userId, lus.flatMap((e) => e.echeances.map((l) => cleEcheanceEmprunt(l.id))), db, fin)
+  const soldes = await chargerSoldesReglements(userId, lus.flatMap((e) => [cleEmprunt(e.id), ...e.echeances.map((l) => cleEcheanceEmprunt(l.id))]), db, fin)
   return lus.map((e) => ({
-    id: e.id, libelle: e.libelle, devise: e.devise,
+    id: e.id, libelle: e.libelle, devise: e.devise, depuis: jourSql(e.repriseAu ?? e.dateDeblocage), aRecevoir: e.repriseAu ? 0 : Math.max(0, entierCentimes(e.capitalCentimes) - (soldes.get(cleEmprunt(e.id))?.regleCentimes ?? 0)),
     restant: entierCentimes(e.repriseRestantCentimes ?? e.capitalCentimes) - e.echeances.reduce((s, l) => s + (soldes.get(cleEcheanceEmprunt(l.id))?.regleCentimes ?? 0), 0),
     enRetard: e.echeances.filter((l) => jourSql(l.date) < jour && (soldes.get(cleEcheanceEmprunt(l.id))?.regleCentimes ?? 0) < entierCentimes(l.capitalCentimes)).length,
   }))
@@ -322,6 +326,7 @@ export async function ciblesEmprunt(userId: string, q: string) {
   const garde = (e: Emprunt) => !cherche || [e.libelle, e.preteur, pieceEmprunt(e.id), 'emprunt', 'pret'].some((t) => t?.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().includes(cherche))
   const retenus = lus.filter(garde)
   const [etats, versements] = await Promise.all([lireEtats(prisma, userId, retenus.flatMap((e) => e.echeances)), chargerSoldesReglements(userId, retenus.map((e) => cleEmprunt(e.id)))])
+  // Les échéances ouvertes d'abord : celles déjà notées payées n'attendent qu'une confirmation.
   return retenus.flatMap((e) => {
     const capital = entierCentimes(e.capitalCentimes), recu = versements.get(cleEmprunt(e.id))?.regleCentimes ?? 0
     return [
@@ -332,8 +337,8 @@ export async function ciblesEmprunt(userId: string, q: string) {
         const aConfirmer = etat.soldee && etat.versements.length > 0 && etat.versements.every((v) => !v.rapproche && v.mode !== 'Espèces')
         if (etat.soldee && !aConfirmer) return []
         const verse = etat.versements.reduce((s, v) => s + v.montant, 0)
-        return [{ type: 'EcheanceEmprunt' as const, id: l.id, libelle: `Prêt · ${e.libelle}, échéance du ${jourLu(jourSql(l.date))}${aConfirmer ? ', notée payée' : ''}`, sens: 'decaissement', devise: e.devise, total: aConfirmer ? verse : totalEcheance(montants(l)), regle: aConfirmer ? 0 : totalEcheance(etat.regle) }]
+        return [{ type: 'EcheanceEmprunt' as const, id: l.id, libelle: `Prêt · ${e.libelle}, échéance du ${jourLu(jourSql(l.date))}${aConfirmer ? ', notée payée' : ''}`, sens: 'decaissement', devise: e.devise, total: aConfirmer ? verse : totalEcheance(montants(l)), regle: aConfirmer ? 0 : totalEcheance(etat.regle), aConfirmer }]
       }),
     ]
-  })
+  }).sort((a, b) => Number('aConfirmer' in a && a.aConfirmer) - Number('aConfirmer' in b && b.aConfirmer))
 }

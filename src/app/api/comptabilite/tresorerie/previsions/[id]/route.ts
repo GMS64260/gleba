@@ -7,7 +7,7 @@ import { previsionSchema } from '@/lib/comptabilite/tresorerie'
 import { enregistrerPrevision, supprimerPrevision } from '@/lib/comptabilite/tresorerie.server'
 
 export async function PUT(request: NextRequest, { params }: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const { id } = await params, corps = await request.json().catch(() => null), lu = previsionSchema.safeParse(corps), version = versionDemandee(lireVersionLue(corps))
   if (!lu.success) return invalide(lu.error)
@@ -19,7 +19,7 @@ export async function PUT(request: NextRequest, { params }: ContexteId) {
 }
 
 export async function DELETE(request: NextRequest, { params }: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const { id } = await params
   try {

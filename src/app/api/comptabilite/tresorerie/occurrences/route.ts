@@ -7,7 +7,7 @@ import { candidatsPrevision, traiterOccurrence } from '@/lib/comptabilite/tresor
 
 const desigSchema = occurrenceSchema.options[2].pick({ previsionId: true, occurrence: true })
 export async function GET(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const lu = desigSchema.safeParse({ previsionId: request.nextUrl.searchParams.get('previsionId'), occurrence: request.nextUrl.searchParams.get('occurrence') })
   if (!lu.success) return invalide(lu.error)
@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const lu = occurrenceSchema.safeParse(await request.json().catch(() => null))
   if (!lu.success) return invalide(lu.error)

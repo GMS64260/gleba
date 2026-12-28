@@ -9,7 +9,7 @@ import { INTROUVABLE, invalide, lireId, refus, versionDemandee, type ContexteId 
 import { dispositionTelechargement } from '@/lib/http/disposition-fichier'
 
 export async function GET(request: NextRequest, contexte: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await lireId(contexte)
   if (!id) return INTROUVABLE('Inventaire')
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest, contexte: ContexteId) {
 }
 
 export async function PUT(request: NextRequest, contexte: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await lireId(contexte)
   if (!id) return INTROUVABLE('Inventaire')
@@ -36,7 +36,7 @@ export async function PUT(request: NextRequest, contexte: ContexteId) {
 }
 
 export async function DELETE(request: NextRequest, contexte: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await lireId(contexte)
   if (!id) return INTROUVABLE('Inventaire')

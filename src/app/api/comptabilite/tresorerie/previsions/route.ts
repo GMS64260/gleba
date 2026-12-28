@@ -8,7 +8,7 @@ import { enregistrerPrevision } from '@/lib/comptabilite/tresorerie.server'
 
 export const POST = creationRejouable(creer)
 async function creer(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const lu = previsionSchema.safeParse(await request.json().catch(() => null))
   if (!lu.success) return invalide(lu.error)

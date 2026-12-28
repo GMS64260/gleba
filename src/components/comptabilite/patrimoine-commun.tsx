@@ -3,13 +3,16 @@
 /** Ce que partagent les écrans Investissements, Emprunts et Trésorerie : envoi d'une saisie, champ, parts d'ateliers. */
 
 import * as React from "react"
+import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
+import { Dialog } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { SelectNatif } from "@/components/ui/select-natif"
 import type { PartsAteliers } from "@/lib/comptabilite/amortissements"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
 import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
+import { confirmDialog } from "@/lib/global-dialog"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import type { Devise } from "@/lib/territoires"
 
@@ -39,6 +42,37 @@ export function useEnvoi() {
     }
   }
   return { erreur, setErreur, envoi, envoyer }
+}
+
+const abandonner = () => confirmDialog("Ce que vous avez saisi sera perdu.", { title: "Fermer sans enregistrer", confirmLabel: "Fermer sans enregistrer", variant: "destructive" })
+/** Dialogue de saisie : Échap ou un clic à côté ne perdent pas un formulaire rempli sans le demander. */
+export function DialogueSaisie({ ouvert, onFermer, children }: { ouvert: boolean; onFermer: () => void; children: React.ReactNode }) {
+  const saisi = React.useRef(false)
+  React.useEffect(() => { saisi.current = false }, [ouvert])
+  return (
+    <div className="contents" onChange={() => { saisi.current = true }}>
+      <Dialog open={ouvert} onOpenChange={(o) => { if (o) return; if (!saisi.current) return onFermer(); void abandonner().then((ok) => { if (ok) onFermer() }) }}>{children}</Dialog>
+    </div>
+  )
+}
+
+/** Quitter la page par un lien, le menu ou l'onglet demande d'abord, tant que la saisie n'est pas enregistrée. */
+export function useSaisieNonEnregistree(modifie: boolean) {
+  const routeur = useRouter()
+  React.useEffect(() => {
+    if (!modifie) return
+    const retenir = (e: BeforeUnloadEvent) => e.preventDefault()
+    const suivre = (e: MouseEvent) => {
+      const lien = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null
+      if (!lien || lien.target === "_blank" || lien.hasAttribute("download") || lien.origin !== window.location.origin || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      e.preventDefault()
+      e.stopPropagation()
+      void abandonner().then((ok) => { if (ok) { window.removeEventListener("beforeunload", retenir); routeur.push(lien.pathname + lien.search + lien.hash) } })
+    }
+    window.addEventListener("beforeunload", retenir)
+    document.addEventListener("click", suivre, true)
+    return () => { window.removeEventListener("beforeunload", retenir); document.removeEventListener("click", suivre, true) }
+  }, [modifie, routeur])
 }
 
 /** Le refus vient sous les yeux et au lecteur d'écran, même au bas d'un long formulaire. */

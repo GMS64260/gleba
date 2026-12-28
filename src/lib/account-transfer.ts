@@ -1312,6 +1312,20 @@ export async function importAccount(
       if (reference !== undefined && pieceDuDossier({ referencePiece: piecesDossiers.get(row.dossierId) ?? "", cibles: [ancienne] }) === numeroSansPiece(ancienneCle, ancienne.reference))
         await tx.dossierReglement.updateMany({ where: { userId, cibles: { some: { id: String(pk) } } }, data: { referencePiece: numeroSansPiece(cle, String(reference)) } })
     }
+    // Les pièces d'un prêt portent son numéro : charges d'intérêts et d'assurance, règlements de ses échéances.
+    const pieceDuPret = (ancienne: unknown) => {
+      const lu = typeof ancienne === 'string' ? /^EMP-(\d+)$/.exec(ancienne) : null, pk = lu ? idMap.get('Emprunt')?.get(Number(lu[1])) : undefined
+      return pk === undefined ? null : `EMP-${pk}`
+    }
+    for (const row of data.DepenseManuelle ?? []) {
+      const pk = idMap.get('DepenseManuelle')?.get(row.id), piece = String(row.sourceType ?? '').startsWith('emprunt_') ? pieceDuPret(row.numeroPiece) : null
+      if (pk !== undefined && piece) await delegue(tx, 'depenseManuelle').update({ where: { id: pk }, data: { numeroPiece: piece } })
+    }
+    const dossiersDePret = new Set((data.CibleReglement ?? []).filter((c) => c.type === 'Emprunt' || c.type === 'EcheanceEmprunt' || String(c.cle).includes('"emprunt_')).map((c) => c.dossierId))
+    for (const row of data.DossierReglement ?? []) {
+      const pk = idMap.get('DossierReglement')?.get(row.id), piece = dossiersDePret.has(row.id) ? pieceDuPret(row.referencePiece) : null
+      if (pk !== undefined && piece) await delegue(tx, 'dossierReglement').update({ where: { id: pk }, data: { referencePiece: piece } })
+    }
     // Lignes gardées avec leurs propres valeurs : la culture ou la planche qu'elles
     // citent est revenue sous un nouveau numéro.
     for (const [modele, restantes] of restes) {

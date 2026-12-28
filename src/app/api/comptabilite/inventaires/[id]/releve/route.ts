@@ -6,7 +6,7 @@ import { relireInventaire } from '@/lib/comptabilite/inventaire-stocks.server'
 import { INTROUVABLE, lireId, refus, versionDemandee, type ContexteId } from '@/lib/comptabilite/reponses-patrimoine'
 
 export async function PUT(request: NextRequest, contexte: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const id = await lireId(contexte)
   if (!id) return INTROUVABLE('Inventaire')

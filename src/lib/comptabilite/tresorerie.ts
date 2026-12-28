@@ -104,6 +104,30 @@ export function joursPrevus(p: { jour: string; rythme: Rythme; jusquAu: string |
   return jours
 }
 
+/** Demi-écart toléré, en jours, entre l'ancien jour d'une échéance et le nouveau. */
+const TOLERANCE: Record<Rythme, number> = { unique: Infinity, semaine: 3, mois: 15, trimestre: 45, semestre: 91, an: 183 }
+/**
+ * Une prévision change de date ou de rythme : chaque échéance déjà traitée passe au
+ * jour qui la remplace, celui du même mois d'abord, sinon le plus proche. Sans jour
+ * voisin, elle n'a plus d'objet (`null`).
+ */
+export function reporterOccurrences(traitees: readonly string[], p: { jour: string; rythme: Rythme; jusquAu: string | null }): Map<string, string | null> {
+  const anciens = [...traitees].sort(), reportes = new Map<string, string | null>(anciens.map((j) => [j, null]))
+  if (!anciens.length) return reportes
+  const jours = p.rythme === 'unique' ? [p.jour] : joursPrevus(p, '1900-01-01', plusJours(anciens.at(-1)!, 400)), libres = new Set(jours)
+  const ecart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000
+  const placer = (convient: (ancien: string, jour: string) => boolean) => {
+    for (const ancien of anciens) if (reportes.get(ancien) === null) {
+      const choisi = [...libres].filter((j) => convient(ancien, j)).sort((a, b) => ecart(a, ancien) - ecart(b, ancien))[0]
+      if (choisi) { reportes.set(ancien, choisi); libres.delete(choisi) }
+    }
+  }
+  placer((a, j) => a === j)
+  if (p.rythme !== 'semaine') placer((a, j) => a.slice(0, 7) === j.slice(0, 7))
+  placer((a, j) => ecart(a, j) <= TOLERANCE[p.rythme])
+  return reportes
+}
+
 export interface PeriodeTresorerie { du: string; au: string; entrees: number; sorties: number; solde: number; /** Solde le plus bas de la période, jour par jour. */ plusBas: number }
 export interface Projection {
   periodes: PeriodeTresorerie[]

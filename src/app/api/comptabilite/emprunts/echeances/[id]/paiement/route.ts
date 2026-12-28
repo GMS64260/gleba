@@ -12,7 +12,7 @@ const lectureSeule = (u: { peutEcrireExploitation?: boolean; impersonatedBy?: un
 const REFUS = () => NextResponse.json({ error: 'Cette session est en lecture seule.' }, { status: 403 })
 
 export async function POST(request: NextRequest, contexte: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   if (lectureSeule(session.user)) return REFUS()
   const id = await lireId(contexte)
@@ -26,7 +26,7 @@ export async function POST(request: NextRequest, contexte: ContexteId) {
 }
 
 export async function DELETE(request: NextRequest, contexte: ContexteId) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   if (lectureSeule(session.user)) return REFUS()
   const id = await lireId(contexte)

@@ -489,6 +489,7 @@ export default function DashboardComptabilite() {
                   {data.stats.collecteTva && (
                     <p className="mt-1 text-xs opacity-80">Montants toutes taxes comprises. Le résultat hors taxes est celui du FEC.</p>
                   )}
+                  <p className="mt-1 text-xs opacity-80">Avant usure du matériel et variation des stocks. <Link href="/comptabilite/rapports" className="underline underline-offset-2">Résultat de l’exercice</Link></p>
                 </CardContent>
               </Card>
 

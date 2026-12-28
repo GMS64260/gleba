@@ -22,14 +22,23 @@ const FAMILLES = Object.keys(FAMILLES_STOCK) as [FamilleStock, ...FamilleStock[]
 export const METHODES_COUT = {
   achat: { libelle: 'Prix d’achat de la ferme', estime: false },
   production: { libelle: 'Coût de production', estime: false },
-  catalogue: { libelle: 'Prix du catalogue Gleba', estime: true },
-  vente_decote: { libelle: 'Prix de vente moins la marge', estime: true },
+  catalogue: { libelle: 'Prix indicatif d’une fiche', estime: true },
+  vente_decote: { libelle: 'Prix de vente moins 30 %', estime: true },
   autre: { libelle: 'Autre, à expliquer', estime: false },
 } as const
 export type MethodeCout = keyof typeof METHODES_COUT
 const METHODES = Object.keys(METHODES_COUT) as [MethodeCout, ...MethodeCout[]]
 /** Décote appliquée au prix de vente faute de coût : même taux que `coutStandardDepuisPrixVente`. */
 export const DECOTE_VENTE = 30
+
+/** Notes que Gleba écrit d'avance : elles n'expliquent pas un coût saisi à la main. */
+export const NOTES_GLEBA = {
+  sachet: 'Même sachet que la ligne d’à côté.',
+  plantation: 'Plantation : sa valeur se suit dans Investissements.',
+  en_cours: 'Récolte à venir, pas encore un stock. Comptez-la si vous connaissez ce qu’elle a déjà coûté.',
+  reproducteurs: 'Animaux gardés pour produire.',
+} as const
+const ecriteParGleba = (note: string) => (Object.values(NOTES_GLEBA) as string[]).includes(note)
 
 /** `a_choisir` : les animaux, dont seul l'exploitant sait s'ils se vendent ou restent. */
 export const TRAITEMENTS = { stock: 'Compté en stock', durable: 'Bien durable, hors stock', exclu: 'Non compté', a_choisir: 'À choisir' } as const
@@ -73,7 +82,7 @@ export function manqueLigne(l: LigneInventaire): string | null {
   if (l.compte === 0) return null
   if (l.cout === null) return 'Coût à renseigner.'
   if (METHODES_COUT[l.methode].estime && !l.accepte) return 'Estimation à accepter ou à corriger.'
-  if (l.methode === 'autre' && l.note.length < 3) return 'Expliquez d’où vient ce coût.'
+  if (l.methode === 'autre' && (l.note.length < 3 || ecriteParGleba(l.note))) return 'Expliquez d’où vient ce coût.'
   return null
 }
 export const manquesInventaire = (lignes: readonly LigneInventaire[]) => lignes.flatMap((l) => { const quoi = manqueLigne(l); return quoi ? [{ cle: l.cle, nom: l.nom, quoi }] : [] })
@@ -85,11 +94,17 @@ export function proposerCout(prix: number | null, origine: 'ferme' | 'catalogue'
   return origine === 'vente' ? { cout: auDixMillieme(prix * (1 - DECOTE_VENTE / 100)), methode: 'vente_decote' } : { cout: auDixMillieme(prix), methode: origine === 'ferme' ? 'achat' : 'catalogue' }
 }
 
-/** Relit Gleba sans perdre ce qui a été compté : quantités relevées à jour, lignes nouvelles ajoutées. */
+/** « graine » et « graines » sont la même unité ; « panier » et « kg » non. */
+const memeUnite = (a: string, b: string) => { const nue = (u: string) => u.toLocaleLowerCase('fr').split(' ').map((m) => m.replace(/s$/, '')).join(' '); return nue(a) === nue(b) }
+/**
+ * Relit Gleba sans perdre ce qui a été compté : quantités relevées à jour, lignes
+ * nouvelles ajoutées. Une ligne dont l'unité a changé se recompte : dix paniers
+ * ne sont pas dix kilos.
+ */
 export function fusionnerReleve(saisies: readonly LigneInventaire[], releve: readonly LigneInventaire[]): LigneInventaire[] {
   const actuelles = new Map(releve.map((l) => [l.cle, l])), connues = new Set(saisies.map((l) => l.cle))
   return [
-    ...saisies.map((l) => { const a = actuelles.get(l.cle); return a ? { ...l, nom: a.nom, unite: a.unite, releve: a.releve, ...(l.cout === null ? { cout: a.cout, methode: a.methode } : {}) } : l.cle.startsWith('libre:') ? l : { ...l, releve: 0 } }),
+    ...saisies.map((l) => { const a = actuelles.get(l.cle); return a && !memeUnite(a.unite, l.unite) ? { ...a, traitement: l.traitement, note: l.note } : a ? { ...l, nom: a.nom, unite: a.unite, releve: a.releve, ...(l.cout === null ? { cout: a.cout, methode: a.methode } : {}) } : l.cle.startsWith('libre:') ? l : { ...l, releve: 0 } }),
     ...releve.filter((l) => !connues.has(l.cle)),
   ]
 }
@@ -112,7 +127,7 @@ export function comparerInventaires(ouverture: readonly LigneInventaire[], clotu
 
   // Un lot restauré change de numéro : à défaut de la clé, le nom et la catégorie désignent la même matière.
   const nomme = (l: LigneInventaire) => `${l.categorie}|${l.nom}|${l.unite}`
-  const restantes = new Map(ouverture.map((l) => [l.cle, l])), parNom = new Map(ouverture.map((l) => [nomme(l), l]))
+  const restantes = new Map(ouverture.map((l) => [l.cle, l]))
   const causes: CauseVariation[] = []
   const noter = (avant: LigneInventaire | null, apres: LigneInventaire | null) => {
     const va = avant ? valeurLigne(avant) : 0, vb = apres ? valeurLigne(apres) : 0, variation = vb - va
@@ -122,8 +137,10 @@ export function comparerInventaires(ouverture: readonly LigneInventaire[], clotu
     const auCoutOuvert = avant && apres && va !== 0 && vb !== 0 && avant.unite === apres.unite ? Math.round(((apres.compte ?? 0) - (avant.compte ?? 0)) * (avant.cout ?? 0) * 100) : variation
     causes.push({ nom, categorie, variation, quantite: auCoutOuvert, cout: variation - auCoutOuvert })
   }
-  for (const l of cloture) {
-    const candidate = restantes.get(l.cle) ?? parNom.get(nomme(l)), avant = candidate && restantes.has(candidate.cle) ? candidate : null
+  // Les clés d'abord : un homonyme ne prend pas la ligne d'un autre.
+  const orphelines = cloture.filter((l) => { const avant = restantes.get(l.cle); if (avant) { restantes.delete(l.cle); noter(avant, l) } return !avant })
+  for (const l of orphelines) {
+    const avant = [...restantes.values()].find((x) => nomme(x) === nomme(l)) ?? null
     if (avant) restantes.delete(avant.cle)
     noter(avant, l)
   }

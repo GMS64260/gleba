@@ -6,7 +6,8 @@
  * - en banque, les lignes du relevé font foi jusqu'à la dernière importée ;
  *   ensuite, les règlements notés prennent le relais. Un règlement plus ancien
  *   que cette ligne et relié à rien est signalé, pas compté : l'argent est
- *   peut-être déjà dans le relevé ;
+ *   peut-être déjà dans le relevé. À l'inverse, une ligne reliée à rien est
+ *   comptée et signalée : sa pièce est peut-être encore attendue ;
  * - en caisse, les règlements en espèces et les mouvements entre caisse et banque.
  */
 import type { Prisma } from '@prisma/client'
@@ -23,7 +24,7 @@ import { bucketModuleCompta } from './modules'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
 import { collecteTvaFrancaise } from '@/lib/territoires'
 import {
-  joursPrevus, mois, NATURES_PREVISION, plusJours, RYTHMES,
+  joursPrevus, mois, NATURES_PREVISION, plusJours, reporterOccurrences, RYTHMES,
   type Flux, type GesteOccurrence, type Manque, type MouvementRealise, type NaturePrevision, type Poche, type PrevisionDemandee, type PrevisionLue, type Rythme, type SoldeDemande, type Tresorerie, type TypePieceTresorerie,
 } from './tresorerie'
 
@@ -35,6 +36,8 @@ const finDe = (jour: string) => { const [a, m, j] = jour.split('-').map(Number);
 const aujourdhui = () => jourCivilStocke(new Date())!
 /** Sans échéance écrite, une vente est attendue trente jours après sa date (délai légal entre professionnels). */
 const DELAI_VENTE = 30
+/** Un chèque ou un virement peut mettre ce temps à passer à la banque : noté juste avant un solde, il n'y est peut-être pas. */
+const DELAI_BANQUE = 10
 const ESPECES = 'Espèces'
 
 interface MouvementLu extends MouvementRealise { mode: string | null; rapproche: boolean; devise: string | null }
@@ -57,7 +60,8 @@ async function lireSorties(userId: string, debut: Date, fin: Date): Promise<Mouv
       const lu = { libelle: `${r.dossier.libelle} · ${pieceDuDossier(r.dossier)}`, mode: r.modeReglement, rapproche: r.operationBancaireId !== null, devise: r.dossier.devise, poche: '' }, montant = entierCentimes(r.montantCentimes)
       return [
         ...(dedans(r.date) ? [{ ...lu, id: `reglement:${r.id}`, jour: jourCivilStocke(r.date)!, montant: -montant }] : []),
-        ...(r.annuleLe && dedans(r.annuleLe) ? [{ ...lu, id: `reglement:${r.id}:rejet`, jour: jourCivilStocke(r.annuleLe)!, montant }] : []),
+        // Le rejet a sa propre ligne à la banque : celle du paiement ne dit rien de lui.
+        ...(r.annuleLe && dedans(r.annuleLe) ? [{ ...lu, rapproche: false, id: `reglement:${r.id}:rejet`, jour: jourCivilStocke(r.annuleLe)!, montant }] : []),
       ]
     }),
     ...depenses.filter((d) => !suivies.has(cles.get(d.id)!)).map((d) => ({
@@ -74,12 +78,12 @@ async function lireEntrees(userId: string, debut: Date, fin: Date): Promise<Mouv
   ])
   return [
     // Un avoir émis après le paiement ne dit pas que l'argent est rendu : il attend un remboursement noté.
-    ...journal.mouvements.filter((m) => !m.id.startsWith('avoir:')).map((m) => ({ id: m.id, jour: m.jour, libelle: m.client ? `${m.libelle} · ${m.client}` : m.libelle, montant: m.ttc, mode: m.mode, rapproche: m.rapprochement === 'rapproche', devise: m.monnaie, poche: '' })),
+    ...journal.mouvements.filter((m) => !m.id.startsWith('avoir:')).map((m) => ({ id: m.id, jour: m.jour, libelle: m.client ? `${m.libelle} · ${m.client}` : m.libelle, montant: m.ttc, mode: m.mode, rapproche: m.rapprochement === 'rapproche' && m.nature !== 'rejet', devise: m.monnaie, poche: '' })),
     ...prets.map((r) => ({ id: `pret:${r.id}`, jour: jourCivilStocke(r.date)!, libelle: r.dossier.libelle, montant: entierCentimes(r.montantCentimes), mode: r.modeReglement, rapproche: r.operationBancaireId !== null, devise: r.dossier.devise, poche: '' })),
   ]
 }
 
-export interface SoldeAu { total: number | null; poches: Poche[]; horsReleve: number; realises: MouvementRealise[]; manques: Manque[] }
+export interface SoldeAu { total: number | null; /** Banque et caisse à part : l'une à découvert ne se cache pas derrière l'autre. */ banque: number; caisse: number; poches: Poche[]; horsReleve: number; realises: MouvementRealise[]; manques: Manque[] }
 
 /** Ce que la ferme a en banque et en caisse à la fin de ce jour. `total` nul : aucun solde relevé avant lui. */
 export async function chargerSoldeAu(userId: string, jour: string, devise: string): Promise<SoldeAu> {
@@ -105,11 +109,13 @@ export async function chargerSoldeAu(userId: string, jour: string, devise: strin
     select: { id: true, compteId: true, date: true, libelle: true, montantCentimes: true, brutCentimes: true, famille: true },
     orderBy: [{ date: 'asc' }, { id: 'asc' }],
   })
-  const realises: MouvementRealise[] = [], releves = new Map<string, string>()
+  const enAttente = await prisma.operationBancaire.groupBy({ by: ['compteId'], where: { userId, compteId: { in: suivis.map((c) => c.id) }, statut: 'en_attente', date: { lte: finDe(jour) } }, _sum: { montantCentimes: true } })
+  const realises: MouvementRealise[] = [], releves = new Map<string, string>(), comptees: string[] = []
   const poches = suivis.map((c): Poche => {
     const d = depart.get(c.id)!, siennes = operations.filter((o) => o.compteId === c.id), dernier = siennes.at(-1)
     if (dernier) releves.set(c.id, jourCivilStocke(dernier.date)!)
     const depuis = d ? siennes.filter((o) => o.date > d.apres) : []
+    for (const o of depuis) comptees.push(o.id)
     for (const o of depuis) realises.push({ id: `operation:${o.id}`, jour: jourCivilStocke(o.date)!, libelle: o.libelle, montant: entierCentimes(o.montantCentimes), poche: c.nom })
     const mouvements = depuis.reduce((s, o) => s + entierCentimes(o.montantCentimes), 0)
     return { id: c.id, nom: c.nom, type: c.connexionStripeId ? 'stripe' : 'banque', solde: d ? { id: d.id, jour: d.jour, montant: d.montant } : null, mouvements, actuel: d ? d.montant + mouvements : null, releveAu: releves.get(c.id) ?? null }
@@ -119,29 +125,33 @@ export async function chargerSoldeAu(userId: string, jour: string, devise: strin
   const comptesReleve = poches.filter((p) => p.type === 'banque' && p.solde)
   const arrete = comptesReleve.map((p) => (p.releveAu && p.releveAu > p.solde!.jour ? p.releveAu : p.solde!.jour)).sort().at(-1) ?? null
   const premierSolde = comptesReleve.map((p) => p.solde!.jour).sort()[0] ?? null
-  const depuis = [premierSolde, caisse ? jourSql(caisse.jour) : null].filter((j): j is string => j !== null).sort()[0]
+  // Un compte sans ligne après son solde : ce qui a été noté juste avant n'y est peut-être pas encore passé.
+  const sansSuite = comptesReleve.filter((p) => !p.releveAu || p.releveAu <= p.solde!.jour).map((p) => p.solde!.jour).sort().at(-1) ?? null
+  const stripeAu = poches.filter((p) => p.type === 'stripe' && p.solde).map((p) => (p.releveAu && p.releveAu > p.solde!.jour ? p.releveAu : p.solde!.jour)).sort().at(-1) ?? null
+  const depuis = [premierSolde && plusJours(premierSolde, 1), caisse && plusJours(jourSql(caisse.jour), 1), sansSuite && plusJours(sansSuite, 1 - DELAI_BANQUE)].filter((j): j is string => !!j).sort()[0]
   let horsReleve = 0, especes = 0
   if (depuis) {
-    const debut = debutDe(plusJours(depuis, 1)), fin = finDe(jour)
+    const debut = debutDe(depuis), fin = finDe(jour)
     const mouvements = debut > fin ? [] : (await Promise.all([lireEntrees(userId, debut, fin), lireSorties(userId, debut, fin)])).flat().filter((m) => (m.devise ?? devise) === devise)
-    const orphelins = { nombre: 0, entrees: 0, sorties: 0 }
+    const signale = () => ({ nombre: 0, montant: 0 }), noter = (s: { nombre: number; montant: number }, montant: number) => { s.nombre++; s.montant += montant }
+    const orphelins = signale(), avantSolde = signale(), chezStripe = signale()
     for (const m of mouvements) {
       if (m.mode === ESPECES && !m.rapproche) {
         if (!caisse || m.jour <= jourSql(caisse.jour)) continue
         especes += m.montant
         realises.push({ id: m.id, jour: m.jour, libelle: m.libelle, montant: m.montant, poche: 'Caisse' })
       } else if (arrete && !m.rapproche) {
-        if (m.jour > arrete) {
+        if (m.jour > arrete && m.mode === 'CB' && m.montant > 0 && stripeAu && m.jour <= stripeAu) noter(chezStripe, m.montant)
+        else if (m.jour > arrete) {
           horsReleve += m.montant
           realises.push({ id: m.id, jour: m.jour, libelle: m.libelle, montant: m.montant, poche: 'Pas encore au relevé' })
-        } else {
-          orphelins.nombre++
-          if (m.montant > 0) orphelins.entrees += m.montant
-          else orphelins.sorties -= m.montant
-        }
+        } else if (sansSuite && m.jour <= sansSuite && m.jour > plusJours(sansSuite, -DELAI_BANQUE)) noter(avantSolde, m.montant)
+        else if (premierSolde && m.jour > premierSolde) noter(orphelins, m.montant)
       }
     }
-    if (orphelins.nombre) manques.push({ cle: 'orphelins', texte: `${orphelins.nombre === 1 ? 'Un paiement noté' : `${orphelins.nombre} paiements notés`} avant la dernière ligne du relevé, sans lien avec lui : le solde n’en tient pas compte.`, montant: orphelins.entrees - orphelins.sorties, lien: '/comptabilite/banque' })
+    if (orphelins.nombre) manques.push({ cle: 'orphelins', texte: `${orphelins.nombre === 1 ? 'Un paiement noté' : `${orphelins.nombre} paiements notés`} avant la dernière ligne du relevé, sans lien avec lui : le solde n’en tient pas compte.`, montant: orphelins.montant, lien: '/comptabilite/banque' })
+    if (avantSolde.nombre) manques.push({ cle: 'avant-solde', texte: `${avantSolde.nombre === 1 ? 'Un paiement noté' : `${avantSolde.nombre} paiements notés`} dans les dix jours avant ce solde. Un chèque ou un virement que la banque n’avait pas encore passé n’y est pas.`, montant: avantSolde.montant, lien: '/comptabilite/transactions' })
+    if (chezStripe.nombre) manques.push({ cle: 'chez-stripe', texte: `${chezStripe.nombre === 1 ? 'Un encaissement par carte noté' : `${chezStripe.nombre} encaissements par carte notés`} sans lien avec Stripe : ${chezStripe.nombre === 1 ? 'il n’est pas ajouté' : 'ils ne sont pas ajoutés'} au solde, Stripe ${chezStripe.nombre === 1 ? 'le compte' : 'les compte'} déjà.`, montant: chezStripe.montant, lien: '/comptabilite/banque' })
     if (caisse) for (const o of operations) {
       // Un retrait sort de la banque et entre en caisse ; un dépôt fait l'inverse.
       if (o.famille !== FAMILLE_ESPECES || jourCivilStocke(o.date)! <= jourSql(caisse.jour)) continue
@@ -152,14 +162,21 @@ export async function chargerSoldeAu(userId: string, jour: string, devise: strin
   const montantCaisse = caisse ? entierCentimes(caisse.montantCentimes) : null
   poches.push({ id: null, nom: 'Caisse', type: 'caisse', solde: caisse ? { id: caisse.id, jour: jourSql(caisse.jour), montant: montantCaisse! } : null, mouvements: especes, actuel: montantCaisse === null ? null : montantCaisse + especes, releveAu: null })
 
-  const comptees = poches.filter((p) => p.actuel !== null)
+  // Comptées dans le solde, mais reliées à rien : une pièce qu'elles règlent serait encore attendue.
+  const nonReliees = comptees.length ? (await prisma.operationBancaire.findMany({ where: { userId, id: { in: comptees }, statut: 'comptabilisee', reglements: { none: { annuleLe: null } }, virementsEntrants: { none: {} }, virementsSortants: { none: {} } }, select: { famille: true } })).filter((o) => !estFamilleVirement(o.famille)).length : 0
+  if (nonReliees) manques.push({ cle: 'a-rapprocher', texte: `${nonReliees === 1 ? 'Une ligne du relevé n’est reliée' : `${nonReliees} lignes du relevé ne sont reliées`} à aucune pièce. Si ${nonReliees === 1 ? 'elle règle' : 'l’une d’elles règle'} une facture, une dépense ou une échéance encore due, cet argent compte deux fois.`, montant: null, lien: '/comptabilite/banque' })
+  const enAttenteStripe = enAttente.reduce((s, o) => s + entierCentimes(o._sum.montantCentimes ?? BigInt(0)), 0)
+  if (enAttenteStripe !== 0) manques.push({ cle: 'stripe-en-attente', texte: 'En attente chez Stripe : compté quand Stripe le rend disponible.', montant: enAttenteStripe, lien: null })
+
+  const avecSolde = poches.filter((p) => p.actuel !== null)
   for (const p of poches) {
-    if (!p.solde && (p.type !== 'caisse' || comptees.length)) manques.push({ cle: `solde:${p.id ?? 'caisse'}`, texte: p.type === 'caisse' ? 'Aucun solde relevé pour la caisse : les espèces ne sont pas comptées.' : `Aucun solde relevé pour « ${p.nom} » : ce compte n’est pas compté.`, montant: null, lien: null })
+    if (!p.solde && (p.type !== 'caisse' || avecSolde.length)) manques.push({ cle: `solde:${p.id ?? 'caisse'}`, texte: p.type === 'caisse' ? 'Aucun solde relevé pour la caisse : les espèces ne sont pas comptées.' : `Aucun solde relevé pour « ${p.nom} » : ce compte n’est pas compté.`, montant: null, lien: null })
     const dernier = p.solde && (p.releveAu && p.releveAu > p.solde.jour ? p.releveAu : p.solde.jour)
     if (p.type === 'banque' && dernier && dernier < plusJours(jour, -35)) manques.push({ cle: `ancien:${p.id}`, texte: `« ${p.nom} » : ni solde ni relevé depuis le ${dernier.split('-').reverse().join('/')}.`, montant: null, lien: '/comptabilite/banque' })
   }
   return {
-    total: comptees.length ? comptees.reduce((s, p) => s + p.actuel!, 0) + horsReleve : null, poches, horsReleve,
+    total: avecSolde.length ? avecSolde.reduce((s, p) => s + p.actuel!, 0) + horsReleve : null, poches, horsReleve,
+    banque: avecSolde.reduce((s, p) => s + (p.type === 'caisse' ? 0 : p.actuel!), 0) + horsReleve, caisse: avecSolde.reduce((s, p) => s + (p.type === 'caisse' ? p.actuel! : 0), 0),
     realises: realises.sort((a, b) => b.jour.localeCompare(a.jour) || a.id.localeCompare(b.id)), manques,
   }
 }
@@ -252,11 +269,21 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
       libelle: [piece.description, piece.fournisseurNom].filter(Boolean).join(' · '), nature: 'piece', atelier: bucketModuleCompta(piece.module), lien: LIENS.depense, prevision: null, piece: { type: 'DepenseManuelle', id: d.id },
     })
   }
-  if (encours.aRendre.total > 0) poser({ cle: 'a-rendre', jour, montant: -enCentimes(encours.aRendre.total), statut: 'engage', libelle: 'Trop-perçus à rendre à des clients', nature: 'piece', atelier: 'autre', lien: LIENS.recette, prevision: null, piece: null })
-  if (encours.aRecuperer.total > 0) manques.push({ cle: 'a-recuperer', texte: 'Trop versé à des fournisseurs : à récupérer, non compté.', montant: enCentimes(encours.aRecuperer.total), lien: LIENS.depense })
+  const dansLaDevise = (items: readonly { montant: number; monnaie?: string | null }[]) => items.reduce((s, i) => { if ((i.monnaie === undefined ? devise : i.monnaie) === devise) return s + enCentimes(i.montant); autreDevise++; return s }, 0)
+  const aRendre = dansLaDevise(encours.aRendre.items), aRecuperer = dansLaDevise(encours.aRecuperer.items)
+  if (aRendre > 0) poser({ cle: 'a-rendre', jour, montant: -aRendre, statut: 'engage', libelle: 'Trop-perçus à rendre à des clients', nature: 'piece', atelier: 'autre', lien: LIENS.recette, prevision: null, piece: null })
+  if (aRecuperer > 0) manques.push({ cle: 'a-recuperer', texte: 'Trop versé à des fournisseurs : à récupérer, non compté.', montant: aRecuperer, lien: LIENS.depense })
   if (autreDevise) manques.push({ cle: 'pieces-devise', texte: `${autreDevise === 1 ? 'Une pièce impayée' : `${autreDevise} pièces impayées`} dans une autre devise, non ${autreDevise === 1 ? 'comptée' : 'comptées'}.`, montant: null, lien: null })
 
+  // Cochée payée mais datée de plus tard : l'argent bougera à cette date.
+  const demain = debutDe(plusJours(jour, 1)), finHorizon = finDe(horizon)
+  const datesPlusTard = (await Promise.all([lireEntrees(userId, demain, finHorizon), lireSorties(userId, demain, finHorizon)])).flat().filter((m) => !m.rapproche && (m.devise ?? devise) === devise)
+  for (const m of datesPlusTard) poser({ cle: `date:${m.id}`, jour: m.jour, montant: m.montant, statut: 'engage', libelle: m.libelle, nature: 'piece', atelier: 'autre', lien: m.montant < 0 ? LIENS.depense : LIENS.recette, prevision: null, piece: null })
+  if (datesPlusTard.length) manques.push({ cle: 'payees-plus-tard', texte: `${datesPlusTard.length === 1 ? 'Une pièce est cochée payée' : `${datesPlusTard.length} pièces sont cochées payées`} à une date à venir : ${datesPlusTard.length === 1 ? 'elle compte ce jour-là' : 'elles comptent ce jour-là'}.`, montant: null, lien: '/comptabilite/transactions' })
+  if (solde.banque < 0 && solde.caisse > 0) manques.push({ cle: 'banque-a-decouvert', texte: 'La banque est à découvert. L’argent de la caisse compte dans ce solde, il ne la renfloue pas tout seul.', montant: solde.banque, lien: null })
+
   // ─── Emprunts ─────────────────────────────────────────────────────────
+  if (emprunts.emprunts.some((e) => e.devise !== devise && e.echeances.some((l) => l.etat !== 'payee'))) manques.push({ cle: 'emprunts-devise', texte: 'Un emprunt noté dans une autre devise n’est pas compté.', montant: null, lien: '/comptabilite/emprunts' })
   for (const e of emprunts.emprunts) {
     if (e.devise !== devise) continue
     const parts = e.ateliers, atelier = parts.length === 1 ? bucketModuleCompta(parts[0].atelier) : 'autre'
@@ -345,6 +372,18 @@ export async function enregistrerPrevision(userId: string, auteur: string | null
     if (versionLue !== undefined && versionLue !== p.version) throw new FicheModifieeAilleurs(p.libelle, p.version)
     if (p.sens !== data.sens && p.occurrences.some((o) => o.cle)) throw new ErreurReglement('Une échéance est déjà reliée à une pièce : une entrée ne peut plus devenir une sortie.')
     await tx.previsionTresorerie.update({ where: { id }, data: { ...data, ...INCREMENT_VERSION } })
+    const change = d.jour !== jourSql(p.jour) || d.rythme !== p.rythme || d.jusquAu !== (p.jusquAu ? jourSql(p.jusquAu) : null)
+    if (change && p.occurrences.length) {
+      // Les échéances déjà traitées suivent la nouvelle date : leur pièce ne compte pas une seconde fois.
+      const reportes = reporterOccurrences(p.occurrences.map((o) => jourSql(o.jour)), { jour: d.jour, rythme: d.rythme, jusquAu: d.jusquAu })
+      await tx.occurrencePrevision.deleteMany({ where: { userId, previsionId: id } })
+      const gardees = p.occurrences.flatMap((o) => {
+        const jour = reportes.get(jourSql(o.jour))
+        // Une prévision unique simplement déplacée prend la date qu'on vient de lui donner.
+        return !jour || (d.rythme === 'unique' && !o.cle && !o.abandonnee) ? [] : [{ ...o, jour: versDate(jour) }]
+      })
+      if (gardees.length) await tx.occurrencePrevision.createMany({ data: gardees })
+    }
     return id
   })
 }
@@ -360,8 +399,9 @@ export async function traiterOccurrence(userId: string, auteur: string | null, g
     await tx.$queryRaw`SELECT id FROM previsions_tresorerie WHERE id = ${g.previsionId} AND user_id = ${userId} FOR UPDATE`
     const p = await tx.previsionTresorerie.findFirst({ where: { id: g.previsionId, userId } })
     const cible = { previsionId_jour: { previsionId: g.previsionId, jour: versDate(g.occurrence) } }
+    // Rétablir efface une trace : cela reste possible quand la prévision a changé de date depuis.
+    if (p && g.geste === 'retablir') { await tx.occurrencePrevision.deleteMany({ where: { userId, previsionId: g.previsionId, jour: versDate(g.occurrence) } }); return }
     if (!p || !joursPrevus({ jour: jourSql(p.jour), rythme: p.rythme as Rythme, jusquAu: p.jusquAu ? jourSql(p.jusquAu) : null }, g.occurrence, g.occurrence).length) throw new ErreurReglement('Cette échéance n’existe plus. Rechargez la page.', 404)
-    if (g.geste === 'retablir') { await tx.occurrencePrevision.deleteMany({ where: { userId, previsionId: g.previsionId, jour: versDate(g.occurrence) } }); return }
     const vide = { nouveauJour: null, montantCentimes: null, abandonnee: false, cle: null, type: null, reference: null, auteur }
     let data: typeof vide | Prisma.OccurrencePrevisionUncheckedUpdateInput = { ...vide, abandonnee: true }
     if (g.geste === 'deplacer') {
@@ -369,8 +409,9 @@ export async function traiterOccurrence(userId: string, auteur: string | null, g
       data = { ...vide, nouveauJour: versDate(g.jour), montantCentimes: BigInt(enCentimes(g.montant)) }
     }
     if (g.geste === 'relier') {
+      if (g.type !== 'OperationBancaire' && (g.type === 'DepenseManuelle') !== (p.sens === 'sortie')) throw new ErreurReglement(p.sens === 'sortie' ? 'Une sortie d’argent se relie à une dépense.' : 'Une entrée d’argent se relie à une vente.', 400)
       const cle = g.type === 'OperationBancaire'
-        ? (await tx.operationBancaire.findFirst({ where: { id: g.reference, userId }, select: { id: true } })) && cleOperation(g.reference)
+        ? (await tx.operationBancaire.findFirst({ where: { id: g.reference, userId, montantCentimes: p.sens === 'entree' ? { gt: 0 } : { lt: 0 } }, select: { id: true } })) && cleOperation(g.reference)
         : (await clesDesPieces(tx, userId, g.type, [Number(g.reference)].filter(Number.isInteger))).get(Number(g.reference))
       if (!cle) throw new ErreurReglement('Cette pièce n’existe plus. Rechargez la page.', 404)
       const prise = await tx.occurrencePrevision.findFirst({ where: { userId, cle }, include: { prevision: { select: { libelle: true } } } })
@@ -397,10 +438,12 @@ export interface CandidatPrevision { type: GesteRelier['type']; reference: strin
 type GesteRelier = Extract<GesteOccurrence, { geste: 'relier' }>
 
 /** Pièces et lignes de relevé qui peuvent remplacer cette échéance : même sens, dates voisines, les montants proches d'abord. */
-export async function candidatsPrevision(userId: string, previsionId: string, occurrence: string): Promise<CandidatPrevision[]> {
-  const p = await prisma.previsionTresorerie.findFirst({ where: { id: previsionId, userId } })
+export async function candidatsPrevision(userId: string, previsionId: string, occurrence: string): Promise<{ candidats: CandidatPrevision[]; autres: number }> {
+  const p = await prisma.previsionTresorerie.findFirst({ where: { id: previsionId, userId }, include: { occurrences: { where: { jour: versDate(occurrence) } } } })
   if (!p) throw new ErreurReglement('Cette prévision n’existe plus. Rechargez la page.', 404)
-  const date = { gte: debutDe(plusJours(occurrence, -60)), lte: finDe(plusJours(occurrence, 60)) }, entree = p.sens === 'entree', vise = entierCentimes(p.montantCentimes)
+  // Déplacée, l'échéance se cherche autour de son nouveau jour, au montant alors attendu.
+  const o = p.occurrences[0], attendu = o?.nouveauJour ? jourSql(o.nouveauJour) : occurrence, bornes = [occurrence, attendu].sort()
+  const date = { gte: debutDe(plusJours(bornes[0], -60)), lte: finDe(plusJours(bornes[1], 60)) }, entree = p.sens === 'entree', vise = entierCentimes(o?.montantCentimes ?? p.montantCentimes)
   const miroir = { id: true, auto: true, sourceType: true, sourceId: true, sourceRef: true, date: true, description: true, montant: true } as const
   const [ventes, factures, depenses, lignes, prises] = await Promise.all([
     entree ? prisma.venteManuelle.findMany({ where: { userId, date, montant: { gt: 0 } }, select: { ...miroir, clientNom: true } }) : [],
@@ -416,8 +459,8 @@ export async function candidatsPrevision(userId: string, previsionId: string, oc
     ...depenses.filter((d) => libre(cleMiroirReglement('depense', d))).map((d) => ({ type: 'DepenseManuelle' as const, reference: String(d.id), jour: jourCivilStocke(d.date)!, libelle: [d.description, d.fournisseurNom].filter(Boolean).join(' · '), montant: enCentimes(d.montant) })),
     ...lignes.filter((l) => libre(cleOperation(l.id)) && !estFamilleVirement(l.famille)).map((l) => ({ type: 'OperationBancaire' as const, reference: l.id, jour: jourCivilStocke(l.date)!, libelle: `${l.compte.nom} · ${l.libelle}`, montant: Math.abs(entierCentimes(l.montantCentimes)) })),
   ]
-  const ecart = (c: CandidatPrevision) => Math.abs(c.montant - vise) / vise + Math.abs(Date.parse(c.jour) - Date.parse(occurrence)) / 86_400_000 / 60
-  return candidats.sort((a, b) => ecart(a) - ecart(b)).slice(0, 40)
+  const ecart = (c: CandidatPrevision) => Math.abs(c.montant - vise) / vise + Math.abs(Date.parse(c.jour) - Date.parse(attendu)) / 86_400_000 / 60
+  return { candidats: candidats.sort((a, b) => ecart(a) - ecart(b)).slice(0, 40), autres: Math.max(0, candidats.length - 40) }
 }
 
 export const libelleRythme = (r: string) => RYTHMES[r as Rythme] ?? r

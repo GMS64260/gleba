@@ -231,6 +231,10 @@ export async function PATCH(request: NextRequest) {
       // COM-03 (revue Codex du 2026-11-12) : HT et TVA se recalculent sur
       // l'écriture relue sous le verrou ; ventilation fournie contrôlée ici (COM-02).
       const ventilation = ventilationSousVerrou(courante, envoyes, updateData, updates, 20)
+      if (updateData.montant !== undefined || updateData.tauxTVA !== undefined || updates.montantHT !== undefined) {
+        const apres = { ...courante, ...(updateData.montant !== undefined && { montant: updateData.montant }), ...(updateData.tauxTVA != null && { tauxTVA: updateData.tauxTVA }), ...ventilation } as { date: Date; montant: number; montantHT: number | null; tauxTVA: number }
+        await suivreAchatDuBien(db, session.user.id, id, {}, apres)
+      }
       return db.depenseManuelle.update({ where: { id, userId: session.user.id }, data: { ...retenu, ...ventilation, ...projection } })
     })
 

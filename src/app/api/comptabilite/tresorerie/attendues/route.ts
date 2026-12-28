@@ -6,7 +6,7 @@ import { dateAttendueSchema } from '@/lib/comptabilite/tresorerie'
 import { fixerDateAttendue } from '@/lib/comptabilite/tresorerie.server'
 
 export async function PUT(request: NextRequest) {
-  const { session, error } = await requireAuthApi(request)
+  const { session, error } = await requireAuthApi()
   if (error) return error
   const lu = dateAttendueSchema.safeParse(await request.json().catch(() => null))
   if (!lu.success) return invalide(lu.error)

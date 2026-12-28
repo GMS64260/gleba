@@ -17,5 +17,5 @@ export function refus(e: unknown, geste: string) {
   if (e instanceof FicheModifieeAilleurs) return e.reponse()
   if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })
   console.error(`${geste} error:`, e)
-  return NextResponse.json({ error: 'L’enregistrement n’a pas abouti. Réessayez.' }, { status: 500 })
+  return NextResponse.json({ error: geste.startsWith('GET ') ? 'La lecture n’a pas abouti. Réessayez.' : 'L’enregistrement n’a pas abouti. Réessayez.' }, { status: 500 })
 }
