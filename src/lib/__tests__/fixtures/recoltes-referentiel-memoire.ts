@@ -95,6 +95,7 @@ export function preparerBase() {
   base.cultures = delegueMemoire([culture()])
   mocks.db.recolte = { ...base.recoltes, groupBy: vi.fn(async () => []) }
   mocks.db.culture = base.cultures
+  mocks.db.blocageLot = tx.blocageLot
   mocks.db.userStockEspece = { findMany: vi.fn(async () => []) }
   mocks.db.produitBoutique = { findFirst: vi.fn(async () => null), count: vi.fn(async () => 0) }
   tx.recolte.findFirst.mockImplementation(base.recoltes.findFirst)

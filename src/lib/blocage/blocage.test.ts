@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bloquerSchema, hrefLot, leverSchema, lireRefLot, messageBlocage } from './blocage'
+import { bloquerSchema, hrefLot, leverSchema, lireRefLot, messageBlocage, refusVenteBloquee, repereBlocage } from './blocage'
 
 describe('désigner un lot', () => {
   it('n’accepte qu’un type connu et un identifiant lisible', () => {
@@ -20,5 +20,12 @@ describe('bloquer et lever', () => {
   })
   it('dit depuis quand, pourquoi, et ce qui reste possible', () => {
     expect(messageBlocage({ date: '2026-12-28', motif: 'Doute sur un traitement.' })).toBe('Lot bloqué depuis le 28/12/2026 : Doute sur un traitement. Il ne peut sortir que pour une perte ou une destruction, tant que le blocage n’est pas levé. Une sortie faite avant ce jour se note à sa date.')
+  })
+  it('laisse noter la vente faite avant, refuse le jour même et après', () => {
+    const b = { date: '2026-12-28', motif: 'Doute sur un traitement.' }
+    expect(refusVenteBloquee(b, '2026-12-27')).toBeNull()
+    expect([refusVenteBloquee(b, '2026-12-28'), refusVenteBloquee(b, '2026-12-29')]).toEqual([messageBlocage(b), messageBlocage(b)])
+    expect(refusVenteBloquee(null, '2026-12-29')).toBeNull()
+    expect(repereBlocage(b)).toBe('Lot bloqué depuis le 28/12/2026 : Doute sur un traitement')
   })
 })

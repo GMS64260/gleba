@@ -37,6 +37,10 @@ export function lireRefLot(type: unknown, id: unknown): RefLot | null {
 const jourFr = (iso: string) => iso.split('-').reverse().join('/')
 export type BlocageActif = { date: string; motif: string }
 export const messageBlocage = (b: BlocageActif) => `Lot bloqué depuis le ${jourFr(b.date)} : ${b.motif.replace(/[.\s]+$/, '')}. Il ne peut sortir que pour une perte ou une destruction, tant que le blocage n’est pas levé. Une sortie faite avant ce jour se note à sa date.`
+/** Dans une liste, à la place du raccourci de vente. */
+export const repereBlocage = (b: BlocageActif) => `Lot bloqué depuis le ${jourFr(b.date)} : ${b.motif.replace(/[.\s]+$/, '')}`
+/** Refus d'une vente au jour choisi ; `null` si elle a eu lieu avant le blocage. */
+export const refusVenteBloquee = (b: BlocageActif | null | undefined, jourVente: string) => (b && jourVente >= b.date ? messageBlocage(b) : null)
 
 const jour = z.string().regex(/^20\d{2}-\d{2}-\d{2}$/, 'Choisissez une date.')
   .refine((v) => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v), 'Cette date n’existe pas.')
