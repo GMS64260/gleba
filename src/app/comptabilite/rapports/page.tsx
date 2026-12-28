@@ -1098,10 +1098,9 @@ export default function RapportsPage() {
                   <CardContent className="py-4 text-sm text-blue-900">
                     <p className="font-medium mb-1">ℹ Notes méthodologiques (MVP)</p>
                     <ul className="list-disc ml-5 text-xs space-y-1">
-                      <li>Les <strong>stocks</strong> et <strong>disponibilités bancaires</strong> ne sont pas encore intégrés
-                        (à valoriser manuellement). L&apos;écart apparaît au compte <strong>47x</strong>.</li>
-                      <li>Le <strong>matériel</strong> est compté à son prix d&apos;achat, hors taxes si sa TVA se récupère.
-                        Son amortissement n&apos;est pas déduit du résultat.</li>
+                      <li>Les <strong>stocks</strong> ne sont pas encore intégrés. L&apos;écart apparaît au compte <strong>47x</strong>.</li>
+                      <li>Les <strong>disponibilités</strong> partent du dernier solde relevé dans <Link href="/comptabilite/tresorerie" className="underline">Trésorerie</Link>.</li>
+                      <li>Un <strong>bien durable</strong> compte à sa valeur après usure, suivie dans <Link href="/comptabilite/investissements" className="underline">Investissements</Link>. Un achat de matériel sans fiche y reste à son prix, hors taxes si sa TVA se récupère.</li>
                       <li>Le <strong>capital</strong> provient de Paramètres &gt; Exploitation. Renseignez-le pour équilibrer.</li>
                     </ul>
                   </CardContent>
