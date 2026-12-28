@@ -74,6 +74,7 @@ export {
   Gauge as LayoutDashboard,
   GridFour as LayoutGrid,
   ChartLine as LineChart,
+  ListNumbers as ListOrdered,
   ListBullets as ListTodo,
   SpinnerGap as Loader2,
   CrosshairSimple as LocateFixed,

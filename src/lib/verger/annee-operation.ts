@@ -67,13 +67,19 @@ export function whereOperationsArbreAnnee(annee: number) {
   }
 }
 
-/** Reste à faire : ni réalisée, ni soldée (fenêtre refermée sans réalisation). */
-export const resteAFaire = (op: { fait: boolean; abandonneeLe?: Date | string | null }): boolean =>
-  !op.fait && !op.abandonneeLe
+type EtatOperation = { fait: boolean; abandonneeLe?: Date | string | null; aConfirmer?: boolean | null }
+
+/** Reste à faire : ni réalisée, ni soldée (fenêtre refermée sans réalisation), ni simple proposition. */
+export const resteAFaire = (op: EtatOperation): boolean =>
+  !op.fait && !op.abandonneeLe && !op.aConfirmer
+
+/** Proposée par le calendrier, pas encore décidée. */
+export const resteADecider = (op: EtatOperation): boolean =>
+  !op.fait && !op.abandonneeLe && op.aConfirmer === true
 
 /** Coût des opérations listées : total, part réalisée, part prévue. Une opération soldée ne coûtera rien. */
 export function resumeCoutOperations(
-  operations: ReadonlyArray<{ fait: boolean; cout: number | null; abandonneeLe?: Date | string | null }>,
+  operations: ReadonlyArray<EtatOperation & { cout: number | null }>,
 ): { total: number; realise: number; prevu: number } {
   let realise = 0
   let prevu = 0

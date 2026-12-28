@@ -38,3 +38,22 @@ describe('valeur du stock de graines, dans l’unité du prix', () => {
     expect(await ligneGraines(variete)).toEqual(attendu)
   })
 })
+
+describe('graines comptées à l’unité', () => {
+  const lignes = async (stock: object) => {
+    etat.varietes = [{ varieteId: 'v1', stockGraines: null, stockNbGraines: null, stockMinNbGraines: null, stockPlants: 0, ...stock,
+      variete: { nom: 'Nantaise', especeId: 'Carotte', espece: { nom: null }, prixGraine: 20, unitePrixGraine: 'mille_graines', nbGrainesG: null } }]
+    const { data, stats } = await computeStocksUnifies('ferme-fictive', new Date('2026-12-19T10:00:00Z'))
+    return { nombre: data.find((s) => s.id === 'variete-nbgraines-v1'), total: stats.valeurTotale }
+  }
+  it('35 graines à 20 € les 1 000 valent 0,70 €, dans la ligne et dans le total', async () => {
+    expect(await lignes({ stockNbGraines: 35 })).toMatchObject({ nombre: { valeur: 0.7, stockMin: null, alerteBas: false }, total: 0.7 })
+    expect((await lignes({ stockNbGraines: 35, stockGraines: 2 })).total).toBe(0.7)
+  })
+  it('le seuil choisi par variété alerte sous lui, pas à égalité, et garde la ligne d’une variété épuisée', async () => {
+    expect((await lignes({ stockNbGraines: 35, stockMinNbGraines: 40 })).nombre).toMatchObject({ stock: 35, stockMin: 40, alerteBas: true })
+    expect((await lignes({ stockNbGraines: 40, stockMinNbGraines: 40 })).nombre).toMatchObject({ alerteBas: false })
+    expect((await lignes({ stockNbGraines: 0, stockMinNbGraines: 40 })).nombre).toMatchObject({ stock: 0, alerteBas: true })
+    expect((await lignes({ stockNbGraines: 0 })).nombre).toBeUndefined()
+  })
+})

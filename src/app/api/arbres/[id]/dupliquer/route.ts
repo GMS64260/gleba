@@ -92,6 +92,9 @@ async function creer(
             variete: source.variete,
             portGreffe: source.portGreffe,
             porteGreffeId: source.porteGreffeId,
+            // Le repère et la filiation restent à l'arbre d'origine ; la façon dont il a été obtenu vaut pour sa copie.
+            modeObtention: source.modeObtention,
+            situationPorteGreffe: source.situationPorteGreffe,
             fournisseur: source.fournisseur,
             dateAchat: recopierAchat ? source.dateAchat : null,
             prixAchat: recopierAchat ? source.prixAchat : null,

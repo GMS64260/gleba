@@ -32,6 +32,13 @@ export interface TreeCareProfile {
   operations: TreeCareOperation[]
 }
 
+/**
+ * Greffes et traitements dépendent d'un projet ou d'un constat : le référentiel
+ * en donne la fenêtre, l'exploitant décide. Générés « à confirmer », ils ne
+ * comptent ni en retard, ni en temps, ni en budget (demande du 2026-12-27).
+ */
+export const gesteConditionnel = (type: string): boolean => type === "greffe" || type === "traitement"
+
 export const TREE_CARE_PROFILES: TreeCareProfile[] = [
   {
     espece: "Pommier",
@@ -614,6 +621,7 @@ export function generateCareOperations(
       fenetreDebut: fenetre.debut,
       dateLimite: fenetre.fin,
       fait: false,
+      aConfirmer: gesteConditionnel(op.type),
       recurrence: op.recurrence,
       saisonRecommandee: op.saisonRecommandee,
       notes: "auto:calendrier",

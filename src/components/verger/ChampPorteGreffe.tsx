@@ -177,7 +177,7 @@ export function ChampPorteGreffe({
         <SelectValue placeholder="Sélectionner" />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={AUCUN}>— Aucun</SelectItem>
+        <SelectItem value={AUCUN}>— Aucun de la liste</SelectItem>
         {!porteGreffeId && portGreffe && (
           <SelectItem value={SAISIE_LIBRE}>{portGreffe} (saisie libre)</SelectItem>
         )}

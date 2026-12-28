@@ -87,10 +87,16 @@ export async function GET(request: NextRequest) {
             nom: true,
             type: true,
             espece: true,
+            variete: true,
+            rang: true,
+            place: true,
             parcelleGeo: { select: { nom: true } },
           },
         },
         lotArbres: { select: SELECT_LOT_CIBLE },
+        // Quantités pesées pendant ce travail, et intervenant de la ligne.
+        recoltes: { select: { id: true, quantite: true } },
+        operateur: { select: { id: true, name: true } },
       },
       orderBy: [
         { fait: "asc" }, // Non faites en premier

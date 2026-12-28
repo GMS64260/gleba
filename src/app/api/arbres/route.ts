@@ -2,6 +2,9 @@ import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
 import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
 import { ErreurVerger } from '@/lib/verger/erreur'
 import { lireMesures, MESURES_ARBRE } from '@/lib/verger/mesures'
+import { lireRepere } from '@/lib/verger/repere'
+import { avertissementPlace } from '@/lib/verger/repere.server'
+import { lireObtention } from '@/lib/verger/porte-greffe-situation'
 /**
  * API Routes pour les Arbres et arbustes
  * GET /api/arbres - Liste des arbres
@@ -214,6 +217,8 @@ async function creer(request: NextRequest) {
     const gpsLng =
       body.gpsLng == null || body.gpsLng === "" ? null : Number(body.gpsLng)
     const mesures = lireMesures(body, MESURES_ARBRE)
+    const repere = lireRepere(body)
+    const obtention = lireObtention(body)
     // Même message circonstancié qu'au PUT : nommer le champ et la valeur plutôt
     // qu'un « invalides » que l'utilisateur ne peut pas relier à sa saisie.
     const erreurGps = messageErreurCoordonnees(gpsLat, gpsLng)
@@ -272,7 +277,7 @@ async function creer(request: NextRequest) {
       parcelleGeoId = parcelleParDefautArbre(parcelles)
       parcelleAttribueeAuto = parcelleGeoId != null
     }
-    const { arbre, calendrierGenere } = await prisma.$transaction(async tx => {
+    const { arbre, calendrierGenere, placeOccupee } = await prisma.$transaction(async tx => {
       await verrouillerStockCommercial(tx, session!.user.id)
       // Une fiche ouverte pour un arbre déjà mort ne se compte pas : elle n'entre pas en conflit avec un lot.
       if (body.etat !== "mort") await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [String(body.espece).trim(), especeResolue.espece])
@@ -334,6 +339,10 @@ async function creer(request: NextRequest) {
         parcelleGeoId,
         // PROMPT 10 — porte-greffe FK + circonférence + GPS
         porteGreffeId: body.porteGreffeId || null,
+        modeObtention: obtention.modeObtention ?? null,
+        situationPorteGreffe: obtention.situationPorteGreffe ?? null,
+        rang: repere.rang ?? null,
+        place: repere.place ?? null,
         circonferenceCm: mesures.circonferenceCm ?? null,
         gpsLat,
         gpsLng,
@@ -354,7 +363,7 @@ async function creer(request: NextRequest) {
     // `src/lib/verger/creation-arbre.ts`.
       const calendrierGenere = await genererCalendrierEntretien(arbre, session!.user.id, tx)
       await createDepenseFromAchatArbre(session!.user.id, arbre, tx)
-      return { arbre, calendrierGenere }
+      return { arbre, calendrierGenere, placeOccupee: await avertissementPlace(tx, session!.user.id, arbre) }
     })
     invalidateKpi(session!.user.id)
 
@@ -389,13 +398,15 @@ async function creer(request: NextRequest) {
         ...arbre,
         calendrierGenere,
         avertissementZone,
+        avertissementPlace: placeOccupee,
         especeHorsCatalogue: especeResolue.horsCatalogue,
         parcelleAttribueeAuto,
       },
       { status: 201 }
     )
   } catch (err) {
-    if (err instanceof ErreurVerger || err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres error:", err)
     return NextResponse.json(
       { error: "Erreur lors de la création de l'arbre" },

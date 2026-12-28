@@ -22,6 +22,7 @@ export type SourceAujourdhui =
   | "semis"
   | "plantation"
   | "elevage"
+  | "verger"
   | "declaration"
   | "facture"
   | "creance"

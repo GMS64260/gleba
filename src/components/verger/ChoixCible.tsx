@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { formatJourPiece } from "@/lib/facture-regles"
+import { detailArbre, libelleArbreChoix, type ArbreChoix } from "@/lib/verger/choix-arbre"
 import { cibleDe, nombreArbres, valeurCible, type LigneCiblee, type LotCible } from "@/lib/verger/cible"
 import type { PeriodeRecolteVariete } from "@/lib/verger/saison-recolte-arbre"
 
@@ -41,7 +42,7 @@ export const lotsProposes = (lots: readonly LotArbresChoix[], valeur: string, av
 
 /** Options d'un <select> natif : les lots d'abord, chacun avec son effectif et sa parcelle. */
 export function OptionsCibles({ arbres, lots: tous, valeur, avecClos }: {
-  arbres: readonly { id: number; nom: string }[]
+  arbres: readonly ArbreChoix[]
   lots: readonly LotArbresChoix[]
   /** Valeur de la liste : un lot clos déjà choisi reste affiché. */
   valeur: string
@@ -51,7 +52,7 @@ export function OptionsCibles({ arbres, lots: tous, valeur, avecClos }: {
   const lots = lotsProposes(tous, valeur, avecClos)
   const options = arbres.map((a) => (
     <option key={a.id} value={String(a.id)}>
-      {a.nom}
+      {libelleArbreChoix(a)}
     </option>
   ))
   if (lots.length === 0) return <>{options}</>
@@ -69,10 +70,22 @@ export function OptionsCibles({ arbres, lots: tous, valeur, avecClos }: {
   )
 }
 
+/** Sous la liste : le nom entier, que le champ fermé coupe au téléphone, et ce qui distingue l'arbre d'un homonyme. */
+export function ArbreChoisi({ arbres, valeur }: { arbres: readonly ArbreChoix[]; valeur: string }) {
+  const arbre = arbres.find((a) => String(a.id) === valeur)
+  if (!arbre) return null
+  return (
+    <p className="mt-1.5 break-words text-sm" data-testid="arbre-choisi">
+      <span className="font-medium">{arbre.nom}</span>
+      <span className="block text-xs text-muted-foreground">{detailArbre(arbre)}</span>
+    </p>
+  )
+}
+
 /** Liste « Arbre ou lot » d'un formulaire de Santé & Phyto, champ obligatoire en <select> natif (QA cmv2r1kjv). */
 export function ChampCible({ id, arbres, lots, valeur, onChange, enregistree }: {
   id: string
-  arbres: readonly { id: number; nom: string }[]
+  arbres: readonly ArbreChoix[]
   lots: readonly LotArbresChoix[]
   valeur: string
   onChange: (valeur: string) => void
@@ -88,6 +101,7 @@ export function ChampCible({ id, arbres, lots, valeur, onChange, enregistree }: 
         <OptionsCibles arbres={arbres} lots={lots} valeur={valeur} />
         {enregistree && !connue(enregistree.valeur) && <option value={enregistree.valeur}>{cibleDe(enregistree.ligne).nom}</option>}
       </SelectNatif>
+      <ArbreChoisi arbres={arbres} valeur={valeur} />
     </div>
   )
 }
@@ -138,15 +152,18 @@ export function LienCible({ ligne, className }: { ligne: LigneCiblee; className?
   )
 }
 
-/** Nom d'une cible dans un tableau ; un lot précise dessous sa variété et sa parcelle. */
+/** Ce qui situe une cible sous son nom : variété et parcelle d'un lot, repère et parcelle d'un arbre. */
+export const precisionCible = (cible: ReturnType<typeof cibleDe>) =>
+  [cible.genre === "lot" ? varieteDe(cible) : cible.repere, cible.parcelle].filter(Boolean).join(", ")
+
+/** Nom d'une cible dans un tableau, précisé dessous. */
 export function NomCible({ ligne }: { ligne: LigneCiblee }) {
   const cible = cibleDe(ligne)
+  const precision = precisionCible(cible)
   return (
     <>
       {cible.libelle}
-      {cible.genre === "lot" && (
-        <span className="block text-xs font-normal text-muted-foreground">{[varieteDe(cible), cible.parcelle].filter(Boolean).join(", ")}</span>
-      )}
+      {precision && <span className="block text-xs font-normal text-muted-foreground">{precision}</span>}
     </>
   )
 }

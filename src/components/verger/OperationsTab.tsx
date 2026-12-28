@@ -11,7 +11,7 @@ import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import Link from "next/link"
 import { format } from "date-fns"
 import { ColumnDef } from "@tanstack/react-table"
-import { Wrench, ListTodo, Check, CheckCircle, AlertTriangle, ChevronRight, X } from "lucide-react"
+import { Wrench, ListTodo, Check, CheckCircle, AlertTriangle, ChevronRight, HelpCircle, X } from "lucide-react"
 import { checkOperationSaison } from "@/lib/tree-care-calendar"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -41,13 +41,15 @@ import {
   dateReferenceOperationArbre,
   operationArbreDansAnnee,
   resumeCoutOperations,
+  resteADecider,
   resteAFaire,
 } from "@/lib/verger/annee-operation"
 import { formatNombre, symboleDevise, formatMontantDevise, todayLocalISO } from "@/lib/format-utils"
 import { MESSAGE_REALISEE_FUTURE } from "@/lib/interventions/date-realisee"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { lireArbreOuverture, operationsDeLArbre } from "@/lib/verger/lien-operations-arbre"
-import { cibleDe, lireValeurCible, type LotCible } from "@/lib/verger/cible"
+import { cibleDe, lireValeurCible, type ArbreCible, type LotCible } from "@/lib/verger/cible"
+import type { OperationDetail } from "@/lib/verger/detail-operation"
 import { lireNoterOuverture, requeteNoterSurLot, type OuvertureNoter } from "@/lib/verger/noter-sur-lot"
 import {
   corpsNouvelleOperation,
@@ -61,7 +63,9 @@ import {
   saisieOperationVierge,
   type SaisieOperation,
 } from "@/lib/verger/saisie-operation"
-import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, varieteDe, type LotArbresChoix } from "@/components/verger/ChoixCible"
+import { ArbreChoisi, lireLotsArbres, lotChoisi, NomCible, OptionsCibles, precisionCible, PrecisionLot, varieteDe, type LotArbresChoix } from "@/components/verger/ChoixCible"
+import { ApresRecolteDialog } from "@/components/verger/ApresRecolteDialog"
+import { DetailOperationDialog } from "@/components/verger/DetailOperationDialog"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { CoutOperationDialog } from "@/components/verger/CoutOperationDialog"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
@@ -77,6 +81,7 @@ import { avecEtatVu, vueTravail } from "@/lib/api/etat-vu"
 const FILTER_STATES = [
   { value: "all", label: "Toutes", icon: Wrench },
   { value: "afaire", label: "À faire", icon: ListTodo },
+  { value: "adecider", label: "À décider", icon: HelpCircle },
   { value: "fait", label: "Réalisées", icon: CheckCircle },
 ] as const
 
@@ -88,39 +93,18 @@ const TYPES_OPERATIONS = [
   { value: "autre", label: "Autre" },
 ]
 
-interface Arbre {
-  id: number
-  nom: string
-  type: string
-  espece?: string | null
-  variete?: string | null
-}
+type Arbre = ArbreCible
 
-interface OperationArbre {
-  id: number
-  arbreId: number | null
-  lotArbresId?: number | null
-  effectifConcerne?: number | null
-  date: string
-  type: string
-  description: string | null
-  produit: string | null
-  dar?: number | null
-  natureProduit?: string | null
-  quantite: number | null
-  unite: string | null
-  cout: number | null
-  datePrevue: string | null
+interface OperationArbre extends OperationDetail {
   fenetreDebut: string | null
   dateLimite: string | null
   abandonneeLe: string | null
-  fait: boolean
-  tempsHeures?: number | null
-  notes: string | null
   /** Un arbre, ou un lot d'arbres : l'un des deux, voir src/lib/verger/cible.ts. */
   arbre: Arbre | null
   lotArbres?: LotCible | null
 }
+
+const kiloPeses = (op: OperationArbre) => (op.recoltes ?? []).reduce((total, r) => total + r.quantite, 0)
 
 const jourLisible = (jour: string) => new Date(`${jour}T00:00:00`).toLocaleDateString("fr-FR")
 
@@ -128,6 +112,7 @@ function createColumns(
   onToggleFait: (op: OperationArbre) => void,
   onDelai: (op: OperationArbre) => void,
   onCout: (op: OperationArbre) => void,
+  onPeser: (op: OperationArbre) => void,
   devise: import("@/lib/territoires").Devise | null,
   peutEcrire: boolean,
 ): ColumnDef<OperationArbre>[] {
@@ -177,33 +162,7 @@ function createColumns(
         // saison, pas un retard qui s'aggrave chaque jour.
         // QA 2026-10-19 — même date que celle qui range l'opération dans une
         // année (src/lib/verger/annee-operation.ts).
-        const op = row.original
-        const effective = dateReferenceOperationArbre(op)
-        const label = effective ? jourAffiche(effective) : "-"
-        const statut = statutOperationArbre(op)
-        return (
-          <span className={!op.fait ? "text-slate-600" : ""}>
-            {label}
-            {statut === "a_venir" || statut === "a_faire" ? (
-              <span className="ml-1 text-xs text-slate-600">(prévu)</span>
-            ) : null}
-            {statut === "en_retard" ? (
-              <Badge className="ml-1 bg-red-100 text-red-700 text-[10px] border border-red-300" variant="outline">
-                En retard
-              </Badge>
-            ) : null}
-            {statut === "fenetre_depassee" ? (
-              <Badge className="ml-1 bg-amber-100 text-amber-800 text-[10px] border border-amber-300" variant="outline">
-                Fenêtre dépassée
-              </Badge>
-            ) : null}
-            {statut === "soldee" ? (
-              <Badge className="ml-1 bg-slate-100 text-slate-600 text-[10px] border border-slate-300" variant="outline">
-                Soldée
-              </Badge>
-            ) : null}
-          </span>
-        )
+        return <EcheanceOperation op={row.original} />
       },
     },
     {
@@ -211,7 +170,7 @@ function createColumns(
       // La recherche trouve aussi la variété et la parcelle écrites sous le nom du lot.
       accessorFn: (op) => {
         const cible = cibleDe(op)
-        return [cible.libelle, varieteDe(cible), cible.parcelle].filter(Boolean).join(" ")
+        return [cible.libelle, varieteDe(cible), cible.repere, cible.parcelle].filter(Boolean).join(" ")
       },
       header: "Arbre ou lot",
       cell: ({ row }) => <span className="font-medium"><NomCible ligne={row.original} /></span>,
@@ -268,6 +227,25 @@ function createColumns(
       header: "Qté",
       cell: ({ row }) => {
         const op = row.original
+        if (op.type === "recolte" && op.fait) {
+          const kilos = kiloPeses(op)
+          const texte = kilos > 0 ? `${formatNombre(kilos, 3)} kg` : null
+          if (!peutEcrire) return texte ?? "-"
+          return (
+            <Button
+              variant="link"
+              size="sm"
+              className="h-11 min-w-11 px-1"
+              aria-label={`${texte ? `Récolte pesée : ${texte}` : "Saisir le poids récolté"}, ${nomOperationArbre(op)}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                onPeser(op)
+              }}
+            >
+              {texte ?? "Peser"}
+            </Button>
+          )
+        }
         if (!op.quantite) return "-"
         return `${formatNombre(op.quantite, 6)}${op.unite ? ` ${op.unite}` : ""}`
       },
@@ -321,6 +299,81 @@ function createColumns(
       },
     },
   ]
+}
+
+/** Date et état d'une opération, dans le tableau comme sur la carte du téléphone. */
+function EcheanceOperation({ op }: { op: OperationArbre }) {
+  const effective = dateReferenceOperationArbre(op)
+  const statut = statutOperationArbre(op)
+  return (
+    <span className={!op.fait ? "text-slate-600" : ""}>
+      {effective ? jourAffiche(effective) : "-"}
+      {statut === "a_venir" || statut === "a_faire" ? <span className="ml-1 text-xs text-slate-600">(prévu)</span> : null}
+      {statut === "a_confirmer" ? (
+        <Badge className="ml-1 border border-slate-300 bg-slate-50 text-[10px] text-slate-700" variant="outline">
+          À décider
+        </Badge>
+      ) : null}
+      {statut === "en_retard" ? (
+        <Badge className="ml-1 bg-red-100 text-red-700 text-[10px] border border-red-300" variant="outline">
+          En retard
+        </Badge>
+      ) : null}
+      {statut === "fenetre_depassee" ? (
+        <Badge className="ml-1 bg-amber-100 text-amber-800 text-[10px] border border-amber-300" variant="outline">
+          Fenêtre dépassée
+        </Badge>
+      ) : null}
+      {statut === "soldee" ? (
+        <Badge className="ml-1 bg-slate-100 text-slate-600 text-[10px] border border-slate-300" variant="outline">
+          Soldée
+        </Badge>
+      ) : null}
+    </span>
+  )
+}
+
+/** Au téléphone : l'arbre, la consigne, l'échéance et le bouton ensemble ; le reste s'ouvre avec la carte. */
+function CarteOperation({ op, peutEcrire, onOuvrir, onToggleFait }: {
+  op: OperationArbre
+  peutEcrire: boolean
+  onOuvrir: (op: OperationArbre) => void
+  onToggleFait: (op: OperationArbre) => void
+}) {
+  const cible = cibleDe(op)
+  const precision = precisionCible(cible)
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="break-words font-medium">{cible.libelle}</p>
+          {precision && <p className="break-words text-xs text-muted-foreground">{precision}</p>}
+        </div>
+        <Button
+          type="button"
+          variant={op.fait ? "secondary" : "outline"}
+          className="h-11 shrink-0"
+          aria-pressed={op.fait}
+          aria-label={`Fait : ${nomOperationArbre(op)}`}
+          disabled={!peutEcrire}
+          onClick={() => onToggleFait(op)}
+        >
+          {op.fait && <Check className="mr-1 h-4 w-4 text-green-600" aria-hidden="true" />}
+          Fait
+        </Button>
+      </div>
+      <p className="break-words">
+        <span className="font-medium">{libelleOperationArbre(op.type)}</span>
+        {op.description ? ` : ${op.description}` : ""}
+      </p>
+      <div className="flex items-center justify-between gap-3">
+        <EcheanceOperation op={op} />
+        <Button type="button" variant="link" className="h-11 px-0" aria-label={`Détails : ${nomOperationArbre(op)}`} onClick={() => onOuvrir(op)}>
+          Détails
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 interface OperationsTabProps {
@@ -436,6 +489,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const filteredData = React.useMemo(() => {
     if (filterFait === "fait") return dataArbre.filter((op) => op.fait)
     if (filterFait === "afaire") return dataArbre.filter(resteAFaire)
+    if (filterFait === "adecider") return dataArbre.filter(resteADecider)
     return dataArbre
   }, [dataArbre, filterFait])
 
@@ -457,6 +511,13 @@ export function OperationsTab({ annee }: OperationsTabProps) {
 
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
   const [coutOp, setCoutOp] = React.useState<OperationArbre | null>(null)
+  const [detailId, setDetailId] = React.useState<number | null>(null)
+  const [recolteOp, setRecolteOp] = React.useState<OperationArbre | null>(null)
+  // Travail noté sur un autre arbre que celui de la liste : il n'y paraît pas, on propose d'aller le voir.
+  const [ailleurs, setAilleurs] = React.useState<{ id: number; nom: string } | null>(null)
+  const corriger = React.useCallback((maj: { id: number }) =>
+    // Une date corrigée peut changer l'opération d'année : elle quitte alors cette liste.
+    setData((prev) => prev.map((o) => (o.id === maj.id ? { ...o, ...maj } : o)).filter((o) => o.id !== maj.id || operationArbreDansAnnee(o, annee))), [annee])
 
   const basculerFait = React.useCallback(
     async (op: OperationArbre) => {
@@ -491,7 +552,10 @@ export function OperationsTab({ annee }: OperationsTabProps) {
           return
         }
         const updated = (await res.json().catch(() => null)) as OperationArbre | null
-        const suivante: OperationArbre = { ...op, ...(updated ?? {}), fait: updated?.fait ?? nextFait }
+        // L'arbre et le lot de la réponse sont réduits : la ligne garde les siens.
+        const suivante: OperationArbre = { ...op, ...(updated ?? {}), arbre: op.arbre, lotArbres: op.lotArbres, fait: updated?.fait ?? nextFait }
+        // Le travail de récolte est noté ; le poids, lui, reste à saisir.
+        if (suivante.fait && suivante.type === "recolte") setRecolteOp(suivante)
         // Traitement coché « fait » sans délai : on le demande sur place.
         if (suivante.fait && delaiTraitementASaisir(suivante)) setDelaiOp(suivante)
         // QA 2026-10-19 — réalisée aujourd'hui, une opération prévue une autre
@@ -522,7 +586,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
     else void basculerFait(op)
   }, [basculerFait, demanderRegistre])
 
-  const columns = React.useMemo(() => createColumns(handleToggleFait, setDelaiOp, setCoutOp, devise, peutEcrire), [handleToggleFait, devise, peutEcrire])
+  const columns = React.useMemo(() => createColumns(handleToggleFait, setDelaiOp, setCoutOp, setRecolteOp, devise, peutEcrire), [handleToggleFait, devise, peutEcrire])
 
   const resetForm = () => {
     setSaisie(saisieOperationVierge(todayLocalISO()))
@@ -612,6 +676,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         const anneeCreee = anneeOperationArbre({ fait: corps.fait, date: corps.date || null, datePrevue: corps.datePrevue })
         setShowDialog(false)
         resetForm()
+        const autre = arbreFiltreId !== null && cible.arbreId !== arbreFiltreId ? arbres.find((a) => a.id === cible.arbreId) : undefined
+        setAilleurs(autre ? { id: autre.id, nom: autre.nom } : null)
         toast({
           title: faite ? "Opération enregistrée" : `Opération planifiée le ${jourLisible(envoyee.datePrevue)}`,
           description:
@@ -698,6 +764,18 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         onClose={() => setCoutOp(null)}
         onSaved={(maj) => setData((prev) => prev.map((o) => (o.id === maj.id ? { ...o, ...maj } : o)))}
       />
+      <DetailOperationDialog
+        operation={data.find((o) => o.id === detailId) ?? null}
+        symbole={symbole}
+        montant={formatMontant}
+        onClose={() => setDetailId(null)}
+        onSaved={corriger}
+      />
+      <ApresRecolteDialog
+        operation={recolteOp}
+        onClose={() => setRecolteOp(null)}
+        onChange={(recoltes) => recolteOp && corriger({ id: recolteOp.id, recoltes } as { id: number })}
+      />
       {/* Stats cout de l'année (QA 2026-10-19 : suit le sélecteur d'année) */}
       <Card>
         <CardContent className="pt-4 pb-3">
@@ -764,7 +842,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
             variant="ghost"
             size="sm"
             className="h-7 px-2"
-            onClick={() => setArbreFiltreId(null)}
+            onClick={() => { setArbreFiltreId(null); setAilleurs(null) }}
             title="Retirer le filtre sur l'arbre"
           >
             <X className="h-3.5 w-3.5 mr-1" />
@@ -773,15 +851,30 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         </div>
       )}
 
+      {ailleurs && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border border-lin bg-papier px-3 py-2 text-sm">
+          <span className="min-w-0 break-words">Travail noté sur « {ailleurs.nom} », pas sur l’arbre de cette liste.</span>
+          <Button variant="outline" size="sm" className="h-11" onClick={() => { setArbreFiltreId(ailleurs.id); setAilleurs(null) }}>
+            Voir l’historique de {ailleurs.nom}
+          </Button>
+        </div>
+      )}
+
       <DataTable
         columns={columns}
         data={filteredData}
+        onRowClick={(op) => setDetailId(op.id)}
+        renderCarte={(op) => <CarteOperation op={op} peutEcrire={peutEcrire} onOuvrir={(o) => setDetailId(o.id)} onToggleFait={handleToggleFait} />}
         isLoading={isLoading}
         showPagination={true}
         pageSize={50}
         // Le brouillon revient, sans l'arbre ni le lot : une fenêtre fermée puis
-        // rouverte ne note pas un travail sur le lot précédent.
-        onAdd={() => { noter({ cible: "", effectifConcerne: null }); setShowDialog(true) }}
+        // rouverte ne note pas un travail sur le lot précédent. Venu de la fiche
+        // d'un arbre vivant, c'est lui qui est choisi.
+        onAdd={() => {
+          noter({ cible: arbres.some((a) => a.id === arbreFiltreId) ? String(arbreFiltreId) : "", effectifConcerne: null })
+          setShowDialog(true)
+        }}
         onRefresh={fetchData}
         onRowDelete={async (row) => {
           if (!(await confirmDialog("Supprimer cette opération ?"))) return
@@ -846,7 +939,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 {ecartes.length > 0 && `Non gardé pour une opération à venir : ${ecartes.join(", ")}.`}
               </p>
             </fieldset>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Une colonne : le nom de l'arbre prend toute la largeur. */}
+            <div className="grid grid-cols-1 gap-4">
               <div>
                 <Label htmlFor="operation-arbre">{lots.length > 0 ? "Arbre ou lot *" : "Arbre *"}</Label>
                 {/* QA cmv2r0t6a — <select> natif avec une option vide : le
@@ -864,6 +958,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                   </option>
                   <OptionsCibles arbres={arbres} lots={lots} valeur={saisie.cible} />
                 </SelectNatif>
+                <ArbreChoisi arbres={arbres} valeur={saisie.cible} />
               </div>
               <div>
                 <Label htmlFor="operation-type">Type *</Label>

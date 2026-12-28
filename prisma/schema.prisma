@@ -139,6 +139,11 @@ model User {
   notes                 Note[]
   arbres                Arbre[]
   lotsArbres            LotArbres[]
+  mouvementsLotsArbres MouvementLotArbres[]
+  lignesCampagnes LigneCampagne[]
+  materielsVegetaux MaterielVegetal[]
+  mouvementsMateriel MouvementMateriel[]
+  greffes Greffe[]
 
   // Relations module arbres
   recoltesArbres   RecolteArbre[]
@@ -866,6 +871,8 @@ model PorteGreffe {
   especes   PorteGreffeEspece[]
   campagnes CampagnePlantation[]
   arbres    Arbre[]              @relation("ArbrePorteGreffe")
+  lignesCampagne LigneCampagne[]
+  materiels MaterielVegetal[]
 
   @@index([userId])
   @@map("porte_greffes")
@@ -1717,6 +1724,23 @@ model Arbre {
   couleur             String?      @map("couleur") // Couleur d'affichage sur le plan
   parcelleGeoId       String?      @map("parcelle_geo_id")
   parcelleGeo         ParcelleGeo? @relation(fields: [parcelleGeoId], references: [id], onDelete: SetNull)
+  /// Repère de terrain : rang et place dans la parcelle. L'arbre retiré garde le
+  /// sien, la place est alors vacante (`src/lib/verger/repere.ts`).
+  rang                String?      @map("rang")
+  place               Int?         @map("place")
+  /// "bouture" | "semis" | "marcotte" | "greffe" | "inconnu" ; null = à renseigner.
+  modeObtention        String?     @map("mode_obtention")
+  /// "propres_racines" | "inconnu" ; null = à renseigner, sauf porte-greffe nommé (`src/lib/verger/porte-greffe-situation.ts`).
+  situationPorteGreffe String?     @map("situation_porte_greffe")
+  /// Lot dont l'arbre est sorti quand il a été suivi un par un.
+  lotOrigineId        Int?         @map("lot_origine_id")
+  lotOrigine          LotArbres?   @relation("ArbreLotOrigine", fields: [lotOrigineId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "arbres_lot_origine_fkey")
+  /// Rang de la campagne de plantation qui l'a fait entrer à l'inventaire.
+  ligneCampagneId     Int?         @map("ligne_campagne_id")
+  ligneCampagne       LigneCampagne? @relation(fields: [ligneCampagneId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "arbres_ligne_campagne_fkey")
+  /// Lot de boutures ou de plants de pépinière dont il est issu.
+  materielOrigineId   Int?         @map("materiel_origine_id")
+  materielOrigine     MaterielVegetal? @relation("ArbreMaterielOrigine", fields: [materielOrigineId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "arbres_materiel_origine_fkey")
   notes               String?      @map("notes")
   // Gestion production
   productif           Boolean      @default(true) @map("productif") // Est-ce que l'arbre produit ?
@@ -1756,6 +1780,8 @@ model Arbre {
   pollinisateursCompat PollinisationArbre[] @relation("ArbrePollinise")
   pollinisateurDe      PollinisationArbre[] @relation("ArbrePollinisateur")
   observationsSante    ObservationSante[]
+  greffes              Greffe[]
+  materielPreleve      MaterielVegetal[]    @relation("MaterielArbreSource")
 
 
   capteurs Capteur[]
@@ -1767,6 +1793,10 @@ model Arbre {
   @@index([especeId])
   @@index([zoneId])
   @@index([porteGreffeId], map: "arbres_porte_greffe_idx")
+  @@index([lotOrigineId], map: "arbres_lot_origine_idx")
+  @@index([ligneCampagneId], map: "arbres_ligne_campagne_idx")
+  @@index([materielOrigineId], map: "arbres_materiel_origine_idx")
+  @@index([userId, parcelleGeoId, rang, place], map: "arbres_repere_idx")
   @@map("arbres")
 }
 
@@ -1790,6 +1820,15 @@ model LotArbres {
   /// historique et ne compte plus. Null = en place (`src/lib/verger/lot-clos.ts`).
   closLe DateTime? @map("clos_le")
 
+  /// Rang de la campagne de plantation et boutures dont le lot est issu.
+  ligneCampagneId   Int?             @map("ligne_campagne_id")
+  ligneCampagne     LigneCampagne?   @relation(fields: [ligneCampagneId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "lots_arbres_ligne_campagne_fkey")
+  materielOrigineId Int?             @map("materiel_origine_id")
+  materielOrigine   MaterielVegetal? @relation("LotMaterielOrigine", fields: [materielOrigineId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "lots_arbres_materiel_origine_fkey")
+  /// Pertes, passages en fiches et corrections : `effectif` en est le solde.
+  mouvements        MouvementLotArbres[]
+  arbresIssus       Arbre[]              @relation("ArbreLotOrigine")
+
   /// Saisies portées par le rang entier (`src/lib/verger/cible.ts`).
   recoltesArbres    RecolteArbre[]
   operationsArbres  OperationArbre[]
@@ -1801,6 +1840,8 @@ model LotArbres {
 
   @@index([userId])
   @@index([parcelleGeoId])
+  @@index([ligneCampagneId], map: "lots_arbres_ligne_campagne_idx")
+  @@index([materielOrigineId], map: "lots_arbres_materiel_origine_idx")
   @@map("lots_arbres")
 }
 
@@ -1844,6 +1885,9 @@ model RecolteArbre {
   categorieCommerciale String?      @map("categorie_commerciale") // Cat I Extra | Cat I | Cat II | Industrie | Écart de tri
   destinationCommerce  String?      @map("destination_commerce") // Frais marché | Frais AMAP | Transformation | Jus/Cidre | Industrie | Don | Compost
   conditionnement      String?      @map("conditionnement") // Vrac | Cagette 5kg | Cagette 10kg | Palox | Big-bag
+  /// Tâche « Récolte » dont vient cette pesée (plusieurs passages possibles).
+  operationArbreId     Int?            @map("operation_arbre_id")
+  operationArbre       OperationArbre? @relation(fields: [operationArbreId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "recoltes_arbres_operation_fkey")
   notes                String?      @map("notes")
   createdAt            DateTime     @default(now()) @map("created_at")
 
@@ -1859,6 +1903,7 @@ model RecolteArbre {
   @@index([statutBioSnapshot], map: "recoltes_arbres_statut_bio_idx")
   @@index([parcelleId], map: "recoltes_arbres_parcelle_idx")
   @@index([numLot])
+  @@index([operationArbreId], map: "recoltes_arbres_operation_idx")
   @@map("recoltes_arbres")
   stockDisponibleCommercial Float? @map("stock_disponible_commercial")
   mouvementsCommerciaux MouvementStockCommercial[]
@@ -1960,6 +2005,9 @@ model OperationArbre {
   // « fait » (l'opération n'a pas eu lieu) ni un retard perpétuel. Conserve la
   // trace de ce qui n'a pas été fait cette saison.
   abandonneeLe      DateTime? @map("abandonnee_le")
+  /// Geste proposé par le référentiel (greffe, traitement) que personne n'a
+  /// encore décidé : il ne compte ni en retard, ni en temps, ni en budget.
+  aConfirmer        Boolean   @default(false) @map("a_confirmer")
   fait              Boolean   @default(true) @map("fait")
   dureeMinutes      Int?      @map("duree_minutes")
   nbPersonnes       Int?      @default(1) @map("nb_personnes")
@@ -1983,6 +2031,9 @@ model OperationArbre {
   localisationRegistre String?   @map("localisation_registre")
   conduiteBio          Boolean?  @map("conduite_bio")
   createdAt         DateTime  @default(now()) @map("created_at")
+  /// Pesées et greffes nées de ce travail.
+  recoltes          RecolteArbre[]
+  greffes           Greffe[]
 
   @@index([userId])
   @@index([arbreId])
@@ -2204,6 +2255,7 @@ model CampagnePlantation {
   createdAt               DateTime             @default(now()) @map("created_at")
   updatedAt               DateTime             @updatedAt @map("updated_at")
 
+  lignes       LigneCampagne[]
   etapes       EtapeCampagne[]
   observations ObservationCampagne[]
 
@@ -2216,6 +2268,161 @@ model CampagnePlantation {
   @@index([campagneMereId])
   @@index([porteGreffeId], map: "campagnes_plantation_porte_greffe_idx")
   @@map("campagnes_plantation")
+}
+
+/// Rang d'une campagne de verger ou de haie : une variété, une provenance et un
+/// porte-greffe par ligne. Les fiches et lots créés au bilan de plantation y
+/// restent reliés : rouvrir l'assistant ne les crée pas deux fois.
+model LigneCampagne {
+  id            Int                @id @default(autoincrement())
+  userId        String             @map("user_id")
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  campagneId    Int                @map("campagne_id")
+  campagne      CampagnePlantation @relation(fields: [campagneId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  ordre         Int                @default(0) @map("ordre")
+  rang          String?            @map("rang")
+  espece        String?            @map("espece") // si elle diffère de celle de la campagne
+  variete       String?            @map("variete")
+  provenance    String?            @map("provenance")
+  porteGreffe   String?            @map("porte_greffe") // texte, hors référentiel
+  porteGreffeId String?            @map("porte_greffe_id")
+  porteGreffeRef PorteGreffe?      @relation(fields: [porteGreffeId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "lignes_campagne_porte_greffe_fkey")
+  nombrePlants  Int                @map("nombre_plants")
+  createdAt     DateTime           @default(now()) @map("created_at")
+
+  arbres     Arbre[]
+  lotsArbres LotArbres[]
+
+  @@index([userId])
+  @@index([campagneId])
+  @@index([porteGreffeId], map: "lignes_campagne_porte_greffe_idx")
+  @@map("lignes_campagne")
+}
+
+/// Journal d'un lot d'arbres : pertes, passages en fiches, corrections.
+model MouvementLotArbres {
+  id           Int       @id @default(autoincrement())
+  userId       String    @map("user_id")
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  lotArbresId  Int       @map("lot_arbres_id")
+  lotArbres    LotArbres @relation(fields: [lotArbresId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  date         DateTime  @map("date")
+  type         String    @map("type") // "perte" | "individualisation" | "ajout" | "correction"
+  /// Positive ; signée pour une correction.
+  quantite     Int       @map("quantite")
+  effectifApres Int      @map("effectif_apres")
+  motif        String?   @map("motif")
+  notes        String?   @map("notes")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([lotArbresId, date])
+  @@map("mouvements_lots_arbres")
+}
+
+/// Réserve physique du verger : greffons, porte-greffes en pépinière, boutures.
+/// Rien de tout cela n'est un arbre en place. Le solde se calcule des mouvements
+/// (`src/lib/verger/materiel-vegetal.ts`).
+model MaterielVegetal {
+  id                Int       @id @default(autoincrement())
+  userId            String    @map("user_id")
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  nature            String    @map("nature") // "greffon" | "porte_greffe" | "bouture"
+  nom               String    @map("nom") // repère du lot, sur l'étiquette
+  espece            String    @map("espece")
+  variete           String?   @map("variete")
+  porteGreffeId     String?   @map("porte_greffe_id")
+  porteGreffeRef    PorteGreffe? @relation(fields: [porteGreffeId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "materiels_vegetaux_porte_greffe_fkey")
+  /// Pied donneur ou pied mère du verger ; sinon la provenance est externe.
+  arbreSourceId     Int?      @map("arbre_source_id")
+  arbreSource       Arbre?    @relation("MaterielArbreSource", fields: [arbreSourceId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "materiels_vegetaux_arbre_source_fkey")
+  provenance        String?   @map("provenance")
+  /// Prélèvement ou réception.
+  datePrelevement   DateTime  @map("date_prelevement")
+  dateMiseEnCulture DateTime? @map("date_mise_en_culture")
+  emplacement       String?   @map("emplacement")
+  quantiteInitiale  Int       @map("quantite_initiale")
+  unite             String    @default("pièce") @map("unite")
+  technique         String?   @map("technique")
+  substrat          String?   @map("substrat")
+  conditions        String?   @map("conditions")
+  prochainControle  DateTime? @map("prochain_controle")
+  notes             String?   @map("notes")
+  closLe            DateTime? @map("clos_le")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  mouvements MouvementMateriel[]
+  greffes    Greffe[]
+  arbresIssus Arbre[]            @relation("ArbreMaterielOrigine")
+  lotsIssus  LotArbres[]         @relation("LotMaterielOrigine")
+
+  @@index([userId, nature])
+  @@index([arbreSourceId], map: "materiels_vegetaux_arbre_source_idx")
+  @@index([porteGreffeId], map: "materiels_vegetaux_porte_greffe_idx")
+  @@map("materiels_vegetaux")
+}
+
+model MouvementMateriel {
+  id         Int             @id @default(autoincrement())
+  userId     String          @map("user_id")
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  materielId Int             @map("materiel_id")
+  materiel   MaterielVegetal @relation(fields: [materielId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  date       DateTime        @map("date")
+  type       String          @map("type") // "enracinement" | "perte" | "repiquage" | "utilisation" | "correction"
+  /// Positive ; signée pour une correction.
+  quantite   Int             @map("quantite")
+  /// Boutures : ce que touche la perte ou la correction, "attente" ou "enracinee".
+  etat       String?         @map("etat")
+  greffeId   Int?            @map("greffe_id")
+  greffe     Greffe?         @relation(fields: [greffeId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "mouvements_materiel_greffe_fkey")
+  motif      String?         @map("motif")
+  notes      String?         @map("notes")
+  createdAt  DateTime        @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([materielId, date])
+  @@index([greffeId], map: "mouvements_materiel_greffe_idx")
+  @@map("mouvements_materiel")
+}
+
+/// Une greffe, sur un arbre ou l'une de ses branches. Regreffer crée une nouvelle
+/// ligne reliée à la précédente ; la variété de l'arbre n'est jamais remplacée.
+model Greffe {
+  id               Int       @id @default(autoincrement())
+  userId           String    @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  arbreId          Int       @map("arbre_id")
+  arbre            Arbre     @relation(fields: [arbreId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  date             DateTime  @map("date")
+  varieteGreffon   String    @map("variete_greffon")
+  provenance       String?   @map("provenance")
+  materielId       Int?      @map("materiel_id")
+  materiel         MaterielVegetal? @relation(fields: [materielId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "greffes_materiel_fkey")
+  nombreGreffons   Int       @default(1) @map("nombre_greffons")
+  methode          String?   @map("methode")
+  emplacement      String?   @map("emplacement") // branche ou point de greffe
+  prochainControle DateTime? @map("prochain_controle")
+  resultat         String    @default("a_controler") @map("resultat") // "a_controler" | "reussie" | "partielle" | "echouee"
+  dateResultat     DateTime? @map("date_resultat")
+  notes            String?   @map("notes")
+  precedenteId     Int?      @map("precedente_id")
+  precedente       Greffe?   @relation("GreffeReprise", fields: [precedenteId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "greffes_precedente_fkey")
+  suivantes        Greffe[]  @relation("GreffeReprise")
+  operationArbreId Int?      @map("operation_arbre_id")
+  operationArbre   OperationArbre? @relation(fields: [operationArbreId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "greffes_operation_fkey")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  mouvements MouvementMateriel[]
+
+  @@index([userId])
+  @@index([arbreId, date])
+  @@index([materielId], map: "greffes_materiel_idx")
+  @@index([precedenteId], map: "greffes_precedente_idx")
+  @@index([operationArbreId], map: "greffes_operation_idx")
+  @@map("greffes")
 }
 
 /// Etapes du cycle d'une campagne de plantation (préparation, plantation, suivi)
@@ -4207,6 +4414,8 @@ model UserStockVariete {
   // Seuil minimum d'alerte (réapprovisionnement conseillé)
   stockMinGraines Float? @map("stock_min_graines")
   stockMinPlants  Int?    @map("stock_min_plants")
+  // Seuil en nombre de graines comptées, indépendant du poids (évolution du 2026-12-27)
+  stockMinNbGraines Int?  @map("stock_min_nb_graines")
 
   @@unique([userId, varieteId])
   @@index([userId])

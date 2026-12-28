@@ -98,6 +98,17 @@ export async function enregistrerStockVariete(
   })
 }
 
+/** Seuil d'alerte en nombre de graines, facultatif, sans lien avec le poids. Zéro ou vide : pas d'alerte. */
+export const seuilGrainesSchema = z.number().int().min(0).max(2147483647).nullable()
+
+/** Écrit le seuil sans toucher aux quantités ni à leur date de comptage. */
+export async function enregistrerSeuilGraines(db: Db, userId: string, varieteId: string, seuil: number | null) {
+  const where = { userId_varieteId: { userId, varieteId } }
+  const stockMinNbGraines = seuil || null
+  if (stockMinNbGraines === null && !(await db.userStockVariete.findUnique({ where, select: { id: true } }))) return null
+  return db.userStockVariete.upsert({ where, create: { userId, varieteId, stockMinNbGraines }, update: { stockMinNbGraines } })
+}
+
 type ColonnesStockHistoriques = {
   stockGraines?: number | null
   stockNbGraines?: number | null

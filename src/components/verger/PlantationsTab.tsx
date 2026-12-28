@@ -32,6 +32,8 @@ import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
 import { EchecChargement } from "./EchecChargement"
 import { CampagneDetailDialog } from "./CampagneDetailDialog"
+import { ReserveVegetale } from "./ReserveVegetale"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
 import { formatNombre } from "@/lib/format-utils"
 import { avecEtatVu, vueCampagne } from "@/lib/api/etat-vu"
@@ -90,6 +92,27 @@ interface Campagne {
 }
 
 export function PlantationsTab() {
+  const [vue, setVue] = React.useState("campagnes")
+  // Étiquette ou rappel d'un lot de pépinière : la réserve s'ouvre d'elle-même.
+  React.useEffect(() => {
+    const suivre = () => { if (window.location.hash.startsWith("#materiel-")) setVue("multiplier") }
+    suivre()
+    window.addEventListener("hashchange", suivre)
+    return () => window.removeEventListener("hashchange", suivre)
+  }, [])
+  return (
+    <Tabs value={vue} onValueChange={setVue} className="space-y-4">
+      <TabsList className="h-auto flex-wrap">
+        <TabsTrigger value="campagnes" className="min-h-11">Planter</TabsTrigger>
+        <TabsTrigger value="multiplier" className="min-h-11">Multiplier</TabsTrigger>
+      </TabsList>
+      <TabsContent value="campagnes"><CampagnesDePlantation /></TabsContent>
+      <TabsContent value="multiplier"><ReserveVegetale /></TabsContent>
+    </Tabs>
+  )
+}
+
+function CampagnesDePlantation() {
   const { toast } = useToast()
   const peutEcrire = usePeutEcrire()
   const [campagnes, setCampagnes] = React.useState<Campagne[]>([])

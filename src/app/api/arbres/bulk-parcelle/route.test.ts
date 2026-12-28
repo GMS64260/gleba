@@ -74,7 +74,7 @@ describe("POST /api/arbres/bulk-parcelle", () => {
     })
     expect(mocks.arbresFindMany).toHaveBeenCalledWith({
       where: { id: { in: [1, 2, 99] }, userId: "ferme-1" },
-      select: { id: true, nom: true, espece: true, parcelleGeoId: true, etat: true },
+      select: { id: true, nom: true, espece: true, parcelleGeoId: true, etat: true, lotOrigineId: true },
     })
     expect(mocks.lotFindMany).toHaveBeenCalledWith({
       where: { userId: "ferme-1", closLe: null, parcelleGeoId: "cible" },

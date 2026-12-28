@@ -14,7 +14,7 @@
 
 ## Résumé
 
-190 modèles Prisma classés : 72 à effacer, 97 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
+195 modèles Prisma classés : 77 à effacer, 97 à conserver, 0 à anonymiser, 21 hors périmètre. 45 modèles portent un point à valider par Guillaume.
 
 Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la reprise des référentiels partagés par « Communauté Gleba » et la signature « Ancien membre » des versions publiées s’appliquent à la suppression du compte (`reprendreReferentielCommunaute`, `src/lib/account-lifecycle.ts`).
 
@@ -122,6 +122,11 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | `ZoneVerger` | Effacer | proprietaire | Zones de verger. | — | — | — | — |
 | `PollinisationArbre` | Effacer | parent : `Arbre` | Compatibilités de pollinisation entre arbres du compte. | — | — | — | — |
 | `CampagnePlantation` | Effacer | proprietaire | Campagnes de plantation. | — | — | — | — |
+| `LigneCampagne` | Effacer | proprietaire | Rangs d’une campagne : variété, provenance, porte-greffe, nombre de plants. Part en CASCADE avec sa campagne. | — | — | — | — |
+| `MouvementLotArbres` | Effacer | proprietaire | Pertes, ajouts et passages en fiches d’un lot d’arbres. Part en CASCADE avec son lot. | — | — | — | — |
+| `MaterielVegetal` | Effacer | proprietaire | Boutures, greffons et porte-greffes en pépinière ou en réserve. | — | — | — | — |
+| `MouvementMateriel` | Effacer | proprietaire | Comptages, pertes et utilisations de ce matériel. Part en CASCADE avec son lot de matériel. | — | — | — | — |
+| `Greffe` | Effacer | proprietaire | Greffes d’un arbre et leur reprise. Part en CASCADE avec l’arbre. | — | — | — | — |
 | `EtapeCampagne` | Effacer | proprietaire | Étapes de campagne. | — | — | — | — |
 | `ObservationCampagne` | Effacer | proprietaire | Observations de campagne. | — | — | — | — |
 | `SequenceLotVerger` | Effacer | proprietaire | Compteur de numéros de lots du verger. Garder le compteur tant qu’un lot numéroté est conservé (numéro non réutilisable). | — | — | — | — |

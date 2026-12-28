@@ -57,6 +57,7 @@ import { dateReferenceOperationArbre } from "@/lib/verger/annee-operation"
 import { libelleOperationArbre, nomOperationArbre } from "@/lib/verger/operation-label"
 import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
+import { ApresRecolteDialog } from "@/components/verger/ApresRecolteDialog"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
 import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
@@ -74,6 +75,9 @@ interface OperationEvent extends LigneCiblee {
   fait: boolean
   /** Opération soldée (abandonnée) : ni faite ni à faire. */
   abandonneeLe?: string | null
+  /** Proposée par le référentiel, pas encore décidée. */
+  aConfirmer?: boolean
+  effectifConcerne?: number | null
   description: string | null
   produit: string | null
   quantite: number | null
@@ -136,9 +140,10 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
     try {
       const res = await fetch(`/api/arbres/operations?annee=${displayedYear}`)
       if (!res.ok) throw new Error("mois non chargé")
-      const lues = await res.json()
+      const lues: OperationEvent[] = await res.json()
       if (!actuelle()) return
-      setOperations(lues)
+      // Une proposition n'est pas un travail prévu : elle se décide dans « À décider ».
+      setOperations(lues.filter((op) => op.fait || !op.aConfirmer))
       setNonCharge(false)
     } catch {
       if (!actuelle()) return
@@ -156,6 +161,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
   const goToToday = () => setCurrentMonth(startOfMonth(new Date()))
 
   const [delaiOp, setDelaiOp] = React.useState<OperationDelai | null>(null)
+  const [recolteOp, setRecolteOp] = React.useState<OperationEvent | null>(null)
 
   const basculerFait = async (op: OperationEvent) => {
     if (!op.fait && !(await confirmerAvantEcheance([op]))) return
@@ -179,6 +185,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
         )
         onToggleFait?.()
         toast({ title: op.fait ? "Remis en attente" : "Fait !" })
+        if (!op.fait && op.type === "recolte") setRecolteOp({ ...op, fait: true, date: todayLocalISO() })
         // Traitement coché « fait » sans délai : on le demande sur place.
         if (!op.fait && maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)
       } else {
@@ -256,6 +263,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
   return (
     <Card>
       <DelaiTraitementDialog operation={delaiOp} onClose={() => setDelaiOp(null)} />
+      <ApresRecolteDialog operation={recolteOp} onClose={() => setRecolteOp(null)} />
       {traitementFait}
       <CardHeader className="pb-2">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

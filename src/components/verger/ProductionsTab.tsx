@@ -5,7 +5,7 @@
  */
 
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
-import { arrondiCentimes, arrondiEuros } from "@/lib/comptabilite/arrondi"
+import { arrondiEuros } from "@/lib/comptabilite/arrondi"
 import * as React from "react"
 import { useSearchParams } from "next/navigation"
 import { ReglementVente, paiementVenteInitial } from "./ReglementVente"
@@ -19,6 +19,7 @@ import { montantVenteFruit } from '@/lib/verger/montant-vente'
 import { quantiteBois } from "@/lib/commercial/stock-types"
 import Link from "next/link"
 import { joursAvantPeremptionLot } from "@/lib/verger/disponibilite-lot"
+import { stockVendable } from "@/lib/verger/stock-vendable"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -67,7 +68,7 @@ import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
 import { avecEtatVu, vueLot } from '@/lib/api/etat-vu'
 import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, nombreArbres, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
 import { lireNoterOuverture } from '@/lib/verger/noter-sur-lot'
-import { lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from '@/components/verger/ChoixCible'
+import { ArbreChoisi, lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from '@/components/verger/ChoixCible'
 // QA cmsjhmi58 puis cmvnp0dm9 — type et volume d'un lot de bois affichés par
 // la source partagée avec la facture (« Élagage », « 0,2 m³ »), jamais par la
 // valeur technique.
@@ -100,6 +101,8 @@ interface Arbre {
   periodeRecolteVariete?: PeriodeRecolteVariete | null
   parcelleGeo?: { id: string; nom: string } | null
   datePlantation?: string | null
+  rang?: string | null
+  place?: number | null
 }
 
 interface ParcelleOption {
@@ -174,6 +177,16 @@ interface RecolteArbre extends LigneCiblee {
   conditionnement?: string | null
   /** Un arbre, ou un lot d'arbres (`lotArbres`) : l'un des deux. */
   arbre: Arbre | null
+  /** Lot en stock : ce qui en limite la vente (`stock-vendable.ts`). */
+  groupeVente?: string | null
+  promisBoutique?: number | null
+  delaiAvantRecolte?: boolean
+}
+
+/** Dernier jour où ce lot pouvait se vendre : aujourd'hui, ou celui de sa péremption. */
+const dernierJourDeVente = (r: { datePeremption: string | null }) => {
+  const aujourdhui = todayLocalISO(), limite = jourCivilStocke(r.datePeremption)
+  return limite && limite < aujourdhui ? limite : aujourdhui
 }
 
 const valeurRecolte = (r: RecolteArbre) => valeurCible({ arbreId: r.arbreId, lotArbresId: r.lotArbresId ?? null })
@@ -395,13 +408,10 @@ function RecoltesFruitsSubTab() {
     return days >= 0 && days <= 3
   }).length
 
-  const stockKg = stockPresent.reduce((sum, r) => sum + r.quantite, 0)
+  const stock = stockVendable(recoltes, now)
   const venduKg = venduRecoltes.reduce((sum, r) => sum + r.quantite, 0) + livraisonsFruits.reduce((sum, r) => sum + r.vente.quantiteNette, 0)
   const totalCA = venduRecoltes.reduce((sum, r) => sum + montantVenteFruit(r), 0)
   const perteKg = perteRecoltes.reduce((sum, r) => sum + r.quantite, 0)
-  // D353 — valeur au centime par lot : 0,29 kg à 50 € font 14,50 €, que le
-  // produit binaire (14,499…) arrondissait à 14 €.
-  const stockValeur = stockPresent.reduce((sum, r) => sum + arrondiCentimes(r.quantite * (r.prixKg || 0)), 0) / 100
 
   const clientOptions = React.useMemo(() => optionsClients(clients), [clients])
 
@@ -432,6 +442,7 @@ function RecoltesFruitsSubTab() {
     )
   }
 
+  const dispo = (r: { id: number }) => stock.parLot.get(r.id)
   const getPeremptionBadge = (datePeremption: string | null) => {
     if (!datePeremption) return null
     // Jours civils, comme la règle de vente : le jour de la péremption est le
@@ -698,7 +709,8 @@ function RecoltesFruitsSubTab() {
     setVenteData({
       client: "",
       prixKg: recolte.prixKg?.toString() || "",
-      dateVente: todayLocalISO(),
+      // Lot périmé : la vente d'hier peut encore se noter, celle d'aujourd'hui non.
+      dateVente: dernierJourDeVente(recolte) < todayLocalISO() ? "" : todayLocalISO(),
       creerFacture: false, ...paiementVenteInitial(),
     })
     setShowVenteDialog(true)
@@ -807,7 +819,7 @@ function RecoltesFruitsSubTab() {
   return (
     <div className="space-y-4">
       {/* Stats */}
-      <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
         <Card>
           <CardHeader className="pb-1 pt-3 px-4">
             <CardTitle className="text-sm text-muted-foreground flex items-center gap-2">
@@ -816,10 +828,26 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{formatNombre(stockKg, 2)} kg</p>
-            {stockValeur > 0 && (
-              <p className="text-xs text-muted-foreground">{formatNombre(stockValeur)} € estimés</p>
-            )}
+            <p className="text-2xl font-bold">{formatNombre(stock.present, 2)} kg</p>
+            {stock.perime > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.perime, 2)} kg périmés</p>}
+            {stock.sousDelai > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.sousDelai, 2)} kg récoltés avant la fin d’un délai</p>}
+            {stock.reserve > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.reserve, 2)} kg promis à la boutique</p>}
+          </CardContent>
+        </Card>
+        <Card data-testid="stock-a-vendre">
+          <CardHeader className="pb-1 pt-3 px-4">
+            <CardTitle className="text-sm text-muted-foreground flex items-center gap-2">
+              <Euro className="h-4 w-4 text-green-600" />
+              À vendre aujourd’hui
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pb-3 px-4">
+            <p className="text-2xl font-bold">{formatNombre(stock.vendable, 2)} kg</p>
+            <p className="text-xs text-muted-foreground">
+              {stock.valeur > 0 || stock.lotsSansPrix === 0
+                ? `${formatNombre(stock.valeur, 2)} € estimés${stock.lotsSansPrix > 0 ? `, hors ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""} sans prix` : ""}`
+                : `Prix à renseigner sur ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""}`}
+            </p>
           </CardContent>
         </Card>
         <Card>
@@ -935,7 +963,14 @@ function RecoltesFruitsSubTab() {
                     <TableRow key={r.id} className={r.datePeremption && joursAvantPeremptionLot(r.datePeremption, now) < 0 ? "bg-red-50" : ""}>
                       <TableCell>{celluleDate(r)}{recolteArbreAVenir(r) && <Badge variant="outline" className="ml-1 border-amber-300 bg-amber-50 text-xs text-amber-800">Date à venir</Badge>}</TableCell>
                       <TableCell className="font-medium"><NomCible ligne={r} /><NumeroLot lot={r.numLot} />{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
-                      <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
+                      <TableCell className="text-right">
+                        {formatNombre(r.quantite, 3)} kg
+                        {dispo(r) && dispo(r)!.vendable < dispo(r)!.present && (
+                          <span className="block text-xs text-muted-foreground">
+                            {formatNombre(dispo(r)!.vendable, 3)} kg à vendre{dispo(r)!.reserve > 0 ? `, ${formatNombre(dispo(r)!.reserve, 3)} kg promis à la boutique` : ""}
+                          </span>
+                        )}
+                      </TableCell>
                       <TableCell className="capitalize">{r.qualite || "-"}</TableCell>
                       <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} €` : "-"}</TableCell>
                       <TableCell>
@@ -947,7 +982,9 @@ function RecoltesFruitsSubTab() {
                         ) : "-"}
                       </TableCell>
                       <TableCell className="text-right">
-                        {!recolteArbreAVenir(r) && <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=fruit:${r.id}`}>Préparer un BL</Link>}
+                        {dispo(r) && (dispo(r)!.motif
+                          ? <span className="block text-xs text-muted-foreground">{dispo(r)!.motif === "perime" ? "Périmé : plus de livraison" : "Vente bloquée par un délai"}</span>
+                          : <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=fruit:${r.id}`}>Préparer un BL</Link>)}
                         {!recolteArbreAVenir(r) && (
                           <EtiquettesCaisses
                             api={`/api/arbres/recoltes/${r.id}`}
@@ -957,7 +994,7 @@ function RecoltesFruitsSubTab() {
                           />
                         )}
                         <div className="flex items-center gap-1 justify-end">
-                          <Button disabled={r.stockDisponibleCommercial != null || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => openVenteDialog(r)} title="Vendre">
+                          <Button disabled={r.stockDisponibleCommercial != null || recolteArbreAVenir(r) || dispo(r)?.motif === "delai"} variant="ghost" size="sm" onClick={() => openVenteDialog(r)} title={dispo(r)?.motif === "perime" ? "Noter une vente faite avant la péremption" : "Vendre"}>
                             <Euro className="h-4 w-4 text-green-600" />
                           </Button>
                           <Button disabled={!peutEcrire || sortieEnCours || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => handleSortie(r.id, "consomme")} title="Usage interne (auto-consommation)">
@@ -1127,6 +1164,7 @@ function RecoltesFruitsSubTab() {
                   <option value={valeurRecolte(editingRecolte)}>{cibleDe(editingRecolte).nom}</option>
                 )}
               </SelectNatif>
+              <ArbreChoisi arbres={arbresFruitiers} valeur={newRecolte.cible} />
             </div>
             {lotSelectionne && (
               <PrecisionLot
@@ -1395,8 +1433,11 @@ function RecoltesFruitsSubTab() {
               </div>
               <div>
                 <Label htmlFor="production-date-vente">Date de vente</Label>
-                <Input id="production-date-vente" type="date" required max={todayLocalISO()} value={venteData.dateVente}
+                <Input id="production-date-vente" type="date" required min={jourCivilStocke(selectedRecolte.date) ?? undefined} max={dernierJourDeVente(selectedRecolte)} value={venteData.dateVente}
                   onChange={(e) => setVenteData({ ...venteData, dateVente: e.target.value })} />
+                {dernierJourDeVente(selectedRecolte) < todayLocalISO() && (
+                  <p className="mt-1 text-sm text-amber-800">Lot périmé depuis le {jourAffiche(selectedRecolte.datePeremption)} : seule une vente faite avant peut encore être notée.</p>
+                )}
               </div>
               <div>
                 <Label htmlFor="production-prix-kg-2">Prix/kg</Label>
@@ -2116,6 +2157,7 @@ function ProductionBoisSubTab() {
                 </option>
                 <OptionsCibles arbres={arbres} lots={lots} valeur={newProduction.cible} avecClos />
               </SelectNatif>
+              <ArbreChoisi arbres={arbres} valeur={newProduction.cible} />
               {arbres.length === 0 && lots.length === 0 && (
                 <p className="mt-1 text-xs text-muted-foreground">
                   Aucun arbre de type forestier ou haie n&apos;est disponible : créez-en un pour tracer la production.

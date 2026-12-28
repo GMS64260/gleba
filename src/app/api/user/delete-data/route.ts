@@ -131,6 +131,8 @@ export async function DELETE() {
       await tx.operationArbre.deleteMany({ where: { userId, lotArbresId: { not: null } } })
       await tx.observationSante.deleteMany({ where: { userId, lotArbresId: { not: null } } })
       const lotsArbres = await tx.lotArbres.deleteMany({ where: { userId } })
+      // Boutures, greffons et porte-greffes de la pépinière, avec leurs comptages.
+      const materielVegetal = await tx.materielVegetal.deleteMany({ where: { userId } })
 
       // 8 bis. Commandes des clients : des promesses sur ces récoltes, pas des
       // pièces comptables.
@@ -156,6 +158,7 @@ export async function DELETE() {
         objets: objets.count,
         arbres: arbres.count,
         lotsArbres: lotsArbres.count,
+        materielVegetal: materielVegetal.count,
         commandes: commandes.count,
         notes: notes.count,
         saisiesApplications: saisiesApplications.count,

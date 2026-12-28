@@ -211,6 +211,34 @@ describe.skipIf(!active)('export JSON puis import sur PostgreSQL', () => {
     expect(corps.avertissements.join(' ')).toContain('3 traitements déjà faits ne sont plus reliés à leur culture, à leur planche ou à leur arbre')
   })
 
+  it("un arbre issu d'un lot, d'un rang planté ou d'une bouture retrouve son origine, son repère et sa parcelle", async () => {
+    const parcelle = await prisma.parcelleGeo.findFirstOrThrow({ where: { userId: source } })
+    const lot = await prisma.lotArbres.create({ data: { userId: source, nom: 'Rang de poiriers', espece: 'Poirier', effectif: 3, parcelleGeoId: parcelle.id } })
+    const campagne = await prisma.campagnePlantation.create({ data: { userId: source, nom: 'Poiriers 2026', typeFormation: 'verger', lignes: { create: { userId: source, espece: 'Poirier', nombrePlants: 7 } } }, include: { lignes: true } })
+    const bouture = await prisma.materielVegetal.create({ data: { userId: source, nature: 'bouture', nom: 'Poirier du puits', espece: 'Poirier', quantiteInitiale: 30, datePrelevement: jour('2026-01-10') } })
+    const origine = { lotOrigineId: lot.id, ligneCampagneId: campagne.lignes[0].id, materielOrigineId: bouture.id }
+    const repere = { rang: 'B', place: 8, modeObtention: 'bouture', situationPorteGreffe: 'propres_racines' }
+    const { id } = await prisma.arbre.create({ data: { userId: source, nom: 'Poirier 1', type: 'fruitier', espece: 'Poirier', posX: 0, posY: 0, parcelleGeoId: parcelle.id, ...origine, ...repere } })
+    const fichier = await lireExport(source)
+    expect((await importer(source, fichier)).corps.dejaPresents).toBeGreaterThan(0)
+    await prisma.arbre.delete({ where: { id } })
+
+    // Le reste du lot est encore sur la parcelle : l'arbre qui en vient y garde sa place.
+    const { corps } = await importer(source, fichier)
+    expect(corps.crees).toBe(1)
+    expect(await prisma.arbre.findFirstOrThrow({ where: { userId: source, nom: 'Poirier 1' } })).toMatchObject({ parcelleGeoId: parcelle.id, ...origine, ...repere })
+    expect(corps.avertissements.join(' ')).not.toContain('dont il est issu')
+
+    // Un autre compte n'a ni ce lot, ni cette plantation, ni cette bouture ; une valeur que la base refuse ne bloque pas le reste.
+    const cible = await compte()
+    const abime = { ...fichier, arbres: fichier.arbres.map((a: Record<string, unknown>) => (a.nom === 'Poirier 1' ? { ...a, place: 0, modeObtention: 'clonage' } : a)) }
+    const ailleurs = await importer(cible, abime)
+    expect(ailleurs.status).toBe(200)
+    expect(await prisma.arbre.findFirstOrThrow({ where: { userId: cible, nom: 'Poirier 1' } })).toMatchObject({ lotOrigineId: null, ligneCampagneId: null, materielOrigineId: null, rang: 'B', place: null, modeObtention: null, situationPorteGreffe: 'propres_racines' })
+    expect(ailleurs.corps.avertissements.join(' ')).toContain('1 arbre revient sans le lien avec le lot, la plantation ou le matériel dont il est issu')
+    expect(ailleurs.corps.avertissements.join(' ')).toContain('2 valeurs illisibles ne sont pas reprises')
+  })
+
   it("après « Supprimer mes données de culture », l'arbre qui revient reprend sa dépense d'achat", async () => {
     const { createDepenseFromAchatArbre } = await import('@/lib/auto-compta')
     const arbre = await prisma.arbre.findFirstOrThrow({ where: { userId: source, prixAchat: { not: null } } })

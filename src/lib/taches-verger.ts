@@ -1,5 +1,6 @@
 import { filtreCiblesVivantes, filtreObservationsActuelles } from "@/lib/verger/arbres-vivants"
 import { cibleDe, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
+import { controlesVerger } from "@/lib/verger/greffes.server"
 /**
  * Tâches du verger sur une période — source unique de vérité de l'écran
  * Verger (dashboard) et de GET /api/arbres/taches.
@@ -26,7 +27,8 @@ export async function getTachesVerger(
       // abandons d'un arbre mort se consultent dans l'historique Opérations,
       // sans redevenir des tâches prévues si leur échéance est encore future.
       // Soldée, elle ne sera pas faite cette saison : ce n'est plus une tâche.
-      OR: [{ fait: true }, { AND: [filtreCiblesVivantes(userId)], abandonneeLe: null }],
+      // Ni une proposition du référentiel que personne n'a encore décidée.
+      OR: [{ fait: true }, { AND: [filtreCiblesVivantes(userId)], abandonneeLe: null, aConfirmer: false }],
       datePrevue: { gte: start, lte: end },
     },
     include: {
@@ -48,6 +50,7 @@ export async function getTachesVerger(
       AND: [filtreCiblesVivantes(userId)],
       fait: false,
       abandonneeLe: null,
+      aConfirmer: false,
       datePrevue: { lt: start },
       OR: [{ dateLimite: null }, { dateLimite: { gte: start } }],
     },
@@ -79,6 +82,9 @@ export async function getTachesVerger(
     take: 10,
   })
 
+  // Greffes et lots en pépinière à contrôler, retards compris.
+  const controles = await controlesVerger(userId, end)
+
   // Stats de la période
   const tailles = operations.filter((o) => o.type === "taille")
   const traitements = operations.filter((o) => o.type === "traitement")
@@ -108,6 +114,7 @@ export async function getTachesVerger(
       datePrevue: o.datePrevue,
       description: o.description,
     })),
+    controles,
     alertesSante: alertesSante.map((o) => ({
       id: o.id,
       arbreId: o.arbreId,

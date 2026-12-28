@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
       // est refusé, pas silencieusement appliqué.
       const arbres = await tx.arbre.findMany({
         where: { id: { in: arbreIds }, userId },
-        select: { id: true, nom: true, espece: true, parcelleGeoId: true, etat: true },
+        select: { id: true, nom: true, espece: true, parcelleGeoId: true, etat: true, lotOrigineId: true },
       })
       const foundIds = new Set(arbres.map((a) => a.id))
       const refusedIds = arbreIds.filter((id) => !foundIds.has(id))
@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
         try {
           // Comme le PUT unitaire, laisser modifiables les anciens rattachements.
           if (arbre.parcelleGeoId !== parcelleGeoId && arbre.espece && arbre.etat !== "mort") {
-            await verifierSuiviIndividuel(tx, userId, parcelleGeoId, [arbre.espece])
+            await verifierSuiviIndividuel(tx, userId, parcelleGeoId, [arbre.espece], arbre.lotOrigineId)
           }
           updatables.push(arbre.id)
         } catch (err) {

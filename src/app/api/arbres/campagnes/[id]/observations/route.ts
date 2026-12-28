@@ -11,6 +11,8 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { lireNombreObservation, NombreObservationInvalide } from "@/lib/verger/nombre-observation"
 import { enregistrerObservationReprise } from "@/lib/verger/chronologie-reprise"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireJourFait } from "@/lib/verger/dates-verger"
+import { jourLocalISO } from "@/lib/jour-civil"
 
 interface Params {
   params: Promise<{ id: string }>
@@ -72,7 +74,14 @@ async function creer(request: NextRequest, { params }: Params) {
   }
 
   const body = await request.json()
-  const date = body.date ? new Date(body.date) : new Date()
+  // Un comptage fait vendredi et saisi lundi porte vendredi ; jamais avant la plantation, ni dans l'avenir.
+  let date: Date
+  try {
+    date = lireJourFait(body.date || jourLocalISO(new Date()), "date", { date: campagne.datePlantationReelle, refus: (jour) => `La plantation est du ${jour} : le contrôle vient après.` })
+  } catch (error) {
+    if (error instanceof ErreurVerger) return NextResponse.json({ error: error.message, champ: error.champ }, { status: error.status })
+    throw error
+  }
 
   // Valider toutes les saisies avant d'enregistrer ; zéro est une valeur présente.
   let tauxReprise: number | null

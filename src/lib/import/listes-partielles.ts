@@ -51,6 +51,7 @@ export interface EcartsImport {
   sansParcelle: number
   sansZone: number
   sansPorteGreffe: number
+  sansOrigine: number
   sansRotation: number
   suivisEnLot: number
   gps: number
@@ -62,7 +63,7 @@ export interface EcartsImport {
 }
 
 export const aucunEcart = (): EcartsImport => ({
-  planchesRemplacees: 0, analysesRemplacees: 0, sansParcelle: 0, sansZone: 0, sansPorteGreffe: 0, sansRotation: 0,
+  planchesRemplacees: 0, analysesRemplacees: 0, sansParcelle: 0, sansZone: 0, sansPorteGreffe: 0, sansOrigine: 0, sansRotation: 0,
   suivisEnLot: 0, gps: 0, vendues: 0, partielles: 0, depenses: 0, traitements: 0, illisibles: 0,
 })
 
@@ -90,6 +91,8 @@ export function pointsASavoir(e: EcartsImport): string[] {
       "arbres reviennent sans zone du verger : aucune zone de ce compte ne porte ce nom."),
     ...phrase(e.sansPorteGreffe, "porte-greffe n’est pas au catalogue de ce compte : seul le nom écrit sur l’arbre est gardé.",
       "porte-greffes ne sont pas au catalogue de ce compte : seul le nom écrit sur l’arbre est gardé."),
+    ...phrase(e.sansOrigine, "arbre revient sans le lien avec le lot, la plantation ou le matériel dont il est issu : ce compte ne l’a pas.",
+      "arbres reviennent sans le lien avec le lot, la plantation ou le matériel dont ils sont issus : ce compte ne les a pas."),
     ...phrase(e.sansRotation, "planche revient sans sa rotation, absente de ce compte.", "planches reviennent sans leur rotation, absente de ce compte."),
     ...phrase(e.gps, "position GPS incomplète ou hors limites n’est pas reprise.", "positions GPS incomplètes ou hors limites ne sont pas reprises."),
     ...phrase(e.illisibles, "valeur illisible n’est pas reprise.", "valeurs illisibles ne sont pas reprises."),

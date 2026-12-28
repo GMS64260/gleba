@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createElement } from "react"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "unauthenticated" }) }))
@@ -102,12 +102,12 @@ describe("assistant de plantation", () => {
     const prefill = { step: 2, nature: "boisement" }
     ouvrir(prefill)
     for (const faute of ["-0,5", "1,2,3"]) {
-      saisir("Surface à replanter (hectares)", faute)
+      saisir("Surface à planter (hectares)", faute)
       fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
       expect(screen.getByRole("alert").textContent).not.toBe("")
-      expect(champ("Surface à replanter (hectares)")).toBeTruthy()
+      expect(champ("Surface à planter (hectares)")).toBeTruthy()
     }
-    saisir("Surface à replanter (hectares)", "0,1")
+    saisir("Surface à planter (hectares)", "0,1")
     expect(screen.queryByRole("alert")).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
     expect(screen.getByText("Nombre total de plants")).toBeTruthy()
@@ -119,7 +119,7 @@ describe("assistant de plantation", () => {
     const prefill = { nom: "Verger fictif", surfaceHa: "0.25", essenceLibre: "Pommier", datePlantationPrevue: "2027-01-15" }
     ouvrir(prefill)
     const densite = () => champ("Densité (plants/ha)")
-    const choisirLeVerger = () => { for (const bouton of [/^Verger fruitier/, "Suivant", "Suivant"]) fireEvent.click(screen.getByRole("button", { name: bouton })) }
+    const choisirLeVerger = () => { for (const bouton of [/^Un verger/, "Suivant", "Suivant"]) fireEvent.click(screen.getByRole("button", { name: bouton })) }
     choisirLeVerger()
     await waitFor(() => expect(densite().value).toBe("500"))
     fireEvent.change(densite(), { target: { value: "400" } })
@@ -140,7 +140,7 @@ describe("assistant de plantation", () => {
       return Response.json([])
     }))
     ouvrir(prefillEssences)
-    fireEvent.click(screen.getByRole("button", { name: /^Verger fruitier/ }))
+    fireEvent.click(screen.getByRole("button", { name: /^Un verger/ }))
     fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
     fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
     fireEvent.click(await screen.findByRole("button", { name: /^Pommier/ }))
@@ -175,7 +175,8 @@ describe("assistant de plantation", () => {
     if (enFutaie) {
       fireEvent.click(screen.getByRole("button", { name: "Retour" }))
       fireEvent.click(screen.getByRole("button", { name: "Retour" }))
-      fireEvent.click(screen.getByRole("button", { name: /futaie/i }))
+      fireEvent.click(screen.getByRole("button", { name: /^Du bois/ }))
+      fireEvent.click(screen.getByRole("button", { name: /^Futaie/ }))
       fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
       fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
     }
@@ -190,6 +191,26 @@ describe("assistant de plantation", () => {
     await screen.findByRole("button", { name: "Nouvelle campagne" })
     expect(corps).toHaveLength(1)
     expect(corps[0]).toMatchObject({ essenceLibre: "Pommier maison", typePlant, conduite, porteGreffeId: null })
+  })
+
+  it("un verger ne se « replante pas après coupe », et chaque rang garde sa variété et sa provenance", async () => {
+    const corps = await etapeEssences()
+    for (const [i, [rang, variete, provenance, plants]] of [["A", "Williams", "Pépinière A", "7"], ["B", "Conférence", "Pépinière B", "5"]].entries()) {
+      fireEvent.click(screen.getByRole("button", { name: i ? "Ajouter un rang" : "Détailler par rang" }))
+      const bloc = within(screen.getAllByRole("group", { name: /^Rang / })[i])
+      for (const [libelle, valeur] of [["Rang", rang], ["Variété", variete], ["Provenance", provenance], ["Plants *", plants]]) fireEvent.change(bloc.getByLabelText(libelle), { target: { value: valeur } })
+    }
+    expect(screen.getByText("12 plants en tout")).toBeTruthy()
+    // Le nombre et la variété de la campagne viennent des rangs : ils ne se saisissent plus à part.
+    expect(screen.queryByText("Nombre total de plants")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
+    fireEvent.click(screen.getByRole("button", { name: "Suivant" }))
+    fireEvent.click(screen.getByRole("button", { name: "Créer la campagne" }))
+    await screen.findByRole("button", { name: "Nouvelle campagne" })
+    expect(corps[0]).toMatchObject({
+      typeFormation: "verger", nature: "boisement", cause: null, nombrePlants: "12", varieteOuProvenance: "Williams, Conférence",
+      lignes: [{ rang: "A", variete: "Williams", provenance: "Pépinière A", nombrePlants: 7 }, { rang: "B", variete: "Conférence", provenance: "Pépinière B", nombrePlants: 5 }],
+    })
   })
 
   it("chaque étape s'ouvre à son début, titre annoncé, au retour aussi", async () => {

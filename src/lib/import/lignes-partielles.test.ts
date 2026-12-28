@@ -28,7 +28,7 @@ describe("champsDuFichier : les colonnes suivent le schéma", () => {
       Recolte: ["clientId", "consommationId", "cultureId", "especeId", "factureId", "recolteOrigineId"],
       Fertilisation: ["fertilisantId", "plancheId"],
       ObjetJardin: ["parcelleGeoId"],
-      Arbre: ["especeId", "parcelleGeoId", "porteGreffeId", "zoneId"],
+      Arbre: ["especeId", "ligneCampagneId", "lotOrigineId", "materielOrigineId", "parcelleGeoId", "porteGreffeId", "zoneId"],
     })
   })
 
