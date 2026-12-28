@@ -46,6 +46,7 @@ import {
   ChevronDown,
   ChevronRight,
 } from "lucide-react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "./EchecChargement"
@@ -303,15 +304,15 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   const [tentative, setTentative] = React.useState(0)
   const reessayer = () => setTentative((n) => n + 1)
   // Une récolte pesée depuis cet écran compte aussitôt dans les chiffres de l'année affichée.
-  const anneeAffichee = React.useRef(year)
-  anneeAffichee.current = year
+  const nouvelleLecture = useDerniereDemande()
   const relireChiffres = React.useCallback(async () => {
+    const estActuelle = nouvelleLecture()
     const res = await fetch(`/api/arbres/stats?year=${year}`).catch(() => null)
     const chiffres = res?.ok ? await res.json().catch(() => null) : null
-    if (anneeAffichee.current !== year) return
+    if (!estActuelle()) return
     if (chiffres) setData(chiffres)
     setEchec((e) => ({ ...e, chiffres: !chiffres }))
-  }, [year])
+  }, [year, nouvelleLecture])
   // Une opération cochée ou décochée dans la grille quitte ou rejoint les
   // listes : on les relit, la dernière lecture demandée l'emporte.
   const lectureOperations = React.useRef(0)
@@ -337,6 +338,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   React.useEffect(() => {
     // Année changée pendant la lecture : ses chiffres ne s'affichent pas sous la nouvelle.
     let perimee = false
+    nouvelleLecture()
     async function fetchData() {
       const lecture = ++lectureOperations.current
       setLoading(true)

@@ -314,7 +314,6 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
   const [observations, setObservations] = React.useState<Observation[]>([])
   const [arbres, setArbres] = React.useState<Arbre[]>([])
   const [lots, setLots] = React.useState<LotArbresChoix[]>([])
-  const [ciblesNonLues, setCiblesNonLues] = React.useState<string[]>([])
   const [loading, setLoading] = React.useState(true)
   const [echec, setEchec] = React.useState(false)
   const [filterType, setFilterType] = React.useState("all")
@@ -357,6 +356,7 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
     photoUrl: "",
   }
   const [formData, setFormData] = React.useState(defaultFormData)
+  const [ciblesNonLues, setCiblesNonLues] = React.useState<string[]>([])
   const rectificationPhyto = editingObs !== null && observationAuRegistre(editingObs)
   // Changer le type ou la méthode d'un traitement enregistré lui retire des données : on les nomme avant.
   const retire = editingObs && rectificationPhyto ? traitementRetire(editingObs, formData) : null
