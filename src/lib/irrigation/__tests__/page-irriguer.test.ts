@@ -10,6 +10,7 @@ import {
   niveauBesoinEau,
   optionsTypeIrrigation,
   phraseSansBilan,
+  textesPluie,
   TYPE_IRRIGATION_NON_DEFINI,
 } from "../page-irriguer"
 
@@ -123,5 +124,31 @@ describe("cultures sans bilan hydrique", () => {
     expect(phraseSansBilan(undefined)).toBeNull()
     expect(phraseSansBilan(1)).toBe("1 culture sans bilan hydrique")
     expect(phraseSansBilan(4)).toBe("4 cultures sans bilan hydrique")
+  })
+})
+
+describe("bandeau de pluie (fiche du 2026-12-28)", () => {
+  const meteo = { pluie48h: 0.6, pluie7j: 9.9, pluiePrevue48h: 0.4, pluiePrevue5j: 0.4, joursSansPluie: 7, joursAvantPluie: null }
+
+  it("de petites pluies ne sont ni niées ni arrondies au millimètre", () => {
+    const t = textesPluie(meteo)
+    expect(t.titre).toBe("7 jours sans pluie significative (3 mm ou plus en un jour)")
+    expect(t.recue).toBe("Reçu : 9,9 mm en 7 jours, dont 0,6 mm ces 2 derniers jours")
+    expect(t.prevue).toBe("Prévu : 0,4 mm sous 48 h, 0,4 mm sous 5 jours")
+    expect(t.prochaine).toBeNull()
+  })
+
+  it("la règle du titre ne change pas : deux jours de pluie, semaine arrosée, jours secs", () => {
+    expect(textesPluie({ ...meteo, pluie48h: 8.4 }).titre).toBe("Il a plu 8,4 mm ces 2 derniers jours")
+    expect(textesPluie({ ...meteo, pluie7j: 12 }).titre).toBe("12 mm de pluie cette semaine")
+    expect(textesPluie({ ...meteo, joursSansPluie: 2 }).titre).toBe("Conditions normales")
+    expect(textesPluie({ ...meteo, joursSansPluie: null }).titre).toBe("Conditions normales")
+  })
+
+  it("prochaine pluie : le compteur ne connaît que la pluie significative, il le dit", () => {
+    expect(textesPluie({ ...meteo, joursAvantPluie: 0 }).prochaine).toBe("Pluie significative annoncée aujourd’hui")
+    expect(textesPluie({ ...meteo, joursAvantPluie: 1 }).prochaine).toBe("Pluie significative dans 1 jour")
+    expect(textesPluie({ ...meteo, joursAvantPluie: 4 }).prochaine).toBe("Pluie significative dans 4 jours")
+    expect(textesPluie({ ...meteo, pluiePrevue48h: 0, pluiePrevue5j: 0 }).prevue).toBe("Prévu : pas de pluie sous 5 jours")
   })
 })

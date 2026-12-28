@@ -1169,7 +1169,12 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       <Card>
         <CardHeader>
           <CardTitle className="text-sm">Historique des collectes</CardTitle>
-          <CardDescription>100 derniers enregistrements</CardDescription>
+          {/* Le compte des lignes lues : le texte fixe annonçait 100 collectes pour 361 affichées. */}
+          <CardDescription>
+            {isLoading || nonCharge || !productions.length
+              ? "Les plus récentes d’abord"
+              : `${productions.length.toLocaleString("fr-FR")} collecte${productions.length > 1 ? "s" : ""}${totalLignes > productions.length ? ` sur ${totalLignes.toLocaleString("fr-FR")}` : ""} en ${effectiveYear}, les plus récentes d’abord`}
+          </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {isLoading ? (

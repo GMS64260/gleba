@@ -3,7 +3,7 @@
 import { useAccesService } from "@/hooks/use-acces-service"
 
 import * as React from "react"
-import { formatNombre, todayLocalISO } from "@/lib/format-utils"
+import { formatNombre, formatPluie, todayLocalISO } from "@/lib/format-utils"
 import {
   Cloud,
   CloudRain,
@@ -114,8 +114,8 @@ function PluieGraph({ historique, previsions, pluie7j }: { historique: MeteoHist
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between text-[10px] text-slate-400">
-        <span>↓ {Math.round(total7jPasse)} mm (7j)</span>
-        <span className="text-blue-400">~ {Math.round(total7jPrevu)} mm prévus</span>
+        <span>↓ {formatPluie(total7jPasse)} (7j)</span>
+        <span className="text-blue-400">~ {formatPluie(total7jPrevu)} prévus</span>
       </div>
       <div className="overflow-x-auto">
         <svg
@@ -396,7 +396,7 @@ function MeteoWidgetInterne({ parcelleId, lat, lng, compact = false, defaultExpa
                     </p>
                     <p className="text-[10px] text-slate-400">{Math.round(jour.tempMin)}°</p>
                     {jour.precipitation > 0.5 && (
-                      <p className="text-[10px] text-blue-500">{Math.round(jour.precipitation)}mm</p>
+                      <p className="text-[10px] text-blue-500">{formatPluie(jour.precipitation)}</p>
                     )}
                   </div>
                 )
@@ -433,7 +433,7 @@ function MeteoWidgetInterne({ parcelleId, lat, lng, compact = false, defaultExpa
               <div>
                 <Droplets className="h-4 w-4 mx-auto text-blue-500 mb-0.5" />
                 <p className="text-xs font-medium">
-                  {Math.round(prochainsJours.slice(0, 3).reduce((s, d) => s + d.precipitation, 0))} mm
+                  {formatPluie(prochainsJours.slice(0, 3).reduce((s, d) => s + d.precipitation, 0))}
                 </p>
                 <p className="text-[10px] text-slate-400">Pluie 3j</p>
               </div>

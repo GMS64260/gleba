@@ -3,6 +3,8 @@
  * filtres, pastille d'urgence, année lue dans l'adresse. Module pur,
  * importable côté client, pour que ces règles aient leurs tests.
  */
+import { formatPluie } from '@/lib/format-utils'
+import { SEUIL_PLUIE_SIGNIFICATIVE } from '@/lib/irrigation/seuils'
 import { libelleIrrigation } from '@/lib/planches/libelle-irrigation'
 
 /** Valeur du filtre pour les planches sans système d'arrosage renseigné. */
@@ -104,4 +106,42 @@ export function anneeDemandee(valeur: string | null, maintenant: Date = new Date
 export function phraseSansBilan(nombre: number | undefined): string | null {
   if (!nombre || nombre <= 0) return null
   return `${nombre} culture${nombre > 1 ? 's' : ''} sans bilan hydrique`
+}
+
+export interface MeteoResume {
+  pluie48h: number
+  pluie7j: number
+  pluiePrevue48h: number
+  pluiePrevue5j: number
+  joursSansPluie: number | null
+  joursAvantPluie: number | null
+}
+
+const jours = (n: number) => `${n} jour${n > 1 ? 's' : ''}`
+
+/**
+ * Textes du bandeau de pluie. Les deux compteurs de jours ne connaissent que la
+ * pluie significative (`SEUIL_PLUIE_SIGNIFICATIVE`, seuil du bilan) : le bandeau annonçait
+ * « 7 jours sans pluie » à côté de 9,9 mm reçus. La pluie reçue et la pluie
+ * prévue se lisent séparément.
+ */
+export function textesPluie(m: MeteoResume): { titre: string; recue: string; prevue: string; prochaine: string | null } {
+  return {
+    titre: m.pluie48h >= 8
+      ? `Il a plu ${formatPluie(m.pluie48h)} ces 2 derniers jours`
+      : m.pluie7j >= 10
+        ? `${formatPluie(m.pluie7j)} de pluie cette semaine`
+        : m.joursSansPluie !== null && m.joursSansPluie >= 3
+          ? `${jours(m.joursSansPluie)} sans pluie significative (${SEUIL_PLUIE_SIGNIFICATIVE} mm ou plus en un jour)`
+          : 'Conditions normales',
+    recue: `Reçu : ${formatPluie(m.pluie7j)} en 7 jours, dont ${formatPluie(m.pluie48h)} ces 2 derniers jours`,
+    prevue: m.pluiePrevue5j > 0
+      ? `Prévu : ${formatPluie(m.pluiePrevue48h)} sous 48 h, ${formatPluie(m.pluiePrevue5j)} sous 5 jours`
+      : 'Prévu : pas de pluie sous 5 jours',
+    prochaine: m.joursAvantPluie === null
+      ? null
+      : m.joursAvantPluie === 0
+        ? 'Pluie significative annoncée aujourd’hui'
+        : `Pluie significative dans ${jours(m.joursAvantPluie)}`,
+  }
 }

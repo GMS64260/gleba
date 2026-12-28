@@ -48,7 +48,7 @@ import {
 import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { confirmDialog } from "@/lib/global-dialog"
 import { libelleIrrigation } from '@/lib/planches/libelle-irrigation'
-import { formatNombre } from '@/lib/format-utils'
+import { formatNombre, formatPluie } from '@/lib/format-utils'
 import { phraseExcluesTournee, phraseHorsTournee, type CultureHorsTournee } from '@/lib/irrigation/hors-tournee'
 import { bandeauMeteoIndisponible, type CauseSansMeteo } from '@/lib/irrigation/meteo-indisponible'
 import {
@@ -58,20 +58,13 @@ import {
   niveauBesoinEau,
   optionsTypeIrrigation,
   phraseSansBilan,
+  textesPluie,
   type FiltreBesoinEau,
   type FiltreUrgence,
+  type MeteoResume,
 } from '@/lib/irrigation/page-irriguer'
 import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
-
-interface MeteoResume {
-  pluie48h: number
-  pluie7j: number
-  pluiePrevue48h: number
-  pluiePrevue5j: number
-  joursSansPluie: number | null
-  joursAvantPluie: number | null
-}
 
 interface CultureIrriguer {
   id: number
@@ -168,6 +161,7 @@ function CulturesIrriguerContent() {
   const [stats, setStats] = React.useState<Stats | null>(null)
   const [tournee, setTournee] = React.useState<Tournee | null>(null)
   const [meteoGlobal, setMeteoGlobal] = React.useState<MeteoResume | null>(null)
+  const pluie = meteoGlobal && textesPluie(meteoGlobal)
   const [etatMeteo, setEtatMeteo] = React.useState<EtatMeteo>({})
   const [isLoading, setIsLoading] = React.useState(true)
   // Un chargement raté n'est pas une liste vide : l'écran le dit et propose de réessayer.
@@ -521,7 +515,7 @@ function CulturesIrriguerContent() {
         )}
 
         {/* Bandeau meteo */}
-        {meteoGlobal && (
+        {meteoGlobal && pluie && (
           <div className={`mb-4 p-4 rounded-lg border ${
             meteoGlobal.pluie48h >= 8
               ? 'bg-blue-50 border-blue-200'
@@ -539,36 +533,12 @@ function CulturesIrriguerContent() {
               )}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-1 flex-wrap">
-                  <span className="text-sm font-medium">
-                    {meteoGlobal.pluie48h >= 8
-                      ? `Il a plu ${Math.round(meteoGlobal.pluie48h)}mm ces 2 derniers jours`
-                      : meteoGlobal.pluie7j >= 10
-                      ? `${Math.round(meteoGlobal.pluie7j)}mm de pluie cette semaine`
-                      : meteoGlobal.joursSansPluie !== null && meteoGlobal.joursSansPluie >= 3
-                      ? `${meteoGlobal.joursSansPluie} jours sans pluie`
-                      : 'Conditions normales'}
-                  </span>
+                  <span className="text-sm font-medium">{pluie.titre}</span>
                 </div>
-                <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
-                  <span>7j: {Math.round(meteoGlobal.pluie7j)}mm</span>
-                  <span>48h: {Math.round(meteoGlobal.pluie48h)}mm</span>
-                  {meteoGlobal.pluiePrevue48h > 0 && (
-                    <span className="text-blue-600">
-                      +{Math.round(meteoGlobal.pluiePrevue48h)}mm prévus (48h)
-                    </span>
-                  )}
-                  {meteoGlobal.pluiePrevue5j > 0 && (
-                    <span className="text-blue-600">
-                      +{Math.round(meteoGlobal.pluiePrevue5j)}mm prévus (5j)
-                    </span>
-                  )}
-                  {meteoGlobal.joursAvantPluie !== null && (
-                    <span>
-                      {meteoGlobal.joursAvantPluie === 0
-                        ? "Pluie annoncée aujourd'hui"
-                        : `Prochaine pluie dans ${meteoGlobal.joursAvantPluie}j`}
-                    </span>
-                  )}
+                <div className="flex items-center gap-x-3 gap-y-1 text-xs text-muted-foreground flex-wrap">
+                  <span>{pluie.recue}</span>
+                  <span className={meteoGlobal.pluiePrevue5j > 0 ? 'text-blue-700' : undefined}>{pluie.prevue}</span>
+                  {pluie.prochaine && <span>{pluie.prochaine}</span>}
                 </div>
                 <SourceOpenMeteo className="mt-1.5" />
               </div>
@@ -875,7 +845,7 @@ function CulturesIrriguerContent() {
                               {culture.meteo && culture.meteo.pluie48h > 0 && (
                                 <span className="text-xs text-blue-500 flex items-center gap-0.5">
                                   <CloudRain className="h-3 w-3" />
-                                  {Math.round(culture.meteo.pluie48h)}mm
+                                  {formatPluie(culture.meteo.pluie48h)}
                                 </span>
                               )}
 

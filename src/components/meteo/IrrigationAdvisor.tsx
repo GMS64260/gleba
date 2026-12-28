@@ -23,7 +23,7 @@ import { useToast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
 import { LigneRegistre } from "@/components/accueil/LigneRegistre"
 import { PastilleEtat, type EtatRegistre } from "@/components/accueil/PastilleEtat"
-import { formatNombre } from "@/lib/format-utils"
+import { formatNombre, formatPluie } from "@/lib/format-utils"
 import { libelleIrrigation } from "@/lib/planches/libelle-irrigation"
 import { annulerArrosage, noterArrosage } from "@/lib/irrigation/noter-arrosage"
 import { aideQuantite, detailArrosageNote, lireLitres, litresConseilles, litresEnregistrables } from "@/lib/irrigation/quantite-versee"
@@ -584,7 +584,7 @@ function RecoRow({
         meta={[
           reco.plancheName,
           reco.cultureCount > 1 ? `${reco.cultureCount} cultures` : reco.etatCulture,
-          reco.pluiePrevue48h > 3 ? `${Math.round(reco.pluiePrevue48h)} mm de pluie sous 48 h` : "",
+          reco.pluiePrevue48h > 3 ? `${formatPluie(reco.pluiePrevue48h)} de pluie sous 48 h` : "",
           arroseeAujourdhui ? "Arrosée aujourd'hui" : "",
           // Tickets QA cmv3ja7nr et cmv3jaru7 : un conseil calculé sans type
           // ou sans sol de planche le dit, avec le chemin pour le compléter.
