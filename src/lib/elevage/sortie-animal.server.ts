@@ -1,4 +1,5 @@
 import type { Animal, Prisma } from '@prisma/client'
+import { MESSAGE_RUCHE_NON_ABATTABLE, estAbattable } from '@/lib/elevage/abattage-regles'
 import { verifierAttenteViande } from '@/lib/elevage/attente-viande'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
 
@@ -110,9 +111,10 @@ export async function garantirAttenteViandeFiche(
 ): Promise<void> {
   const apres = await tx.animal.findFirst({
     where: { id: avant.id, userId },
-    select: { statut: true, dateSortie: true, dateArrivee: true },
+    select: { statut: true, dateSortie: true, dateArrivee: true, especeAnimale: { select: { id: true, nom: true, production: true } } },
   })
   if (!apres || apres.statut !== 'abattu') return
+  if (avant.statut !== 'abattu' && !estAbattable(apres)) throw new ErreurElevage(MESSAGE_RUCHE_NON_ABATTABLE, 422, 'RUCHE_NON_ABATTABLE')
   const inchange = avant.statut === 'abattu'
     && (avant.dateSortie?.getTime() ?? null) === (apres.dateSortie?.getTime() ?? null)
     && (avant.dateArrivee?.getTime() ?? null) === (apres.dateArrivee?.getTime() ?? null)

@@ -15,6 +15,7 @@
  */
 
 import { oublierCreations } from '@/lib/api/creation-traces'
+import { oublierEnvois } from '@/lib/notifications/store'
 import { purgerJournauxStockTx } from '@/lib/caisse/conservation'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -288,5 +289,6 @@ export async function supprimerDonneesSansCleEtrangere(
   // seule cette purge retire une fois le compte supprimé (équipe debug, D78).
   await purgerJournauxStockTx(tx, userId)
   await oublierCreations(tx, userId)
+  await oublierEnvois(tx, userId)
   return resultats.reduce((n, r) => n + r.count, 0) + aliments.count
 }

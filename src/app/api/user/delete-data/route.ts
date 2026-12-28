@@ -11,6 +11,7 @@ import { getUserId, refusSiPasProprietaire } from '@/lib/exploitation/garde-sess
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from '@/lib/demo-garde'
 import { supprimerMesuresBrutesDuCompte } from '@/lib/capteurs/agregats'
 import { refusConservationCaisse } from '@/lib/caisse/conservation'
+import { oublierEnvois } from '@/lib/notifications/store'
 
 const RIEN_SUPPRIME = 'Rien n’a été supprimé.'
 
@@ -63,6 +64,7 @@ export async function DELETE() {
       // ces fruits.
       await tx.mouvementStockCommercial.deleteMany({ where: { userId, nature: { not: 'livraison' } } })
       await oublierCreations(tx, userId)
+      await oublierEnvois(tx, userId)
       const lotsTransformes = await tx.lotTransforme.deleteMany({ where: { userId } })
 
       // 1. Irrigations planifiées (dépendent de cultures)
@@ -133,6 +135,10 @@ export async function DELETE() {
       const lotsArbres = await tx.lotArbres.deleteMany({ where: { userId } })
       // Boutures, greffons et porte-greffes de la pépinière, avec leurs comptages.
       const materielVegetal = await tx.materielVegetal.deleteMany({ where: { userId } })
+      // Campagnes de plantation, avec leurs rangs, étapes et relevés de reprise
+      // (cascade), puis les zones, que plus aucun arbre ne cite.
+      const campagnes = await tx.campagnePlantation.deleteMany({ where: { userId } })
+      const zonesVerger = await tx.zoneVerger.deleteMany({ where: { userId } })
 
       // 8 bis. Commandes des clients : des promesses sur ces récoltes, pas des
       // pièces comptables.
@@ -159,6 +165,8 @@ export async function DELETE() {
         arbres: arbres.count,
         lotsArbres: lotsArbres.count,
         materielVegetal: materielVegetal.count,
+        campagnes: campagnes.count,
+        zonesVerger: zonesVerger.count,
         commandes: commandes.count,
         notes: notes.count,
         saisiesApplications: saisiesApplications.count,

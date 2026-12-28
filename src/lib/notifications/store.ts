@@ -32,11 +32,18 @@
  * (le gel d'une autre nuit).
  */
 
+import type { Prisma } from "@prisma/client"
+
 import prisma from "@/lib/prisma"
 import { jourLocalISO } from "@/lib/jour-civil"
 
 /** Préfixe de clé dans `generic_cache`, pour ne pas croiser les autres caches. */
 const PREFIXE = "notif:envoyee:"
+
+/** Efface les traces d'envoi d'un compte : leur clé peut citer une planche ou une culture. */
+export async function oublierEnvois(tx: Pick<Prisma.TransactionClient, "genericCache">, userId: string): Promise<void> {
+  await tx.genericCache.deleteMany({ where: { key: { startsWith: `${PREFIXE}${userId}:` } } })
+}
 
 const TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 jours
 

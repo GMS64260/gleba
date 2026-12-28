@@ -25,6 +25,7 @@ import {
   type FiltreOrigineValue,
 } from "@/components/referentiel/catalogue-communaute"
 import { AjoutReferentielDialog } from "@/components/referentiel/AjoutReferentielDialog"
+import { EchecChargement } from "@/components/verger/EchecChargement"
 import { MentionVariete } from "@/components/referentiel/MentionVariete"
 import { PorteGreffeDialog } from "@/components/verger/PorteGreffeDialog"
 import {
@@ -678,6 +679,7 @@ function PorteGreffesReferentiel() {
   const proprietaireId = contexte?.tenantId ?? null
   const [data, setData] = React.useState<PorteGreffeRow[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [nonLu, setNonLu] = React.useState(false)
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
   const [avisRef, setAvisRef] = React.useState<PorteGreffeRow | null>(null)
   // Fiche ouverte : l'entrée à modifier, "nouveau" pour une création.
@@ -686,11 +688,11 @@ function PorteGreffesReferentiel() {
   const fetchData = React.useCallback(() => {
     setIsLoading(true)
     fetch("/api/verger/porte-greffes?avis=1")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => setData(res?.data || []))
-      .catch(() => toast({ variant: "destructive", title: "Erreur de chargement" }))
+      .then((r) => { if (!r.ok) throw new Error("Lecture refusée"); return r.json() })
+      .then((res) => { setData(res?.data ?? []); setNonLu(false) })
+      .catch(() => setNonLu(true))
       .finally(() => setIsLoading(false))
-  }, [toast])
+  }, [])
 
   React.useEffect(() => {
     fetchData()
@@ -754,14 +756,14 @@ function PorteGreffesReferentiel() {
           Ajouter un porte-greffe
         </Button>
       </div>
-      <DataTable
+      {nonLu ? <EchecChargement message="Les porte-greffes n’ont pas pu être lus." onReessayer={fetchData} /> : <DataTable
         columns={columns}
         data={filtrerParOrigine(data, filtreOrigine, proprietaireId)}
         isLoading={isLoading}
         showPagination={false}
         searchPlaceholder="Rechercher un porte-greffe..."
         emptyMessage="Aucun porte-greffe en référentiel."
-      />
+      />}
       <PorteGreffeDialog
         open={fiche !== null}
         onOpenChange={(o) => !o && setFiche(null)}
@@ -795,18 +797,22 @@ type BioagresseurRow = {
 }
 
 function BioagresseursReferentiel() {
-  const { toast } = useToast()
   const [data, setData] = React.useState<BioagresseurRow[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [nonLu, setNonLu] = React.useState(false)
 
-  React.useEffect(() => {
+  const fetchData = React.useCallback(() => {
     setIsLoading(true)
     fetch("/api/verger/bioagresseurs")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => setData(res?.data || []))
-      .catch(() => toast({ variant: "destructive", title: "Erreur de chargement" }))
+      .then((r) => { if (!r.ok) throw new Error("Lecture refusée"); return r.json() })
+      .then((res) => { setData(res?.data ?? []); setNonLu(false) })
+      .catch(() => setNonLu(true))
       .finally(() => setIsLoading(false))
-  }, [toast])
+  }, [])
+
+  React.useEffect(() => {
+    fetchData()
+  }, [fetchData])
 
   const columns: ColumnDef<BioagresseurRow>[] = [
     {
@@ -853,6 +859,8 @@ function BioagresseursReferentiel() {
     },
   ]
 
+  if (nonLu) return <EchecChargement message="Les bioagresseurs n’ont pas pu être lus." onReessayer={fetchData} />
+
   return (
     <DataTable
       columns={columns}
@@ -886,16 +894,17 @@ function EssencesReferentiel() {
   const proprietaireId = contexte?.tenantId ?? null
   const [data, setData] = React.useState<EssenceBocageRow[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [nonLu, setNonLu] = React.useState(false)
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
 
   const fetchData = React.useCallback(() => {
     setIsLoading(true)
     fetch("/api/verger/essences-bocageres")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => setData(res?.data || []))
-      .catch(() => toast({ variant: "destructive", title: "Erreur de chargement" }))
+      .then((r) => { if (!r.ok) throw new Error("Lecture refusée"); return r.json() })
+      .then((res) => { setData(res?.data ?? []); setNonLu(false) })
+      .catch(() => setNonLu(true))
       .finally(() => setIsLoading(false))
-  }, [toast])
+  }, [])
 
   React.useEffect(() => {
     fetchData()
@@ -951,7 +960,7 @@ function EssencesReferentiel() {
           triggerLabel="Ajouter une essence"
         />
       </div>
-      <DataTable
+      {nonLu ? <EchecChargement message="Les essences n’ont pas pu être lues." onReessayer={fetchData} /> : <DataTable
         columns={columns}
         data={filtrerParOrigine(data, filtreOrigine, proprietaireId)}
         isLoading={isLoading}
@@ -959,7 +968,7 @@ function EssencesReferentiel() {
         onRefresh={fetchData}
         searchPlaceholder="Rechercher une essence..."
         emptyMessage="Aucune essence en référentiel."
-      />
+      />}
     </div>
   )
 }
@@ -990,16 +999,17 @@ function EssencesForestieresReferentiel() {
   const proprietaireId = contexte?.tenantId ?? null
   const [data, setData] = React.useState<EssenceForestiereRow[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [nonLu, setNonLu] = React.useState(false)
   const [filtreOrigine, setFiltreOrigine] = React.useState<FiltreOrigineValue>("tout")
 
   const fetchData = React.useCallback(() => {
     setIsLoading(true)
     fetch("/api/verger/essences-forestieres")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => setData(res?.data || []))
-      .catch(() => toast({ variant: "destructive", title: "Erreur de chargement" }))
+      .then((r) => { if (!r.ok) throw new Error("Lecture refusée"); return r.json() })
+      .then((res) => { setData(res?.data ?? []); setNonLu(false) })
+      .catch(() => setNonLu(true))
       .finally(() => setIsLoading(false))
-  }, [toast])
+  }, [])
 
   React.useEffect(() => {
     fetchData()
@@ -1082,7 +1092,7 @@ function EssencesForestieresReferentiel() {
           triggerLabel="Ajouter une essence"
         />
       </div>
-      <DataTable
+      {nonLu ? <EchecChargement message="Les essences forestières n’ont pas pu être lues." onReessayer={fetchData} /> : <DataTable
         columns={columns}
         data={filtrerParOrigine(data, filtreOrigine, proprietaireId)}
         isLoading={isLoading}
@@ -1090,7 +1100,7 @@ function EssencesForestieresReferentiel() {
         onRefresh={fetchData}
         searchPlaceholder="Rechercher une essence forestière..."
         emptyMessage="Aucune essence forestière en référentiel."
-      />
+      />}
     </div>
   )
 }
