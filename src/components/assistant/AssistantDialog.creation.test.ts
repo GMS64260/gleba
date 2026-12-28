@@ -165,11 +165,40 @@ describe("Assistant Semer : création de la culture", () => {
 })
 
 describe("Assistant Semer : graines manquantes au récapitulatif", () => {
-  it("rouge sous le besoin, et la création reste possible", async () => {
-    const espece = { ...radis, modeSemis: "graine_directe", doseSemis: 2, uniteDose: "g_m2", margeSecuritePct: 15 }
-    ouvrir({ espece, variete: { id: "v1", especeId: "radis", userStockGraines: 12 }, skipVariete: false })
+  // 8 m² à 2 g/m² : 16 g, soit 18,4 g avec la marge ; 100 graines de radis par gramme.
+  const espece = { ...radis, modeSemis: "graine_directe", doseSemis: 2, uniteDose: "g_m2", margeSecuritePct: 15 }
+  const alerte = /Stock insuffisant|Juste pour la germination|Stock non vérifiable/
+  const ouvrirAvecStock = (stock: object) =>
+    ouvrir({ espece, variete: { id: "v1", especeId: "radis", ...stock }, skipVariete: false })
+  const creerMalgreTout = async () => {
+    reponsesCulture = [Response.json({ id: 35 }, { status: 201 })]
+    await creer()
+    await screen.findByText("Culture créée avec succès !")
+    expect(envois("/api/cultures")).toHaveLength(1)
+  }
 
+  it("rouge sous le besoin, et la création reste possible", async () => {
+    ouvrirAvecStock({ userStockGraines: 12 })
     expect(await screen.findByText(/Stock insuffisant : il manque ≈ 400 graines \(4 g\)/)).toBeTruthy()
-    expect((screen.getByRole("button", { name: "Créer la culture" }) as HTMLButtonElement).disabled).toBe(false)
+    await creerMalgreTout()
+  })
+
+  it("ambre quand la marge de germination n'est pas couverte, sans bloquer", async () => {
+    ouvrirAvecStock({ userStockGraines: 17 })
+    expect(await screen.findByText(/Juste pour la germination : il manque ≈ 140 graines \(1,4 g\)/)).toBeTruthy()
+    expect(screen.queryByText(/Stock insuffisant/)).toBeNull()
+    await creerMalgreTout()
+  })
+
+  it("aucune alerte quand le stock couvre le besoin et la marge", async () => {
+    ouvrirAvecStock({ userStockGraines: 19 })
+    await screen.findByRole("button", { name: "Créer la culture" })
+    expect(screen.queryByText(alerte)).toBeNull()
+  })
+
+  it("semis direct : un stock compté en graines se compare et se dit en graines", async () => {
+    ouvrirAvecStock({ userStockNbGraines: 1000 })
+    expect(await screen.findByText(/il manque ≈ 600 graines \(6 g\)/)).toBeTruthy()
+    expect(screen.getByText(/Stock utilisable : 1\s000 graines \(≈ 10 g\)/)).toBeTruthy()
   })
 })
