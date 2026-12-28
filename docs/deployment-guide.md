@@ -101,7 +101,7 @@ Le workflow `.github/workflows/test.yml` tourne à chaque push et pull request s
 
 - `lint` : `npm run test:lint-gate` puis `npm run lint:ci` ;
 - `tests` : `npm test` (Vitest) ;
-- `typage` : `npx tsc --noEmit`, tests compris. L'image refait ce contrôle sans les fichiers de test (`tsconfig.image.json`), qu'elle ne livre pas ;
+- `typage` : `npx tsc --noEmit`, tests compris. L'image refait ce contrôle sans les fichiers de test (`tsconfig.image.json`), qu'elle ne livre pas, en trois lots pour tenir dans 3 Go (`scripts/verifier-types-par-lots.mjs`) ;
 - `base-neuve` : `prisma migrate deploy` et `prisma/seed.ts` joués deux fois sur une base PostGIS vierge, puis un test d'intégration PostgreSQL.
 
 Le déploiement n'est pas automatisé : il se fait avec Docker Compose (voir ci-dessus).
