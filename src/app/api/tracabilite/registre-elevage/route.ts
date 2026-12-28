@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { mouvementsEffectifRegistre } from '@/lib/elevage/effectif-au-jour.server'
 import { animalNeSurExploitation } from '@/lib/elevage/declarations-reglementaires'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { formatMontantDevise, formatNombre } from '@/lib/format-utils'
@@ -229,6 +230,20 @@ export async function GET(request: NextRequest) {
         lot: ab.lot?.nom || '-',
       })
     })
+
+    // Entrées, sorties et comptages notés en nombre
+    for (const m of await mouvementsEffectifRegistre(userId, annee)) {
+      const tetes = Math.abs(m.quantite)
+      entries.push({
+        date: m.date.toISOString(),
+        type: m.nature === 'mort' ? 'deces' : m.quantite > 0 ? 'entree' : 'sortie',
+        animal: m.lot,
+        espece: m.espece,
+        identifiant: `Lot (${tetes} tête${tetes > 1 ? 's' : ''})`,
+        detail: m.motif,
+        lot: m.lot,
+      })
+    }
 
     // Naissances
     naissances.forEach(n => {

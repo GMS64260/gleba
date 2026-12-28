@@ -5,9 +5,9 @@ import { ErreurCommerciale } from './regles'
 
 // Revue du 2026-12-19 : DLC dépassée refusée sur tous les canaux ; lait
 // écarté confirmé (#decision « confirmation partout »).
-const perime = { lotFromageId: 'lot-a', nom: 'Tomme · L-2026-W50-01', dlcDepassee: '2026-12-18', laitEcarte: null }
-const ecarte = { lotFromageId: 'lot-b', nom: 'Crottin · L-2026-W50-02', dlcDepassee: null, laitEcarte: { collectes: 2, litres: 12.5 } }
-const sain = { lotFromageId: 'lot-c', nom: 'Bleu · L-2026-W50-03', dlcDepassee: null, laitEcarte: null }
+const perime = { lotFromageId: 'lot-a', nom: 'Tomme · L-2026-W50-01', dlcDepassee: '2026-12-18', laitEcarte: null, retrait: null }
+const ecarte = { lotFromageId: 'lot-b', nom: 'Crottin · L-2026-W50-02', dlcDepassee: null, laitEcarte: { collectes: 2, litres: 12.5 }, retrait: null }
+const sain = { lotFromageId: 'lot-c', nom: 'Bleu · L-2026-W50-03', dlcDepassee: null, laitEcarte: null, retrait: null }
 const capter = (f: () => void) => { try { f(); return null } catch (e) { return e } }
 
 describe('contrôle d’une sortie de fromage', () => {
@@ -31,7 +31,7 @@ describe('contrôle d’une sortie de fromage', () => {
   })
 
   it('plusieurs lots sont nommés dans un seul message, sans tiret cadratin', () => {
-    const autre = { ...ecarte, lotFromageId: 'lot-d', nom: 'Tomme · L-2026-W50-04', laitEcarte: { collectes: 1, litres: 10 } }
+    const autre = { ...ecarte, lotFromageId: 'lot-d', nom: 'Tomme · L-2026-W50-04', laitEcarte: { collectes: 1, litres: 10 }, retrait: null }
     const e = capter(() => controlerSortieFromages([ecarte, autre], { refus: 'Préparation refusée', verbe: 'emporter au marché', confirmerLaitEcarte: false })) as Error
     expect(e.message).toBe("Les lots Crottin · L-2026-W50-02 (2 traites écartées (12,5 L)), Tomme · L-2026-W50-04 (une traite écartée (10 L)) ont été fabriqués avec du lait écarté, par exemple pour le temps d'attente d'un soin. Vérifiez ces lots avant de les emporter au marché.")
     expect(e.message).not.toContain('—')

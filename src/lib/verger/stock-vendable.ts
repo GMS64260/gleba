@@ -16,6 +16,8 @@ export interface LotAVendre extends Pick<LotRecolteArbre, 'date' | 'quantite' | 
   datePeremption?: Date | string | null
   /** Récolte faite avant la fin d'un délai imposé : la vente est refusée. */
   delaiAvantRecolte?: boolean
+  /** Lot suspect, retiré de la vente (`src/lib/blocage`). */
+  bloque?: boolean
   /** Fruits vendus ensemble (espèce et variété) et ce que la boutique en a promis. */
   groupeVente?: string | null
   promisBoutique?: number | null
@@ -23,12 +25,13 @@ export interface LotAVendre extends Pick<LotRecolteArbre, 'date' | 'quantite' | 
   affecteMarche?: number | null
 }
 
-export type MotifIndisponible = 'perime' | 'delai'
+export type MotifIndisponible = 'perime' | 'bloque' | 'delai'
 export interface DisponibiliteLot { present: number; marche: number; reserve: number; vendable: number; motif: MotifIndisponible | null }
 export interface StockVendable {
   present: number
   perime: number
   sousDelai: number
+  bloque: number
   marche: number
   reserve: number
   vendable: number
@@ -41,7 +44,7 @@ export interface StockVendable {
 const instant = (d: Date | string) => new Date(d).getTime()
 
 export function stockVendable(lots: readonly LotAVendre[], maintenant: Date = new Date()): StockVendable {
-  const total: StockVendable = { present: 0, perime: 0, sousDelai: 0, marche: 0, reserve: 0, vendable: 0, valeur: 0, lotsSansPrix: 0, parLot: new Map() }
+  const total: StockVendable = { present: 0, perime: 0, sousDelai: 0, bloque: 0, marche: 0, reserve: 0, vendable: 0, valeur: 0, lotsSansPrix: 0, parLot: new Map() }
   const promis = new Map<string, number>()
   for (const l of lots) if (l.groupeVente && l.promisBoutique) promis.set(l.groupeVente, l.promisBoutique)
   let centimes = 0
@@ -50,7 +53,7 @@ export function stockVendable(lots: readonly LotAVendre[], maintenant: Date = ne
     const refus = indisponibiliteLotVerger(lot, maintenant)
     // Un lot daté après aujourd'hui n'est pas encore là : il se corrige, il ne se compte pas.
     if (present <= 0 || refus === 'avant_production') continue
-    const motif = refus === 'perime' ? 'perime' : lot.delaiAvantRecolte ? 'delai' : null
+    const motif = refus === 'perime' ? 'perime' : lot.bloque ? 'bloque' : lot.delaiAvantRecolte ? 'delai' : null
     const attendu = motif || !lot.groupeVente ? 0 : promis.get(lot.groupeVente) ?? 0
     const marche = motif ? 0 : Math.min(present, quantiteCanonique(lot.affecteMarche ?? 0))
     const libre = quantiteCanonique(present - marche)
@@ -64,10 +67,11 @@ export function stockVendable(lots: readonly LotAVendre[], maintenant: Date = ne
     total.vendable += vendable
     if (motif === 'perime') total.perime += present
     if (motif === 'delai') total.sousDelai += present
+    if (motif === 'bloque') total.bloque += present
     if (vendable > 0 && lot.prixKg == null) total.lotsSansPrix += 1
     centimes += arrondiCentimes(vendable * (lot.prixKg ?? 0))
   }
-  for (const cle of ['present', 'perime', 'sousDelai', 'marche', 'reserve', 'vendable'] as const) total[cle] = quantiteCanonique(total[cle])
+  for (const cle of ['present', 'perime', 'sousDelai', 'bloque', 'marche', 'reserve', 'vendable'] as const) total[cle] = quantiteCanonique(total[cle])
   total.valeur = centimes / 100
   return total
 }

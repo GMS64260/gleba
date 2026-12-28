@@ -229,6 +229,6 @@ describe('chargement et contrôle sur la base', () => {
       [{ jour: '2026-11-01', poste: 'collecte', litres: 24 }, { jour: '2026-11-01', poste: 'ecarte', litres: 4 }, { jour: '2026-11-02', poste: 'livre', litres: 22.5 }],
       ['2026-11-02'],
     )
-    expect(messageLaitIndisponible(alerte!)).toContain('pour 20 L collectés (hors 4 L écartés pour délai d\'attente) : 2,5 L de plus')
+    expect(messageLaitIndisponible(alerte!)).toContain('pour 20 L collectés (hors 4 L écartés : délai d\'attente ou traite bloquée) : 2,5 L de plus')
   })
 })

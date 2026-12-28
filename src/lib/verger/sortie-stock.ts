@@ -1,3 +1,4 @@
+import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { Prisma, type RecolteArbre, type ProductionBois } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
@@ -18,7 +19,7 @@ type Tx = Prisma.TransactionClient
 type Sortie = { id: string; nature: string; quantite: number; unite: string; date: Date }
 
 /** Natures du journal physique saisies et annulées une à une : jamais un BL ni une facture. */
-export const NATURES_SORTIE_VERGER: Record<TypeLot, readonly string[]> = { fruit: ['perte', 'consomme'], bois: ['utilise'] }
+export const NATURES_SORTIE_VERGER: Record<TypeLot, readonly string[]> = { fruit: ['perte', 'consomme'], bois: ['utilise', 'perte'] }
 /** Fruits utilisés par une transformation : annulés avec leur produit transformé. */
 export const NATURE_TRANSFORMATION = 'transforme'
 /** Tout le journal physique, comme les pertes pour le reliquat, la correction et le gel. */
@@ -123,6 +124,8 @@ export async function sortirReliquatVerger(tx: Prisma.TransactionClient, userId:
   if (dateIsoFacture(date) < dateIsoFacture(lot.date) || dateIsoFacture(date) > dateIsoFacture(new Date())) {
     throw new ErreurVerger('La sortie doit être datée entre la production et aujourd’hui.', 400, 'date')
   }
+  const blocage = nature === 'perte' ? null : await refusSortieBloquee(tx, userId, type, lot.id, date)
+  if (blocage) throw new ErreurVerger(blocage, 409)
   const notes = saisie.notes ?? saisie.destination ?? null
   if (notes !== null && (typeof notes !== 'string' || notes.length > 2000)) throw new ErreurVerger('Notes invalides.', 400, 'notes')
   const updated = type === 'fruit'

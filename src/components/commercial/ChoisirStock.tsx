@@ -19,7 +19,10 @@ export function prixHTDuStock(a: ArticleStockCommercial, fermeSansTaxe: boolean)
   return a.prixTTC == null ? null : a.prixTTC / (fermeSansTaxe ? 1 : 1 + a.tauxTVA / 100)
 }
 
-export function ChoisirStock({ onChoisir, preselection, dateEffet }: { onChoisir: (a: ArticleStockCommercial) => void; preselection?: string; dateEffet?: string }) {
+/** Lot mis de côté pour une commande : ajouté d'office dès que le stock est lu. */
+export type LotMisDeCote = { cle: string; quantite: number; produit: string }
+
+export function ChoisirStock({ onChoisir, preselection, misDeCote, commandeId, dateEffet }: { onChoisir: (a: ArticleStockCommercial, lot?: LotMisDeCote) => void; preselection?: string; misDeCote?: LotMisDeCote[]; commandeId?: string; dateEffet?: string }) {
   const [articles, setArticles] = React.useState<ArticleStockCommercial[]>([])
   const [charge, setCharge] = React.useState(true)
   const [erreur, setErreur] = React.useState('')
@@ -29,20 +32,26 @@ export function ChoisirStock({ onChoisir, preselection, dateEffet }: { onChoisir
   const id = React.useId()
   const callback = React.useRef(onChoisir); callback.current = onChoisir
   const preselectionFaite = React.useRef(false)
+  const enAttente = React.useRef(misDeCote ?? [])
   React.useEffect(() => {
     const controller = new AbortController()
     setCharge(true); setErreur(''); setArticles([]); setChoix('')
-    fetch('/api/comptabilite/documents/stock' + (dateEffet ? `?date=${encodeURIComponent(dateEffet)}` : ''), { signal: controller.signal })
+    const q = new URLSearchParams({ ...(dateEffet && { date: dateEffet }), ...(commandeId && { commande: commandeId }) })
+    fetch('/api/comptabilite/documents/stock' + (q.size ? `?${q}` : ''), { signal: controller.signal })
       .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Stocks indisponibles'); return j.data as ArticleStockCommercial[] })
       .then((liste) => {
         setArticles(liste)
         const a = liste.find((a) => cleArticle(a) === preselection)
         if (a && !preselectionFaite.current) { preselectionFaite.current = true; setChoix(cleArticle(a)); callback.current(a) }
+        const trouves = enAttente.current.flatMap((lot) => { const article = liste.find((x) => cleArticle(x) === lot.cle); return article ? [{ article, lot }] : [] })
+        // Pas encore récolté à cette date : le lot attend qu'on la corrige.
+        enAttente.current = enAttente.current.filter((lot) => !trouves.some((t) => t.lot === lot))
+        for (const { article, lot } of trouves) callback.current(article, lot)
       })
       .catch((e) => { if (!controller.signal.aborted) setErreur(e.message) })
       .finally(() => { if (!controller.signal.aborted) setCharge(false) })
     return () => controller.abort()
-  }, [version, preselection, dateEffet])
+  }, [version, preselection, dateEffet, commandeId])
   // La date se cherche comme elle s'affiche, et le numéro du lot comme il est étiqueté.
   const visibles = articles.filter((a) => contientTexte(`${a.nom} ${a.categorie} ${a.dateLot ? a.dateLot.split('-').reverse().join('/') : ''} ${a.numLot ?? ''}`, recherche))
   const selection = articles.find((a) => cleArticle(a) === choix)

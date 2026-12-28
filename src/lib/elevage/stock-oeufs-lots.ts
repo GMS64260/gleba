@@ -19,6 +19,8 @@ import {
 } from '@/lib/elevage/stock-oeufs'
 import { ciblesAffectees, floorDayUTC } from '@/lib/elevage/attente-lait'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
+import { messageBlocage } from '@/lib/blocage/blocage'
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
 
 type Db = Prisma.TransactionClient
 
@@ -144,6 +146,8 @@ export async function computeStockOeufsParLots(userId: string, now = new Date(),
       animalId: production.animalId,
     })),
   )
+  // Lot suspect bloqué à la main : il reste au stock physique, il ne se vend plus.
+  const retraits = await chargerBlocages(db, userId, 'oeufs', productions.map((production) => production.id), { le: now })
   const lots = productions.map((production) => {
     const restant = stockRestantLotOeufs({
       quantite: production.quantite,
@@ -156,6 +160,8 @@ export async function computeStockOeufsParLots(userId: string, now = new Date(),
     // « périmé » reste terminal (déjà interdit à la vente ET à la consommation) ;
     // sinon le blocage vétérinaire prime sur la fraîcheur.
     const blocage = statutFraicheur === "perime" ? undefined : blocages.get(production.id)
+    const retrait = statutFraicheur === "perime" ? undefined : retraits.get(production.id)
+    const statutHorsRetrait = blocage ? ("bloque_attente_veto" as const) : statutFraicheur
     return {
       id: production.id,
       datePonte: production.date,
@@ -167,7 +173,10 @@ export async function computeStockOeufsParLots(userId: string, now = new Date(),
       restant,
       limiteVente: dates.limiteVente,
       dcr: dates.dcr,
-      statut: blocage ? ("bloque_attente_veto" as const) : statutFraicheur,
+      statut: retrait ? ("bloque_lot" as const) : statutHorsRetrait,
+      /** Ce que serait le statut sans le blocage du lot : une vente de caisse déjà faite reste un fait. */
+      statutHorsRetrait,
+      retrait: retrait ? messageBlocage(retrait) : null,
       // Ticket cmv9dy2ow — ces œufs ne sont JAMAIS remis en vente : l'écran
       // nomme la fin du délai qui les a écartés, pas la remise en vente (qui ne
       // vaut que pour les pontes postérieures et se lisait « vendables dès »).
@@ -191,6 +200,7 @@ export async function computeStockOeufsParLots(userId: string, now = new Date(),
       aConsommer: somme("a_consumer"),
       perimes: somme("perime"),
       bloquesVeto: somme("bloque_attente_veto"),
+      bloquesLot: somme("bloque_lot"),
       stockPhysique: actifs.reduce((total, lot) => total + lot.restant, 0),
       sortiesVentesFutures: productions.reduce((total, production) => total + production.mouvementsStock
         .filter((mouvement) => mouvement.type === 'vente' && mouvement.quantite > 0 && mouvement.date > finJour)

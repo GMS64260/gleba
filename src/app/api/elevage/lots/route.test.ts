@@ -34,7 +34,7 @@ vi.mock('@/lib/prisma', () => ({
     $transaction: (callback: (tx: unknown) => unknown) => callback({
       $executeRaw: vi.fn(),
       lotAnimaux: { update: mocks.lotUpdate, findUniqueOrThrow: mocks.lotFindUniqueOrThrow },
-      mouvementCheptel: { create: vi.fn() },
+      mouvementCheptel: { create: vi.fn() }, mouvementEffectifLot: { findMany: async () => [] },
       animal: { findMany: mocks.animalFindMany, updateMany: mocks.animalUpdateMany },
     }),
     lotAnimaux: { findFirst: mocks.lotFindFirst, update: mocks.lotUpdate, findMany: mocks.lotFindMany },

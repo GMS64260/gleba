@@ -33,7 +33,8 @@ const panne = async () => Response.json({ error: "Erreur interne" }, { status: 5
 let reponse: () => Promise<Response>
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", vi.fn(() => reponse()))
+  // Les lots bloqués, en tête de page, se lisent à part : ici, aucun.
+  vi.stubGlobal("fetch", vi.fn((url: string) => (url === "/api/tracabilite/blocages" ? Promise.resolve(Response.json({ data: [] })) : reponse())))
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
 })
 afterEach(() => {

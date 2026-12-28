@@ -25,6 +25,7 @@ vi.mock('@/lib/elevage/bilan-lait', async (original) => ({
 }))
 vi.mock('@/lib/prisma', () => {
   const tx = {
+    blocageLot: { findMany: vi.fn().mockResolvedValue([]) },
     collecteLait: { findMany: mocks.collecteFindMany, updateMany: mocks.collecteUpdateMany },
     lotFromage: { create: mocks.lotCreate, findFirst: mocks.lotFindFirst, delete: mocks.lotDelete },
     mouvementFromage: { deleteMany: mocks.mouvementDeleteMany },

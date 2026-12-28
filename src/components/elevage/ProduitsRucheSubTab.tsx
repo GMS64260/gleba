@@ -1,5 +1,7 @@
 "use client"
 
+import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
+import { SelectNatif } from "@/components/ui/select-natif"
 import { BesoinsBoutique } from "@/components/elevage/BesoinsBoutique"
 import * as React from "react"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
@@ -133,6 +135,8 @@ const sortieInitiale = () => ({
   quantite: "",
   unite: "kg" as "kg" | "g",
   type: "autoconsommation" as MouvementStockRuche["type"],
+  /** Récolte précise à détruire ; vide : la plus ancienne d’abord. */
+  recolte: "",
   notes: "",
 })
 
@@ -311,7 +315,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
       const response = await fetch("/api/elevage/stock-ruche", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...sortieData, quantite, notes: sortieData.notes || null }),
+        body: JSON.stringify({ ...sortieData, recolte: undefined, productionId: sortieData.type === "destruction" && sortieData.recolte ? Number(sortieData.recolte) : null, quantite, notes: sortieData.notes || null }),
       })
       const result = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(result?.error || "Impossible d’enregistrer la sortie")
@@ -511,6 +515,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                     onValueChange={(produit: ProduitRuche) => setSortieData((current) => ({
                       ...current,
                       produit,
+                      recolte: "",
                       unite: uniteProduitRucheParDefaut(produit),
                     }))}
                   >
@@ -556,6 +561,18 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                   </div>
                 </div>
               </div>
+              {sortieData.type === "destruction" && (
+                <div className="space-y-2">
+                  <Label htmlFor="sortie-ruche-recolte">Récolte détruite</Label>
+                  <SelectNatif id="sortie-ruche-recolte" value={sortieData.recolte} onChange={(event) => setSortieData((current) => ({ ...current, recolte: event.target.value }))}>
+                    <option value="">La plus ancienne d’abord</option>
+                    {productions.filter((p) => p.produit === sortieData.produit && p.quantiteDisponible > 0).map((p) => (
+                      <option key={p.id} value={p.id}>{jourAffiche(p.date)}{p.numeroLot ? `, lot ${p.numeroLot}` : ""} : {formatQuantite(p.quantiteDisponible)} {p.unite}</option>
+                    ))}
+                  </SelectNatif>
+                  <p className="text-xs text-muted-foreground">Une récolte bloquée ne se détruit qu’en la choisissant ici.</p>
+                </div>
+              )}
               <div className="space-y-2">
                 <Label htmlFor="sortie-ruche-notes">Notes</Label>
                 <Input
@@ -761,6 +778,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                     <p>{jourAffiche(production.date)}</p>
                     <p>{production.lot?.nom || production.lot?.especeAnimale.nom || (production.animal && libelleRuche(production.animal)) || "Sans ruche rattachée"}</p>
                     {production.numeroLot && <p>Lot : {production.numeroLot}</p>}
+                    <LienSuiviLot type="ruche" id={production.id} nom={production.numeroLot || `du ${jourAffiche(production.date)}`} />
                     {production.notes && <p className="whitespace-pre-wrap text-foreground">{production.notes}</p>}
                   </div>
                 </CardContent>
@@ -789,7 +807,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                         <Badge variant="outline">{PRODUITS_RUCHE_LABELS[production.produit]}</Badge>
                       </TableCell>
                       <TableCell>{production.lot?.nom || production.lot?.especeAnimale.nom || (production.animal && libelleRuche(production.animal)) || "—"}</TableCell>
-                      <TableCell>{production.numeroLot || "—"}</TableCell>
+                      <TableCell>{production.numeroLot || "—"} <LienSuiviLot type="ruche" id={production.id} nom={production.numeroLot || `du ${jourAffiche(production.date)}`} /></TableCell>
                       <TableCell className="text-right font-medium">
                         <span>{formatQuantite(production.quantite)} {production.unite}</span>
                         <span className="block text-xs font-normal text-muted-foreground">

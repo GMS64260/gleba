@@ -1,5 +1,6 @@
 "use client"
 
+import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { arrondiEuros } from "@/lib/comptabilite/arrondi"
@@ -267,7 +268,9 @@ interface LotStockOeufs {
   restant: number
   limiteVente: string
   dcr: string
-  statut: "commercialisable" | "a_consumer" | "perime" | "bloque_attente_veto"
+  statut: "commercialisable" | "a_consumer" | "perime" | "bloque_attente_veto" | "bloque_lot"
+  /** Blocage du lot en cours, en clair. */
+  retrait?: string | null
   finAttenteVeto: string | null
   remiseEnVente: string | null
   mouvements: MouvementStockOeufs[]
@@ -284,6 +287,7 @@ interface StockTraceOeufs {
     perimes: number
     stockPhysique: number
     bloquesVeto?: number
+    bloquesLot?: number
     aVenir?: number
     sortiesVentesFutures?: number
   }
@@ -766,6 +770,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
     a_consumer: { label: "À consommer", className: "bg-amber-100 text-amber-800" },
     perime: { label: "DCR dépassée", className: "bg-red-100 text-red-800" },
     bloque_attente_veto: { label: "Écartés (délai véto)", className: "bg-red-100 text-red-800" },
+    bloque_lot: { label: "Lot bloqué", className: "bg-red-100 text-red-800" },
   } as const
 
   return (
@@ -781,7 +786,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
             <CardContent className="pb-3 px-4">
               <p className="text-xs text-white/80">
                 {stockTrace
-                  ? `${stockTrace.stats.stockPhysique} en stock physique${(stockTrace.stats.bloquesVeto ?? 0) > 0 ? ` · ${stockTrace.stats.bloquesVeto} écartés (délai véto)` : ""}`
+                  ? `${stockTrace.stats.stockPhysique} en stock physique${(stockTrace.stats.bloquesVeto ?? 0) > 0 ? ` · ${stockTrace.stats.bloquesVeto} écartés (délai véto)` : ""}${(stockTrace.stats.bloquesLot ?? 0) > 0 ? ` · ${stockTrace.stats.bloquesLot} bloqués` : ""}`
                   : "œufs disponibles"}
               </p>
             </CardContent>
@@ -1069,12 +1074,15 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
           <CardContent className="space-y-3">
             {/* Les écartés (délai véto) ont leur tuile : sans elle, les tuiles
                 ne faisaient pas le stock physique (ticket cmv9dy2ow). */}
-            <div className={`grid grid-cols-2 gap-2 text-sm ${(stockTrace.stats.bloquesVeto ?? 0) > 0 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
+            <div className={`grid grid-cols-2 gap-2 text-sm ${{ 4: "sm:grid-cols-4", 5: "sm:grid-cols-5", 6: "sm:grid-cols-6" }[4 + Number((stockTrace.stats.bloquesVeto ?? 0) > 0) + Number((stockTrace.stats.bloquesLot ?? 0) > 0)]}`}>
               <div className="rounded-md border p-2"><strong>{stockTrace.stats.commercialisables}</strong><br /><span className="text-muted-foreground">commercialisables</span></div>
               <div className="rounded-md border p-2"><strong>{stockTrace.stats.aConsommer}</strong><br /><span className="text-muted-foreground">à consommer</span></div>
               <div className="rounded-md border p-2"><strong>{stockTrace.stats.perimes}</strong><br /><span className="text-muted-foreground">DCR dépassée</span></div>
               {(stockTrace.stats.bloquesVeto ?? 0) > 0 && (
                 <div className="rounded-md border p-2"><strong>{stockTrace.stats.bloquesVeto}</strong><br /><span className="text-muted-foreground">écartés (délai véto)</span></div>
+              )}
+              {(stockTrace.stats.bloquesLot ?? 0) > 0 && (
+                <div className="rounded-md border p-2"><strong>{stockTrace.stats.bloquesLot}</strong><br /><span className="text-muted-foreground">dans une ponte bloquée</span></div>
               )}
               <div className="rounded-md border p-2"><strong>{stockTrace.stats.stockPhysique}</strong><br /><span className="text-muted-foreground">stock physique</span></div>
             </div>
@@ -1126,12 +1134,13 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                   {stockTrace.data.map((lot) => (
                     <TableRow key={lot.id}>
                       <TableCell>{jourAffiche(lot.datePonte)}</TableCell>
-                      <TableCell>{lot.lot?.nom || `Collecte #${lot.id}`}</TableCell>
+                      <TableCell>{lot.lot?.nom || `Collecte #${lot.id}`} <LienSuiviLot type="oeufs" id={lot.id} nom={`de la ponte du ${jourAffiche(lot.datePonte)}`} /></TableCell>
                       <TableCell className="text-right font-semibold">{lot.restant}</TableCell>
                       <TableCell>{lot.statut === "bloque_attente_veto" ? "-" : jourAffiche(lot.limiteVente)}</TableCell>
                       <TableCell>{jourAffiche(lot.dcr)}</TableCell>
                       <TableCell>
                         <Badge className={statutStock[lot.statut].className}>{statutStock[lot.statut].label}</Badge>
+                        {lot.retrait && <p className="mt-0.5 max-w-xs text-xs text-red-800">{lot.retrait}</p>}
                         {/* Ticket cmv9dy2ow — « vendables dès le 14/10 » sur des
                             œufs pondus pendant le délai, donc jamais vendables :
                             la remise en vente ne vaut que pour les pontes
@@ -2279,8 +2288,9 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
                 <div className="space-y-2"><Label htmlFor="abattage-date">Date</Label><Input id="abattage-date" type="date" required max={editingId === null ? todayLocalISO() : undefined} value={formData.date} onChange={(e) => setFormData(f => ({ ...f, date: e.target.value }))} /></div>
                 <div className="space-y-2"><Label>Quantité</Label><ChampNombre entier min="1" max={(() => {
                   // Plafond de la route (POST) : part collective du lot choisi. Une
-                  // modification (PATCH) n'est pas plafonnée par la route.
-                  const lot = editingId === null ? lots.find((l) => l.id.toString() === formData.lotId) : undefined
+                  // modification (PATCH) n'est pas plafonnée ici, ni un abattage
+                  // retrouvé : la route compte les têtes du lot à sa date.
+                  const lot = editingId === null && formData.date === todayLocalISO() ? lots.find((l) => l.id.toString() === formData.lotId) : undefined
                   return lot ? partCollectiveLotActif(lot) || undefined : undefined
                 })()} value={formData.quantite} onChange={(e) => setFormData(f => ({ ...f, quantite: e.target.value }))} /></div>
               </div>

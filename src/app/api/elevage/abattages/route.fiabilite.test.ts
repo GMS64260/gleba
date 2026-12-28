@@ -13,6 +13,7 @@ vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
 vi.mock('@/lib/auto-compta', () => ({ createVenteFromAbattage: m.miroir, deleteAutoEntry: vi.fn() }))
 vi.mock('@/lib/facture-utils', () => ({ creerFacture: m.facture, annulerFactureLiee: vi.fn() }))
 vi.mock('@/lib/elevage/effectif', () => ({ reconstituerEffectifsLots: m.effectifs }))
+vi.mock('@/lib/elevage/effectif-au-jour.server', () => ({ verrouillerLots: vi.fn(), tetesSortablesLe: async () => 0 }))
 vi.mock('@/lib/prisma', () => ({ default: {
   lotAnimaux: { findFirst: m.lot }, animal: { findFirst: m.animal },
   abattage: { findFirst: m.abattageAvant }, soinAnimal: { findMany: m.soins },
@@ -153,7 +154,7 @@ describe('Fiabilité des abattages', () => {
     courante.annule = false
     lot.statut = 'reforme'
     expect((await DELETE(req())).status).toBe(200)
-    expect(m.lotUpdate).toHaveBeenLastCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 5, statut: 'reforme' } })
+    expect(lot).toMatchObject({ statut: 'reforme', quantiteActuelle: 5 })
   })
 
   it('corriger la quantité d’un lot clôturé ne le rouvre que si des têtes lui reviennent', async () => {

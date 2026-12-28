@@ -22,19 +22,19 @@ const mocks = vi.hoisted(() => ({
   abattageUpdate: vi.fn(),
   lotUpdate: vi.fn(),
   reconstituerEffectifsLots: vi.fn(),
-  fichesActivesCount: vi.fn().mockResolvedValue(0),
   animalUpdateMany: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/elevage/effectif", () => ({ reconstituerEffectifsLots: mocks.reconstituerEffectifsLots }))
+vi.mock("@/lib/elevage/effectif-au-jour.server", () => ({ verrouillerLots: vi.fn(), tetesSortablesLe: async () => 0 }))
 vi.mock("@/lib/auto-compta", () => ({ createVenteFromAbattage: vi.fn(), deleteAutoEntry: vi.fn() }))
 vi.mock("@/lib/kpi", () => ({ invalidateKpi: vi.fn() }))
 vi.mock("@/lib/facture-utils", () => ({ creerFacture: vi.fn(), annulerFactureLiee: vi.fn() }))
 vi.mock("@/lib/prisma", () => {
   const tx = { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([]), soinAnimal: { findMany: mocks.soinFindMany },
     abattage: { create: mocks.abattageCreate, update: mocks.abattageUpdate, findFirst: async () => Object.fromEntries(Object.entries(await mocks.abattageFindFirst()).filter(([k]) => k !== 'animal' && k !== 'lot')) },
-    animal: { findFirst: vi.fn().mockResolvedValue({ id: 500, statut: 'actif', lotId: 71 }), update: vi.fn(), updateMany: mocks.animalUpdateMany, count: mocks.fichesActivesCount },
+    animal: { findFirst: vi.fn().mockResolvedValue({ id: 500, statut: 'actif', lotId: 71 }), update: vi.fn(), updateMany: mocks.animalUpdateMany },
     lotAnimaux: { findFirst: mocks.lotFindFirst, update: mocks.lotUpdate },
   }
   return {
@@ -118,7 +118,7 @@ describe("POST /api/elevage/abattages — plafond d'un abattage de lot", () => {
 
     expect(res.status).toBe(201)
     expect(mocks.abattageCreate).toHaveBeenCalledTimes(1)
-    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 1, statut: "actif" } })
+    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 1 } })
   })
 
   it("plafonne à la part collective et renvoie vers la fiche quand une fiche active est rattachée", async () => {
@@ -195,7 +195,7 @@ describe("PATCH /api/elevage/abattages — même plafond que le POST sur la quan
 
     expect(res.status).toBe(200)
     expect(mocks.reconstituerEffectifsLots).toHaveBeenCalledWith("user-1", [PINTADES_APRES], expect.anything())
-    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 1, statut: "actif" } })
+    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 1 } })
     expect(mocks.abattageUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 31 }, data: expect.objectContaining({ quantite: 4 }) }),
     )
@@ -213,21 +213,23 @@ describe("PATCH /api/elevage/abattages — même plafond que le POST sur la quan
     )
   })
 
-  it("ne clôt pas le lot dont le compteur tombe à zéro s'il y reste des fiches actives, et ne rouvre pas un lot réformé", async () => {
-    // Compteur stocké 2, l'abattage passe de 2 à 4 têtes : compteur à 0.
+  it("clôt le lot quand il n'y reste personne, fiches comprises, et ne rouvre pas un lot réformé", async () => {
+    const reste = (...effectifs: number[]) => effectifs.forEach((effectifCalcule) => mocks.reconstituerEffectifsLots.mockResolvedValueOnce(new Map([[71, { effectifCalcule }]])))
+    // Compteur stocké 2, l'abattage passe de 2 à 4 têtes : compteur à 0, mais deux fiches y vivent.
     mocks.lotFindFirst.mockResolvedValue({ ...PINTADES_APRES, quantiteActuelle: 2 })
-    mocks.fichesActivesCount.mockResolvedValueOnce(2)
+    reste(4, 2)
     expect((await patch(corpsEcranModif(4, { overrideCoherence: true }))).status).toBe(200)
-    expect(mocks.lotUpdate).toHaveBeenLastCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 0, statut: "actif" } })
+    expect(mocks.lotUpdate.mock.calls).toEqual([[{ where: { id: 71 }, data: { quantiteActuelle: 0 } }]])
 
-    mocks.fichesActivesCount.mockResolvedValueOnce(0)
+    reste(2, 0)
     expect((await patch(corpsEcranModif(4, { overrideCoherence: true }))).status).toBe(200)
-    expect(mocks.lotUpdate).toHaveBeenLastCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 0, statut: "termine" } })
+    expect(mocks.lotUpdate).toHaveBeenLastCalledWith({ where: { id: 71 }, data: { statut: "termine" } })
 
     // Lot réformé : rendre une tête (2 → 1) ne le remet pas en production.
     mocks.lotFindFirst.mockResolvedValue({ ...PINTADES_APRES, quantiteActuelle: 2, statut: "reforme" })
+    reste(2)
     expect((await patch(corpsEcranModif(1))).status).toBe(200)
-    expect(mocks.lotUpdate).toHaveBeenLastCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 3, statut: "reforme" } })
+    expect(mocks.lotUpdate).toHaveBeenLastCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 3 } })
   })
 
   it("refuse 5 têtes avec le corps de refus du POST", async () => {
@@ -263,17 +265,15 @@ describe("PATCH /api/elevage/abattages — même plafond que le POST sur la quan
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
   })
 
-  it("ne reconstitue rien quand la quantité baisse, et rend les têtes au compteur", async () => {
+  it("rend les têtes au compteur quand la quantité baisse", async () => {
     const res = await patch(corpsEcranModif(1))
     expect(res.status).toBe(200)
-    expect(mocks.reconstituerEffectifsLots).not.toHaveBeenCalled()
-    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 4, statut: "actif" } })
+    expect(mocks.lotUpdate).toHaveBeenCalledWith({ where: { id: 71 }, data: { quantiteActuelle: 4 } })
   })
 
-  it("laisse passer une modification forcée sans reconstituer", async () => {
+  it("laisse passer une modification forcée au-delà des têtes du lot", async () => {
     const res = await patch(corpsEcranModif(5, { overrideCoherence: true }))
     expect(res.status).toBe(200)
-    expect(mocks.reconstituerEffectifsLots).not.toHaveBeenCalled()
     expect(mocks.abattageUpdate).toHaveBeenCalledTimes(1)
   })
 

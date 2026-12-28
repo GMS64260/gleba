@@ -2,15 +2,17 @@
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, versionFichePerimee, type VersionLue } from '@/lib/api/version-fiche'
-import { aujourdhuiPiece } from '@/lib/facture-regles'
+import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { getRecoltesPrevuesDetail } from '@/lib/planification'
-import { peremptionDepassee } from '@/lib/recolte/peremption'
-import { UNITES_QUANTITE, uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
+import { formatQuantite } from '@/lib/recolte/quantites'
+import { uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
 import { rendementEffectif, chargerSurchargesRendement } from '@/lib/recolte/rendement-effectif'
 import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
-import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
-import { anneeIso, besoinsParSemaine, etalerRecolte, lundiDe, lundiDeSemaineIso, type Apport, type BesoinSemaine, type Quantite } from './couverture'
-import { bonALivrer, estAHonorer, type ContenuCommande, type StatutCommande } from './regles'
+import { anneeIso, etalerRecolte, lundiDe, lundiDeSemaineIso, type Apport } from './couverture'
+import { disponibleParJour, type BesoinJour } from './disponible'
+import { RELATIONS_LIVRAISON, ajusterStatut, especesDesLots, lireSuivi, nomDeLigne, recolteDeLigne, suiviDe, verrouillerCommande, type CommandeAvecBons } from './livraisons'
+import { bonALivrer, estAHonorer, memeProduit, type ContenuCommande, type EtatPreparation, type LigneNonComparee, type StatutCommande, type SuiviProduit } from './regles'
+import { chargerLots, uniteConnue, type AutreCanal, type LotFerme, type LotRetire } from './stock-promis'
 
 /** Même clé, autre contenu : le premier envoi avait bien été enregistré. */
 export const CODE_COMMANDE_DEJA_CREEE = 'COMMANDE_DEJA_CREEE'
@@ -21,11 +23,11 @@ export class ErreurCommande extends Error {
   }
 }
 
-const RELATIONS = {
-  lignes: { orderBy: { ordre: 'asc' }, include: { espece: { select: { nom: true } } } },
-  bon: { select: { id: true, numero: true, statut: true } },
+export const RELATIONS_COMMANDE = {
+  ...RELATIONS_LIVRAISON,
+  affectations: { orderBy: { createdAt: 'asc' }, select: { recolteId: true, quantite: true, caisse: true, recolte: { select: { especeId: true, unite: true } } } },
 } satisfies Prisma.CommandeClientInclude
-type CommandeLue = Prisma.CommandeClientGetPayload<{ include: typeof RELATIONS }>
+export type CommandeLue = Prisma.CommandeClientGetPayload<{ include: typeof RELATIONS_COMMANDE }>
 
 export type CommandeVue = {
   id: string
@@ -34,23 +36,85 @@ export type CommandeVue = {
   dateLivraison: string
   statut: StatutCommande
   notes: string | null
+  tournee: string | null
+  preparation: EtatPreparation
+  responsable: string | null
+  /** Pourquoi le reste ne sera pas livré. */
+  soldeMotif: string | null
   version: number
   enRetard: boolean
-  /** Bon de livraison né de la commande ; annulé ou retourné, il ne compte plus. */
-  bon: { id: string; numero: string; statut: string } | null
+  /** Bons de livraison nés de la commande ; annulés ou retournés, ils ne comptent plus. */
+  bons: { id: string; numero: string; statut: string; livreLe: string | null }[]
+  /** Commandé, livré et reste, par produit et par unité. */
+  suivi: SuiviProduit[]
+  /** Lignes de ses bons dans une unité que Gleba ne sait pas comparer. */
+  nonComparees: LigneNonComparee[]
+  /** Lots mis de côté et pas encore partis ; `aPorter` : la part qu'aucun bon ne porte encore. */
+  lots: { recolteId: number; especeId: string; unite: UniteQuantite; quantite: number; aPorter: number; caisse: string | null }[]
+  /** Ce qu'elle retient de chaque lot, mis de côté ou inscrit sur un bon qui attend (`surBon`). */
+  retenus: { id: number; quantite: number; surBon: number }[]
   lignes: { especeId: string | null; produit: string; quantite: number; unite: UniteQuantite }[]
 }
 export type ProduitProposable = { especeId: string; nom: string; unite: UniteQuantite }
-/** `previsionInconnue` : une culture créée doit en donner, mais son espèce n'a pas de rendement. */
-export type BesoinVu = BesoinSemaine & { nom: string; previsionInconnue: boolean }
+/**
+ * `previsionInconnue` : une culture créée doit en donner, mais son espèce n'a pas
+ * de rendement. `physique` : tout ce qui est à la ferme. `ailleurs` : ce que
+ * d'autres canaux en ont déjà promis, non compté ici.
+ */
+export type BesoinVu = BesoinJour & { nom: string; previsionInconnue: boolean; physique: number; ailleurs: AutreCanal[] }
 export type TableauCommandes = {
   aujourdhui: string
   semaines: { lundi: string; besoins: BesoinVu[]; commandes: CommandeVue[] }[]
   produits: ProduitProposable[]
 }
 
-function vue(commande: CommandeLue, aujourdhui: string): CommandeVue {
+const millieme = (n: number) => Math.round(n * 1000) / 1000
+/** Ce que ces bons prennent dans chaque lot. */
+function prisParLot(bons: CommandeAvecBons['bons']): Map<number, number> {
+  const pris = new Map<number, number>()
+  for (const l of bons.flatMap((b) => b.lignes)) {
+    const id = recolteDeLigne(l)
+    if (id !== null) pris.set(id, (pris.get(id) ?? 0) + l.quantite)
+  }
+  return pris
+}
+
+/**
+ * Lots mis de côté, moins ce que les bons livrés en ont déjà sorti. Un produit
+ * livré en entier avec un autre lot, ou retiré de la commande, rend le sien.
+ */
+function lotsEnAttente(commande: CommandeLue, produits: readonly SuiviProduit[]): CommandeVue['lots'] {
+  const [sortis, portes] = [prisParLot(commande.bons.filter((b) => b.statut === 'livre')), prisParLot(commande.bons.filter((b) => b.statut !== 'livre'))]
+  const deduire = (lots: Map<number, number>, id: number, quantite: number) => {
+    const part = Math.min(quantite, lots.get(id) ?? 0)
+    lots.set(id, (lots.get(id) ?? 0) - part)
+    return millieme(quantite - part)
+  }
+  return commande.affectations.flatMap(({ recolte, ...a }) => {
+    const quantite = deduire(sortis, a.recolteId, a.quantite)
+    const lot = { ...a, especeId: recolte.especeId, unite: uniteConnue(recolte.unite), quantite, aPorter: deduire(portes, a.recolteId, quantite) }
+    return quantite > 0 && produits.some((p) => p.reste > 0 && dansLunite(lot)({ especeId: p.especeId ?? '', unite: p.unite })) ? [lot] : []
+  })
+}
+
+/** Un lot mis de côté puis porté sur le bon n'est retenu qu'une fois. */
+function lotsRetenus(commande: CommandeLue, lots: CommandeVue['lots']): CommandeVue['retenus'] {
+  const surBon = prisParLot(commande.bons.filter((b) => b.statut !== 'livre'))
+  const deCote = lots.reduce((m, l) => m.set(l.recolteId, (m.get(l.recolteId) ?? 0) + l.quantite), new Map<number, number>())
+  return [...new Set([...surBon.keys(), ...deCote.keys()])].map((id) => ({ id, quantite: Math.max(surBon.get(id) ?? 0, deCote.get(id) ?? 0), surBon: surBon.get(id) ?? 0 }))
+}
+
+/** Ce que la commande retient vraiment de ce lot : mis de côté, il redevient libre s'il périme avant le jour promis. */
+export function retenuDe(c: Pick<CommandeVue, 'dateLivraison' | 'retenus'>, lot: Pick<LotFerme, 'id' | 'jusquAu'>): number {
+  const retenu = c.retenus.find((r) => r.id === lot.id)
+  if (!retenu) return 0
+  return lot.jusquAu !== null && lot.jusquAu < c.dateLivraison ? retenu.surBon : retenu.quantite
+}
+
+export function vueCommande(commande: CommandeLue, especes: Map<number, string>, aujourdhui: string): CommandeVue {
   const dateLivraison = commande.dateLivraison.toISOString().slice(0, 10)
+  const { produits, nonComparees } = suiviDe(commande, especes)
+  const lots = lotsEnAttente(commande, produits)
   return {
     id: commande.id,
     clientId: commande.clientId,
@@ -58,36 +122,24 @@ function vue(commande: CommandeLue, aujourdhui: string): CommandeVue {
     dateLivraison,
     statut: commande.statut as StatutCommande,
     notes: commande.notes,
+    tournee: commande.tournee,
+    preparation: commande.preparation as EtatPreparation,
+    responsable: commande.responsable,
+    soldeMotif: commande.soldeMotif,
     version: commande.version,
     enRetard: estAHonorer(commande.statut) && dateLivraison < aujourdhui,
-    bon: commande.bon && !['annule', 'retourne'].includes(commande.bon.statut) ? commande.bon : null,
+    bons: commande.bons.map((b) => ({ id: b.id, numero: b.numero, statut: b.statut, livreLe: b.statut === 'livre' && b.dateLivraison ? dateIsoFacture(b.dateLivraison) : null })),
+    suivi: produits,
+    nonComparees,
+    lots,
+    retenus: lotsRetenus(commande, lots),
     lignes: commande.lignes.map((l) => ({
       especeId: l.especeId,
-      // Le nom du moment suit la fiche ; celui de la commande reste si elle a disparu.
-      produit: l.especeId ? l.espece?.nom ?? l.especeId : l.produit,
+      produit: nomDeLigne(l),
       quantite: l.quantite,
       unite: l.unite as UniteQuantite,
     })),
   }
-}
-
-const uniteConnue = (unite: string | null): UniteQuantite =>
-  UNITES_QUANTITE.includes(unite as UniteQuantite) ? (unite as UniteQuantite) : 'kg'
-
-/** Légumes récoltés encore à la ferme et vendables aujourd'hui, hors lots mis en vente dans la boutique. */
-async function chargerStocks(userId: string, aujourdhui: string): Promise<Quantite[]> {
-  const enBoutique = await chargerIdsRecoltesHorsStock(userId)
-  const lots = await prisma.recolte.findMany({
-    where: { userId, statut: 'en_stock', id: { notIn: enBoutique } },
-    select: { especeId: true, unite: true, quantite: true, stockDisponibleCommercial: true, datePeremption: true },
-  })
-  return lots
-    .filter((lot) => !peremptionDepassee(lot.datePeremption, `${aujourdhui}T12:00:00Z`))
-    .map((lot) => ({
-      especeId: lot.especeId,
-      unite: uniteConnue(lot.unite),
-      quantite: lot.stockDisponibleCommercial ?? lot.quantite,
-    }))
 }
 
 /** Récoltes attendues des cultures CRÉÉES : une suggestion de rotation n'est pas une promesse. */
@@ -124,45 +176,83 @@ async function chargerProduits(userId: string, especeIds: Set<string>): Promise<
     .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
 }
 
-export async function chargerTableauCommandes(userId: string, maintenant: Date = new Date()): Promise<TableauCommandes> {
-  const aujourdhui = aujourdhuiPiece(maintenant)
-  const enCours = lundiDe(aujourdhui)
-  const lues = await prisma.commandeClient.findMany({
+/** Commandes encore à honorer, dans l'ordre des livraisons. */
+export async function lireAHonorer(userId: string, aujourdhui: string, db: Prisma.TransactionClient = prisma): Promise<CommandeVue[]> {
+  const lues = await db.commandeClient.findMany({
     where: { userId, statut: { in: ['a_confirmer', 'confirmee'] } },
-    include: RELATIONS,
+    include: RELATIONS_COMMANDE,
     orderBy: [{ dateLivraison: 'asc' }, { createdAt: 'asc' }],
     take: 500,
   })
-  const commandes = lues.map((c) => vue(c, aujourdhui))
+  const especes = await especesDesLots(db, userId, lues)
+  return lues.map((c) => vueCommande(c, especes, aujourdhui))
+}
+
+/** Besoins de ces commandes, jour par jour, face au stock et aux récoltes. */
+export async function chargerBesoins(userId: string, commandes: readonly CommandeVue[], aujourdhui: string) {
+  const enCours = lundiDe(aujourdhui)
   // Au moins l'année en cours et la suivante : leurs cultures font la liste des
   // produits. Deux ans devant au plus, une date saisie de travers ne lance pas dix
   // calculs. L'année d'avant pour une récolte d'automne qui dure jusqu'en hiver.
   const premiere = anneeIso(enCours)
   const derniere = Math.min(premiere + 2, Math.max(premiere + 1, ...commandes.map((c) => anneeIso(lundiDe(c.dateLivraison)))))
   const annees = Array.from({ length: derniere - premiere + 2 }, (_, i) => premiere - 1 + i)
-  const [stocks, { apports, inconnus }] = await Promise.all([chargerStocks(userId, aujourdhui), chargerApports(userId, annees, enCours)])
-
-  const besoins = besoinsParSemaine(
-    commandes.flatMap((c) =>
-      c.lignes.flatMap((l) =>
-        l.especeId
-          ? [{ especeId: l.especeId, unite: l.unite, quantite: l.quantite, lundi: lundiDe(c.dateLivraison), confirmee: c.statut === 'confirmee' }]
-          : [],
-      ),
-    ),
+  const [ferme, { apports, inconnus }] = await Promise.all([chargerLots(userId, aujourdhui), chargerApports(userId, annees, enCours)])
+  // Porté sur le bon d'une commande sans qu'elle le demande : il partira quand même, il n'est libre pour personne.
+  const horsDemande = new Map<number, number>()
+  for (const c of commandes) {
+    const restes = c.suivi.map((p) => ({ ...p, voulu: p.reste }))
+    for (const l of ferme.lots) {
+      const retenu = retenuDe(c, l)
+      if (!retenu) continue
+      const p = restes.find((r) => r.especeId === l.especeId && r.unite === l.unite)
+      const servi = Math.min(p?.voulu ?? 0, retenu)
+      if (p) p.voulu -= servi
+      if (retenu > servi) horsDemande.set(l.id, (horsDemande.get(l.id) ?? 0) + retenu - servi)
+    }
+  }
+  const besoins = disponibleParJour(
+    commandes.flatMap((c) => c.suivi.flatMap((p) => (p.especeId ? [{
+      especeId: p.especeId,
+      unite: p.unite,
+      quantite: p.reste,
+      jour: c.dateLivraison,
+      confirmee: c.statut === 'confirmee',
+      lots: ferme.lots.map((l) => ({ id: l.id, quantite: retenuDe(c, l) })).filter((l) => l.quantite > 0),
+    }] : []))),
+    ferme.lots.map((l) => ({ id: l.id, especeId: l.especeId, unite: l.unite, libre: Math.max(0, l.libre - (horsDemande.get(l.id) ?? 0)), jusquAu: l.jusquAu })),
     apports,
-    stocks,
-    enCours,
+    aujourdhui,
   )
+  return { besoins, ferme, apports, inconnus }
+}
+
+/** Même produit, dans la même unité. */
+const dansLunite = (b: { especeId: string; unite: string }) => (l: { especeId: string; unite: string }) => l.especeId === b.especeId && l.unite === b.unite
+export const quantitePhysique = (lots: readonly LotRetire[], b: { especeId: string; unite: string }): number =>
+  millieme(lots.filter(dansLunite(b)).reduce((s, l) => s + l.physique, 0))
+
+export async function chargerTableauCommandes(userId: string, maintenant: Date = new Date()): Promise<TableauCommandes> {
+  const aujourdhui = aujourdhuiPiece(maintenant)
+  const enCours = lundiDe(aujourdhui)
+  const commandes = await lireAHonorer(userId, aujourdhui)
+  const { besoins, ferme, apports, inconnus } = await chargerBesoins(userId, commandes, aujourdhui)
   const noms = new Map(commandes.flatMap((c) => c.lignes.flatMap((l) => (l.especeId ? [[l.especeId, l.produit] as const] : []))))
   const semaines = new Map<string, TableauCommandes['semaines'][number]>()
   for (const commande of commandes) {
     const lundi = lundiDe(commande.dateLivraison) < enCours ? enCours : lundiDe(commande.dateLivraison)
     const semaine = semaines.get(lundi) ?? {
       lundi,
-      besoins: (besoins.get(lundi) ?? [])
-        .map((b) => ({ ...b, nom: noms.get(b.especeId) ?? b.especeId, previsionInconnue: (inconnus.get(b.especeId) ?? '9999') <= lundi }))
-        .sort((a, b) => Number(b.verdict === 'manque') - Number(a.verdict === 'manque') || a.nom.localeCompare(b.nom, 'fr')),
+      besoins: besoins
+        .filter((b) => lundiDe(b.jour) === lundi)
+        .map((b): BesoinVu => ({
+          ...b,
+          nom: noms.get(b.especeId) ?? b.especeId,
+          previsionInconnue: (inconnus.get(b.especeId) ?? '9999') <= lundi,
+          physique: quantitePhysique([...ferme.lots, ...ferme.retires], b),
+          ailleurs: ferme.ailleurs.filter(dansLunite(b)).map(({ canal, reference, quantite }) => ({ canal, reference, quantite })),
+        }))
+        .sort((a, b) => Number(b.verdict === 'manque') - Number(a.verdict === 'manque') || (a.jour < b.jour ? -1 : a.jour > b.jour ? 1 : 0) || a.nom.localeCompare(b.nom, 'fr')),
       commandes: [],
     }
     semaine.commandes.push(commande)
@@ -171,7 +261,7 @@ export async function chargerTableauCommandes(userId: string, maintenant: Date =
   const produits = await chargerProduits(
     userId,
     new Set([
-      ...stocks.filter((s) => s.quantite > 0).map((s) => s.especeId),
+      ...ferme.lots.filter((l) => l.physique > 0).map((l) => l.especeId),
       ...apports.filter((a) => a.lundi >= enCours).map((a) => a.especeId),
       ...noms.keys(),
     ]),
@@ -184,17 +274,18 @@ export async function chargerHistorique(userId: string): Promise<CommandeVue[]> 
   const aujourdhui = aujourdhuiPiece(new Date())
   const lues = await prisma.commandeClient.findMany({
     where: { userId, statut: { in: ['livree', 'annulee'] } },
-    include: RELATIONS,
+    include: RELATIONS_COMMANDE,
     orderBy: [{ dateLivraison: 'desc' }, { createdAt: 'desc' }],
     take: 100,
   })
-  return lues.map((c) => vue(c, aujourdhui))
+  const especes = await especesDesLots(prisma, userId, lues)
+  return lues.map((c) => vueCommande(c, especes, aujourdhui))
 }
 
 export async function lireCommande(userId: string, id: string): Promise<CommandeVue> {
-  const commande = await prisma.commandeClient.findFirst({ where: { id, userId }, include: RELATIONS })
+  const commande = await prisma.commandeClient.findFirst({ where: { id, userId }, include: RELATIONS_COMMANDE })
   if (!commande) throw new ErreurCommande('Commande introuvable', 404)
-  return vue(commande, aujourdhuiPiece(new Date()))
+  return vueCommande(commande, await especesDesLots(prisma, userId, [commande]), aujourdhuiPiece(new Date()))
 }
 
 /** Client et espèces vérifiés dans l'exploitation : un identifiant d'ailleurs est refusé. */
@@ -212,6 +303,7 @@ async function preparer(tx: Prisma.TransactionClient, userId: string, contenu: C
       clientNom: client.nom,
       dateLivraison: new Date(`${contenu.dateLivraison}T00:00:00Z`),
       notes: contenu.notes || null,
+      tournee: contenu.tournee,
     },
     lignes: contenu.lignes.map((l, ordre) => {
       const nom = l.especeId ? noms.get(l.especeId) : l.produit
@@ -221,18 +313,23 @@ async function preparer(tx: Prisma.TransactionClient, userId: string, contenu: C
   }
 }
 
-/** La commande enregistrée dit-elle encore ce que l'écran envoie ? Une espèce se compare par son identifiant. */
+type LigneSaisie = { especeId: string | null; produit: string; quantite: number; unite: string }
+/** Une espèce se compare par son identifiant. */
+const memesLignes = (a: readonly LigneSaisie[], b: readonly LigneSaisie[]): boolean => {
+  const texte = (ls: readonly LigneSaisie[]) => JSON.stringify(ls.map((l) => [l.especeId ?? l.produit, !l.especeId, l.quantite, l.unite]))
+  return texte(a) === texte(b)
+}
+/** La commande enregistrée dit-elle encore ce que l'écran envoie ? */
 function memeSaisie(
   existante: Prisma.CommandeClientGetPayload<{ include: { lignes: true } }>,
   contenu: ContenuCommande,
   confirmee: boolean,
 ): boolean {
-  const lignes = (ls: { especeId: string | null; produit: string; quantite: number; unite: string }[]) =>
-    JSON.stringify(ls.map((l) => [l.especeId ?? l.produit, !l.especeId, l.quantite, l.unite]))
   return existante.clientId === contenu.clientId
     && existante.dateLivraison.toISOString().slice(0, 10) === contenu.dateLivraison
     && (existante.notes || null) === (contenu.notes || null)
-    && lignes(existante.lignes) === lignes(contenu.lignes)
+    && existante.tournee === contenu.tournee
+    && memesLignes(existante.lignes, contenu.lignes)
     // Confirmée depuis par un autre écran : ce n'est pas une autre saisie.
     && (existante.version > 0 || existante.statut === (confirmee ? 'confirmee' : 'a_confirmer'))
 }
@@ -258,51 +355,79 @@ export async function creerCommande(userId: string, cle: string, contenu: Conten
 }
 
 /** Lit la commande sous verrou et refuse une version dépassée. */
-async function verrouiller(tx: Prisma.TransactionClient, userId: string, id: string, lue: VersionLue) {
-  await tx.$queryRaw`SELECT id FROM commandes_clients WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`
-  const commande = await tx.commandeClient.findFirst({ where: { id, userId } })
+export async function verrouillerVersion(tx: Prisma.TransactionClient, userId: string, id: string, lue: VersionLue): Promise<CommandeAvecBons> {
+  const commande = await verrouillerCommande(tx, userId, id)
   if (!commande) throw new ErreurCommande('Commande introuvable', 404)
   if (versionFichePerimee(lue, commande)) throw new FicheModifieeAilleurs('Commande', commande.version)
   return commande
 }
 
+const nomDuBon = (b: { numero: string; statut: string }) => (b.statut === 'brouillon' ? 'un bon de livraison en brouillon' : `le bon de livraison ${b.numero}`)
+
 /**
- * Le bon livré solde la commande entière : passée de 3 à 30 kg après l'émission
- * d'un bon de 3 kg, elle se fermait sur 3 kg (revue du 2026-12-27). Tant que le
- * bon attend sa livraison, client et quantités ne changent plus ; la date et la
- * note restent libres.
+ * Ce qui est parti, ou inscrit sur un bon, ne se retire plus de la commande : son
+ * suivi compterait des kilos que personne n'a commandés. Tout le reste se
+ * corrige, y compris une quantité relevée après un premier bon.
  */
-async function refuserSiBonEnCours(tx: Prisma.TransactionClient, commande: { id: string; clientId: number | null; bonId: string | null }, clientId: number, lignes: { especeId: string | null; produit: string; quantite: number; unite: string }[]) {
-  if (!commande.bonId) return
-  const bon = await tx.documentCommercial.findUnique({ where: { id: commande.bonId }, select: { numero: true, statut: true } })
-  if (!bon || !bonALivrer(bon)) return
-  const actuelles = await tx.ligneCommandeClient.findMany({ where: { commandeId: commande.id }, orderBy: { ordre: 'asc' } })
-  // Une espèce se compare par son identifiant : son nom a pu changer depuis.
-  const empreinte = (ls: { especeId: string | null; produit: string; quantite: number; unite: string }[]) =>
-    JSON.stringify(ls.map((l) => [l.especeId ?? l.produit, !l.especeId, l.quantite, l.unite]))
-  if (clientId === commande.clientId && empreinte(actuelles) === empreinte(lignes)) return
-  throw new ErreurCommande(
-    bon.statut === 'brouillon'
-      ? 'Un bon de livraison en brouillon reprend déjà cette commande. Supprimez ce brouillon, changez la commande, puis préparez le bon de nouveau.'
-      : `Le bon de livraison ${bon.numero} est déjà émis pour cette commande. Annulez-le avant de changer le client, les produits ou les quantités.`,
-    409,
-  )
+function refuserSousLeServi(avant: SuiviProduit[], commande: CommandeAvecBons, clientId: number, lignes: { especeId: string | null; produit: string; quantite: number; unite: string }[]) {
+  if (!commande.bons.length) return
+  if (commande.clientId && clientId !== commande.clientId) {
+    throw new ErreurCommande(`Cette commande a déjà ${nomDuBon(commande.bons.at(-1)!)} au nom de ${commande.clientNom}. Pour un autre client, créez une autre commande.`, 409)
+  }
+  for (const p of avant) {
+    const servi = millieme(p.livre + p.enBon)
+    if (servi <= 0) continue
+    // Livré plus que commandé : la quantité d'origine reste possible.
+    const plancher = Math.min(servi, p.commande)
+    const voulu = lignes.filter((l) => l.unite === p.unite && (p.especeId ? l.especeId === p.especeId : !l.especeId && memeProduit(l.produit, p.produit))).reduce((s, l) => s + l.quantite, 0)
+    if (voulu >= plancher - 1e-6) continue
+    const enAttente = commande.bons.find((b) => bonALivrer(b))
+    throw new ErreurCommande(
+      `${formatQuantite(servi, p.unite)} de « ${p.produit} » ${p.enBon > 0 ? 'sont déjà livrés ou inscrits sur un bon' : 'sont déjà livrés'} : la commande ne peut pas descendre en dessous.${p.enBon > 0 && enAttente ? ` ${enAttente.statut === 'brouillon' ? 'Supprimez d’abord son bon en brouillon' : `Annulez d’abord le bon ${enAttente.numero}`}, ou gardez cette quantité.` : ''}`,
+      409,
+    )
+  }
 }
 
 export async function modifierCommande(userId: string, id: string, contenu: ContenuCommande, lue: VersionLue): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    const commande = await verrouiller(tx, userId, id, lue)
+    const commande = await verrouillerVersion(tx, userId, id, lue)
     if (!estAHonorer(commande.statut)) throw new ErreurCommande('Une commande livrée ou annulée ne se modifie plus. Rouvrez-la d’abord.', 409)
     const { donnees, lignes } = await preparer(tx, userId, contenu, commande.clientId)
-    await refuserSiBonEnCours(tx, commande, donnees.clientId, lignes)
+    const { produits } = await lireSuivi(tx, userId, commande)
+    refuserSousLeServi(produits, commande, donnees.clientId, lignes)
+    if (memesLignes(commande.lignes, lignes)) {
+      await tx.commandeClient.update({ where: { id }, data: { ...donnees, ...INCREMENT_VERSION } })
+      return
+    }
     await tx.ligneCommandeClient.deleteMany({ where: { commandeId: id } })
-    await tx.commandeClient.update({ where: { id }, data: { ...donnees, ...INCREMENT_VERSION, lignes: { create: lignes } } })
+    await tx.commandeClient.update({ where: { id }, data: { ...donnees, lignes: { create: lignes } } })
+    // Ramenée à ce qui est déjà parti, elle est livrée. Sinon, elle se prépare de nouveau.
+    await ajusterStatut(tx, userId, id)
   })
 }
 
-export async function changerStatutCommande(userId: string, id: string, statut: StatutCommande, lue: VersionLue): Promise<void> {
+export async function changerStatutCommande(userId: string, id: string, statut: StatutCommande, lue: VersionLue, motif: string | null = null): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    await verrouiller(tx, userId, id, lue)
-    await tx.commandeClient.update({ where: { id }, data: { statut, ...INCREMENT_VERSION } })
+    const commande = await verrouillerVersion(tx, userId, id, lue)
+    const { produits } = await lireSuivi(tx, userId, commande)
+    // Un bon livré suffit : en « cagettes », aucune quantité ne se déduit.
+    const entamee = commande.bons.some((b) => b.statut === 'livre'), reste = produits.some((p) => p.reste > 0)
+    if (!estAHonorer(statut) && estAHonorer(commande.statut)) {
+      const enAttente = commande.bons.find((b) => bonALivrer(b))
+      if (enAttente) throw new ErreurCommande(`${nomDuBon(enAttente).replace(/^./, (l) => l.toUpperCase())} attend encore pour cette commande. ${enAttente.statut === 'brouillon' ? 'Supprimez-le ou livrez-le' : 'Marquez-le livré ou annulez-le'} d’abord.`, 409)
+      if (statut === 'annulee' && entamee) throw new ErreurCommande('Une partie de cette commande est déjà livrée. Soldez son reste au lieu de l’annuler.', 409)
+      if (statut === 'livree' && entamee && reste && !motif) throw new ErreurCommande('Indiquez pourquoi le reste ne sera pas livré', 400)
+    }
+    await tx.commandeClient.update({ where: { id }, data: { statut, soldeMotif: statut === 'livree' && entamee && reste ? motif : null, ...(estAHonorer(statut) && !estAHonorer(commande.statut) && { preparation: 'a_preparer' }), ...INCREMENT_VERSION } })
+  })
+}
+
+/** Le reste part un autre jour. Les bons déjà faits gardent le leur. */
+export async function reporterCommande(userId: string, id: string, dateLivraison: string, lue: VersionLue): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const commande = await verrouillerVersion(tx, userId, id, lue)
+    if (!estAHonorer(commande.statut)) throw new ErreurCommande('Cette commande est close. Rouvrez-la pour la reporter.', 409)
+    await tx.commandeClient.update({ where: { id }, data: { dateLivraison: new Date(`${dateLivraison}T00:00:00Z`), ...INCREMENT_VERSION } })
   })
 }

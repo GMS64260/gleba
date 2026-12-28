@@ -21,8 +21,9 @@ vi.mock("@/lib/prisma", () => ({
     },
     lotAnimaux: { findMany: mocks.lotsFindMany },
     naissanceAnimale: { findMany: mocks.naissancesFindMany },
-    abattage: { groupBy: mocks.abattagesGroupBy },
+    abattage: { groupBy: mocks.abattagesGroupBy, findMany: async () => [] },
     historiqueLotAnimal: { findMany: async () => [] },
+    mouvementEffectifLot: { groupBy: async () => [], findMany: async () => [] },
     exploitation: { findUnique: mocks.exploitationFindUnique },
     declarationReglementaireEvenement: { create: mocks.auditCreate },
   },
@@ -45,6 +46,7 @@ describe("API inventaire daté du cheptel", () => {
         id: 1,
         identifiant: "FR001",
         nom: "Amande",
+        statut: "actif",
         sexe: "femelle",
         dateNaissance: new Date("2025-01-01T00:00:00.000Z"),
         dateArrivee: new Date("2025-01-01T00:00:00.000Z"),
@@ -63,6 +65,7 @@ describe("API inventaire daté du cheptel", () => {
         id: 2,
         identifiant: "FR002",
         nom: null,
+        statut: "vendu",
         sexe: "male",
         dateNaissance: new Date("2024-01-01T00:00:00.000Z"),
         dateArrivee: new Date("2024-01-01T00:00:00.000Z"),
@@ -161,13 +164,19 @@ describe("API inventaire daté du cheptel", () => {
       dateArrivee: new Date("2026-08-17T00:00:00.000Z"), createdAt: new Date("2026-08-17T00:00:00.000Z"),
       especeAnimale: espece,
     })
-    mocks.animauxFindMany.mockResolvedValue([])
+    const fiche = (id: number, lotId: number, mort = false) => ({
+      id, lotId, identifiant: `FR${id}`, nom: null, sexe: null, statut: mort ? "mort" : "actif", especeAnimale: espece,
+      dateArrivee: new Date("2026-08-17T00:00:00.000Z"), dateNaissance: null, createdAt: new Date("2026-08-17T00:00:00.000Z"),
+      dateSortie: mort ? new Date("2026-09-10T00:00:00.000Z") : null,
+      race: null, raceAnimale: null, pereIdentifiant: null, mereIdentifiant: null, lot: null, mere: null, pere: null,
+    })
+    mocks.animauxFindMany.mockResolvedValue([fiche(1, 71, true), fiche(2, 90), fiche(3, 90), fiche(4, 91, true)])
     mocks.lotsFindMany.mockResolvedValue([
       lot(71, "Pintades perle A3 1708", 2, 5), // + 3 nées, 1 fiche morte : effectif 4
       lot(90, "Lot de fiches", 2, 0), // 2 fiches actives rattachées : effectif 2
       lot(91, "Lot vidé", 1, 1), // sa seule tête, une fiche, est morte : effectif 0
     ])
-    mocks.naissancesFindMany.mockResolvedValue([{ lotId: 71, nombreVivants: 3 }])
+    mocks.naissancesFindMany.mockResolvedValue([{ lotId: 71, nombreVivants: 3, date: new Date("2026-09-01T00:00:00.000Z") }])
     mocks.animauxGroupBy.mockImplementation(async ({ where }: { where: { statut: unknown } }) =>
       where.statut === "actif"
         ? [{ lotId: 90, _count: { _all: 2 } }]

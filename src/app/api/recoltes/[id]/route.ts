@@ -1,3 +1,5 @@
+import { CODE_LOT_BLOQUE } from '@/lib/blocage/blocage'
+import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { CHAMPS_HORS_FICHE, FicheModifieeAilleurs, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -38,7 +40,7 @@ import {
 import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
 import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremption'
 import { jourCivilStocke } from '@/lib/jour-civil'
-import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies } from '@/lib/recolte/lignee'
+import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies, suivreLesBlocages } from '@/lib/recolte/lignee'
 import { etatVu, etatVuPerime, messageFicheChangee, vueRecolte } from '@/lib/api/etat-vu'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
@@ -258,7 +260,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       // récolte saisie laisse ses parts à la plus ancienne d'entre elles.
       const origineChange = cultureCible !== lot.cultureId || especeCible !== lot.especeId
       if (origineChange && lot.recolteOrigineId == null) await cederLaLignee(tx, userId, recolteId)
-      else if (origineChange) await suivreDansLesSaisies(tx, userId, lot.recolteOrigineId!, recolteId)
+      else if (origineChange) {
+        await suivreDansLesSaisies(tx, userId, lot.recolteOrigineId!, recolteId)
+        await suivreLesBlocages(tx, userId, lot.recolteOrigineId!, recolteId)
+      }
       const recolte = await tx.recolte.update({
         where: { id: recolteId },
         data: {
@@ -382,9 +387,11 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         // Lot d'inventaire : ni planche ni traitement connus, aucun délai à juger.
         const plancheId = existing.culture?.plancheId ?? null
         const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
-        dar = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: existing.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: existing.date })
+        dar = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: existing.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: existing.date }, { le: donnees.dateVente ?? new Date() })
         if (dar.niveau === 'bloquant') return { ok: false as const, response: NextResponse.json(corpsRefusDar(new ErreurDarEnCours(dar)), { status: 409 }) }
       }
+      const blocage = ['consomme', 'don'].includes(String(statut)) && existing.statut === 'en_stock' ? await refusSortieBloquee(tx, userId, 'recolte', recolteId, sortie?.ok ? sortie.date : null) : null
+      if (blocage) return refuser(blocage, 409, { code: CODE_LOT_BLOQUE })
       if (body.datePeremption !== undefined && jourCivilStocke(donnees.datePeremption) !== jourCivilStocke(existing.datePeremption)) {
         const refusPeremption = refusPeremptionAvantRecolte(existing.date, donnees.datePeremption)
         if (refusPeremption) return refuser(refusPeremption, 400, { champ: 'datePeremption' })
@@ -495,7 +502,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       else if (body.statut !== undefined && !estSortieRecolte(statut)) updateData.dateSortie = null
       if (reliquat > 0) {
         updateData.quantite = sortie?.ok ? sortie.quantite : quantiteVendue
-        await tx.recolte.create({ data: {
+        const reste = await tx.recolte.create({ data: {
           userId, especeId: existing.especeId, cultureId: existing.cultureId,
           // Même instant de saisie que le lot : le reste d'un lot compté reste compté.
           date: existing.date, createdAt: existing.createdAt, quantite: reliquat, unite: existing.unite, statut: 'en_stock',
@@ -505,6 +512,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           // Le reste d'une sortie garde la note du lot : c'est le même produit.
           notes: sortie?.ok ? existing.notes ?? `Reliquat de la récolte #${recolteId}` : `Reliquat non vendu de la récolte #${recolteId}`,
         } })
+        // Mis de côté pour une commande : c'est le reste qui l'attend, pas la part partie.
+        await tx.affectationCommande.updateMany({ where: { recolteId, commande: { userId, statut: { in: ['a_confirmer', 'confirmee'] } } }, data: { recolteId: reste.id } })
       }
       // Une vente ou une sortie partielle change la quantité de la fiche : sa
       // version avance. Le statut, le prix et le client seuls ne la touchent pas.
@@ -548,6 +557,8 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       if (recolte.cultureId == null) throw new ErreurCommerciale(MESSAGE_LOT_INVENTAIRE, 409)
       if (recolte.statut === STATUT_ECART_INVENTAIRE) throw new ErreurCommerciale(MESSAGE_ECART_INVENTAIRE, 409)
       if (prudent && recolte.statut !== 'en_stock') throw new ErreurCommerciale(MESSAGE_PLUS_EN_STOCK, 409)
+      const attendue = await tx.commandeClient.findFirst({ where: { userId, statut: { in: ['a_confirmer', 'confirmee'] }, affectations: { some: { recolteId } } }, select: { clientNom: true } })
+      if (attendue) throw new ErreurCommerciale(`Ce lot est mis de côté pour la commande de ${attendue.clientNom}. Retirez-le d’abord de la feuille « Préparer les livraisons ».`, 409)
       // L'écran supprime aussi une récolte vendue, avec sa recette, mais seulement
       // s'il la montrait vendue : une question restée ouverte n'efface pas la
       // vente faite entre-temps (fiche du 2026-12-27).

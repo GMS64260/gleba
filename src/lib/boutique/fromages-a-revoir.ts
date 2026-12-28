@@ -18,10 +18,11 @@ export interface FromageARevoir { lotFromageId: string; nom: string; motif: stri
 /** Pièces d'un lot sorties de la cave pour une ligne de commande. */
 export interface LotFromageServi { lotFromageId: string; numeroLot: string; quantite: number }
 
-type Db = Pick<Prisma.TransactionClient, 'mouvementStockCommercial' | 'lotFromage' | 'collecteLait'>
+type Db = Pick<Prisma.TransactionClient, 'mouvementStockCommercial' | 'lotFromage' | 'collecteLait' | 'blocageLot'>
 
 function aRevoir(v: VerdictLotFromage | undefined): FromageARevoir | null {
   if (!v) return null
+  if (v.retrait) return { lotFromageId: v.lotFromageId, nom: v.nom, bloque: true, motif: v.retrait }
   if (v.dlcDepassee) return { lotFromageId: v.lotFromageId, nom: v.nom, bloque: true, motif: `date limite de consommation dépassée (${v.dlcDepassee.split('-').reverse().join('/')})` }
   if (v.laitEcarte) return { lotFromageId: v.lotFromageId, nom: v.nom, bloque: false, motif: `fabriqué avec ${formatLaitEcarte(v.laitEcarte)}` }
   return null

@@ -71,6 +71,7 @@ function transactionComplete() {
     productionBois: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn(), updateMany: vi.fn() },
     mouvementStockCommercial: compteur(),
     lotTransforme: compteur(),
+    blocageLot: compteur(),
     actionApplication: compteur(),
     genericCache: compteur(),
   }

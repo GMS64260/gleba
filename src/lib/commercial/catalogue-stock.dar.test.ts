@@ -20,7 +20,7 @@ describe('délai avant récolte dans le catalogue commercial', () => {
       recolte: { id: 5, cultureId: 10, date: new Date('2026-06-10'), datePeremption: null, culture: { plancheId: 'p1', planche: { parcelleGeoId: null } } } }
     const db = { ligneCommandeBoutique: { groupBy: async () => [] }, recolte: { findMany: async () => [] }, recolteArbre: { findMany: async () => [] },
       productionBois: { findMany: async () => [] }, produitBoutique: { findMany: async () => [produit] }, productionRuche: { findMany: async () => [] },
-      lotFromage: { findMany: async () => [] }, lotTransforme: { findMany: async () => [] }, venteProduit: { findMany: async () => [] } } as unknown as DbStockCommercial
+      lotFromage: { findMany: async () => [] }, lotTransforme: { findMany: async () => [] }, venteProduit: { findMany: async () => [] }, blocageLot: { findMany: async () => [] } } as unknown as DbStockCommercial
     const catalogue = await chargerCatalogueStock('u1', db, new Date('2026-06-11T10:00:00Z'))
     expect(catalogue.find(a => a.type === 'boutique')?.avertissements).toEqual(['DAR : avertissement'])
   })

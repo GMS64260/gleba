@@ -29,6 +29,7 @@ vi.mock("@/lib/auto-compta", () => ({
 vi.mock("@/lib/facture-utils", () => ({ creerFacture: vi.fn(), annulerFactureLiee: vi.fn() }))
 vi.mock("@/lib/prisma", () => {
   const tx = {
+    blocageLot: { findMany: vi.fn().mockResolvedValue([]) },
     caisseLot: { findMany: async () => [] },
     caisseAffectation: { findMany: vi.fn().mockResolvedValue([]) },
     $executeRaw: mocks.executeRaw,
@@ -36,7 +37,8 @@ vi.mock("@/lib/prisma", () => {
     lotFromage: { findFirst: mocks.lotFindFirst, update: mocks.lotUpdate },
     venteProduit: { create: mocks.venteCreate, findFirst: mocks.venteFindFirst, update: mocks.venteUpdate },
     mouvementFromage: { create: mocks.mouvementCreate, deleteMany: mocks.mouvementDeleteMany },
-    collecteLait: { findMany: mocks.collectesEcartees },
+    // Aucune traite bloquée ; le lait écarté reste observé à part.
+    collecteLait: { findMany: (lecture: { where: object }) => ("blocages" in lecture.where ? Promise.resolve([]) : mocks.collectesEcartees(lecture)) },
     // Aucune commande de la boutique en cours : rien n'est promis.
     ligneCommandeBoutique: { findMany: vi.fn().mockResolvedValue([]) },
   }

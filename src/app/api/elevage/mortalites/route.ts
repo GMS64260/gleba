@@ -7,6 +7,7 @@ import { isFiliere } from '@/lib/elevage/filiere'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { mortalitesLots } from '@/lib/elevage/effectif-au-jour.server'
 import prisma from '@/lib/prisma'
 
 const currentYear = () => new Date().getUTCFullYear()
@@ -34,7 +35,8 @@ export async function GET(request: NextRequest) {
     const startOfYear = new Date(annee, 0, 1)
     const endOfYear = new Date(annee + 1, 0, 1)
 
-    // Animaux morts cette annee
+    // Morts notées en nombre dans un lot, puis animaux morts qui avaient leur fiche
+    const lots = await mortalitesLots(userId, annee, isFiliere(filiereLue) ? filiereLue : null)
     const mortalites = await prisma.animal.findMany({
       where: {
         userId,
@@ -60,6 +62,7 @@ export async function GET(request: NextRequest) {
       const cause = m.causeSortie || 'inconnu'
       parCause[cause] = (parCause[cause] || 0) + 1
     })
+    for (const m of lots.morts) parCause[m.precision || 'inconnu'] = (parCause[m.precision || 'inconnu'] || 0) + m.quantite
 
     // Agreger par mois
     const parMois: Record<number, number> = {}
@@ -69,6 +72,7 @@ export async function GET(request: NextRequest) {
         parMois[mois] = (parMois[mois] || 0) + 1
       }
     })
+    for (const m of lots.morts) parMois[m.date.getUTCMonth() + 1] = (parMois[m.date.getUTCMonth() + 1] || 0) + m.quantite
 
     // Agreger par espece
     const parEspece: Record<string, { nom: string; count: number }> = {}
@@ -77,20 +81,22 @@ export async function GET(request: NextRequest) {
       if (!parEspece[id]) parEspece[id] = { nom: m.especeAnimale.nom, count: 0 }
       parEspece[id].count++
     })
+    for (const m of lots.morts) (parEspece[m.especeId] ??= { nom: m.espece, count: 0 }).count += m.quantite
 
-    // Taux de mortalite des fiches, même règle que le tableau de bord
-    // (/api/elevage/stats) : les pertes d'un lot ne sont enregistrées nulle
-    // part comme des morts datées, ses têtes n'entrent donc pas au dénominateur.
+    // Même règle que le tableau de bord (/api/elevage/stats) : un lot n'entre au
+    // dénominateur que si une mort y a été notée.
     const totalActifs = await prisma.animal.count({
       where: { userId, statut: 'actif', ...filtreFiliere },
     })
-    const totalMorts = mortalites.length
-    const tauxMortalite = (totalActifs + totalMorts) > 0
-      ? (totalMorts / (totalActifs + totalMorts)) * 100
+    const totalMorts = mortalites.length + lots.tetes
+    const suivis = totalActifs + totalMorts + lots.presentes
+    const tauxMortalite = suivis > 0
+      ? (totalMorts / suivis) * 100
       : 0
 
     return NextResponse.json({
       data: mortalites,
+      lots: lots.morts.map((m) => ({ id: m.id, lotId: m.lotId, lot: m.lot, espece: m.espece, date: m.date, quantite: m.quantite, precision: m.precision })),
       stats: {
         total: totalMorts,
         tauxMortalite: Math.round(tauxMortalite * 10) / 10,

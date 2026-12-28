@@ -27,6 +27,7 @@
  *
  * À appeler dans une transaction qui tient déjà `verrouillerStockCommercial`.
  */
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import type { Prisma } from '@prisma/client'
 import { quantitesCaisse } from '@/lib/caisse/reservations'
@@ -52,6 +53,8 @@ export interface LotSorti {
   mouvementId?: string
 }
 
+/** Le lot a été désigné par l'exploitant : le suivi d'un lot tient ce lien pour certain. */
+export const SUFFIXE_LOT_DESIGNE = ':designe'
 /** Clé du mouvement d'une sortie de lot lié : celle de sa consommation, ou de son comptage. */
 export function cleSortieLot(consommationId: number | null, date: Date, lotId: number): string {
   return consommationId != null ? `consommation:${consommationId}:lot:${lotId}` : `comptage:${date.getTime()}:lot:${lotId}`
@@ -85,6 +88,8 @@ export async function compterLotsDuJournal(
 export interface SortieParLots {
   couvert: number
   horsLots: number
+  /** Quantité que des lots bloqués retiennent. */
+  retenu: number
   lots: LotSorti[]
 }
 
@@ -102,6 +107,8 @@ export async function sortirParLots(
     consommationId: number | null
     /** Écart d'inventaire : lots datés au plus tard à cet INSTANT (le comptage), pas au jour. */
     dateMax?: Date
+    /** Lot désigné : la sortie ne touche que lui (perte d'un lot déjà livré en partie, bloqué ou non). */
+    lotId?: number | null
     /** Ordre de prise : les plus anciens d'abord (défaut), ou les plus récents (écart d'inventaire). */
     ordre?: 'anciens' | 'recents'
   },
@@ -126,10 +133,16 @@ export async function sortirParLots(
   const reserves = candidats.length ? await quantitesCaisse(tx, userId) : new Map<string, number>()
   const reserveDe = (l: { id: number; unite: string | null }) => reserves.get(`recolte:${l.id}:${l.unite ?? 'kg'}`) ?? 0
   const reste = (l: { quantite: number; stockDisponibleCommercial: number | null }) => l.stockDisponibleCommercial ?? l.quantite
-  const lots = candidats.filter(
-    (l) => (sortie.dateMax ? l.date <= sortie.dateMax : jourSortie(l.date) <= jour)
+  // Une sortie d'espèce ne désigne pas de lot : elle ne prend jamais dans un lot
+  // bloqué, qui se détruit depuis sa ligne de Récoltes > Stock. Un écart
+  // d'inventaire, lui, compte tout.
+  const bloques = sortie.consommationId == null || sortie.lotId != null ? new Map() : await chargerBlocages(tx, userId, 'recolte', candidats.map((l) => l.id), { le: sortie.date })
+  const possibles = candidats.filter(
+    (l) => (sortie.lotId == null || l.id === sortie.lotId) && (sortie.dateMax ? l.date <= sortie.dateMax : jourSortie(l.date) <= jour)
       && reste(l) - reserveDe(l) > EPSILON,
   )
+  const lots = possibles.filter((l) => !bloques.has(l.id))
+  const retenu = auMillieme(possibles.filter((l) => bloques.has(l.id)).reduce((n, l) => n + reste(l) - reserveDe(l), 0))
   if (sortie.ordre === 'recents') lots.reverse()
   if (lots.length) {
     await tx.$queryRaw`SELECT id FROM recoltes WHERE id = ANY(${lots.map((l) => l.id)}::int[]) AND user_id = ${userId} FOR UPDATE`
@@ -150,7 +163,7 @@ export async function sortirParLots(
         data: {
           userId, nature: sortie.statut, recolteId: lot.id, articleStockType: 'recolte', articleStockId: String(lot.id),
           sourceNom: `Récolte #${lot.id}`, unite: lot.unite ?? 'kg', quantite: prise, date: sortie.date,
-          cleIdempotence: cleSortieLot(sortie.consommationId, sortie.date, lot.id),
+          cleIdempotence: `${cleSortieLot(sortie.consommationId, sortie.date, lot.id)}${sortie.lotId != null ? SUFFIXE_LOT_DESIGNE : ''}`,
           ...(sortie.consommationId == null ? { createdAt: sortie.date } : {}),
         },
         select: { id: true },
@@ -186,7 +199,7 @@ export async function sortirParLots(
   }
 
   const horsLots = restant > EPSILON ? auMillieme(restant) : 0
-  return { couvert: auMillieme(sortie.quantite - horsLots), horsLots, lots: sortis }
+  return { couvert: auMillieme(sortie.quantite - horsLots), horsLots, retenu, lots: sortis }
 }
 
 /**

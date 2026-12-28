@@ -32,6 +32,8 @@ import { MOTIF_AFFECTATION_INITIALE } from '@/lib/elevage/traces-animal'
 import { invalidateKpi } from '@/lib/kpi'
 import { corpsRefusElevage, garantirAttenteViandeFiche, garantirRemiseActifPossible, lireFicheSousVerrou, refusRemiseActif } from '@/lib/elevage/sortie-animal.server'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { placerFiches } from '@/lib/elevage/effectif-au-jour.server'
+import { reponseEnPlus } from '@/lib/elevage/effectif-au-jour'
 import { creerMouvementCheptel, ErreurMouvementCheptel } from '@/lib/elevage/creation-mouvement-cheptel'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 
@@ -128,7 +130,12 @@ export async function GET(request: NextRequest) {
       },
     })
 
-    return NextResponse.json({ data: animaux })
+    // Remis dans un lot qu'il a quitté, un animal lui rend la tête que son départ avait retirée.
+    const departs = await prisma.historiqueLotAnimal.findMany({ where: { userId: session.user.id, dateFin: { not: null } }, select: { animalId: true, lotId: true } })
+    const lotsQuittes = new Map<number, number[]>()
+    for (const d of departs) lotsQuittes.set(d.animalId, [...(lotsQuittes.get(d.animalId) ?? []), d.lotId])
+
+    return NextResponse.json({ data: animaux.map((a) => ({ ...a, lotsQuittes: lotsQuittes.get(a.id) ?? [] })) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('GET /api/elevage/animaux error:', error)
@@ -335,6 +342,7 @@ async function creer(request: NextRequest) {
         tx, session.user.id, created.id, null, created.lotId,
         created.dateArrivee ?? created.createdAt, 'Affectation à la création de l’animal'
       )
+      if (created.lotId) await placerFiches(tx, session.user.id, created.lotId, [created.id], reponseEnPlus(body))
       if (created.parcelleGeoId) await tx.mouvementCheptel.create({
         data: {
           userId: session.user.id, animalId: created.id,
@@ -717,6 +725,7 @@ export async function PATCH(request: NextRequest) {
         // Revue du 2026-12-19 : traites déjà saisies du lot d'arrivée d'une
         // femelle en temps d'attente lait, écartées (jamais réintégrées).
         traitesEcartees.push(...(await ecarterTraitesApresChangementLot(tx, session.user.id, [{ animalId: avant.id, ancienLotId: avant.lotId, nouveauLotId: updated.lotId }], dateChangement)).ecartees)
+        if (updated.lotId && updated.lotId !== avant.lotId) await placerFiches(tx, session.user.id, updated.lotId, [avant.id], reponseEnPlus(body))
       }
       // Fromages déjà faits avec le lait que ces deux corrections écartent.
       fromagesEcartes = await fromagesTouchesParEcartement(tx, session.user.id, traitesEcartees)

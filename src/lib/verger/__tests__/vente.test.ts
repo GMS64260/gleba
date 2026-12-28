@@ -33,6 +33,7 @@ vi.mock('@/lib/prisma', () => {
     productionBois: { findUnique: vi.fn(async () => null) },
     venteManuelle: { findFirst: vi.fn(async () => mocks.historique) },
     mouvementStockCommercial: { findMany: vi.fn(async () => mocks.mouvements) },
+    blocageLot: { findMany: vi.fn(async () => []) },
   }
   return { default: { $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } }
 })

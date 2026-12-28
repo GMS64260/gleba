@@ -5,6 +5,7 @@ import { ErreurCommerciale, arrondir, montantsLigne } from '@/lib/commercial/reg
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial } from '@/lib/commercial/stock'
 import { corpsRefusFromage } from '@/lib/commercial/refus-fromage'
 import { corpsRefusStockPromis } from '@/lib/boutique/stock-promis'
+import { controlerMisDeCote, ErreurStockMisDeCote } from '@/lib/commandes/mis-de-cote'
 /**
  * API Factures
  * GET/POST/PATCH/DELETE /api/comptabilite/factures
@@ -220,7 +221,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ data, stats })
   } catch (error) {
-    if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('GET /api/comptabilite/factures error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la récupération', details: "Erreur interne du serveur" },
@@ -410,6 +411,7 @@ async function creer(request: NextRequest) {
           articleStockType: l.articleStockType, articleStockId: l.articleStockId,
         })),
       })
+      if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await controlerMisDeCote(tx, userId, creee.lignes, { confirme: d.confirmerMisDeCote })
       if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await sortirStockCommercial(tx, userId, creee.lignes, { factureId: creee.id, numero: creee.numero, date: d.dateLivraison ?? creee.date, confirmerLaitEcarte: d.confirmerLaitEcarte === true, confirmerStockPromis: d.confirmerStockPromis === true })
       if (factureOrigineId && ['emise', 'payee'].includes(d.statut)) await projeterFactureCorrigee(tx, userId, factureOrigineId)
       return creee
@@ -421,7 +423,7 @@ async function creer(request: NextRequest) {
     // Fromage au lait écarté (422 confirmable) ou à DLC dépassée (409).
     const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
     if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
-    if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('POST /api/comptabilite/factures error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la création', details: "Erreur interne du serveur" },
@@ -623,6 +625,7 @@ export async function PATCH(request: NextRequest) {
         const typeSeq = existing.type === 'avoir' ? 'AVOIR' : 'FACTURE'
         const { numero } = await reserverProchainNumeroForEmission(tx, session.user.id, exercice, typeSeq)
         data.numero = numero
+        if (courante.type === 'facture') await controlerMisDeCote(tx, session.user.id, courante.lignes, { confirme: updateData.confirmerMisDeCote === true })
         if (courante.type === 'facture') await sortirStockCommercial(tx, session.user.id, courante.lignes, { factureId: courante.id, numero, date: courante.dateLivraison ?? dateEmission, confirmerLaitEcarte: updateData.confirmerLaitEcarte === true, confirmerStockPromis: updateData.confirmerStockPromis === true })
         data.date = dateEmission
         // Le compte et l'atelier de chaque ligne se figent à l'émission, comme à la création directe.
@@ -665,7 +668,7 @@ export async function PATCH(request: NextRequest) {
   } catch (error) {
     const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
     if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
-    if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('PATCH /api/comptabilite/factures error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la modification', details: "Erreur interne du serveur" },
@@ -703,7 +706,7 @@ export async function DELETE(request: NextRequest) {
     invalidateKpi(userId)
     return NextResponse.json({ success: true, action })
   } catch (error) {
-    if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('DELETE /api/comptabilite/factures error:', error)
     return NextResponse.json({ error: 'Erreur lors de l’annulation', details: 'Erreur interne du serveur' }, { status: 500 })
   }

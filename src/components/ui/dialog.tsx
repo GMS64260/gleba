@@ -102,7 +102,8 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
+      // Trois boutons ne tiennent pas toujours sur une ligne : ils passent à la suivante au lieu de sortir de la fenêtre.
+      "flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end",
       className
     )}
     {...props}

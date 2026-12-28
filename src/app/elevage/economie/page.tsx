@@ -7,13 +7,14 @@ import * as React from "react"
 import Link from "next/link"
 import { ArrowLeft, AlertTriangle, CheckCircle2 } from "lucide-react"
 import { AppHeader } from "@/components/shell/AppHeader"
+import { EcheancesAdministratives, type EcheanceVue } from "@/components/elevage/EcheancesAdministratives"
 import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
+import { jourCivilStocke } from "@/lib/jour-civil"
 import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { getAvailableYears } from "@/components/year-selector"
 import { resolveDashboardYear } from "@/lib/dashboard-year"
@@ -22,7 +23,7 @@ import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 type Atelier = { code: string; libelle: string; effectif: number; couts: { total: number }; revenus: { total: number }; marge: number; production: { oeufs: number; litresLivres: number; kgCarcasse: number; kgMiel?: number }; metriques: { coutParOeuf: number | null; coutParKgCarcasse: number | null; coutParLitre: number | null; coutParKgMiel?: number | null } }
 type Rapprochement = { mois: number; litresLivres: number; litresPayes: number; ecartLitres: number; montantHT: number; statut: string }
 type Analyse = { ateliers: Atelier[]; rapprochementLait: Rapprochement[]; stats: { totalCouts: number; totalRevenus: number; margeGlobale: number }; methode: Record<string, string> }
-type Administration = { contrats: { id: string; client: string; production: string; dateDebut: string; dateFin: string | null; prix: string | null; notes: string | null; actif: boolean }[]; echeances: { id: string; libelle: string; categorie: string; dateEcheance: string; statut: string }[] }
+type Administration = { contrats: { id: string; client: string; production: string; dateDebut: string; dateFin: string | null; prix: string | null; notes: string | null; actif: boolean }[]; echeances: EcheanceVue[] }
 const coutUnitaire = (atelier: Atelier, formatUnitaire: (value: number) => string) => {
   const { coutParOeuf, coutParKgCarcasse, coutParLitre, coutParKgMiel } = atelier.metriques
   const parts: string[] = []
@@ -48,7 +49,6 @@ export default function EconomieElevagePage() {
   const [analyse, setAnalyse] = React.useState<Analyse | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [admin, setAdmin] = React.useState<Administration>({ contrats: [], echeances: [] })
-  const [echeance, setEcheance] = React.useState({ libelle: "", categorie: "PAC", dateEcheance: "" })
   const [contrat, setContrat] = React.useState({ client: "", production: "", dateDebut: "", dateFin: "", prix: "" })
   // Lecture à part de l'enregistrement : une liste qu'on n'a pas pu relire ne
   // dit pas que la saisie s'est perdue (l'échéance était créée deux fois).
@@ -160,16 +160,7 @@ export default function EconomieElevagePage() {
         <ZoneSaisie espace="space-y-4">
         {listeNonRelue && <p role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Les échéances et les contrats n’ont pas pu être relus. Ce qui a été enregistré l’est : ne le saisissez pas une seconde fois.<Button type="button" variant="outline" size="sm" onClick={() => void refreshAdmin()}>Réessayer</Button></p>}
         <div className="grid gap-4 lg:grid-cols-2">
-          <Card><CardHeader><CardTitle>Échéances et aides</CardTitle></CardHeader><CardContent className="space-y-3">
-            <form className="grid gap-2 sm:grid-cols-4" onSubmit={async e => { e.preventDefault(); if (await createAdmin({ entity: 'echeance', ...echeance })) setEcheance({ libelle: '', categorie: 'PAC', dateEcheance: '' }) }}>
-              <Input required maxLength={200} aria-label="Libellé (200 caractères au maximum)" placeholder="Libellé" value={echeance.libelle} onChange={e => setEcheance(v => ({ ...v, libelle: e.target.value }))} />
-              <select aria-label="Catégorie" className="h-10 rounded-md border bg-white px-2" value={echeance.categorie} onChange={e => setEcheance(v => ({ ...v, categorie: e.target.value }))}><option>PAC</option><option>IDENTIFICATION</option><option>SANITAIRE</option><option>ASSURANCE</option><option>AUTRE</option></select>
-              <Input required aria-label="Date de l’échéance" type="date" value={echeance.dateEcheance} onChange={e => setEcheance(v => ({ ...v, dateEcheance: e.target.value }))} />
-              <Button type="submit" disabled={envoi !== null}>{envoi === 'echeance' ? 'Ajout…' : 'Ajouter'}</Button>
-            </form>
-            {erreurAdmin?.entity === 'echeance' && <p role="alert" className="text-sm text-red-700">{erreurAdmin.message}</p>}
-            {admin.echeances.map(item => <div key={item.id} className="flex justify-between border-t pt-2 text-sm"><span>{item.categorie} · {item.libelle}</span><span>{jourAffiche(item.dateEcheance)}</span></div>)}
-          </CardContent></Card>
+          <EcheancesAdministratives echeances={admin.echeances} creer={(e) => createAdmin({ entity: 'echeance', ...e })} envoi={envoi === 'echeance'} bloque={envoi !== null} erreur={erreurAdmin?.entity === 'echeance' ? erreurAdmin.message : null} onChange={() => void refreshAdmin()} />
           <Card><CardHeader><CardTitle>Contrats commerciaux</CardTitle></CardHeader><CardContent className="space-y-3">
             <form className="grid gap-2 sm:grid-cols-2" onSubmit={async e => { e.preventDefault(); if (await createAdmin({ entity: 'contrat', ...contrat, dateFin: contrat.dateFin || null })) setContrat({ client: '', production: '', dateDebut: '', dateFin: '', prix: '' }) }}>
               <Input required aria-label="Client ou collecteur" placeholder="Client / collecteur" value={contrat.client} onChange={e => setContrat(v => ({ ...v, client: e.target.value }))} />

@@ -13,6 +13,7 @@ import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
 import { chargerBilanLait, decalerJour, jourParis } from '@/lib/elevage/bilan-lait'
 import { fenetrePonteGlissante, tauxPonteAttenduPeriode } from '@/lib/elevage/taux-ponte'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { mortalitesLots } from '@/lib/elevage/effectif-au-jour.server'
 import {
   ageEntreePonteJours,
   calculerTetesNonPondeuses,
@@ -69,7 +70,8 @@ export async function GET(request: NextRequest) {
       alimentsStockBas,
       stockOeufs,
       stockOeufsLots,
-      mortaliteAnnee,
+      mortsAvecFiche,
+      mortsEnLots,
       nominatifsPondeursHorsLot,
       lotsPondeusesDetail,
       totalConsommationAliments,
@@ -216,6 +218,7 @@ export async function GET(request: NextRequest) {
           dateSortie: { gte: startOfYear, lte: endOfYear },
         },
       }),
+      mortalitesLots(userId, annee),
 
       // Les pondeuses suivies individuellement hors lot actif ne sont pas
       // dans l'effectif reconstitué des lots. Même règle d'âge et de sexe,
@@ -419,12 +422,12 @@ export async function GET(request: NextRequest) {
     // FCR = kg aliment / kg carcasse
     const fcr = poidsCarcasseTotal > 0 ? consoAlimentsKg / poidsCarcasseTotal : null
 
-    // Taux de mortalité des FICHES : fiches mortes de l'année rapportées aux
-    // fiches (actives + ces mortes). Une perte dans un lot ne s'enregistre
-    // qu'en baissant son compteur, sans date ni nombre de morts : compter ses
-    // têtes au dénominateur seul diluait le taux (6 chèvres dont 1 morte et un
-    // lot de 100 poules : 0,9 % au lieu de 14,3 %, alerte « > 5 % » muette).
-    const totalAnimauxEver = animauxActifs + mortaliteAnnee
+    // Morts de l'année rapportées aux animaux dont Gleba suit les pertes : les
+    // fiches, et les lots où une mort a été notée en nombre. Un lot dont le
+    // compteur a baissé sans date ni nombre de morts diluait le taux (6 chèvres
+    // dont 1 morte et 100 poules : 0,9 % au lieu de 14,3 %, alerte muette).
+    const mortaliteAnnee = mortsAvecFiche + mortsEnLots.tetes
+    const totalAnimauxEver = animauxActifs + mortaliteAnnee + mortsEnLots.presentes
     const tauxMortalite = totalAnimauxEver > 0
       ? (mortaliteAnnee / totalAnimauxEver) * 100
       : 0

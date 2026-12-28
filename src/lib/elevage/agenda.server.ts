@@ -24,6 +24,8 @@ import { CATEGORIES_TACHE, nomAnimal, nomLot } from '@/lib/elevage/cible'
 import { nommerCibles } from '@/lib/elevage/cible.server'
 import { libelleTypeSoin } from '@/lib/elevage/types-soin'
 import { libelleRetard } from '@/lib/accueil/classement'
+import { jourCivilStocke } from '@/lib/jour-civil'
+import { hrefEcheanceAdministrative, LIBELLES_CATEGORIE, type EcheanceATraiter } from '@/lib/elevage/echeances-administratives'
 import { formatNombre } from '@/lib/format-utils'
 
 export type GraviteEcheance = 'info' | 'attention' | 'urgent'
@@ -52,6 +54,8 @@ export type EcheanceElevage = {
   // QA caprin cms1v3fso — permet à la Tournée d'agir directement sur
   // l'échéance (valider une injection, marquer un soin fait).
   action?: { soinId?: number; injectionId?: string; stockMedicamentId?: string; href?: string }
+  /** Échéance administrative : de quoi la clore depuis le calendrier. */
+  administrative?: EcheanceATraiter
 }
 
 const DELAI_DIAGNOSTIC_J = 35 // une saillie « En attente » au-delà → diagnostic à faire
@@ -167,7 +171,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     }).then((taches) => nommerCibles(userId, taches)),
     prisma.echeanceAdministrativeElevage.findMany({
       where: { userId, statut: 'a_faire', dateEcheance: { lte: horizon } },
-      select: { id: true, libelle: true, categorie: true, dateEcheance: true },
+      select: { id: true, libelle: true, categorie: true, dateEcheance: true, responsable: true, annuelle: true, version: true, suivante: { select: { dateEcheance: true } } },
     }),
     // Fenêtres de mise-bas des campagnes de lutte (friction 2026-08-14) :
     // en monte naturelle de groupe, aucune saillie individuelle n'existe —
@@ -468,9 +472,11 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     const jr = jours(now, admin.dateEcheance)
     echeances.push({
       id: `admin-${admin.id}`, kind: 'administratif', date: admin.dateEcheance.toISOString(), joursRestants: jr,
-      titre: `${admin.categorie} — ${admin.libelle}`,
-      detail: libelleRetard(-jr),
+      titre: `${LIBELLES_CATEGORIE[admin.categorie] ?? admin.categorie} — ${admin.libelle}`,
+      detail: [libelleRetard(-jr), admin.responsable].filter(Boolean).join(' · '),
       gravite: jr < 0 ? 'urgent' : jr <= 7 ? 'attention' : 'info',
+      action: { href: hrefEcheanceAdministrative(admin.id) },
+      administrative: { id: admin.id, libelle: admin.libelle, dateEcheance: jourCivilStocke(admin.dateEcheance)!, annuelle: admin.annuelle, version: admin.version, suivante: jourCivilStocke(admin.suivante?.dateEcheance) },
     })
   }
 

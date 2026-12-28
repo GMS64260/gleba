@@ -1,0 +1,67 @@
+/**
+ * Lots de légumes mis de côté pour une commande, vus depuis une autre sortie
+ * (revue du 2026-12-28). Le bon d'un second client prenait les kilos gardés
+ * pour le premier sans un mot. L'exploitant reste maître de son stock : la
+ * liste le dit, et la livraison demande de trancher (422).
+ */
+import type { Prisma } from '@prisma/client'
+import { ErreurCommerciale } from '@/lib/commercial/regles'
+import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
+import { CODE_STOCK_MIS_DE_COTE } from '@/lib/elevage/lait-indisponible'
+import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
+import { formatQuantite } from '@/lib/recolte/quantites'
+import { recolteDeLigne } from './livraisons'
+import { lireAHonorer, retenuDe } from './service'
+import { uniteConnue } from './stock-promis'
+
+type Garde = { clientNom: string; quantite: number }
+
+export class ErreurStockMisDeCote extends ErreurCommerciale {
+  readonly code = CODE_STOCK_MIS_DE_COTE
+  constructor(message: string) { super(message, 422) }
+}
+
+/** Ce que les commandes à honorer gardent de chaque lot ; `sauf` : celle qu'on sert. */
+async function lireGardes(db: Prisma.TransactionClient, userId: string, ids: readonly number[], sauf?: string | null) {
+  if (!ids.length) return []
+  const commandes = (await lireAHonorer(userId, aujourdhuiPiece(new Date()), db)).filter((c) => c.id !== sauf && c.retenus.some((r) => ids.includes(r.id)))
+  if (!commandes.length) return []
+  const lots = await db.recolte.findMany({
+    where: { userId, id: { in: commandes.flatMap((c) => c.retenus.map((r) => r.id)).filter((id) => ids.includes(id)) } },
+    select: { id: true, unite: true, quantite: true, stockDisponibleCommercial: true, datePeremption: true, especeId: true, espece: { select: { nom: true } } },
+  })
+  return lots.flatMap((l) => {
+    const lot = { id: l.id, jusquAu: l.datePeremption ? dateIsoFacture(l.datePeremption) : null }
+    const gardes: Garde[] = commandes.map((c) => ({ clientNom: c.clientNom, quantite: retenuDe(c, lot) })).filter((g) => g.quantite > 0)
+    return gardes.length ? [{ id: l.id, nom: l.espece.nom || l.especeId, unite: uniteConnue(l.unite), reste: l.stockDisponibleCommercial ?? l.quantite, gardes }] : []
+  })
+}
+
+const enTexte = (gardes: Garde[], unite: ReturnType<typeof uniteConnue>) => gardes.map((g) => `${formatQuantite(g.quantite, unite)} pour ${g.clientNom}`).join(', ')
+
+/** Au choix du stock : ce qu'un lot garde pour d'autres commandes. */
+export async function signalerMisDeCote(db: Prisma.TransactionClient, userId: string, articles: ArticleStockCommercial[], sauf?: string | null): Promise<ArticleStockCommercial[]> {
+  const gardes = new Map((await lireGardes(db, userId, articles.filter((a) => a.type === 'recolte').map((a) => Number(a.id)), sauf)).map((l) => [String(l.id), l]))
+  return articles.map((a) => {
+    const lot = a.type === 'recolte' ? gardes.get(a.id) : undefined
+    return lot ? { ...a, avertissements: [...(a.avertissements ?? []), `Mis de côté dans ce lot : ${enTexte(lot.gardes, lot.unite)}.`] } : a
+  })
+}
+
+/** Avant une sortie : elle ne prend ce qui est gardé pour une autre commande que sur confirmation. */
+export async function controlerMisDeCote(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  lignes: readonly { articleStockType?: string | null; articleStockId?: string | null; quantite: number }[],
+  { sauf, confirme }: { sauf?: string | null; confirme?: boolean },
+): Promise<void> {
+  if (confirme) return
+  const sorties = new Map<number, number>()
+  for (const l of lignes) {
+    const id = recolteDeLigne({ articleStockType: l.articleStockType ?? null, articleStockId: l.articleStockId ?? null })
+    if (id !== null) sorties.set(id, (sorties.get(id) ?? 0) + l.quantite)
+  }
+  const pris = (await lireGardes(tx, userId, [...sorties.keys()], sauf)).filter((l) => sorties.get(l.id)! > l.reste - l.gardes.reduce((s, g) => s + g.quantite, 0) + 1e-6)
+  if (!pris.length) return
+  throw new ErreurStockMisDeCote(`${pris.map((l) => `Dans ce lot de « ${l.nom} », vous avez mis de côté ${enTexte(l.gardes, l.unite)}. Cette sortie en prend une partie : il resterait ${formatQuantite(Math.max(0, Math.round((l.reste - sorties.get(l.id)!) * 1000) / 1000), l.unite)}.`).join(' ')} Prévoyez ensuite un autre lot pour ${pris.length > 1 || pris[0].gardes.length > 1 ? 'ces commandes' : 'cette commande'}.`)
+}

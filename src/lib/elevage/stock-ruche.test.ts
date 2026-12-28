@@ -19,7 +19,9 @@ function transaction(productions: Array<{
         productions.map((production) => ({ unite: "kg", ...production })),
       ),
     },
+    blocageLot: { findMany: vi.fn().mockResolvedValue([]) },
     mouvementStockRuche: {
+      findMany: vi.fn().mockResolvedValue([]),
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       create: vi.fn().mockResolvedValue({}),
     },

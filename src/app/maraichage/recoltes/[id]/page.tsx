@@ -4,6 +4,7 @@
  * Page d'édition d'une récolte
  */
 
+import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
 import { jourCivilStocke } from "@/lib/jour-civil"
 import * as React from "react"
 import { ChampDecimalNombre } from "@/components/ui/champ-decimal"
@@ -277,6 +278,7 @@ export default function EditRecoltePage() {
             />
           )}
           <BoutonPartagerRecolte recolteId={Number(recolteId)} />
+          <LienSuiviLot type="recolte" id={recolteId} nom={recolteInfo?.especeNom ?? "de récolte"}>Suivi et blocage du lot</LienSuiviLot>
         </div>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} onChange={() => setSubmitError(null)} className="space-y-6">

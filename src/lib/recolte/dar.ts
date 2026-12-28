@@ -1,9 +1,10 @@
 import type { Prisma } from '@prisma/client'
+import { avecBlocages, type OptionsBlocage } from '@/lib/blocage/blocage.server'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { agregerVerdictsDar, darIntervention, HORIZON_DAR_INCONNU_JOURS, natureInterventionDar, verdictDar, VERDICT_DAR_LOT_RIEN, type CalendrierDar, type VerdictDarLot } from '@/lib/phyto/delai-avant-recolte'
 
-type Db = Pick<Prisma.TransactionClient, 'intervention'>
-type DbBoutique = Pick<Prisma.TransactionClient, 'intervention' | 'produitBoutique'>
+type Db = Pick<Prisma.TransactionClient, 'intervention' | 'blocageLot'>
+type DbBoutique = Pick<Prisma.TransactionClient, 'intervention' | 'produitBoutique' | 'blocageLot'>
 /** `cultureId` nul : lot d'inventaire, né d'un comptage, sans planche ni traitement connu. */
 export type LotLegume = { id: number; cultureId: number | null; plancheId: string | null; parcelleId?: string | null; date: Date }
 export type TraitementDar = {
@@ -68,7 +69,7 @@ export function avertissementsDarLot(lot: LotLegume, traitements: TraitementDar[
  * Une lecture bornée au tenant (`userId` = exploitation) pour toute une liste
  * de lots : le traitement d'une autre exploitation n'entre jamais au verdict.
  */
-export async function chargerVerdictsDarLegumes(db: Db, userId: string, lots: LotLegume[]): Promise<Map<number, VerdictDarLot>> {
+export async function chargerVerdictsDarLegumes(db: Db, userId: string, lots: LotLegume[], options: OptionsBlocage = {}): Promise<Map<number, VerdictDarLot>> {
   const resultat = new Map<number, VerdictDarLot>()
   if (!lots.length) return resultat
   const cultures = [...new Set(lots.flatMap((l) => (l.cultureId != null ? [l.cultureId] : [])))]
@@ -99,17 +100,17 @@ export async function chargerVerdictsDarLegumes(db: Db, userId: string, lots: Lo
     select: { cultureId: true, plancheId: true, parcelleId: true, arbreId: true, date: true, dar: true, darIndicatif: true, produitPhyto: true, geste: true, natureProduit: true, numAMM: true, produitPhytoRef: { select: { id: true, darJours: true, nomCommercial: true, classification: true } } },
   })
   for (const lot of lots) resultat.set(lot.id, verdictDarLot(lot, traitements))
-  return resultat
+  return avecBlocages(db, userId, 'recolte', resultat, options)
 }
 
 /** Verdict d'une seule récolte de légumes (mise en vente, fiche). */
-export async function verdictDarLegume(db: Db, userId: string, lot: LotLegume): Promise<VerdictDarLot> {
-  return (await chargerVerdictsDarLegumes(db, userId, [lot])).get(lot.id) ?? VERDICT_DAR_LOT_RIEN
+export async function verdictDarLegume(db: Db, userId: string, lot: LotLegume, options: OptionsBlocage = {}): Promise<VerdictDarLot> {
+  return (await chargerVerdictsDarLegumes(db, userId, [lot], options)).get(lot.id) ?? VERDICT_DAR_LOT_RIEN
 }
 
 /** Les messages seuls, pour les surfaces de saisie. */
-export async function chargerAvertissementsDarLegumes(db: Db, userId: string, lots: LotLegume[]): Promise<Map<number, string[]>> {
-  const verdicts = await chargerVerdictsDarLegumes(db, userId, lots)
+export async function chargerAvertissementsDarLegumes(db: Db, userId: string, lots: LotLegume[], options: OptionsBlocage = {}): Promise<Map<number, string[]>> {
+  const verdicts = await chargerVerdictsDarLegumes(db, userId, lots, options)
   return new Map([...verdicts].map(([id, v]) => [id, v.avertissements]))
 }
 

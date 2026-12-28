@@ -1,3 +1,4 @@
+import { CODE_LOT_BLOQUE } from '@/lib/blocage/blocage'
 import { ErreurCommerciale } from './regles'
 import { CODE_FROMAGE_DLC_DEPASSEE, CODE_FROMAGE_LAIT_ECARTE, CODE_FROMAGE_PIECES_ENTIERES } from '@/lib/elevage/lait-indisponible'
 import { formatLaitEcarte } from '@/lib/elevage/message-fromages-ecartes'
@@ -7,6 +8,7 @@ import type { VerdictLotFromage } from '@/lib/elevage/stock-fromage'
  * Sortie d'un lot de fromage par un bon de livraison, une facture, la
  * livraison d'une commande de la boutique ou la caisse (revue du 2026-12-19).
  *
+ * - Lot bloqué (suspect, `src/lib/blocage`) : refus (409), jusqu'à la levée.
  * - DLC dépassée : refus (409), sans confirmation possible ; c'est une limite
  *   sanitaire.
  * - Lait écarté (temps d'attente d'un soin saisi après la fabrication) :
@@ -26,6 +28,12 @@ export type LotFromageEnCause = { lotFromageId: string; nom: string; dlc?: strin
 
 export class ErreurFromageDlcDepassee extends ErreurCommerciale {
   readonly code = CODE_FROMAGE_DLC_DEPASSEE
+  constructor(readonly lots: LotFromageEnCause[], message: string) { super(message, 409) }
+}
+
+/** Lot suspect bloqué à la main : aucun canal ne le vend, sans confirmation possible. */
+export class ErreurFromageBloque extends ErreurCommerciale {
+  readonly code = CODE_LOT_BLOQUE
   constructor(readonly lots: LotFromageEnCause[], message: string) { super(message, 409) }
 }
 
@@ -60,6 +68,10 @@ export function controlerSortieFromages(
   ctx: { refus: string; verbe: string; confirmerLaitEcarte: boolean; suite?: string },
 ): void {
   const liste = [...verdicts]
+  const bloques = liste.filter((v) => v.retrait)
+  if (bloques.length > 0) {
+    throw new ErreurFromageBloque(bloques.map((v) => ({ lotFromageId: v.lotFromageId, nom: v.nom })), `${ctx.refus}. ${bloques.map((v) => `${v.nom} : ${v.retrait}`).join(' ')}`)
+  }
   const perimes = liste.filter((v) => v.dlcDepassee)
   if (perimes.length > 0) {
     const message = perimes.length === 1
@@ -78,7 +90,7 @@ export function controlerSortieFromages(
 
 /** Corps HTTP d'un refus de sortie de fromage, `null` pour toute autre erreur. */
 export function corpsRefusFromage(e: unknown): { status: number; corps: { error: string; code: string; details: { lots: LotFromageEnCause[] } } } | null {
-  if (e instanceof ErreurFromageDlcDepassee || e instanceof ErreurLaitEcarteAConfirmer || e instanceof ErreurPiecesEntieresAConfirmer) {
+  if (e instanceof ErreurFromageDlcDepassee || e instanceof ErreurFromageBloque || e instanceof ErreurLaitEcarteAConfirmer || e instanceof ErreurPiecesEntieresAConfirmer) {
     return { status: e.status, corps: { error: e.message, code: e.code, details: { lots: e.lots } } }
   }
   return null

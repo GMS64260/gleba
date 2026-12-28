@@ -49,6 +49,7 @@ async function creer(request: NextRequest) {
         quantite: parsed.data.quantite,
         type: parsed.data.type,
         notes: parsed.data.notes ?? null,
+        productionId: parsed.data.productionId ?? null,
       })
     })
 

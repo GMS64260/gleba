@@ -12,6 +12,7 @@ vi.mock("@/lib/prisma", () => ({
     naissanceAnimale: { findMany: mocks.naissanceFindMany },
     abattage: { groupBy: mocks.abattageGroupBy },
     historiqueLotAnimal: { findMany: async () => [] },
+    mouvementEffectifLot: { groupBy: async () => [], findMany: async () => [] },
     animal: { groupBy: mocks.animalGroupBy },
     lotAnimaux: { findMany: mocks.lotFindMany },
   },

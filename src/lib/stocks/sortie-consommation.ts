@@ -30,13 +30,17 @@ export const DESTINATION_VENTE = 'Vente'
 
 /** Une sortie dépasse ce que les lots libres de l'espèce peuvent céder. */
 class StockLotsInsuffisant extends Error {
-  constructor(readonly disponible: number) {
+  constructor(readonly disponible: number, readonly retenu = 0) {
     super('STOCK_LOTS_INSUFFISANT')
   }
 }
 
-function messageStockLotsInsuffisant(disponible: number, unite: UniteQuantite): string {
-  const q = `${disponible.toLocaleString('fr-FR', { maximumFractionDigits: 3 })} ${libelleUniteQuantite(unite, disponible)}`
+function messageStockLotsInsuffisant({ disponible, retenu }: StockLotsInsuffisant, unite: UniteQuantite, lotDesigne: boolean): string {
+  const texte = (n: number) => `${n.toLocaleString('fr-FR', { maximumFractionDigits: 3 })} ${libelleUniteQuantite(unite, n)}`
+  const q = texte(disponible)
+  if (lotDesigne) return `Il ne reste que ${q} à sortir de ce lot à cette date, hors part réservée au marché.`
+  // Conseiller de recompter ferait naître un stock fantôme : le lot est là, mais retenu.
+  if (retenu > 0) return `Stock insuffisant : ${q} ${disponible > 1 ? 'peuvent' : 'peut'} sortir à cette date, et ${texte(retenu)} ${retenu > 1 ? 'sont retenus' : 'est retenu'} par un lot bloqué. Pour détruire ce lot, notez sa perte dans Récoltes > Stock.`
   return `Stock insuffisant dans les lots de récolte : ${disponible > 1 ? `${q} peuvent sortir` : `${q} peut sortir`} à cette date `
     + '(lots en stock récoltés au plus tard ce jour, hors part réservée au marché). '
     + 'Si le stock réel est plus grand, enregistrez la récolte manquante, ou recomptez le stock puis saisissez la sortie au jour du comptage ou après.'
@@ -67,6 +71,8 @@ export type SaisieSortieConsommation = {
   destinationId?: string | null
   prix?: number | null
   notes?: string | null
+  /** Lot de récolte désigné, pour une perte seulement. */
+  recolteId?: number | null
 }
 
 export type ResultatSortieConsommation =
@@ -95,6 +101,9 @@ export async function enregistrerSortieConsommation(
   if (saisie.destinationId) {
     const destination = await prisma.destination.findUnique({ where: { id: saisie.destinationId }, select: { id: true } })
     if (!destination) return { ok: false, status: 400, error: 'Destination inconnue.', champ: 'destinationId' }
+  }
+  if (saisie.recolteId != null && statutSortieDestination(saisie.destinationId) !== 'perte') {
+    return { ok: false, status: 400, error: 'Un lot ne se désigne que pour noter sa perte.', champ: 'recolteId' }
   }
   const preparation = await preparerSortieStock(userId, saisie)
   if (!preparation.ok) return { ok: false, status: preparation.status, error: preparation.error }
@@ -134,16 +143,17 @@ export async function enregistrerSortieConsommation(
       date,
       statut,
       consommationId: consommation.id,
+      lotId: saisie.recolteId,
     })
     // Tout ou rien : la transaction annule la consommation et les lots déjà pris.
-    if (parLots.horsLots > 0) throw new StockLotsInsuffisant(parLots.couvert)
+    if (parLots.horsLots > 0) throw new StockLotsInsuffisant(parLots.couvert, parLots.retenu)
     return { consommationId: consommation.id, couvert: parLots.couvert, lots: parLots.lots }
   }).catch((erreur: unknown) => {
     if (erreur instanceof StockLotsInsuffisant) return erreur
     throw erreur
   })
   if (resultat instanceof StockLotsInsuffisant) {
-    return { ok: false, status: 409, error: messageStockLotsInsuffisant(resultat.disponible, preparation.unite), champ: 'quantite' }
+    return { ok: false, status: 409, error: messageStockLotsInsuffisant(resultat, preparation.unite, saisie.recolteId != null), champ: 'quantite' }
   }
   invalidateKpi(userId)
   // Décision B du 2026-11-25 : signalé, jamais refusé (`avertissement-comptage`).

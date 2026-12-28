@@ -1,5 +1,7 @@
 import prisma from "@/lib/prisma"
 import { reconstituerEffectifsLots } from "@/lib/elevage/effectif"
+import { NATURES_DECLAREES } from "@/lib/elevage/effectif-au-jour"
+import { mouvementsEffectifRegistre } from "@/lib/elevage/effectif-au-jour.server"
 import {
   animalNeSurExploitation,
   calculerEcheanceDeclaration,
@@ -53,7 +55,7 @@ export async function chargerDeclarationsReglementaires(
   const debut = new Date(Date.UTC(year, 0, 1))
   const fin = new Date(Date.UTC(year + 1, 0, 1))
 
-  const [exploitation, naissances, animaux, lots, abattagesLots, suivis] = await Promise.all([
+  const [exploitation, naissances, animaux, lots, abattagesLots, suivis, mouvementsEffectif] = await Promise.all([
     prisma.exploitation.findUnique({
       where: { userId },
       select: { raisonSociale: true, numeroEde: true },
@@ -165,6 +167,7 @@ export async function chargerDeclarationsReglementaires(
       },
     }),
     prisma.declarationReglementaireSuivi.findMany({ where: { userId } }),
+    mouvementsEffectifRegistre(userId, year),
   ])
   const lotsReformes = lots.filter((lot) => dansPeriode(lot.dateReforme, debut, fin))
   const effectifsLots = await reconstituerEffectifsLots(userId, lotsReformes)
@@ -457,6 +460,27 @@ export async function chargerDeclarationsReglementaires(
         lieu: abattage.lieu,
         destinationUsage: abattage.destination,
       },
+    })
+  }
+
+  // Une mort de lot se notifie par l'équarrissage, un comptage ne déplace personne.
+  for (const m of mouvementsEffectif) {
+    if (!NATURES_DECLAREES.includes(m.nature)) continue
+    const entree = m.quantite > 0
+    ajouter({
+      key: `mouvement-effectif:${m.id}:${entree ? "ENTREE" : "SORTIE"}`,
+      type: entree ? "ENTREE" : "SORTIE",
+      categorieBrute: m.categorie,
+      filiere: m.filiere,
+      dateEvenement: m.date,
+      libelle: `${entree ? "Entrée" : "Sortie"} de ${Math.abs(m.quantite)} animal(aux) du lot ${m.lot}`,
+      espece: m.espece,
+      cible: m.lot,
+      sourceUrl: `/elevage/lots/${m.lotId}`,
+      quantite: Math.abs(m.quantite),
+      ...(entree ? { origine: m.precision } : { destination: m.precision }),
+      anomalies: m.precision ? [] : [entree ? "Provenance / exploitation d’origine manquante" : "Exploitation ou établissement de destination manquant"],
+      donnees: { mouvementId: m.id, lotId: m.lotId, nature: m.nature },
     })
   }
 
