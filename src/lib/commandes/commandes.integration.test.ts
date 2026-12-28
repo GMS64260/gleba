@@ -17,6 +17,7 @@ import { GET as lister, POST as creer } from '@/app/api/planification/commandes/
 import { GET as lire, PATCH as changer, PUT as modifier } from '@/app/api/planification/commandes/[id]/route'
 import { agirSurDocument, creerDocument, modifierDocument, supprimerBrouillon } from '@/lib/commercial/service'
 import type { ContenuDocument } from '@/lib/commercial/regles'
+import { aujourdhuiPiece } from '@/lib/facture-regles'
 import { lundiDe } from './couverture'
 import { GET as feuille } from '@/app/api/planification/commandes/preparation/route'
 import { PUT as preparer } from '@/app/api/planification/commandes/[id]/preparation/route'
@@ -34,7 +35,8 @@ const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pa
 const API = 'http://localhost/api/planification/commandes'
 const appel = (method: string, corps?: unknown, chemin = '') => new NextRequest(API + chemin, { method, ...(corps !== undefined && { body: JSON.stringify(corps) }) })
 const de = (id: string) => ({ params: Promise.resolve({ id }) })
-const jourDans = (jours: number) => new Date(Date.now() + jours * 86_400_000).toISOString().slice(0, 10)
+/** Jour de la ferme, comme l'application : en heure universelle, ces essais échouaient de minuit à une heure. */
+const jourDans = (jours: number) => aujourdhuiPiece(new Date(Date.now() + jours * 86_400_000))
 
 describe.skipIf(!active)('commandes des clients', () => {
   let userId: string, clientId: number, especeId: string
