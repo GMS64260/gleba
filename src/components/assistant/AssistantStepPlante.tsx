@@ -50,7 +50,8 @@ import { nomAffichableItp } from "@/lib/itp-label"
 import { nomEspece } from "@/lib/especes/affichage"
 import { especeCorrespondRecherche } from "@/lib/especes/recherche"
 import { accorderGraines } from "@/lib/stocks/affichage-stock-variete"
-import { aDuStock, trierVarietesParStock } from "./stock-assistant"
+import { aDuStock } from "./stock-assistant"
+import { chargerVarietesEspece, filtrerVarietesAssistant, ordonnerVarietesAssistant } from "./varietes-assistant"
 import { cn } from "@/lib/utils"
 import { formatNombre } from "@/lib/format-utils"
 
@@ -204,6 +205,7 @@ export function AssistantStepPlante({
   const [varietesLoading, setVarietesLoading] = React.useState(false)
   const [varietesError, setVarietesError] = React.useState<string | null>(null)
   const [autoSelectedVariete, setAutoSelectedVariete] = React.useState(false)
+  const [rechercheVariete, setRechercheVariete] = React.useState("")
 
   // ---- Refs for scroll into view ----
   const itpSectionRef = React.useRef<HTMLDivElement>(null)
@@ -228,6 +230,11 @@ export function AssistantStepPlante({
 
     return result
   }, [especes, typeFilter, search])
+
+  const varietesAffichees = React.useMemo(
+    () => filtrerVarietesAssistant(varietes, rechercheVariete, variete?.id ?? null),
+    [varietes, rechercheVariete, variete?.id]
+  )
 
   const especesSaison = React.useMemo(() => {
     return filtrerEspecesSaison(especes, semaineCourante).slice(0, 6)
@@ -293,16 +300,10 @@ export function AssistantStepPlante({
       setVarietesError(null)
       setAutoSelectedVariete(false)
       try {
-        const res = await fetch(
-          `/api/varietes?especeId=${encodeURIComponent(especeId)}&pageSize=50`
-        )
-        if (!res.ok)
-          throw new Error("Erreur lors du chargement des variétés")
-        const data = await res.json()
+        const raw = await chargerVarietesEspece(especeId)
         if (!estActuelle()) return
-        const raw: VarieteData[] = data.data || []
 
-        const sorted = trierVarietesParStock(raw)
+        const sorted = ordonnerVarietesAssistant(raw, varieteRef.current?.id ?? null)
 
         setVarietes(sorted)
 
@@ -334,6 +335,7 @@ export function AssistantStepPlante({
   // =========================================================================
 
   React.useEffect(() => {
+    setRechercheVariete("")
     if (!espece) {
       // Espèce retirée : les lectures en cours ne valent plus.
       demandeItps(); demandeVarietes()
@@ -849,15 +851,28 @@ export function AssistantStepPlante({
                       </div>
                     )}
 
-                    <p className="text-sm text-muted-foreground">
-                      {varietes.length} variété(s) disponible(s).
+                    <div className="relative">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        aria-label="Rechercher une variété"
+                        placeholder="Rechercher une variété..."
+                        value={rechercheVariete}
+                        onChange={(e) => setRechercheVariete(e.target.value)}
+                        className="pl-9"
+                      />
+                    </div>
+
+                    <p className="text-sm text-muted-foreground" aria-live="polite">
+                      {varietesAffichees.length < varietes.length
+                        ? `${varietesAffichees.length} variété(s) affichée(s) sur ${varietes.length}.`
+                        : `${varietes.length} variété(s) disponible(s).`}
                     </p>
 
                     <ScrollArea className="h-[240px] pr-4">
                       <ListeCartes
                         nom="Variétés"
                         className="space-y-2"
-                        elements={varietes}
+                        elements={varietesAffichees}
                         cle={(v) => v.id}
                         choisi={variete?.id ?? null}
                         onChoisir={handleVarieteSelect}
@@ -872,8 +887,8 @@ export function AssistantStepPlante({
 
                           return (
                               <CardContent className="py-3 px-4">
-                                <div className="flex items-center justify-between">
-                                  <div className="flex items-center gap-3">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-3 min-w-0">
                                     <div
                                       className={`p-2 rounded-lg ${
                                         v.bio ? "bg-green-100" : "bg-slate-100"
@@ -887,9 +902,9 @@ export function AssistantStepPlante({
                                         }`}
                                       />
                                     </div>
-                                    <div>
-                                      <div className="font-medium flex items-center gap-2">
-                                        {v.nom ?? v.id}
+                                    <div className="min-w-0">
+                                      <div className="font-medium flex flex-wrap items-center gap-x-2 gap-y-1 break-words">
+                                        <span className="min-w-0">{v.nom ?? v.id}</span>
                                         {v.bio && (
                                           <Badge
                                             variant="outline"
@@ -927,7 +942,7 @@ export function AssistantStepPlante({
                                   </div>
 
                                   {/* Stock detail */}
-                                  <div className="text-right">
+                                  <div className="shrink-0 text-right">
                                     {hasStock ? (
                                       <div className="text-xs space-y-1">
                                         {hasGraines && (
