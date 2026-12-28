@@ -70,14 +70,3 @@ export function selonMarge<S extends string>(b: QuantitesSemences<S>, appliquerM
     ? { grammes: b.grainesNecessaires, grammesACommander: b.aCommander, graines: b.besoinGraines, grainesACommander: b.grainesACommander, unites: b.besoinCaieux, unitesACommander: b.caieuxACommander, statut: b.statut }
     : { grammes: b.grainesNecessairesSansMarge, grammesACommander: b.aCommanderSansMarge, graines: b.besoinGrainesSansMarge, grainesACommander: b.grainesACommanderSansMarge, unites: b.besoinCaieuxSansMarge, unitesACommander: b.caieuxACommanderSansMarge, statut: b.statutSansMarge }
 }
-
-/**
- * Grammes d'une colonne du CSV (D352). Une petite série (0,02 g de poireau)
- * s'écrivait « 0.0 » à une décimale : le fichier annonçait un besoin nul
- * pour une ligne pourtant « à commander ». Sous 0,1 g, la valeur garde ses
- * milligrammes, arrondie au-dessus pour ne jamais retomber à zéro.
- */
-export function grammesCsv(v: number): number {
-  if (v > 0 && v < 0.1) return Math.ceil(v * 1000) / 1000
-  return Number(v.toFixed(1))
-}

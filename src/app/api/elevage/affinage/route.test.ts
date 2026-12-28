@@ -12,10 +12,12 @@ const mocks = vi.hoisted(() => ({
   lotUpdate: vi.fn(),
   mouvementFindMany: vi.fn(),
   commandesARevoir: vi.fn(),
+  blocages: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/boutique/fromages-a-revoir", () => ({ commandesARevoirDesLots: mocks.commandesARevoir }))
+vi.mock("@/lib/blocage/blocage.server", () => ({ messagesBlocages: mocks.blocages }))
 vi.mock("@/lib/prisma", () => ({
   default: { lotFromage: { findMany: mocks.lotFindMany, findFirst: mocks.lotFindFirst, update: mocks.lotUpdate }, mouvementFromage: { findMany: mocks.mouvementFindMany } },
 }))
@@ -43,7 +45,15 @@ describe("GET /api/elevage/affinage", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.mouvementFindMany.mockResolvedValue([])
+    mocks.blocages.mockResolvedValue(new Map())
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+  })
+
+  it("dit qu'un lot en cave est bloqué, pas un lot épuisé", async () => {
+    mocks.blocages.mockResolvedValue(new Map([["lot-1", "Lot bloqué : odeur suspecte."], ["parti", "Lot bloqué : odeur suspecte."]]))
+    mocks.lotFindMany.mockResolvedValue([lot(), lot({ id: "parti", mouvements: [{ nbPieces: 4, poidsKg: 0.3 }] })])
+    const { data } = await (await GET(new NextRequest("http://localhost/api/elevage/affinage?inclureEcoules=1"))).json()
+    expect(data.map((l: { id: string; blocage: string | null }) => [l.id, l.blocage])).toEqual([["lot-1", "Lot bloqué : odeur suspecte."], ["parti", null]])
   })
 
   it("valorise au prix à la pièce et retire le poids moyen des pièces vendues", async () => {

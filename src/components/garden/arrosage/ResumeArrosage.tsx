@@ -12,6 +12,7 @@ import { LIBELLES_NIVEAU, nombreInconnues, phraseBilanEau, phrasePluie } from "@
 import { cn } from "@/lib/utils"
 import { EchantillonEau } from "./CoucheArrosage"
 import { Goutte } from "./GoutteEau"
+import { PlanchesASuivre } from "./SuivreArrosage"
 import { etatGoutte } from "./tons"
 
 export const PAGE_IRRIGUER = "/maraichage/cultures/irriguer"
@@ -98,20 +99,25 @@ function CeQuOnNeSaitPas({ bilan, avecArbres }: { bilan: BilanArrosage; avecArbr
       sansVolume.length > 0 && `Dans vos tâches d'arrosage du jour : ${nommer(sansVolume)}.`,
     ].filter(Boolean).join(" "),
     inconnues["meteo-indisponible"].length > 0 && `Météo indisponible, besoin inconnu : ${nommer(inconnues["meteo-indisponible"])}. À revoir plus tard.`,
-    inconnues["non-calcule"].length > 0 && `Cultures non calculées, besoin inconnu : ${nommer(inconnues["non-calcule"])}. Cochez « à irriguer » sur la page Irriguer pour les suivre.`,
     vides > 0 && (vides === 1 ? "1 planche sans culture, non comptée." : `${vides} planches sans culture, non comptées.`),
     inconnues.exclue.length > 0 && `Hors arrosage, à votre demande : ${nommer(inconnues.exclue)}.`,
     ailleurs > 0 && `${ailleurs} autre${ailleurs > 1 ? "s" : ""} à arroser hors de ce plan : voir la page Irriguer.`,
     avecArbres && "Les arbres ne sont pas calculés.",
   ].filter((phrase): phrase is string => !!phrase)
-  const nonSituees = inconnues["sans-coordonnees"]
-  if (!phrases.length && !nonSituees.length) return null
+  const nonSituees = inconnues["sans-coordonnees"], nonCalculees = inconnues["non-calcule"]
+  if (!phrases.length && !nonSituees.length && !nonCalculees.length) return null
   return (
     <ul className="space-y-1.5 border-t border-lin pt-3 text-xs leading-relaxed text-ardoise">
       {nonSituees.length > 0 && (
         <li>
           Parcelle non située, besoin inconnu : {nommer(nonSituees)}.{" "}
           <Link href={PAGE_CARTE} className="font-medium text-foret underline underline-offset-2">Placer la parcelle sur la carte</Link>
+        </li>
+      )}
+      {nonCalculees.length > 0 && (
+        <li>
+          Cultures non calculées, besoin inconnu : {nommer(nonCalculees)}.
+          <PlanchesASuivre planches={nonCalculees} />
         </li>
       )}
       {phrases.map(phrase => <li key={phrase}>{phrase}</li>)}

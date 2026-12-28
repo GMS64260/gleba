@@ -316,7 +316,7 @@ export function ReservationsSubTab() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={rendreFocus}>
           <DialogHeader><DialogTitle>{vue === "annulation" ? "Annuler la réservation" : vue === "remboursement" ? "Rembourser le client" : editingId ? "Modifier la réservation" : "Nouvelle réservation"}</DialogTitle></DialogHeader>
-          <form onSubmit={submit} className="space-y-3">
+          <form onChange={() => setErreurArgent(null)} onSubmit={submit} className="space-y-3">
             {vue === "fiche" ? (<>
               <div className="space-y-2"><Label>Acquéreur *</Label><Input value={form.acquereurNom} onChange={(e) => setForm((f) => ({ ...f, acquereurNom: e.target.value }))} placeholder="Nom / prénom" /></div>
               <div className="grid grid-cols-2 gap-3">

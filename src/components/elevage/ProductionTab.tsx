@@ -68,7 +68,7 @@ import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
-import { oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
+import { libellePondeuses, oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
 import { confirmDialog } from "@/lib/global-dialog"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
@@ -301,6 +301,7 @@ interface PonteStats {
   tauxPonteSaisonAttendu: number | null
   tauxPonteRatio: number | null
   nbPondeuses: number
+  pondeusesMoyenne: number | null
 }
 
 function OeufsSubTab({ year }: { year?: number } = {}) {
@@ -430,6 +431,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
           tauxPonteSaisonAttendu: result.stats?.tauxPonteSaisonAttendu ?? null,
           tauxPonteRatio: result.stats?.tauxPonteRatio ?? null,
           nbPondeuses: result.stats?.nbPondeuses ?? 0,
+          pondeusesMoyenne: result.stats?.pondeusesMoyenne ?? null,
         })
       }
       if (stockRes.ok) {
@@ -851,7 +853,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                 {[
                   'moyenne sur 7 jours',
                   ponte.tauxPonteSaisonAttendu != null ? `attendu ~${formatNombre(ponte.tauxPonteSaisonAttendu, 3)} %` : null,
-                  ponte.nbPondeuses > 0 ? `${ponte.nbPondeuses} pondeuses` : null,
+                  ponte.nbPondeuses > 0 || ponte.pondeusesMoyenne ? libellePondeuses(ponte.nbPondeuses, ponte.pondeusesMoyenne) : null,
                 ].filter(Boolean).join(' · ')}
               </p>
             </CardContent>
@@ -1169,7 +1171,12 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       <Card>
         <CardHeader>
           <CardTitle className="text-sm">Historique des collectes</CardTitle>
-          <CardDescription>100 derniers enregistrements</CardDescription>
+          {/* Le compte des lignes lues : le texte fixe annonçait 100 collectes pour 361 affichées. */}
+          <CardDescription>
+            {isLoading || nonCharge || !productions.length
+              ? "Les plus récentes d’abord"
+              : `${productions.length.toLocaleString("fr-FR")} collecte${productions.length > 1 ? "s" : ""}${totalLignes > productions.length ? ` sur ${totalLignes.toLocaleString("fr-FR")}` : ""} en ${effectiveYear}, les plus récentes d’abord`}
+          </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {isLoading ? (

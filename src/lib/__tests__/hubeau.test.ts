@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const m = vi.hoisted(() => ({ lu: vi.fn(), range: vi.fn() }))
 vi.mock('@/lib/prisma', () => ({ default: { genericCache: { findUnique: m.lu, upsert: m.range } } }))
 
-import { fetchNappeInfo } from '@/lib/hubeau'
+import { fetchNappeInfo, profondeurRecopieeDuNiveau } from '@/lib/hubeau'
 import { __resetEtatsMemoire } from '@/lib/cache-helper'
 
 const POINT = { lat: 47.08, lng: 2.4 }
@@ -152,5 +152,27 @@ describe('fetchNappeInfo', () => {
       : ok({ data: [] }) })
     await expect(fetchNappeInfo(POINT.lat, POINT.lng)).rejects.toMatchObject({ name: 'HubEauIndisponibleError' })
     expect(m.range).not.toHaveBeenCalled()
+  })
+})
+
+describe('profondeur recopiée du niveau (QA cmy7myu7m)', () => {
+  const releve = (jour: string, niveau: number, profondeur: number | null) => ({ date_mesure: jour, niveau_nappe_eau: niveau, profondeur_nappe: profondeur, qualification: 'Correcte' })
+  // Relevés réels de 05366X0035/PIEZO : les deux champs montent ensemble.
+  const recopies = [releve('2026-11-10', 69.2, 69.2), releve('2026-11-09', 69.16, 69.16), releve('2026-11-08', 69.03, 69.03), releve('2026-11-05', 68.9, 68.9), releve('2026-11-01', 68.61, 68.61)]
+
+  it('écarte la profondeur, garde le niveau, la date et la tendance', async () => {
+    simulerHubEau({ chroniques: async () => ok({ data: recopies }) })
+    const info = await fetchNappeInfo(POINT.lat, POINT.lng)
+    expect(info).toMatchObject({ profondeurActuelle: null, profondeurIncoherente: true, niveauActuel: 69.2, dateReleve: '2026-11-10', tendance: 'hausse' })
+    expect(info!.mesures.every((m) => m.profondeur_nappe === null)).toBe(true)
+  })
+
+  it('garde une profondeur qui varie à l’inverse du niveau, ou égale au niveau un seul jour', async () => {
+    simulerHubEau({ chroniques: async () => ok({ data: [releve('2026-11-10', 40, 40), releve('2026-11-09', 39.5, 40.5), releve('2026-11-08', 39, 41)] }) })
+    expect(await fetchNappeInfo(POINT.lat, POINT.lng)).toMatchObject({ profondeurActuelle: 40, profondeurIncoherente: false })
+    // Nappe immobile : rien ne distingue une recopie d'une coïncidence.
+    expect(profondeurRecopieeDuNiveau([releve('2026-11-10', 40, 40), releve('2026-11-09', 40, 40)])).toBe(false)
+    expect(profondeurRecopieeDuNiveau([])).toBe(false)
+    expect(profondeurRecopieeDuNiveau([releve('2026-11-10', 40, null), releve('2026-11-09', 41, null)])).toBe(false)
   })
 })

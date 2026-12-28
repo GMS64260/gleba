@@ -22,7 +22,7 @@ export const EXPLICATIONS_INCONNU: Record<CauseInconnue, string> = {
   "meteo-indisponible": "La météo ne répond pas : on ne sait pas si cette planche manque d'eau. À revoir plus tard.",
   "sans-coordonnees": "Aucune parcelle n'est placée sur la carte : sans position, ni pluie ni besoin en eau.",
   "sans-dimensions": "Il manque la largeur ou la longueur : on ne sait pas combien d'eau apporter. À renseigner sur le plan 2D.",
-  "non-calcule": "Gleba calcule les cultures déjà semées ou plantées qui demandent de l'eau, et celles que vous cochez « à irriguer ».",
+  "non-calcule": "Gleba calcule les cultures déjà semées ou plantées qui demandent de l'eau, et celles dont vous suivez l'arrosage.",
   exclue: "Vous avez décoché « à irriguer » : cette planche ne compte pas dans l'arrosage.",
   "sans-culture": "Aucune culture en place aujourd'hui : besoin en eau inconnu.",
 }

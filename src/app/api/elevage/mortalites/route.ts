@@ -7,7 +7,7 @@ import { isFiliere } from '@/lib/elevage/filiere'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
-import { mortalitesLots } from '@/lib/elevage/effectif-au-jour.server'
+import { chargerCheptelAuJour, finAnneePassee, mortalitesLots } from '@/lib/elevage/effectif-au-jour.server'
 import prisma from '@/lib/prisma'
 
 const currentYear = () => new Date().getUTCFullYear()
@@ -85,8 +85,10 @@ export async function GET(request: NextRequest) {
 
     // Même règle que le tableau de bord (/api/elevage/stats) : un lot n'entre au
     // dénominateur que si une mort y a été notée.
+    // Année passée : les fiches présentes le 31 décembre, pas celles d'aujourd'hui.
+    const fin = finAnneePassee(annee)
     const totalActifs = await prisma.animal.count({
-      where: { userId, statut: 'actif', ...filtreFiliere },
+      where: { userId, ...(fin ? { id: { in: (await chargerCheptelAuJour(userId, fin)).animaux.map((a) => a.id) } } : { statut: 'actif' }), ...filtreFiliere },
     })
     const totalMorts = mortalites.length + lots.tetes
     const suivis = totalActifs + totalMorts + lots.presentes

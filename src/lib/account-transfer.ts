@@ -40,6 +40,9 @@ import {
 } from "@/lib/portabilite/referentiels-personnels"
 import { avertissementConservees, avertissementLiensPerdus, LignesRestantes, reecrireLigne, resteTelleQuelle, vientDuCompte } from "@/lib/portabilite/lignes-restantes"
 import { ordreDeCreation } from "@/lib/portabilite/ordre-creation"
+import { EcritureParLots, SEUIL_LOTS } from "@/lib/portabilite/ecriture-par-lots"
+import { identifiantsAEcrire } from "@/lib/portabilite/identifiants-pris"
+import { rattacherCatalogueCommun } from "@/lib/portabilite/catalogue-commun"
 import { sansCoordonneesBancaires } from "@/lib/comptabilite/fournisseur-public"
 import { FUSEAU_PAR_DEFAUT, FUSEAUX_PROPOSES, RETENTION_MESURES_JOURS, SEUIL_MESURES_BRUTES_EXPORT } from "@/lib/capteurs/connecteurs"
 import { marquerAgregatsSansBrut } from "@/lib/capteurs/agregats"
@@ -980,6 +983,7 @@ export async function importAccount(
       const rows = [...(data[meta.name] ?? [])]
       if (meta.name === 'MouvementStockCommercial') rows.sort((a, b) => Number(!!a.origineRetourId) - Number(!!b.origineRetourId))
       const map = ensureMap(meta.name)
+      await rattacherCatalogueCommun(meta, (args) => delegue(tx, meta.delegate).findMany(args), map)
       const horsRelation = [...(LIENS_HORS_RELATION[meta.name] ?? []), ...(REFERENTIELS_HORS_RELATION[meta.name] ?? [])]
       const restantes = await LignesRestantes.lire({
         modele: meta,
@@ -1016,7 +1020,43 @@ export async function importAccount(
         }
       }
 
+      interface Suite { row: Row; oldPk: unknown; differes: { fkField: string; targetModel: string; oldValue: unknown }[] }
+      const pkField = meta.pkField
+      const noter = (newPk: unknown, { row, oldPk, differes }: Suite) => {
+        if (oldPk !== null && oldPk !== undefined) map.set(oldPk, newPk)
+        count++
+        if (['LigneFacture', 'LigneDocumentCommercial', 'MouvementStockCommercial'].includes(meta.name) && typeof row.articleStockType === 'string' && typeof row.articleStockId === 'string' && MODELES_STOCK_COMMERCIAL[row.articleStockType]) {
+          referencesStock.push({ delegate: meta.delegate, pkField, newPk, type: row.articleStockType, oldId: row.articleStockId })
+        }
+        for (const d of differes) pending.push({ delegate: meta.delegate, pkField, newPk, ...d })
+      }
+      // Savepoint par ligne : sinon la 1re erreur avorte toute la
+      // transaction et les créations suivantes échouent en silence tandis
+      // que la fonction renvoyait quand même « N importés » (audit #50).
+      const isoler = async (ecriture: () => Promise<void>) => {
+        try {
+          await tx.$executeRawUnsafe("SAVEPOINT sp_row")
+          await ecriture()
+          await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_row")
+        } catch (e) {
+          await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_row").catch(() => {})
+          skip++
+          warnings.push(`${meta.name} : une ligne ignorée (${(e as Error).message.split("\n")[0]})`)
+        }
+      }
+      const parLots = new EcritureParLots<Suite>({
+        tx,
+        delegue: delegue(tx, meta.delegate),
+        modele: { name: meta.name, pkField, pkType: meta.pkType },
+        versSoi: [...meta.rels, ...horsRelation].filter((r) => r.targetModel === meta.name).map((r) => r.fkField),
+        actif: rows.length >= SEUIL_LOTS && restantes.vide,
+        uneSeule: (donnees, suite) => isoler(async () => noter((await delegue(tx, meta.delegate).create({ data: donnees }))[pkField], suite)),
+        ecrite: noter,
+      })
+
+      const identifiant = meta.pkType === "String" ? await identifiantsAEcrire(delegue(tx, meta.delegate), pkField, rows) : (ancien: unknown) => ancien
       for (const row of rows) {
+        await parLots.avant(row)
         // Une ligne sans propriétaire doit citer au moins une donnée du compte.
         if (meta.klass === "child" && !liensProprietaires.some((r) => row[r.fkField] !== null && row[r.fkField] !== undefined)) {
           skip++
@@ -1042,9 +1082,11 @@ export async function importAccount(
           }
           createData.fuseau = FUSEAU_PAR_DEFAUT
         }
-        // PK : on retire l'entière (autoincrement) ; on garde la string (cuid).
+        // PK : on retire l'entière (autoincrement) ; on garde la string (cuid), sauf prise.
         if (meta.pkIsInteger) {
           delete createData[meta.pkField]
+        } else if (createData[meta.pkField] !== undefined) {
+          createData[meta.pkField] = identifiant(createData[meta.pkField])
         }
 
         // userId → utilisateur cible
@@ -1141,58 +1183,32 @@ export async function importAccount(
           continue
         }
 
-        try {
-          // Savepoint par ligne : sinon la 1re erreur avorte toute la
-          // transaction et les créations suivantes échouent en silence tandis
-          // que la fonction renvoyait quand même « N importés » (audit #50).
-          await tx.$executeRawUnsafe("SAVEPOINT sp_row")
-          const existante = restantes.prendre(oldPk, createData)
-          let newPk = existante?.[meta.pkField]
-          if (existante) {
-            // Ligne que le compte porte encore : elle garde son identifiant.
-            const { aEcrire, gardee } = restantes.ecarts(existante, createData)
-            for (const champ of liensNonResolus) delete aEcrire[champ]
-            if (gardee) conservees.set(meta.name, (conservees.get(meta.name) ?? 0) + 1)
-            if (resteTelleQuelle(meta.name)) {
-              await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_row")
-              if (oldPk !== null && oldPk !== undefined) map.set(oldPk, newPk)
-              skip++
-              continue
-            }
-            if (Object.keys(aEcrire).length > 0) {
-              const version = MODELES_A_VERSION_DE_FICHE.has(meta.name) ? { version: { increment: 1 } } : {}
-              await reecrireLigne(delegue(tx, meta.delegate), meta, existante, { ...aEcrire, ...version })
-            }
-          } else {
-            newPk = (await delegue(tx, meta.delegate).create({ data: createData }))[meta.pkField]
-          }
-          await tx.$executeRawUnsafe("RELEASE SAVEPOINT sp_row")
-          if (oldPk !== null && oldPk !== undefined) map.set(oldPk, newPk)
-          count++
-
-          if (['LigneFacture', 'LigneDocumentCommercial', 'MouvementStockCommercial'].includes(meta.name) && typeof row.articleStockType === 'string' && typeof row.articleStockId === 'string' && MODELES_STOCK_COMMERCIAL[row.articleStockType]) {
-            referencesStock.push({ delegate: meta.delegate, pkField: meta.pkField, newPk, type: row.articleStockType, oldId: row.articleStockId })
-          }
-
-          for (const d of deferredForRow) {
-            pending.push({
-              delegate: meta.delegate,
-              pkField: meta.pkField,
-              newPk,
-              fkField: d.fkField,
-              targetModel: d.targetModel,
-              oldValue: d.oldValue,
-            })
-          }
-        } catch (e) {
-          await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_row").catch(() => {})
-          skip++
-          warnings.push(
-            `${meta.name} : une ligne ignorée (${(e as Error).message.split("\n")[0]})`,
-          )
+        const suite = { row, oldPk, differes: deferredForRow }
+        const existante = restantes.prendre(oldPk, createData)
+        if (!existante) {
+          await parLots.ajouter(createData, suite)
+          continue
         }
+        // Ligne que le compte porte encore : elle garde son identifiant.
+        const newPk = existante[pkField]
+        const { aEcrire, gardee } = restantes.ecarts(existante, createData)
+        for (const champ of liensNonResolus) delete aEcrire[champ]
+        if (gardee) conservees.set(meta.name, (conservees.get(meta.name) ?? 0) + 1)
+        if (resteTelleQuelle(meta.name)) {
+          if (oldPk !== null && oldPk !== undefined) map.set(oldPk, newPk)
+          skip++
+          continue
+        }
+        await isoler(async () => {
+          if (Object.keys(aEcrire).length > 0) {
+            const version = MODELES_A_VERSION_DE_FICHE.has(meta.name) ? { version: { increment: 1 } } : {}
+            await reecrireLigne(delegue(tx, meta.delegate), meta, existante, { ...aEcrire, ...version })
+          }
+          noter(newPk, suite)
+        })
       }
 
+      await parLots.vider()
       await viderLot()
 
       imported[meta.name] = count

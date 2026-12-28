@@ -22,7 +22,7 @@ import { SelecteurAnneePlanification } from "@/components/maraichage/SelecteurAn
 import { ANNEE_PLAN_MAX, dateDansAnnee, lienVue3D, lireArrosagePlan, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
 import { Box, CalendarClock, ChevronDown, Download, Droplets, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, Redo2, RotateCcw, Ruler, Undo2, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
 
-import { Button } from "@/components/ui/button"
+import { BOUTON_NOM_LONG, Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -3124,6 +3124,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                   <div className="mt-2 flex flex-wrap gap-2">
                     <Button
                       size="sm"
+                      className={BOUTON_NOM_LONG}
                       onClick={rattacherPlanchesSansParcelle}
                       disabled={!peutEcrire || rattachementEnCours}
                     >
@@ -3154,7 +3155,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                       Sans parcelle, ils n&apos;apparaissent sur le plan d&apos;aucune parcelle et leurs lots de récolte sont numérotés sans parcelle.
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
-                      <Button size="sm" onClick={rattacherArbresSansParcelle} disabled={!peutEcrire || rattachementArbresEnCours}>
+                      <Button size="sm" className={BOUTON_NOM_LONG} onClick={rattacherArbresSansParcelle} disabled={!peutEcrire || rattachementArbresEnCours}>
                         {rattachementArbresEnCours ? "Rattachement…" : `Rattacher à ${parcelleCibleArbres.nom}`}
                       </Button>
                       {/* D348 — le bandeau recouvre le haut du plan : au téléphone,

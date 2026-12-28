@@ -65,7 +65,7 @@ export function EnvoyerDocument({ type, id, numero }: { type: 'document' | 'fact
     <Dialog open={ouvert} onOpenChange={(v) => { if (!verrou.current) setOuvert(v) }}>
       <DialogContent>
         <DialogHeader><DialogTitle>Envoyer {numero}</DialogTitle><DialogDescription>Le courriel contient le PDF en pièce jointe. Les réponses vont à l’adresse de contact de votre exploitation.</DialogDescription></DialogHeader>
-        <form onSubmit={envoyer} className="space-y-4">
+        <form onChange={() => setErreur('')} onSubmit={envoyer} className="space-y-4">
           <div><Label htmlFor="commercial-destinataire">Destinataire</Label><Input id="commercial-destinataire" name="destinataire" type="email" required maxLength={254} value={destinataire} onChange={(e) => setDestinataire(e.target.value)} /></div>
           <div><Label htmlFor="commercial-message">Votre message (facultatif)</Label><Textarea id="commercial-message" name="message" maxLength={2000} value={message} onChange={(e) => setMessage(e.target.value)} /></div>
           {erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}

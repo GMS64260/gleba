@@ -30,6 +30,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/elevage/effectif", () => ({ reconstituerEffectifsLots: mocks.reconstituerEffectifsLots }))
+// Collecte du jour : l'effectif daté ne sert qu'aux saisies en retard (`pondeuses-datees.postgres.integration.test.ts`).
+vi.mock("@/lib/elevage/effectif-au-jour.server", () => ({ tetesDuLotLe: async () => null }))
 vi.mock("@/lib/prisma", () => ({
   default: {
     lotAnimaux: { findFirst: mocks.lotFindFirst },

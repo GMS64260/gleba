@@ -95,7 +95,7 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
             {operation?.fait ? "la dépense liée en comptabilité suit ce montant." : "la dépense s’enregistre seulement quand l’opération est faite."}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={enregistrer} noValidate className="space-y-4">
+        <form onChange={() => setErreur(null)} onSubmit={enregistrer} noValidate className="space-y-4">
           <div>
             <Label htmlFor="cout-operation">Coût ({symbole})</Label>
             <ChampNombre

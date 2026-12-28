@@ -236,6 +236,11 @@ export class LignesRestantes {
     }
   }
 
+  /** Le compte n'a aucune ligne de ce modèle : tout est à créer. */
+  get vide(): boolean {
+    return this.presentes.size === 0
+  }
+
   /** La ligne du fichier est-elle encore là, sous son propre identifiant ? */
   parIdentifiant(ancienPk: unknown): Ligne | undefined {
     return this.memeIdentifiant(ancienPk) ? this.libres.get(ancienPk) : undefined

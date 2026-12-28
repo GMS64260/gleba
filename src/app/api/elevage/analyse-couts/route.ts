@@ -3,7 +3,8 @@ import { chargerMontantsFigesConsommations, coutConsommation } from '@/lib/eleva
 import { requireAuthApi } from '@/lib/auth-utils'
 import { clientsVisibles } from '@/lib/blocage/http'
 import prisma from '@/lib/prisma'
-import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { reconstituerEffectifsLots, type LotEffectifResult } from '@/lib/elevage/effectif'
+import { chargerCheptelAuJour, finAnneePassee } from '@/lib/elevage/effectif-au-jour.server'
 import { chargerLignesElevage } from '@/lib/elevage/marge-atelier.server'
 import { estCompte, grouperARattacher, partagerMontant, rattacherParProduction, type LigneElevage } from '@/lib/elevage/marge-atelier'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
@@ -114,12 +115,18 @@ export async function GET(request: NextRequest) {
     // nominatives présentes, comptées une fois chacune sur leur propre espèce.
     // Revue 2026-10-20 — reconstitué pour tous les lots : la ligne par lot
     // (`data`) sert le même effectif que l'écran Lots, actif ou non.
-    const effectifsLots = await reconstituerEffectifsLots(userId, lots)
+    // QA cmy7okwdr — une année passée garde le cheptel de son 31 décembre : les
+    // arrivées et les départs venus depuis ne la concernent pas.
+    const fin = finAnneePassee(annee)
+    const cheptelFin = fin ? await chargerCheptelAuJour(userId, fin) : null
+    const lotsFin = new Map(cheptelFin?.lots.map((l) => [l.id, l])), fichesFin = new Set(cheptelFin?.animaux.map((a) => a.id))
+    const effectifsLots = cheptelFin ? new Map<number, LotEffectifResult>() : await reconstituerEffectifsLots(userId, lots)
     const effectifLot = (lot: { id: number; quantiteActuelle: number }) =>
-      effectifsLots.get(lot.id)?.effectifCalcule ?? lot.quantiteActuelle
+      cheptelFin ? lotsFin.get(lot.id)?.effectif ?? 0 : effectifsLots.get(lot.id)?.effectifCalcule ?? lot.quantiteActuelle
     for (const lot of lots) {
       const a = getAtelier(lot.especeAnimale.id, lot.especeAnimale.nom)
-      if (lot.statut === 'actif') {
+      if (cheptelFin) a.effectif += lotsFin.get(lot.id)?.collectif ?? 0
+      else if (lot.statut === 'actif') {
         const e = effectifsLots.get(lot.id)
         a.effectif += e ? e.effectifCollectif : lot.quantiteActuelle
       }
@@ -127,7 +134,7 @@ export async function GET(request: NextRequest) {
     }
     for (const animal of animals) {
       const a = getAtelier(animal.especeAnimale.id, animal.especeAnimale.nom)
-      if (animal.statut === 'actif') a.effectif += 1
+      if (cheptelFin ? fichesFin.has(animal.id) : animal.statut === 'actif') a.effectif += 1
       if (
         !animal.prixAchatInclusDansLot
         && animal.dateArrivee

@@ -145,7 +145,7 @@ function Saisie({ lotId, nom, onClose, onEnregistre }: { lotId: number; nom: str
 
   return (
     <DialogContent className="max-w-md">
-      <form onSubmit={enregistrer} className="space-y-4">
+      <form onChange={() => setErreur(null)} onSubmit={enregistrer} className="space-y-4">
         <DialogHeader>
           <DialogTitle>{nom}</DialogTitle>
           <DialogDescription>Pour les têtes sans fiche. Un abattage, une naissance ou la sortie d’un animal qui a sa fiche se note à sa place habituelle.</DialogDescription>
@@ -234,7 +234,7 @@ function Correction({ lotId, ligne, onClose, onEnregistre }: { lotId: number; li
 
   return (
     <DialogContent className="max-w-md">
-      <form onSubmit={enregistrer} className="space-y-4">
+      <form onChange={() => setErreur(null)} onSubmit={enregistrer} className="space-y-4">
         <DialogHeader>
           <DialogTitle>{nom}</DialogTitle>
           <DialogDescription>{annule ? "Annulé, ce mouvement ne comptera plus dans l’effectif ni dans les registres. Il restera lisible sur cette fiche, avec votre motif." : `${ligne.libelle}. Pour changer la date ou le nombre, annulez-le puis notez-le de nouveau.`}</DialogDescription>

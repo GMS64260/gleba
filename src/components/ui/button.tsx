@@ -55,3 +55,9 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 Button.displayName = "Button"
 
 export { Button, buttonVariants }
+
+/**
+ * Bouton qui porte un nom saisi par la ferme (compte, parcelle, arbre) : il passe à la
+ * ligne. Sur une seule, un nom long élargissait la page du téléphone (QA cmy7qaquz, 2026-12-28).
+ */
+export const BOUTON_NOM_LONG = "h-auto max-w-full whitespace-normal py-2 text-left [overflow-wrap:anywhere]"

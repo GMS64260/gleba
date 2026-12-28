@@ -8,21 +8,23 @@ import { manqueSemis, type EntreeManqueSemis, type ManqueSemis, type StockSaisi 
 import { libelleStockEstime } from "@/lib/semences/stock-effectif"
 import { accorderGraines } from "@/lib/stocks/affichage-stock-variete"
 import { formatNombre } from "@/lib/format-utils"
+import { formatGrammes } from "@/lib/semences/grammes"
 
 const graines = (n: number) => `${formatNombre(n)} ${accorderGraines(n)}`
-const grammes = (n: number) => (n > 0 && n < 0.1 ? "< 0,1 g" : `${formatNombre(n, n < 10 ? 2 : 1)} g`)
+
+const enStock = (g: number) => formatGrammes(g, "proche")
 
 /** Des grammes dits en graines, arrondis au-dessus : un manque ne tombe jamais à 0. */
 const enGraines = (g: number, parGramme: number) =>
-  `≈ ${graines(quantiteEntiereAvecMarge(g * parGramme, 0))} (${grammes(g)})`
+  `≈ ${graines(quantiteEntiereAvecMarge(g * parGramme, 0))} (${formatGrammes(g)})`
 
 function texteStock(stock: StockSaisi, parGramme?: number | null) {
   if (stock.grammes === undefined) return graines(stock.graines ?? 0)
-  if (!parGramme) return stock.graines ? libelleStockEstime(stock.grammes, stock.graines) : grammes(stock.grammes)
-  if (stock.graines) return `${graines(stock.graines)} (≈ ${grammes(stock.grammes)})`
+  if (!parGramme) return stock.graines ? libelleStockEstime(stock.grammes, stock.graines) : enStock(stock.grammes)
+  if (stock.graines) return `${graines(stock.graines)} (≈ ${enStock(stock.grammes)})`
   // Au plus près par défaut, comme `calculerBesoin` sur un poids mesuré.
   const contenues = graines(Math.floor(stock.grammes * parGramme + 1e-6))
-  return `${stock.grammes > 0 ? "≈ " : ""}${contenues} (${grammes(stock.grammes)})`
+  return `${stock.grammes > 0 ? "≈ " : ""}${contenues} (${enStock(stock.grammes)})`
 }
 
 export function AlerteManqueSemis({ manque: m }: { manque: ManqueSemis }) {
@@ -40,7 +42,7 @@ export function AlerteManqueSemis({ manque: m }: { manque: ManqueSemis }) {
     )
   }
   const parGramme = m.grainesParGramme
-  const quantite = parGramme ? (g: number) => enGraines(g, parGramme) : m.unite === "graines" ? graines : grammes
+  const quantite = parGramme ? (g: number) => enGraines(g, parGramme) : m.unite === "graines" ? graines : (g: number) => formatGrammes(g)
   const marge = `avec la marge de germination de ${m.margePct} %`
   const rouge = m.niveau === "rouge"
   return (

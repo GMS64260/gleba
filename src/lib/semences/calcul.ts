@@ -328,10 +328,11 @@ export function calculerBesoin(input: BesoinSemenceInput): BesoinSemenceResult {
     } else if (comptees > 0) {
       stockGraines = comptees
       manqueGraines = Math.max(0, besoinGraines - comptees)
-      manqueGrammes = arrondiGrammes(manqueGraines / gpg)
+      manqueGrammes = grammesPour(manqueGraines, gpg)
     } else {
       // Poids mesuré : les graines qu'il contient, au plus près.
       manqueGraines = manqueGrammes > 0 ? Math.max(1, besoinGraines - Math.floor(stockGrammes * gpg + 1e-6)) : 0
+      if (manqueGraines > 0) manqueGrammes = Math.max(manqueGrammes, grammesPour(manqueGraines, gpg))
     }
   }
 
@@ -386,4 +387,12 @@ function computeStatut(
 function arrondiGrammes(n: number, echelle = n): number {
   const precision = echelle < 1 ? 1e6 : 100
   return Math.round(n * precision) / precision
+}
+
+/**
+ * Poids à acheter pour un nombre de graines, arrondi au-dessus : au plus près, l'achat
+ * conseillé laissait la ligne « Insuffisant » (QA cmy7ph91g, 2026-12-28).
+ */
+function grammesPour(graines: number, grainesParGramme: number): number {
+  return Math.max(0, Math.ceil((graines / grainesParGramme) * 1e6 - 1e-3)) / 1e6
 }

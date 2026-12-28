@@ -69,6 +69,7 @@ import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPl
 import { estTypeArbreFruitier } from '@/lib/verger/types-arbre'
 import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
+import { refusVenteBloquee, repereBlocage, type BlocageActif } from '@/lib/blocage/blocage'
 import { avecEtatVu, vueLot } from '@/lib/api/etat-vu'
 import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, nombreArbres, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
 import { lireNoterOuverture } from '@/lib/verger/noter-sur-lot'
@@ -181,11 +182,20 @@ interface RecolteArbre extends LigneCiblee {
   conditionnement?: string | null
   /** Un arbre, ou un lot d'arbres (`lotArbres`) : l'un des deux. */
   arbre: Arbre | null
+  /** Lot bloqué à la main : seule une vente faite avant peut se noter. */
+  blocage?: BlocageActif | null
   /** Lot en stock : ce qui en limite la vente (`stock-vendable.ts`). */
   groupeVente?: string | null
   promisBoutique?: number | null
   affecteMarche?: number | null
   delaiAvantRecolte?: boolean
+}
+
+/** Sous la date de vente d'un lot bloqué : ce qui peut encore se noter, puis le refus du jour choisi. */
+function AvisBlocage({ blocage, jour }: { blocage: BlocageActif | null | undefined; jour: string }) {
+  if (!blocage) return null
+  const refus = jour ? refusVenteBloquee(blocage, jour) : null
+  return <p role="status" className="mt-1 text-sm text-amber-800">{refus ?? `${repereBlocage(blocage)}. Seule une vente faite avant ce jour peut être notée.`}</p>
 }
 
 /** Dernier jour où ce lot pouvait se vendre : aujourd'hui, ou celui de sa péremption. */
@@ -247,6 +257,8 @@ interface ProductionBois extends LigneCiblee {
   factureCouverte?: boolean
   notes: string | null
   arbre: Arbre | null
+  /** Lot bloqué à la main : seule une vente faite avant peut se noter. */
+  blocage?: BlocageActif | null
 }
 
 const DESTINATIONS_UTILISATION = [
@@ -723,8 +735,8 @@ function RecoltesFruitsSubTab() {
     setVenteData({
       client: "",
       prixKg: recolte.prixKg?.toString() || "",
-      // Lot périmé : la vente d'hier peut encore se noter, celle d'aujourd'hui non.
-      dateVente: dernierJourDeVente(recolte) < todayLocalISO() ? "" : todayLocalISO(),
+      // Lot périmé ou bloqué : la vente d'hier peut encore se noter, celle d'aujourd'hui non.
+      dateVente: recolte.blocage || dernierJourDeVente(recolte) < todayLocalISO() ? "" : todayLocalISO(),
       creerFacture: false, ...paiementVenteInitial(),
     })
     setShowVenteDialog(true)
@@ -1000,7 +1012,7 @@ function RecoltesFruitsSubTab() {
                       </TableCell>
                       <TableCell className="text-right">
                         {dispo(r) && (dispo(r)!.motif
-                          ? <span className="block text-xs text-muted-foreground">{dispo(r)!.motif === "perime" ? "Périmé : plus de livraison" : dispo(r)!.motif === "bloque" ? "Lot bloqué" : "Vente bloquée par un délai"}</span>
+                          ? <span className="block text-xs text-muted-foreground">{dispo(r)!.motif === "perime" ? "Périmé : plus de livraison" : dispo(r)!.motif === "bloque" ? (r.blocage ? repereBlocage(r.blocage) : "Lot bloqué") : "Vente bloquée par un délai"}</span>
                           : <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=fruit:${r.id}`}>Préparer un BL</Link>)}
                         {!recolteArbreAVenir(r) && (
                           <EtiquettesCaisses
@@ -1011,7 +1023,7 @@ function RecoltesFruitsSubTab() {
                           />
                         )}
                         <div className="flex items-center gap-1 justify-end">
-                          <Button disabled={r.stockDisponibleCommercial != null || recolteArbreAVenir(r) || dispo(r)?.motif === "delai" || dispo(r)?.motif === "bloque"} variant="ghost" size="sm" onClick={() => openVenteDialog(r)} title={dispo(r)?.motif === "perime" ? "Noter une vente faite avant la péremption" : "Vendre"}>
+                          <Button disabled={r.stockDisponibleCommercial != null || recolteArbreAVenir(r) || dispo(r)?.motif === "delai"} variant="ghost" size="sm" onClick={() => openVenteDialog(r)} title={dispo(r)?.motif === "perime" ? "Noter une vente faite avant la péremption" : r.blocage ? "Noter une vente faite avant le blocage" : "Vendre"}>
                             <Euro className="h-4 w-4 text-green-600" />
                           </Button>
                           <Button disabled={!peutEcrire || sortieEnCours || recolteArbreAVenir(r)} variant="ghost" size="sm" onClick={() => handleSortie(r.id, "consomme")} title="Usage interne (auto-consommation)">
@@ -1455,6 +1467,7 @@ function RecoltesFruitsSubTab() {
                 {dernierJourDeVente(selectedRecolte) < todayLocalISO() && (
                   <p className="mt-1 text-sm text-amber-800">Lot périmé depuis le {jourAffiche(selectedRecolte.datePeremption)} : seule une vente faite avant peut encore être notée.</p>
                 )}
+                <AvisBlocage blocage={selectedRecolte.blocage} jour={venteData.dateVente} />
               </div>
               <div>
                 <Label htmlFor="production-prix-kg-2">Prix/kg</Label>
@@ -1860,7 +1873,7 @@ function ProductionBoisSubTab() {
 
   const openVenteDialog = (p: ProductionBois) => {
     setSelectedProduction(p)
-    setVenteData({ clientId: "", clientNom: "", prixVente: "", dateVente: todayLocalISO(), creerFacture: false, ...paiementVenteInitial() })
+    setVenteData({ clientId: "", clientNom: "", prixVente: "", dateVente: p.blocage ? "" : todayLocalISO(), creerFacture: false, ...paiementVenteInitial() })
     setShowVenteDialog(true)
   }
 
@@ -1964,7 +1977,9 @@ function ProductionBoisSubTab() {
                       <TableCell className="text-right">{p.volumeM3 ? libelleVolumeBois(p.volumeM3) : "-"}</TableCell>
                       <TableCell className="text-right">{p.poidsKg ? libellePoidsBois(p.poidsKg) : "-"}</TableCell>
                       <TableCell className="text-right">
-                        <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=bois:${p.id}`}>Préparer un BL</Link>
+                        {p.blocage
+                          ? <span className="block text-xs text-red-700">{repereBlocage(p.blocage)}</span>
+                          : <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=bois:${p.id}`}>Préparer un BL</Link>}
                         <div className="flex justify-end gap-1">
                           {p.type === "abattage" && (
                             <Button
@@ -2271,6 +2286,7 @@ function ProductionBoisSubTab() {
                 <Label htmlFor="production-bois-date-vente">Date de vente</Label>
                 <Input id="production-bois-date-vente" type="date" required max={todayLocalISO()} value={venteData.dateVente}
                   onChange={(e) => setVenteData({ ...venteData, dateVente: e.target.value })} />
+                <AvisBlocage blocage={selectedProduction.blocage} jour={venteData.dateVente} />
               </div>
               <div>
                 <Label htmlFor="production-prix-de-vente">Prix de vente ({symbole}) *</Label>

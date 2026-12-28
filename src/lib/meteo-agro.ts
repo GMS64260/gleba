@@ -11,7 +11,7 @@ import type { ArrosageSaisi } from './irrigation/arrosages-saisis'
 import { joursSansPluieRecue, pluieSeptDerniersJours, type MeteoBilan } from './irrigation/meteo-bilan'
 import { SEUIL_PLUIE_SIGNIFICATIVE } from './irrigation/seuils'
 import { jourCivilLocalISO } from './irrigation-meteo-decision'
-import { formatNombre } from '@/lib/format-utils'
+import { formatNombre, formatPluie } from '@/lib/format-utils'
 
 // ============================================================
 // TYPES
@@ -294,8 +294,8 @@ export function genererAlertesMeteo(
         // Jour civil du serveur : en UTC, l'alerte était datée de la veille
         // entre 0 h et 2 h.
         date: jourCivilLocalISO(new Date()),
-        message: `Sécheresse : ${Math.round(precip7j)}mm en 7j, ET0 de ${Math.round(et0_7j)}mm`,
-        details: `Seulement ${Math.round(precip7j)}mm de pluie en 7 jours pour ${Math.round(et0_7j)}mm d'évapotranspiration. Pas de pluie significative prévue dans les 3 prochains jours. Prioriser l'irrigation des cultures exigeantes en eau.`,
+        message: `Sécheresse : ${formatPluie(precip7j)} en 7j, ET0 de ${Math.round(et0_7j)} mm`,
+        details: `Seulement ${formatPluie(precip7j)} de pluie en 7 jours pour ${Math.round(et0_7j)} mm d'évapotranspiration. Pas de pluie significative prévue dans les 3 prochains jours. Prioriser l'irrigation des cultures exigeantes en eau.`,
       })
     }
   }

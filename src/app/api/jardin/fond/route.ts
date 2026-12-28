@@ -28,6 +28,7 @@ import {
   resolveFond,
 } from "@/lib/fond-plan"
 import { formatNombre } from "@/lib/format-utils"
+import { refusCorpsCoupe } from "@/lib/api/corps-coupe"
 
 export const dynamic = "force-dynamic"
 
@@ -98,6 +99,8 @@ export async function POST(request: NextRequest) {
   const refusDemo = await refusSiCompteDemo(userId, MESSAGES_REFUS_DEMO.envoiFichier)
   if (refusDemo) return refusDemo
 
+  const coupe = refusCorpsCoupe(request, "10 Mo")
+  if (coupe) return coupe
   let formData: FormData
   try {
     formData = await request.formData()

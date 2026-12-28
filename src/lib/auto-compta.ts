@@ -1,7 +1,7 @@
 import { prixDuJourAliment } from '@/lib/elevage/cout-consommation'
 import { chargerHistoriqueRegimeTva, collecteTvaAu, datePaieLait } from '@/lib/comptabilite/regime-tva-historique'
 import { clientExonereDeLaVente, tauxTvaVente } from '@/lib/comptabilite/tva-vente'
-import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { arrondiEuros, prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
 import { accorderCredit } from '@/lib/comptabilite/encaissement-vente'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { montantsPaieTtc } from '@/lib/elevage/paie-lait'
@@ -554,7 +554,7 @@ export async function upsertVenteFromPaieLait(
         description:
           `Paie du lait ${moisLabel}` +
           (paie.laiterie ? ` — ${paie.laiterie}` : '') +
-          (litres != null ? ` (${Math.round(litres)} L)` : ''),
+          (litres != null ? ` (${formatNombre(litres, 2)} L)` : ''),
         quantite: litres,
         unite: litres != null ? 'L' : null,
         prixUnitaire: null,
@@ -895,7 +895,7 @@ export async function createDepenseFromConsommationAliment(
     date?: Date | string | null
   },
   tx?: AutoComptaTx,
-  avant?: { alimentId: string; quantite: number },
+  avant?: { alimentId: string; quantite: number; prixUnitaire?: number | null },
 ) {
   return inAutoComptaTransaction(tx, async (db) => {
     const aliment = await db.aliment.findUnique({
@@ -912,9 +912,14 @@ export async function createDepenseFromConsommationAliment(
           select: { montant: true },
         })
       : null
-    const montantTTC = figee
-      ? avant!.quantite === consommation.quantite ? figee.montant : arrondiEuros(consommation.quantite * figee.montant / avant!.quantite)
-      : arrondiEuros(consommation.quantite * prixDuJourAliment(aliment))
+    // Le prix gardé avec la note fait foi. Une note plus ancienne n'a que son montant,
+    // arrondi au centime : 0,12 kg à 0,46 €/kg, corrigé en 1,08 kg, passait à 0,50 €/kg.
+    const prixDuJour = prixDuJourAliment(aliment)
+    const prixGarde = avant && avant.alimentId === consommation.alimentId ? avant.prixUnitaire : null
+    const prix = prixGarde ?? (figee ? prixUnitaireDuMontant(avant!.quantite, figee.montant, prixDuJour) : prixDuJour)
+    const montantTTC = figee && avant!.quantite === consommation.quantite ? figee.montant : arrondiEuros(consommation.quantite * prix)
+    // Sans prix connu, la note suivra le prix que la ferme renseignera.
+    await db.consommationAliment.updateMany({ where: { id: consommation.id, userId }, data: { prixUnitaire: prix > 0 ? prix : null } })
 
     const suivi = await suiviDuMiroirDepense(db, { userId, sourceType: 'consommation_aliment', sourceId: consommation.id, auto: true }, montantTTC)
     await db.depenseManuelle.deleteMany({

@@ -29,6 +29,8 @@ export interface NappeInfo {
   mesures: MesureNappe[]
   niveauActuel: number | null         // mètres NGF
   profondeurActuelle: number | null    // mètres sous le sol
+  /** La profondeur publiée recopie l'altitude : elle est écartée (`profondeurRecopieeDuNiveau`). */
+  profondeurIncoherente: boolean
   tendance: 'hausse' | 'baisse' | 'stable' | 'inconnue'
   variationMensuelle: number | null   // mètres de variation sur 30j
   dateReleve: string | null           // date du dernier relevé
@@ -40,10 +42,10 @@ import { getOrFetch } from "./cache-helper"
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000 // 6 heures (la nappe varie lentement)
 
-// Préfixe `v2` : la valeur rangée est désormais une enveloppe `{ info }`, les
-// entrées de l'ancienne forme ne doivent pas être relues.
+// Préfixe `v3` : la valeur rangée est une enveloppe `{ info }`, dont la
+// profondeur est contrôlée. Les anciennes entrées ne doivent pas être relues.
 function cacheKey(lat: number, lng: number): string {
-  return `hubeau:v2:${lat.toFixed(2)},${lng.toFixed(2)}`
+  return `hubeau:v3:${lat.toFixed(2)},${lng.toFixed(2)}`
 }
 
 /**
@@ -198,6 +200,18 @@ async function fetchChroniques(codeBss: string, size: number = 30): Promise<Mesu
   }))
 }
 
+/**
+ * À repère fixe, une nappe qui monte est moins profonde. Aux Brouzils
+ * (05366X0035/PIEZO, décembre 2026), Hub'Eau publie la même valeur dans les deux
+ * champs, 30 relevés sur 30 : une altitude de 69,2 m s'affichait en profondeur.
+ * Une nappe peut affleurer à la cote de sa profondeur un jour, pas en variant.
+ */
+export function profondeurRecopieeDuNiveau(mesures: readonly MesureNappe[]): boolean {
+  const lues = mesures.filter((m) => Number.isFinite(m.niveau_nappe_eau) && Number.isFinite(m.profondeur_nappe))
+  return new Set(lues.map((m) => m.niveau_nappe_eau)).size >= 2
+    && lues.every((m) => Math.abs(m.niveau_nappe_eau - m.profondeur_nappe!) < 0.005)
+}
+
 /** Écart minimal entre les deux groupes de relevés pour parler d'une tendance (jours). */
 const ECART_MIN_TENDANCE_JOURS = 3
 
@@ -301,11 +315,13 @@ async function _fetchNappeInfoLive(lat: number, lng: number): Promise<NappeInfo 
     if (ageMesure > MAX_AGE_MS) continue
 
     const { tendance, variationMensuelle } = calculerTendance(mesures)
+    const profondeurIncoherente = profondeurRecopieeDuNiveau(mesures)
     return {
       station,
-      mesures: mesures.slice(0, 10),
+      mesures: mesures.slice(0, 10).map((m) => profondeurIncoherente ? { ...m, profondeur_nappe: null } : m),
       niveauActuel: derniereMesure.niveau_nappe_eau,
-      profondeurActuelle: derniereMesure.profondeur_nappe,
+      profondeurActuelle: profondeurIncoherente ? null : derniereMesure.profondeur_nappe,
+      profondeurIncoherente,
       tendance,
       variationMensuelle,
       dateReleve: derniereMesure.date_mesure,

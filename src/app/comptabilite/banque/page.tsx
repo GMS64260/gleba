@@ -4,7 +4,7 @@ import * as React from 'react'
 import Link from 'next/link'
 import { FAMILLES_VIREMENT as VIREMENTS } from '@/lib/comptabilite/banque/familles-virement'
 import { octetsEnBase64 } from '@/lib/comptabilite/banque/decodage-releve'
-import { Button } from '@/components/ui/button'
+import { BOUTON_NOM_LONG, Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SelectNatif } from '@/components/ui/select-natif'
@@ -625,6 +625,7 @@ export default function BanquePage() {
                       <Button
                         size="sm"
                         variant="outline"
+                        className={`${BOUTON_NOM_LONG} min-h-11 md:min-h-9`}
                         disabled={enCours}
                         onClick={() => choisirCompte(comptesReleve[0].id)}
                       >
@@ -921,7 +922,7 @@ export default function BanquePage() {
               des opérations. Cette clé sera chiffrée sur le serveur.
             </DialogDescription>
           </DialogHeader>
-          <form
+          <form onChange={() => setErreur(null)}
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault()

@@ -30,6 +30,7 @@ vi.mock('@/lib/prisma', () => {
       findFirst: mocks.depenseFindFirst,
     },
     aliment: { findUnique: mocks.alimentFindUnique },
+    consommationAliment: { updateMany: vi.fn() },
     fertilisant: { findUnique: mocks.fertilisantFindUnique },
     campagnePlantation: { findFirst: mocks.campagneFindFirst },
     regimeTvaPeriode: { findMany: mocks.regimeFindMany },
@@ -98,6 +99,16 @@ describe('invariants auto-compta élevage', () => {
         await upsertVenteFromPaieLait(tx, 'user-1', paie)
         expect(mocks.venteCreate.mock.calls[0][0].data).toMatchObject({ montantHT: 9000, tauxTVA: 0, montantTVA: 0, montant: 9000 })
       }
+    })
+
+    it('nomme les litres au centilitre, sans arrondir 4,51 L à 5 (QA cmy7pvl35)', async () => {
+      const libelle = async (litres: number) => {
+        mocks.venteCreate.mockClear()
+        await upsertVenteFromPaieLait(tx, 'user-1', { ...paie, mois: 12, laiterie: null, litres })
+        return mocks.venteCreate.mock.calls[0][0].data.description.replace(/\s/g, ' ')
+      }
+      expect(await libelle(4.51)).toBe('Paie du lait 12/2026 (4,51 L)')
+      expect(await libelle(20000)).toBe('Paie du lait 12/2026 (20 000 L)')
     })
 
     it('arrondit la TVA et le total au centime, comme le FEC', async () => {
@@ -318,6 +329,22 @@ describe('invariants auto-compta élevage', () => {
         sourceType: 'consommation_aliment',
       }),
     })
+  })
+
+  it("une quantité corrigée garde le prix au kilo d'origine, pas celui du coût arrondi", async () => {
+    mocks.alimentFindUnique.mockResolvedValue({ nom: 'Granulés', prix: 0.46, userStocks: [] })
+    const montantApres = async (quantite: number, avant: { quantite: number; montant: number; prixUnitaire: number | null }) => {
+      mocks.depenseCreate.mockClear()
+      mocks.depenseFindFirst.mockResolvedValue({ montant: avant.montant })
+      await createDepenseFromConsommationAliment('user-1', { id: 31, alimentId: 'granules', quantite }, undefined, { alimentId: 'granules', ...avant })
+      return mocks.depenseCreate.mock.calls[0][0].data.montant
+    }
+    expect(await montantApres(1.08, { quantite: 0.12, montant: 0.06, prixUnitaire: null })).toBe(0.5)
+    expect(await montantApres(1.35, { quantite: 1.08, montant: 0.5, prixUnitaire: 0.46 })).toBe(0.62)
+    // Tarif changé depuis : le prix gardé avec la note l'emporte.
+    mocks.alimentFindUnique.mockResolvedValue({ nom: 'Granulés', prix: 0.9, userStocks: [] })
+    expect(await montantApres(1.08, { quantite: 0.12, montant: 0.06, prixUnitaire: 0.46 })).toBe(0.5)
+    mocks.depenseFindFirst.mockResolvedValue(null)
   })
 
   // L'engrais est déjà une dépense à son achat : sa consommation est une

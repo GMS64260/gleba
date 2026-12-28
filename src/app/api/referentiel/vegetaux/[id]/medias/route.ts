@@ -6,6 +6,7 @@ import { stockerImageReferentiel, supprimerImagesStockees, verifierTailleImage }
 import { visibiliteReferentielPublic } from "@/lib/referentiel-public";
 import { contributionMediaSchema } from "@/lib/validations/media-referentiel";
 import { reserverContributionMedia } from "@/lib/encyclopedie/quota-medias";
+import { refusCorpsCoupe } from "@/lib/api/corps-coupe"
 
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -17,6 +18,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const espece = await prisma.espece.findFirst({ where: { AND: [{ id }, visibiliteReferentielPublic] }, select: { id: true } });
   if (!espece) return NextResponse.json({ error: "Végétal public introuvable" }, { status: 404 });
 
+  const coupe = refusCorpsCoupe(request, "8 Mo")
+  if (coupe) return coupe
   let formData: FormData;
   try { formData = await request.formData(); } catch { return NextResponse.json({ error: "Corps multipart invalide" }, { status: 400 }); }
   const file = formData.get("file");

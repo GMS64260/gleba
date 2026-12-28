@@ -89,6 +89,25 @@ it("la ruche non lue le dit, propose de réessayer, puis montre la liste vide", 
   expect(await screen.findByText(/Aucune récolte enregistrée/)).toBeTruthy()
 })
 
+// Fiche du 2026-12-28 : « 100 derniers enregistrements » au-dessus de 361 collectes.
+describe("l'historique des œufs compte les collectes affichées", () => {
+  const collectes = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 1, date: "2026-03-01T00:00:00.000Z", quantite: 10, casses: 0, sales: 0, calibre: null, notes: null, lot: null, animal: null }))
+  it.each([
+    [3, 3, "3 collectes en 2026, les plus récentes d’abord"],
+    [1, 1, "1 collecte en 2026, les plus récentes d’abord"],
+    [3, 12, "3 collectes sur 12 en 2026, les plus récentes d’abord"],
+  ])("%i lues sur %i", async (lues, total, texte) => {
+    enEchec = null
+    const reste = globalThis.fetch
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => String(url).startsWith("/api/elevage/production-oeufs") ? Response.json({ data: collectes(lues), meta: { total } }) : reste(url)))
+    m.recherche = new URLSearchParams({ sub: "oeufs" })
+    window.history.replaceState(null, "", "/elevage?sub=oeufs")
+    render(createElement(ProductionTab as ComponentType<{ year: number }>, { year: 2026 }))
+    expect(await screen.findByText(texte)).toBeTruthy()
+    expect(screen.queryByText(/100 derniers/)).toBeNull()
+  })
+})
+
 it("les livraisons et paies du lait non lues sont dites", async () => {
   enEchec = "/api/elevage/paies-lait"
   render(createElement(LivraisonLaitSubTab))

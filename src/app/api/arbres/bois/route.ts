@@ -21,6 +21,7 @@ import { refusTypeProductionBois } from "@/lib/verger/production-bois"
 import { prixFruitApi, dateRecolteApi, quantiteLotApi } from '@/lib/verger/creation-recolte'
 import { refusProductionBoisFuture } from '@/lib/verger/date-recolte-arbre'
 import { ErreurVerger } from '@/lib/verger/erreur'
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { prochainNumeroLotVerger } from '@/lib/verger/numero-lot'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { chargerAvoirsBois } from '@/lib/comptabilite/avoirs-bois.server'
@@ -119,10 +120,11 @@ export async function GET(request: NextRequest) {
     }
     const marches = await chargerMarchesDeCloture(prisma, userId, productions.flatMap(p => p.mouvementsCommerciaux.filter(m => estSortieDeCloture(m.nature)).map(m => m.id)))
     const couvertes = await facturesCouvertes(prisma, userId, vendusFactures.map(p => p.factureId))
+    const blocages = await chargerBlocages(prisma, userId, 'bois', productions.filter(p => p.statut === 'en_stock').map(p => p.id))
     // `figeCommercial` : seul un BL ou une facture interdit de corriger ou de
     // supprimer le lot ; ses usages internes s'annulent un à un.
     // `factureCouverte` : facture annulée ou couverte par des avoirs, la vente peut s'annuler.
-    return NextResponse.json(productions.map(p => ({ ...p, factureCouverte: couvertes.has(p.factureId!), avoirsTTC: Math.round((avoirsParLot.get(p.id) ?? 0) * 100) / 100, ecriture: suivi.get(String(p.id))?.ecriture, ventesCommerciales: commercial.get(p.id) ?? [],
+    return NextResponse.json(productions.map(p => ({ ...p, blocage: blocages.get(p.id) ?? null, factureCouverte: couvertes.has(p.factureId!), avoirsTTC: Math.round((avoirsParLot.get(p.id) ?? 0) * 100) / 100, ecriture: suivi.get(String(p.id))?.ecriture, ventesCommerciales: commercial.get(p.id) ?? [],
       mouvementsCommerciaux: p.mouvementsCommerciaux.map(m => ({ ...m, marche: marches.get(m.id) })),
       figeCommercial: lotVergerFigeEnListe('bois', quantiteBois(p), p.stockDisponibleCommercial, p.mouvementsCommerciaux, p._count.mouvementsCommerciaux) })))
   } catch (err) {

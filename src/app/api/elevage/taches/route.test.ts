@@ -13,17 +13,17 @@ const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
   lotFindMany: vi.fn(),
   reconstituerEffectifsLots: vi.fn(),
-  calculerTetesNonPondeuses: vi.fn(),
+  pondeusesParJour: vi.fn(),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
-// Règle pondeuse réelle (estEspecePondeuse, effectifPondeuses) ; seules les
+// Règle pondeuse réelle (estEspecePondeuse) ; seules les
 // lectures en base sont simulées.
 vi.mock("@/lib/elevage/pondeuses", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/elevage/pondeuses")>()),
   effectifsPondeursLots: vi.fn().mockResolvedValue(new Map()),
-  calculerTetesNonPondeuses: mocks.calculerTetesNonPondeuses,
 }))
+vi.mock("@/lib/elevage/pondeuses-datees.server", () => ({ pondeusesParJour: mocks.pondeusesParJour }))
 vi.mock("@/lib/elevage/effectif", () => ({ reconstituerEffectifsLots: mocks.reconstituerEffectifsLots }))
 vi.mock("@/lib/elevage/fenetre-mise-bas", () => ({ chargerFenetresMiseBas: vi.fn().mockResolvedValue([]) }))
 vi.mock("@/lib/prisma", () => ({
@@ -67,7 +67,7 @@ describe("GET /api/elevage/taches — comptes des soins à faire", () => {
     mocks.soinFindMany.mockResolvedValue([])
     mocks.lotFindMany.mockResolvedValue([])
     mocks.reconstituerEffectifsLots.mockResolvedValue(new Map())
-    mocks.calculerTetesNonPondeuses.mockResolvedValue(new Map())
+    mocks.pondeusesParJour.mockResolvedValue([{ jour: "2026-10-19", total: 0, especes: [] }])
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -146,16 +146,17 @@ describe("GET /api/elevage/taches — comptes des soins à faire", () => {
       [90, { effectifCalcule: 2 }],
       [91, { effectifCalcule: 0 }],
     ]))
-    mocks.calculerTetesNonPondeuses.mockResolvedValue(new Map([[71, 1]]))
+    mocks.pondeusesParJour.mockResolvedValue([{ jour: "2026-10-19", total: 5, especes: [{ id: "pintade_perle", nom: "Pintade perle", pondeuses: 5 }] }])
 
     const url = "http://localhost/api/elevage/taches?start=2026-10-19T00:00:00.000Z&end=2026-10-25T23:59:59.999Z"
     const json = await (await GET(new NextRequest(url))).json()
 
     expect(mocks.lotFindMany.mock.calls[0][0].where).toEqual({ userId: "user-1" })
     expect(mocks.reconstituerEffectifsLots).toHaveBeenCalledWith("user-1", [pintades, fiches, fantome])
-    expect(mocks.calculerTetesNonPondeuses.mock.calls[0][1]).toEqual([pintades, fiches])
+    // Le jour de référence : aujourd'hui, la semaine n'étant pas finie.
+    expect(mocks.pondeusesParJour).toHaveBeenCalledWith("user-1", ["2026-10-19"])
     expect(json.stats.nbLotsPondeuses).toBe(2)
-    // (4 − 1 jeune) + 2 pondeuses = 5 pondeuses × 40 % (octobre, profil standard) = 2 œufs/jour.
+    // 5 pondeuses × 40 % (octobre, profil standard) = 2 œufs/jour.
     expect(json.stats.estimationOeufsJour).toBe(2)
   })
 })

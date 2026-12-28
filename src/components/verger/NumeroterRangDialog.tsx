@@ -80,7 +80,7 @@ function Formulaire({ arbres, onClose, onFait }: { arbres: ArbreANumeroter[]; on
         <DialogTitle>Numéroter {arbres.length > 1 ? `${arbres.length} arbres` : "un arbre"}</DialogTitle>
         <DialogDescription>Les places suivent l’ordre de la liste. Un repère déjà donné à ces arbres est remplacé.</DialogDescription>
       </DialogHeader>
-      <form onSubmit={numeroter} className="space-y-4">
+      <form onChange={() => setErreur(null)} onSubmit={numeroter} className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
           <div>
             <Label htmlFor={`${id}-rang`}>Rang</Label>

@@ -30,6 +30,7 @@ import { randomUUID } from "node:crypto"
 import { formatsPhotoSansMetadonnees } from "@/lib/upload-image"
 import { dossierEnvoi, refusEnvoiFichier } from "@/lib/upload-garde"
 import { formatNombre } from "@/lib/format-utils"
+import { refusCorpsCoupe } from "@/lib/api/corps-coupe"
 
 const MAX_BYTES = 5 * 1024 * 1024
 const ALLOWED_MIME = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"])
@@ -38,6 +39,8 @@ export async function POST(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
+  const coupe = refusCorpsCoupe(request, "5 Mo")
+  if (coupe) return coupe
   let formData: FormData
   try {
     formData = await request.formData()

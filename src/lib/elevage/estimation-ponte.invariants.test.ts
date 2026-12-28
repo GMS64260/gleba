@@ -12,8 +12,10 @@ vi.mock('@/lib/elevage/effectif', () => ({
 }))
 vi.mock('@/lib/elevage/pondeuses', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/elevage/pondeuses')>()),
-  calculerTetesNonPondeuses: vi.fn().mockResolvedValue(new Map()),
   effectifsPondeursLots: vi.fn().mockResolvedValue(new Map()),
+}))
+vi.mock('@/lib/elevage/pondeuses-datees.server', () => ({
+  pondeusesParJour: vi.fn(async (_userId: string, jours: string[]) => jours.map((jour) => ({ jour, total: 100, especes: [{ id: 'marans', nom: 'Marans', pondeuses: 100 }] }))),
 }))
 vi.mock('@/lib/elevage/fenetre-mise-bas', () => ({
   chargerFenetresMiseBas: vi.fn().mockResolvedValue([]),

@@ -3007,6 +3007,8 @@ model ConsommationAliment {
   animal    Animal?     @relation(fields: [animalId], references: [id], onDelete: SetNull)
   date      DateTime    @default(now()) @map("date")
   quantite  Float       @map("quantite") // kg
+  /// €/kg le jour où la distribution a été notée. Nul : aucun prix connu, ou note antérieure au 2026-12-28.
+  prixUnitaire Float?   @map("prix_unitaire")
   notes     String?     @map("notes")
   createdAt DateTime    @default(now()) @map("created_at")
 

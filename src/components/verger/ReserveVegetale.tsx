@@ -236,7 +236,7 @@ function useEnvoi() {
     }
     return null
   }
-  return { envoi, erreur, envoyer }
+  return { envoi, erreur, setErreur, envoyer }
 }
 
 /** Une liste d'un des deux formulaires ; `null` tant qu'elle n'est pas lue. Sans adresse, rien n'est lu. */
@@ -253,7 +253,7 @@ type ArbreSource = ArbreChoix & { espece: string | null; variete: string | null;
 
 function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lot: LotMateriel | null; onClose: () => void; onFait: () => void }) {
   const { toast } = useToast()
-  const { envoi, erreur, envoyer } = useEnvoi()
+  const { envoi, erreur, setErreur, envoyer } = useEnvoi()
   const [saisie, setSaisie] = React.useState(() => {
     const jour = todayLocalISO()
     return {
@@ -303,7 +303,7 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
         <DialogTitle className="pr-6">{lot ? `Modifier « ${lot.nom} »` : mots.titre}</DialogTitle>
         <DialogDescription>{nature === "bouture" ? "Le lot reste en pépinière jusqu’au repiquage : aucun arbre n’est créé." : "Le lot reste en réserve jusqu’à son utilisation."}</DialogDescription>
       </DialogHeader>
-      <form onSubmit={enregistrer} className="space-y-3">
+      <form onChange={() => setErreur(null)} onSubmit={enregistrer} className="space-y-3">
         <ListesNonLues listes={nature === "porte_greffe" ? references.listes : sources.listes} />
         {nature !== "porte_greffe" && (arbres.length > 0 || sourceAbsente) && (
           <div>
@@ -374,7 +374,7 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
 }
 
 function NoterGeste({ lot, porteGreffes, onClose, onFait }: { lot: LotMateriel; porteGreffes: LotMateriel[]; onClose: () => void; onFait: () => void }) {
-  const { envoi, erreur, envoyer } = useEnvoi()
+  const { envoi, erreur, setErreur, envoyer } = useEnvoi()
   const [bilan, setBilan] = React.useState(lot.bilan)
   const [fait, setFait] = React.useState<string | null>(null)
   const gestes = MOUVEMENTS_PAR_NATURE[lot.nature]
@@ -418,7 +418,7 @@ function NoterGeste({ lot, porteGreffes, onClose, onFait }: { lot: LotMateriel; 
         <DialogTitle className="pr-6">« {lot.nom} »</DialogTitle>
         <DialogDescription>{phraseSolde(lot.nature, bilan)}, sur {lot.quantiteInitiale} au départ.</DialogDescription>
       </DialogHeader>
-      <form onSubmit={enregistrer} className="space-y-3">
+      <form onChange={() => setErreur(null)} onSubmit={enregistrer} className="space-y-3">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <Label htmlFor={`${id}-type`}>Geste *</Label>

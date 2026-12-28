@@ -11,6 +11,14 @@ export function formatNombre(valeur: number, decimales = 0): string {
 }
 
 /**
+ * Hauteur de pluie : une décimale au plus. Arrondie au millimètre, une pluie de
+ * 0,4 mm s'affichait « +0mm prévus » et 9,9 mm devenaient 10.
+ */
+export function formatPluie(mm: number): string {
+  return `${formatNombre(mm, 1)} mm`
+}
+
+/**
  * Texte prêt pour un PDF. Les polices standard de pdfkit (Helvetica, codage
  * WinAnsi) n'ont pas l'espace fine insécable que le français met entre les
  * milliers : 1 200 kg s'imprimait « 1 /200 kg ». L'espace insécable classique

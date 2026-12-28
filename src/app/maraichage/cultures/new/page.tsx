@@ -441,7 +441,12 @@ export default function NewCulturePage() {
   const [datesSaisies, setDatesSaisies] = React.useState(false)
   const marquerSaisie = React.useCallback((champ: ChampSaisi) => {
     saisiesManuellesRef.current.add(champ)
-    if ((CHAMPS_DATE as readonly string[]).includes(champ)) setDatesSaisies(true)
+    if (!(CHAMPS_DATE as readonly string[]).includes(champ)) return
+    setDatesSaisies(true)
+    // Semis, plantation ou récolte : le message (« cycle décalé de 63 j… »)
+    // décrivait les dates d'avant cette saisie (QA cmy7nre7s, la plantation
+    // d'un ail le laissait affiché).
+    setDateSemisInfo(null)
   }, [])
   const appliquerCycleItp = React.useCallback(
     (itp: ITPData, year: number) => {
@@ -1119,7 +1124,6 @@ export default function NewCulturePage() {
                               const date = e.target.value ? new Date(e.target.value) : null
                               marquerSaisie("dateSemis")
                               field.onChange(date)
-                              setDateSemisInfo(null)
                               // Antidater est le geste de qui enregistre un
                               // semis déjà en terre : la case suit la saisie.
                               if (cocherApresSaisieManuelle(date)) {

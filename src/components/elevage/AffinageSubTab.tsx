@@ -49,6 +49,8 @@ type LotCave = {
   piecesEntieres?: number | null
   /** Le lot contient une traite écartée depuis sa fabrication. */
   avertissementLait?: string | null
+  /** Lot bloqué à la main, lui-même ou par une de ses traites. */
+  blocage?: string | null
   /** Où sont parties les pièces d'un lot au lait écarté. */
   sortiesLaitEcarte?: SortieFromageFaite[]
   // Prix moyen constaté des ventes du lot, dans leur unité (règle :
@@ -255,6 +257,7 @@ export function AffinageSubTab() {
                     <td className="p-2 font-mono text-xs">
                       {l.numeroLot}
                       <span className="block font-sans"><LienSuiviLot type="fromage" id={l.id} nom={l.numeroLot} /></span>
+                      {l.blocage && <span className="mt-0.5 block max-w-64 font-sans text-xs text-red-700">{l.blocage}</span>}
                       {l.avertissementLait && (
                         <span className="mt-0.5 block max-w-56 font-sans text-xs text-amber-700" data-testid="lait-ecarte">{l.avertissementLait}</span>
                       )}
@@ -448,7 +451,7 @@ export function DialogueDateLimiteLot(props: {
             Fabriqué le {lot ? libelleJourCivil(lot.dateFabrication, { day: "2-digit", month: "2-digit", year: "numeric" }) : ""}. Laissez la date vide pour la retirer.
           </DialogDescription>
         </DialogHeader>
-        <form noValidate onSubmit={(e) => { e.preventDefault(); void enregistrer() }} className="space-y-3">
+        <form onChange={() => setErreur(null)} noValidate onSubmit={(e) => { e.preventDefault(); void enregistrer() }} className="space-y-3">
           <ChampDateLimiteFromage
             id="cave-date-limite"
             type={type}

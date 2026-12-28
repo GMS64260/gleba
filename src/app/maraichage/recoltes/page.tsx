@@ -1,6 +1,7 @@
 "use client"
 
 import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
+import { refusVenteBloquee, repereBlocage, type BlocageActif } from "@/lib/blocage/blocage"
 import { devisePieceAffichage, formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
 import { listeVide } from "@/lib/elevage/liste-non-chargee"
 import { useDevise } from "@/hooks/use-devise"
@@ -118,6 +119,7 @@ interface RecolteWithRelations extends PieceAvecDevise {
   produitsBoutique?: Array<{ id: number }>
   /** Lot dont le stock vit en boutique, hors du stock de l'espèce (même règle que lui, servie par `GET /api/recoltes`). */
   horsStock?: boolean
+  blocage?: BlocageActif | null
   /** Unité figée à la saisie ; null = kg (lignes antérieures au 2026-08-20). */
   unite: string | null
   statut: string
@@ -377,15 +379,15 @@ export default function RecoltesPage() {
       // la boutique) : jamais le barème indicatif ni un prix au kilo pour des tiges.
       prixKg: String(prixProposeDeVente(recolte.valorisation) ?? ""),
       quantiteVendue: recolte.quantite.toString(),
-      dateVente: jourLocalISO(new Date()),
+      dateVente: recolte.blocage ? "" : jourLocalISO(new Date()),
       creerFacture: false,
     })
     setShowVenteDialog(true)
   }
 
-  // Même règle que le serveur : un lot périmé se vend encore s'il l'a été à temps.
-  const ventePerimee = selectedRecolte && venteData.dateVente
-    ? refusVentePeremption(selectedRecolte.datePeremption, venteData.dateVente)
+  // Même règle que le serveur : un lot périmé ou bloqué se note vendu s'il l'a été à temps.
+  const refusJourVente = selectedRecolte && venteData.dateVente
+    ? refusVenteBloquee(selectedRecolte.blocage, venteData.dateVente) ?? refusVentePeremption(selectedRecolte.datePeremption, venteData.dateVente)
     : null
 
   const handleVendre = async () => {
@@ -865,7 +867,9 @@ export default function RecoltesPage() {
                               )}
                             </TableCell>
                             <TableCell className="text-right">
-                              <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=recolte:${r.id}`}>Préparer un BL</Link>
+                              {r.blocage
+                                ? <span className="block text-xs text-red-700">{repereBlocage(r.blocage)}</span>
+                                : <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=recolte:${r.id}`}>Préparer un BL</Link>}
                               <div className="flex flex-wrap justify-end gap-1">
                                 <BoutonPartagerRecolte recolteId={r.id} />
                                 <EtiquettesCaisses
@@ -1174,9 +1178,11 @@ export default function RecoltesPage() {
                     max={jourLocalISO(new Date())}
                     value={venteData.dateVente}
                     onChange={(e) => setVenteData({ ...venteData, dateVente: e.target.value })}
-                    aria-describedby={ventePerimee ? "vente-peremption" : undefined}
+                    aria-describedby={refusJourVente ? "vente-jour-refus" : undefined}
                   />
-                  {ventePerimee && <p id="vente-peremption" role="status" className="mt-1 text-sm text-amber-800">{ventePerimee}</p>}
+                  {refusJourVente
+                    ? <p id="vente-jour-refus" role="status" className="mt-1 text-sm text-amber-800">{refusJourVente}</p>
+                    : selectedRecolte.blocage && <p className="mt-1 text-sm text-amber-800">{repereBlocage(selectedRecolte.blocage)}. Seule une vente faite avant ce jour peut être notée.</p>}
                 </div>
                 {venteData.prixKg && venteData.quantiteVendue && (
                   <div className="p-3 bg-blue-50 rounded-lg">

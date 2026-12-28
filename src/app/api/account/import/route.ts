@@ -20,8 +20,8 @@ import { refusSiPasProprietaire } from "@/lib/exploitation/garde-session"
 import { messageCompteDejaRempli } from "@/lib/portabilite/compte-deja-rempli"
 import { ErreurCompteDejaRempli, importAccount, isValidExportPayload } from "@/lib/account-transfer"
 import { MESSAGES_REFUS_DEMO, refusSiCompteDemo } from "@/lib/demo-garde"
-
-const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50 Mo
+import { refusCorpsCoupe } from "@/lib/api/corps-coupe"
+import { lireTexteSauvegarde, SauvegardeTropGrosse } from "@/lib/portabilite/lire-sauvegarde.server"
 
 export async function POST(request: NextRequest) {
   const { error, session } = await requireAuthApi(request)
@@ -32,6 +32,9 @@ export async function POST(request: NextRequest) {
   // Ni la ferme de démonstration partagée, que l'import remplirait pour tous.
   const refusDemo = await refusSiCompteDemo(session!.user.id, MESSAGES_REFUS_DEMO.importer)
   if (refusDemo) return refusDemo
+  // L’écran compresse les grosses sauvegardes : ce qui dépasse vient d’un navigateur trop ancien.
+  const tropGros = refusCorpsCoupe(request, "10 Mo par envoi", "Votre navigateur n’a pas pu compresser cette sauvegarde. Mettez-le à jour ou utilisez-en un autre, puis recommencez. Taille")
+  if (tropGros) return tropGros
 
   try {
     const { searchParams } = new URL(request.url)
@@ -42,17 +45,11 @@ export async function POST(request: NextRequest) {
     if (!file) {
       return NextResponse.json({ error: "Aucun fichier fourni" }, { status: 400 })
     }
-    if (file.size > MAX_FILE_SIZE) {
-      return NextResponse.json(
-        { error: "Fichier trop volumineux (max 50 Mo)" },
-        { status: 413 },
-      )
-    }
-
     let payload: unknown
     try {
-      payload = JSON.parse(await file.text())
-    } catch {
+      payload = JSON.parse(await lireTexteSauvegarde(file))
+    } catch (e) {
+      if (e instanceof SauvegardeTropGrosse) return NextResponse.json({ error: "Fichier trop volumineux (max 50 Mo)" }, { status: 413 })
       return NextResponse.json({ error: "Format JSON invalide" }, { status: 400 })
     }
 

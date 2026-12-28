@@ -18,6 +18,7 @@ import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { chargerPrixVentesMoyens, valoriserLot } from '@/lib/recolte/valorisation'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
 
 // GET /api/recoltes
 export async function GET(request: NextRequest) {
@@ -150,8 +151,10 @@ export async function GET(request: NextRequest) {
     // l'unité du lot, catalogue et barème pour des kilos du catalogue. La
     // source est toujours dite (`aucune` = non valorisé) ; null = lot sorti.
     const couvertes = await facturesCouvertes(prisma, session!.user.id, recoltes.map((r) => r.factureId))
+    const blocages = await chargerBlocages(prisma, session!.user.id, 'recolte', recoltes.filter((r) => r.statut === 'en_stock').map((r) => r.id))
     const recoltesValorisees = recoltes.map((r) => ({
       ...r,
+      blocage: blocages.get(r.id) ?? null,
       horsStock: horsStock.has(r.id),
       // Facture annulée ou couverte par des avoirs : la vente peut s'annuler, le lot revient en stock.
       factureCouverte: couvertes.has(r.factureId!),

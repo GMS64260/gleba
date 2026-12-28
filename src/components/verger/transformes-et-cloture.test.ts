@@ -56,6 +56,12 @@ it("un lot périmé à la date choisie bloque l'envoi et se signale ; une date a
   await waitFor(() => expect(envois).toHaveLength(1))
 })
 
+it("un lot bloqué se reconnaît dans la liste, avant d'être choisi", async () => {
+  lots = [{ ...base, bloque: true }]
+  render(createElement(TransformationDialog, { open: true, onOpenChange: () => {} }))
+  expect((await screen.findByRole("option", { name: /lot bloqué/ })).textContent).toContain("8 kg")
+})
+
 it("un don de clôture se lit en clair, mène au bilan du marché et ne propose pas d'annuler", async () => {
   lots = [{ ...base, stockDisponibleCommercial: 5, mouvementsCommerciaux: [
     { id: "m1", nature: "caisse_don", quantite: 2, unite: "kg", date: "2026-10-02T00:00:00.000Z", notes: null, marche: { nom: "Marché fictif", href: "/caisse/sessions/s1" } },

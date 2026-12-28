@@ -25,7 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Button } from "@/components/ui/button"
+import { BOUTON_NOM_LONG, Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -856,7 +856,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       {ailleurs && (
         <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border border-lin bg-papier px-3 py-2 text-sm">
           <span className="min-w-0 break-words">Travail noté sur « {ailleurs.nom} », pas sur l’arbre de cette liste.</span>
-          <Button variant="outline" size="sm" className="h-11" onClick={() => { setArbreFiltreId(ailleurs.id); setAilleurs(null) }}>
+          <Button variant="outline" size="sm" className={`${BOUTON_NOM_LONG} min-h-11`} onClick={() => { setArbreFiltreId(ailleurs.id); setAilleurs(null) }}>
             Voir l’historique de {ailleurs.nom}
           </Button>
         </div>

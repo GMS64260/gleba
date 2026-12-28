@@ -58,8 +58,8 @@ describe('stockSemencesEffectifG', () => {
 })
 
 describe('libelleStockEstime', () => {
-  it('formate « ≈ 0,09 g (estimé à partir de 30 graines) »', () => {
-    expect(libelleStockEstime(30 / 325, 30)).toBe('≈ 0,09 g (estimé à partir de 30 graines)')
+  it('formate « ≈ 0,092 g (estimé à partir de 30 graines) »', () => {
+    expect(libelleStockEstime(30 / 325, 30)).toBe('≈ 0,092 g (estimé à partir de 30 graines)')
   })
   it('accorde « graine » au singulier', () => {
     expect(libelleStockEstime(0.5, 1)).toBe('≈ 0,5 g (estimé à partir de 1 graine)')

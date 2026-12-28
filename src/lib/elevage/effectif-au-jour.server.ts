@@ -25,8 +25,10 @@ const REPRISE = 'Reprise de l’affectation existante'
 const dansLeFutur = (jour: string) => apresDemain(new Date(jour))
 
 export type LotAuJour = Omit<LotDate, 'faits'> & EffectifAuJour
-export async function chargerCheptelAuJour(userId: string, jour: string, db: Db = prisma): Promise<{ lots: LotAuJour[]; animaux: ContenuInventaire['animaux']; total: number }> {
-  const aujourdhui = [todayLocalISO(), jour].sort()[1]
+export type CheptelAuJour = { lots: LotAuJour[]; animaux: ContenuInventaire['animaux']; total: number }
+
+/** Une seule lecture en base, pour autant de jours que l'on veut. */
+export async function lireCheptelDate(userId: string, db: Db = prisma): Promise<(jour: string) => CheptelAuJour> {
   const [{ lots, lotDeLaFiche }, fiches] = await Promise.all([
     chargerFaitsLots(userId, db),
     db.animal.findMany({
@@ -36,23 +38,30 @@ export async function chargerCheptelAuJour(userId: string, jour: string, db: Db 
     }),
   ])
   const noms = new Map(lots.map((l) => [l.id, l.nom]))
-  const animaux = fiches
-    .filter((a) => jourDe(a.dateArrivee ?? a.dateNaissance ?? a.createdAt)! <= jour && (a.statut === 'actif' || (a.dateSortie !== null && jourDe(a.dateSortie)! > jour)))
-    .map((a) => ({ id: a.id, identifiant: a.identifiant, nom: a.nom, espece: a.especeAnimale.nom, sexe: a.sexe, lot: noms.get(lotDeLaFiche(a.id, jour) ?? -1) ?? null }))
-  const parId = new Map(animaux.map((a) => [a.id, a]))
-  const presents = lots.flatMap(({ faits, ...l }) => {
-    const e = effectifAuJour(faits, jour, aujourdhui)
-    // Un lot ouvert à zéro reste proposé : on peut y trouver des têtes en comptant.
-    if (!e || (e.maximum === 0 && l.statut !== 'actif')) return []
-    // Mise dans le lot plus tard, une fiche qui « en faisait partie » nomme une tête
-    // que le lot comptait déjà : sans cela, l'animal comptait deux fois ce jour-là.
-    const nommees = [...new Set(faits.fiches.filter((f) => f.entree > jour && !f.ajoutee).map((f) => f.animalId))]
-      .flatMap((id) => { const a = id === undefined || lotDeLaFiche(id, jour) === l.id ? undefined : parId.get(id); return a ? [a] : [] }).slice(0, e.collectif)
-    for (const a of nommees) a.lot ??= l.nom
-    return [{ ...l, ...e, nominatifs: e.nominatifs + nommees.length, collectif: e.collectif - nommees.length }]
-  })
-  return { lots: presents, animaux, total: presents.reduce((s, l) => s + l.collectif, 0) + animaux.length }
+  return (jour) => {
+    const aujourdhui = [todayLocalISO(), jour].sort()[1]
+    const animaux = fiches
+      .filter((a) => jourDe(a.dateArrivee ?? a.dateNaissance ?? a.createdAt)! <= jour && (a.statut === 'actif' || (a.dateSortie !== null && jourDe(a.dateSortie)! > jour)))
+      .map((a) => ({ id: a.id, identifiant: a.identifiant, nom: a.nom, espece: a.especeAnimale.nom, sexe: a.sexe, lot: noms.get(lotDeLaFiche(a.id, jour) ?? -1) ?? null }))
+    const parId = new Map(animaux.map((a) => [a.id, a]))
+    const presents = lots.flatMap(({ faits, ...l }) => {
+      const e = effectifAuJour(faits, jour, aujourdhui)
+      // Un lot ouvert à zéro reste proposé : on peut y trouver des têtes en comptant.
+      if (!e || (e.maximum === 0 && l.statut !== 'actif')) return []
+      // Mise dans le lot plus tard, une fiche qui « en faisait partie » nomme une tête
+      // que le lot comptait déjà : sans cela, l'animal comptait deux fois ce jour-là.
+      const nommees = [...new Set(faits.fiches.filter((f) => f.entree > jour && !f.ajoutee).map((f) => f.animalId))]
+        .flatMap((id) => { const a = id === undefined || lotDeLaFiche(id, jour) === l.id ? undefined : parId.get(id); return a ? [a] : [] }).slice(0, e.collectif)
+      for (const a of nommees) a.lot ??= l.nom
+      return [{ ...l, ...e, nominatifs: e.nominatifs + nommees.length, collectif: e.collectif - nommees.length }]
+    })
+    return { lots: presents, animaux, total: presents.reduce((s, l) => s + l.collectif, 0) + animaux.length }
+  }
 }
+export const chargerCheptelAuJour = async (userId: string, jour: string, db: Db = prisma): Promise<CheptelAuJour> => (await lireCheptelDate(userId, db))(jour)
+
+/** Le 31 décembre d'une année passée ; `null` pour l'année en cours, dont le cheptel est celui d'aujourd'hui. */
+export const finAnneePassee = (annee: number): string | null => (annee < Number(todayLocalISO().slice(0, 4)) ? `${annee}-12-31` : null)
 
 async function lireFaits(tx: Db, userId: string, lotId: number): Promise<LotDate> {
   const { lots: [lot] } = await chargerFaitsLots(userId, tx, [lotId])
@@ -137,6 +146,17 @@ async function lotOuvert(tx: Db, userId: string, lotId: number): Promise<LotDate
 export async function tetesSortablesLe(tx: Db, userId: string, lotId: number, date: Date): Promise<number> {
   const { faits } = await lireFaits(tx, userId, lotId), jour = jourDe(date)!
   return tetesRetirables(faits, jour, [todayLocalISO(), jour].sort()[1])
+}
+
+/**
+ * Têtes d'un lot un jour passé, borne haute : de quoi juger une saisie en retard.
+ * `null` : le jour même, ou un lot qui n'était pas là.
+ */
+export async function tetesDuLotLe(userId: string, lotId: number, date: Date, db: Db = prisma): Promise<number | null> {
+  const jour = jourDe(date)!, aujourdhui = todayLocalISO()
+  if (jour >= aujourdhui) return null
+  const { lots: [lot] } = await chargerFaitsLots(userId, db, [lotId])
+  return (lot && effectifAuJour(lot.faits, jour, aujourdhui)?.maximum) ?? null
 }
 
 const effectifActuel = async (tx: Db, userId: string, lotId: number) => {
@@ -262,9 +282,12 @@ export async function mortalitesLots(userId: string, annee: number, filiere?: st
   const morts = (await mouvementsEffectifRegistre(userId, annee)).filter((m) => m.nature === 'mort' && (!filiere || m.filiere === filiere)).map((m) => ({ ...m, quantite: -m.quantite }))
   const ids = [...new Set(morts.map((m) => m.lotId))]
   if (ids.length === 0) return { morts, tetes: 0, presentes: 0 }
+  const tetes = morts.reduce((s, m) => s + m.quantite, 0), fin = finAnneePassee(annee)
+  // Les têtes d'aujourd'hui, arrivées ou parties depuis, ne disent rien d'une année passée.
+  if (fin) return { morts, tetes, presentes: (await chargerCheptelAuJour(userId, fin)).lots.reduce((s, l) => s + (ids.includes(l.id) ? l.collectif : 0), 0) }
   const lots = await prisma.lotAnimaux.findMany({ where: { userId, id: { in: ids }, statut: 'actif' }, select: { id: true, quantiteInitiale: true, quantiteActuelle: true } })
   const effectifs = await reconstituerEffectifsLots(userId, lots)
-  return { morts, tetes: morts.reduce((s, m) => s + m.quantite, 0), presentes: [...effectifs.values()].reduce((s, e) => s + e.effectifCollectif, 0) }
+  return { morts, tetes, presentes: [...effectifs.values()].reduce((s, e) => s + e.effectifCollectif, 0) }
 }
 
 /** Fige le cheptel d'un jour : ce que Gleba calcule, ce qui a été compté, et les écarts. */

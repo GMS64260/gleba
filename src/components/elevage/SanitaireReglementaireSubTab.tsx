@@ -2301,7 +2301,7 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
           <DialogTitle>Corriger le lot {correction?.stock.numeroLot}</DialogTitle>
           <DialogDescription>{correction?.stock.produit?.nom}. Les soins déjà enregistrés sur ce lot ne changent pas ; la correction est notée sur le lot.</DialogDescription>
         </DialogHeader>
-        {correction && <form onSubmit={corrigerLot} className="space-y-3">
+        {correction && <form onChange={() => setErreurCorrection(null)} onSubmit={corrigerLot} className="space-y-3">
           <div><Label htmlFor="correction-quantite">Quantité en stock ({correction.stock.unite})</Label><ChampDecimal id="correction-quantite" value={correction.quantite} onValeur={(quantite) => setCorrection((c) => c && { ...c, quantite })} /></div>
           <div><Label htmlFor="correction-peremption">Péremption</Label><Input id="correction-peremption" name="peremption" type="date" value={correction.datePeremption} onChange={(ev) => { const datePeremption = ev.target.value; setCorrection((c) => c && { ...c, datePeremption }) }} /></div>
           {erreurCorrection && <p role="alert" className="text-sm text-destructive">{erreurCorrection}</p>}

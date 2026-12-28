@@ -16,6 +16,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFicheP
 import { productionOeufsSchema } from '@/lib/validations/elevage-production-oeufs'
 import { seuilCollecteMaxJour } from '@/lib/elevage/taux-ponte'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { tetesDuLotLe } from '@/lib/elevage/effectif-au-jour.server'
 import { Prisma } from '@prisma/client'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { refusModificationCollecteEntamee } from '@/lib/elevage/stock-oeufs'
@@ -86,14 +87,18 @@ type ProductionOeufModif = {
  * `quantiteActuelle`, qui dérive : la mort d'une fiche nominative rattachée ne
  * le décrémente pas (lot démo 71 : 5 contre 4). `seuilCollecteMaxJour` rend
  * null pour un effectif nul : pas de plafond.
+ *
+ * QA cmy7okwdr — une collecte saisie en retard se juge sur les têtes présentes
+ * ce jour-là : des poules vendues depuis avaient bien pondu.
  */
 async function refusCollecteHorsPlafond(
   userId: string,
   lot: LotPlafond,
   quantite: number,
+  date: Date,
 ): Promise<NextResponse | null> {
-  const effectifs = await reconstituerEffectifsLots(userId, [lot])
-  const effectif = effectifs.get(lot.id)?.effectifCalcule ?? lot.quantiteActuelle
+  const effectif = await tetesDuLotLe(userId, lot.id, date)
+    ?? (await reconstituerEffectifsLots(userId, [lot])).get(lot.id)?.effectifCalcule ?? lot.quantiteActuelle
   const seuil = seuilCollecteMaxJour(effectif, lot.especeAnimale?.nom ?? null)
   if (seuil == null || quantite <= seuil) return null
   return NextResponse.json(
@@ -249,7 +254,7 @@ async function creer(request: NextRequest) {
       }
       // Plafond de ponte plausible : voir `refusCollecteHorsPlafond`.
       if (!overrideCoherence) {
-        const refus = await refusCollecteHorsPlafond(session.user.id, lot, quantite)
+        const refus = await refusCollecteHorsPlafond(session.user.id, lot, quantite, date ?? new Date())
         if (refus) return refus
       }
 
@@ -401,7 +406,7 @@ export async function PATCH(request: NextRequest) {
         select: LOT_PLAFOND_SELECT,
       })
       if (!lot) return NextResponse.json({ error: 'Lot introuvable' }, { status: 404 })
-      const refus = await refusCollecteHorsPlafond(session.user.id, lot, quantiteCible)
+      const refus = await refusCollecteHorsPlafond(session.user.id, lot, quantiteCible, updateData.date ?? existing.date)
       if (refus) return refus
     }
 

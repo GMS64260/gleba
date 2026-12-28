@@ -5,6 +5,7 @@
 
 import { describe, it, expect } from 'vitest'
 import {
+  libellePondeuses,
   resolvePonteRef,
   tauxPonteJour,
   oeufsAttendusJour,
@@ -37,6 +38,24 @@ describe('resolvePonteRef', () => {
     expect(resolvePonteRef(undefined)).toBe('pondeuse_standard')
     expect(resolvePonteRef('')).toBe('pondeuse_standard')
     expect(resolvePonteRef('Poule')).toBe('pondeuse_standard')
+  })
+})
+
+describe('libellePondeuses', () => {
+  it('ne montre la moyenne que si le cheptel a changé dans la période', () => {
+    expect(libellePondeuses(32, 32)).toBe('32 pondeuses')
+    expect(libellePondeuses(32, 14.9)).toBe('32 pondeuses, 14,9 en moyenne')
+    expect(libellePondeuses(1, null)).toBe('1 pondeuse')
+    expect(libellePondeuses(0, 8)).toBe('0 pondeuse, 8 en moyenne')
+  })
+})
+
+describe('période attendue', () => {
+  it('ne déborde pas sur le mois suivant quand la fin est à 23 h 59', () => {
+    // 25 au 31 décembre : décembre seul. Un huitième jour y mêlait janvier.
+    expect(tauxPonteAttenduPeriode('Marans', new Date(2025, 11, 25), new Date(2025, 11, 31, 23, 59, 59, 999))).toBe(20)
+    // Le retour à l'heure d'hiver ajoute une heure à la semaine, pas un jour.
+    expect(oeufsAttendusPeriode(100, 'Marans', new Date(2025, 9, 25), new Date(2025, 9, 31, 23, 59, 59, 999))).toBe(280)
   })
 })
 

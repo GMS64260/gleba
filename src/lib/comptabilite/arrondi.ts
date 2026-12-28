@@ -31,3 +31,12 @@ export function lignesAuCentime<K extends string, T extends { [P in K]: number |
   }
   return lignes.map((ligne) => champs.reduce(auCentime, ligne))
 }
+
+/**
+ * Prix unitaire derrière un montant arrondi au centime : celui qu'on connaît s'il
+ * redonne ce montant, sinon le quotient. Le quotient seul fait passer 0,46 €/kg
+ * à 0,50 pour 0,12 kg, et l'écart suit toutes les corrections de quantité.
+ */
+export function prixUnitaireDuMontant(quantite: number, montant: number, connu: number | null | undefined): number {
+  return connu != null && arrondiEuros(quantite * connu) === arrondiEuros(montant) ? connu : montant / quantite
+}
