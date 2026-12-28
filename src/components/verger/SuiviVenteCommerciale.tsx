@@ -1,10 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { formatNombre } from '@/lib/format-utils'
+import { useDevise } from '@/hooks/use-devise'
+import { formatMontantDevise, formatNombre } from '@/lib/format-utils'
+import type { Devise } from '@/lib/territoires'
 import type { VenteCommercialeVerger } from '@/lib/verger/suivi-commercial-types'
 
-const argent = (montant: number, devise: string) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(montant)
+const argent = (montant: number, devise: string) => formatMontantDevise(montant, devise as Devise)
 
 export function QuantiteCommerciale({ vente }: { vente: VenteCommercialeVerger }) {
   return <><span>{formatNombre(vente.quantiteNette, 3)} {vente.unite}</span>
@@ -33,7 +35,10 @@ export function PiecesCommerciales({ vente }: { vente: VenteCommercialeVerger })
 }
 
 export function RevenusProductions({ direct, commercial, className }: { direct: number; commercial: VenteCommercialeVerger[]; className?: string }) {
-  const montants = new Map<string, number>([['EUR', direct]])
+  // Une vente directe est notée dans la monnaie de la ferme ; une pièce porte la sienne.
+  const devise = useDevise()
+  if (devise === null) return <div className={className}>—</div>
+  const montants = new Map<string, number>([[devise, direct]])
   for (const vente of commercial) if (vente.revenuTTC != null) montants.set(vente.devise, (montants.get(vente.devise) ?? 0) + vente.revenuTTC)
   const aVerifier = commercial.filter(vente => vente.revenuTTC == null).length
   return <div className={className}>

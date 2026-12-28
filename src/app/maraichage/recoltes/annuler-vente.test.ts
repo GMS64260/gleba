@@ -60,3 +60,10 @@ it("sans accord, rien ne part ; un refus de Gleba est montré", async () => {
   fireEvent.click(bouton)
   await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Annulation refusée", description: "Cette pièce a des règlements." })))
 })
+
+it("lecture en panne : aucun « 0 kg en stock », la page dit qu'elle n'a pas pu lire", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.startsWith("/api/recoltes") ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json({ data: [] }))))
+  render(createElement(RecoltesPage))
+  expect((await screen.findByRole("alert")).textContent).toContain("n'ont pas pu être chargées")
+  expect(screen.queryByText("CA Ventes")).toBeNull()
+})

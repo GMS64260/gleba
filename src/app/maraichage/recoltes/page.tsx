@@ -642,8 +642,8 @@ export default function RecoltesPage() {
           {selectedAnnee !== "all" && <p className="w-full text-sm text-muted-foreground">Le stock suit l’année de récolte ; les ventes et les autres sorties, l’année où elles ont eu lieu.</p>}
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl md:grid-cols-4">
+        {/* Stats : non lues, elles diraient « 0 kg en stock ». */}
+        {!erreurChargement && <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl md:grid-cols-4">
           <Card className="border-green-200 bg-green-50">
             <CardContent className="pt-4">
               <div className="flex items-center gap-2 mb-1">
@@ -721,7 +721,7 @@ export default function RecoltesPage() {
               )}
             </CardContent>
           </Card>
-        </div>
+        </div>}
 
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab}>

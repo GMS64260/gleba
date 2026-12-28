@@ -1062,7 +1062,7 @@ function AnimauxSubTab({ year }: { year: number }) {
           </SelectContent>
         </Select>
         <div className="text-sm text-muted-foreground ml-auto">
-          {filteredAnimaux.length} animal(aux)
+          {nonCharge ? "Cheptel non lu" : `${filteredAnimaux.length} animal(aux)`}
         </div>
         <a
           href={urlApercu("/api/elevage/inventaire-cheptel", "Inventaire du cheptel")}
