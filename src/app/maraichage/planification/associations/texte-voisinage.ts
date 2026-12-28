@@ -18,6 +18,7 @@ export type LigneVoisinage = {
     especeId: string | null
     especeNom?: string | null
     memePlanche?: boolean
+    saison?: number | null
     eval: EvalVoisine
   }[]
   scoreAssociation: Bilan
@@ -37,12 +38,17 @@ export function libelleBilan(score: Bilan): string {
 
 const SIGNE: Record<EvalVoisine, string> = { favorable: "favorable", defavorable: "défavorable", neutre: "neutre" }
 
+/** « Ail, saison 2026 » pour une culture d'une autre saison encore en place. */
+export function nommerVoisine(cv: { especeId: string | null; especeNom?: string | null; saison?: number | null }): string {
+  return `${cv.especeNom || cv.especeId || "?"}${cv.saison ? `, saison ${cv.saison}` : ""}`
+}
+
 /** Cultures voisines en texte : « B2 : Tomate (favorable) ». */
 export function texteCulturesVoisines(ligne: Pick<LigneVoisinage, "culturesVoisines">): string {
   return ligne.culturesVoisines
     .map(
       (cv) =>
-        `${cv.memePlanche ? "même planche" : cv.plancheId} : ${cv.especeNom || cv.especeId || "?"} (${SIGNE[cv.eval] ?? "neutre"})`
+        `${cv.memePlanche ? "même planche" : cv.plancheId} : ${nommerVoisine(cv)} (${SIGNE[cv.eval] ?? "neutre"})`
     )
     .join(", ")
 }

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, getUserId } from '@/lib/auth-utils'
 import { lireAnnee } from '@/lib/api/annee'
 import { getCulturesPrevuesEtEtapesNonSuivies } from '@/lib/planification'
+import { chargerChevauchementsSaison } from '@/lib/cultures/chevauchements-planche'
 import { nomAffichableItp } from '@/lib/itp-label'
 import prisma from '@/lib/prisma'
 
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
     const ilot = searchParams.get('ilot') || undefined
     const plancheId = searchParams.get('plancheId') || undefined
 
-    const { cultures: culturesPrevues, etapesNonSuivies } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, {
+    const { cultures: culturesPrevues, etapesNonSuivies, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, {
       especeId,
       ilot,
       plancheId,
@@ -75,6 +76,11 @@ export async function GET(request: NextRequest) {
       data = [...culturesPrevues].sort((a, b) => a.plancheId.localeCompare(b.plancheId))
     }
 
+    // Seule la vue par planches dit si la planche est déjà prise, saison précédente comprise.
+    const chevauchements = groupBy === 'planche'
+      ? await chargerChevauchementsSaison(prisma, userId, annee, culturesPrevues, cyclesSuggeres)
+      : null
+
     // Résoudre un NOM lisible pour les FK especeId / itpId : pour une entrée
     // perso, la FK est un cuid opaque, le nom affichable est dans `nom` (pour
     // l'officiel, nom = id). On construit des Map id→nom (même motif que la Map
@@ -105,6 +111,11 @@ export async function GET(request: NextRequest) {
       ...c,
       especeNom: c.especeId ? (especeNomMap.get(c.especeId) ?? c.especeId) : null,
       itpNom: c.itpId ? (itpNomMap.get(c.itpId) ?? c.itpId) : null,
+      ...(chevauchements && {
+        chevauche: (chevauchements.get(c) ?? []).map(({ especeId, nom, saison, du, au }) => ({
+          especeId, especeNom: nom ?? (especeId ? especeNomMap.get(especeId) ?? especeId : null), saison, du, au,
+        })),
+      }),
     }))
 
     const etapesNonSuiviesAvecNoms = etapesNonSuivies.map(e => ({

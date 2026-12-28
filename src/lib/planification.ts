@@ -6,7 +6,7 @@
 import { chargerOccupantsPlanches, chargerRealisesParCulture, dateDuReste, resteARecolter, surfacePrevisionCulture, type OccupantPlanche } from '@/lib/recolte/prevision-culture'
 import prisma from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
-import { getISOWeek, getISOWeekYear, getISOWeeksInYear } from 'date-fns'
+import { differenceInCalendarISOWeeks, getISOWeek, getISOWeekYear, getISOWeeksInYear } from 'date-fns'
 import { whereItpUtilisable } from './itp-acces'
 import { masquerItinerairesPrives } from './rotations/itp-etapes'
 import { estVisibleReferentiel, visibiliteReferentiel } from './referentiel-communaute'
@@ -16,7 +16,8 @@ import {
   includeDetailsEvaluation,
   whereAssociationsConcernant,
 } from './associations-alertes'
-import { assemblerAssociations, semainesRecolteEffectives } from './associations-voisinage'
+import { assemblerAssociations, semainesRecolteEffectives, type CultureAutreSaison } from './associations-voisinage'
+import { periodeOccupee } from './cultures/chevauchements-planche'
 import { semainesDeRecolte } from './cultures/fenetre-recolte'
 import { appliquerDecalageItp, decalageItpPourLecteur } from './calendrier-climat'
 import { datesDepuisItp, semaineVersDate } from './cultures/dates-itp'
@@ -307,6 +308,8 @@ export interface AssociationCulture {
     especeNom?: string | null
     /** Autre culture de la MÊME planche, en place en même temps. */
     memePlanche?: boolean
+    /** Renseignée pour une culture d'une autre saison encore en place. */
+    saison?: number | null
     // Bug #6 — Évaluation de l'association culture⟷voisin pour signaler
     // les paires bénéfiques/néfastes (la promesse du bandeau d'info).
     eval: "favorable" | "defavorable" | "neutre"
@@ -1754,10 +1757,11 @@ export async function getAssociations(
       })
     : []
   const recolteParItp = new Map(itps.map(i => [i.id, semainesDeRecolte(i)]))
+  const autresSaisons = await chargerVoisinesAutresSaisons(userId, annee)
 
   // Une seule lecture des règles pour toutes les espèces de l'année (alias,
   // groupes et familles compris), puis évaluation en mémoire.
-  const especeIds = Array.from(new Set(culturesPrevues.map(c => c.especeId).filter((id): id is string => !!id)))
+  const especeIds = Array.from(new Set([...culturesPrevues, ...autresSaisons].map(c => c.especeId).filter((id): id is string => !!id)))
   const contexte = await chargerContexteEspeces(prisma, especeIds, userId)
   const alertes = especeIds.length >= 2
     ? evaluerAssociations(
@@ -1791,8 +1795,25 @@ export async function getAssociations(
     })),
     planches,
     alertes,
-    new Map(Array.from(contexte, ([id, info]) => [id, info.nom]))
+    new Map(Array.from(contexte, ([id, info]) => [id, info.nom])),
+    autresSaisons
   )
+}
+
+/** Cultures d'autres saisons encore sur leur planche pendant l'année affichée, sur leurs seules dates réelles. */
+async function chargerVoisinesAutresSaisons(userId: string, annee: number): Promise<CultureAutreSaison[]> {
+  const cultures = await prisma.culture.findMany({
+    where: { userId, terminee: null, plancheId: { not: null }, OR: [{ annee: { not: annee } }, { annee: null }] },
+    select: { annee: true, especeId: true, dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true, terminee: true, espece: { select: { vivace: true } }, planche: { select: { nom: true } } },
+  })
+  const semaineUn = new Date(annee, 0, 4, 12)
+  const semaine = (d: Date) => differenceInCalendarISOWeeks(midiDuJourCivil(d) ?? d, semaineUn) + 1
+  return cultures.flatMap((c) => {
+    const occupee = periodeOccupee(c)
+    if (!occupee || !c.planche?.nom) return []
+    const periode: [number, number] = [semaine(occupee.du), occupee.au ? semaine(occupee.au) : Infinity]
+    return periode[1] >= 1 && periode[0] <= getISOWeeksInYear(new Date(annee, 6, 1)) ? [{ plancheId: c.planche.nom, especeId: c.especeId, saison: c.annee, periode }] : []
+  })
 }
 
 /** Lignes d'un lot de création, telles que l'écran « Créer les cultures » les envoie. */

@@ -21,6 +21,7 @@ describe("textes de l'écran des associations de la planification", () => {
     expect(libelleBilan("defavorable")).toBe("Défavorable")
     expect(texteCulturesVoisines(ligne)).toBe("B2 : Haricot (défavorable), B2 : ? (neutre)")
     expect(texteCulturesVoisines({ culturesVoisines: [] })).toBe("")
+    expect(texteCulturesVoisines({ culturesVoisines: [{ plancheId: "B2", especeId: "Ail", saison: 2026, eval: "neutre" }] })).toBe("B2 : Ail, saison 2026 (neutre)")
   })
 
   it("exporte sans décaler les colonnes ni lancer de formule", () => {
