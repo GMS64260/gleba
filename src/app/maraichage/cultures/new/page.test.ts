@@ -98,3 +98,21 @@ describe("Nouvelle culture : avertissements de l'enregistrement", () => {
     for (const texte of warnings) expect(description).toContain(texte)
   })
 })
+
+describe("Nouvelle culture : graines manquantes", () => {
+  it("les dit dès la variété choisie, sans bloquer l'enregistrement", async () => {
+    reponses["/api/especes?"] = () => Response.json({ data: [{ id: "radis", nom: "Radis", type: "legume", modeSemis: "graine_directe", doseSemis: 2, uniteDose: "g_m2", margeSecuritePct: 15 }] })
+    reponses["/api/planches?"] = () => Response.json({ data: [{ id: "p1", nom: "Planche 1", longueur: 10, largeur: 1, type: null }] })
+    reponses["/api/varietes?"] = () => Response.json({ data: [{ id: "v1", userStockGraines: 12 }] })
+    window.history.replaceState(null, "", "/?plancheId=p1")
+    render(React.createElement(NewCulturePage))
+    await choisirRadis()
+    await waitFor(() => expect(document.body.textContent).toContain("radis — plein champ"))
+    const variete = [...document.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "v1"))!
+    fireEvent.change(variete, { target: { value: "v1" } })
+
+    expect(await screen.findByText(/Stock insuffisant : il manque ≈ 800 graines \(8 g\)/)).toBeTruthy()
+    expect((screen.getByRole("button", { name: /Enregistrer/ }) as HTMLButtonElement).disabled).toBe(false)
+    window.history.replaceState(null, "", "/")
+  })
+})

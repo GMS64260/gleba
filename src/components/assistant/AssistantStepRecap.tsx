@@ -30,6 +30,8 @@ import { necesiteIrrigation } from "@/lib/assistant-helpers"
 import { corpsCultureSemer, libelleDonneesManquantes, plantsSemer } from "./corps-culture-semer"
 import type { AssistantState } from "./AssistantDialog"
 import { verifierStock, type VerificationStock } from "./stock-assistant"
+import { manqueSemis } from "@/lib/semences/manque-semis"
+import { AlerteManqueSemis } from "@/components/semences/AlerteManqueSemis"
 import { libelleStockEstime } from "@/lib/semences/stock-effectif"
 import { accorderGraines } from "@/lib/stocks/affichage-stock-variete"
 import { useToast } from "@/hooks/use-toast"
@@ -64,6 +66,19 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
   // calculé sur les valeurs envoyées (`corps-culture-semer.ts`).
   const plants = plantsSemer(state)
   const quantitePlants = plants.quantite
+
+  const especeSemee = espece || culture.espece
+  const manque = variete && especeSemee
+    ? manqueSemis({
+        espece: especeSemee,
+        itp: itp ?? culture.itp,
+        variete,
+        surfaceM2: (planche.largeur ?? 0) * (culture.longueur ?? planche.longueur ?? 0),
+        nbPlants: quantitePlants,
+        semisPrevu: !!culture.dateSemis || !culture.datePlantation,
+        plantationPrevue: !!culture.datePlantation,
+      })
+    : null
 
   // Verifier le stock (graines OU plants selon la variete)
   React.useEffect(() => {
@@ -360,8 +375,9 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
         </CardContent>
       </Card>
 
-      {/* Alerte stock insuffisant */}
-      {stockCheck && !stockCheck.suffisant && (
+      {/* Graines manquantes ; plants et bulbes gardent l'alerte de stock */}
+      {manque && <AlerteManqueSemis manque={manque} />}
+      {!manque && stockCheck && !stockCheck.suffisant && (
         <Alert variant={stockCheck.unite.endsWith('-non-converti') ? 'default' : 'destructive'}>
           <AlertTriangle className="h-4 w-4" />
           <AlertTitle>

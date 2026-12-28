@@ -82,6 +82,36 @@ describe('GET /api/varietes', () => {
   })
 })
 
+describe('GET /api/varietes : stock lu par l’alerte de semis', () => {
+  it('sert le stock du compte, jamais les colonnes communes de la variété', async () => {
+    mocks.db.variete = variete = delegueMemoire([{
+      ...jeu.moi,
+      nbGrainesG: 90,
+      stockGraines: 999,
+      stockPlants: 999,
+      userStocks: [
+        { userId: AUTRE, stockGraines: 500, stockNbGraines: 500, stockPlants: 500, dateStock: null },
+        { userId: MOI, stockGraines: 12, stockNbGraines: 80, stockPlants: 3, dateStock: null },
+      ],
+    }, { ...jeu.gleba, stockGraines: 999 }] as Ligne[])
+    const res = await GET(requete('GET', '/api/varietes?especeId=cm-esp-partagee&pageSize=500'))
+    const [avecStock, sansStock] = (await res.json()).data
+    expect(avecStock).toMatchObject({ userStockGraines: 12, userStockNbGraines: 80, userStockPlants: 3, nbGrainesG: 90 })
+    expect(sansStock).toMatchObject({ userStockGraines: null, userStockNbGraines: null, userStockPlants: null })
+    for (const colonne of ['stockGraines', 'stockPlants', 'userStocks']) expect(avecStock).not.toHaveProperty(colonne)
+  })
+})
+
+describe('GET /api/varietes?id=', () => {
+  const lire = async (id: string) =>
+    (await (await GET(requete('GET', `/api/varietes?especeId=${especePartagee.id}&id=${id}`))).json()).data
+
+  it("ne sert que la variété demandée, et rien pour la privée d'un autre compte", async () => {
+    expect((await lire('v-cm-moi')).map((v: Ligne) => v.id)).toEqual(['v-cm-moi'])
+    expect(await lire('v-cm-privee')).toEqual([])
+  })
+})
+
 describe('PUT / DELETE /api/varietes/[id]', () => {
   it("PUT { partageCommunaute } sur la privée d'un autre : 404 comme une inexistante", async () => {
     const privee = await PUT(requete('PUT', '/api/varietes/v-cm-privee', { partageCommunaute: true }), params('v-cm-privee'))
