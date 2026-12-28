@@ -368,7 +368,8 @@ describe.skipIf(!active)('chaîne naissance → calculs élevage → comptabilit
     expect.soft(animauxParType.reduce((s: number, e: { count: number }) => s + e.count, 0)).toBe(12)
     const economie = await import('@/app/api/elevage/analyse-couts/route')
     const eco = await resultat(await economie.GET(request('/api/elevage/analyse-couts?annee=2026')))
-    expect.soft(eco.stats).toMatchObject({ totalCouts: 119.5, totalRevenus: 6, margeGlobale: -113.5 })
+    // 12 € d'aliment achetés, 10 € donnés : les 2 € en stock pèsent sur l'élevage, pas sur le coût de l'œuf.
+    expect.soft(eco.stats).toMatchObject({ totalCouts: 121.5, totalRevenus: 6, margeGlobale: -115.5 })
     const atelier = eco.ateliers.find((a: { code: string }) => a.code === farm.espece.id)
     expect.soft(atelier).toMatchObject({ effectif: 12, couts: { achat: 105.5, soins: 4, alimentation: 10, total: 119.5 }, production: { oeufs: 63 }, metriques: { coutParOeuf: 1.897 } })
     const { getKpiCompta } = await import('@/lib/kpi/compta')

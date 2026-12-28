@@ -25,6 +25,7 @@ vi.mock("@/lib/prisma", () => {
         create: (args: { data: Record<string, unknown> }) => mocks.create(name, args),
         createMany: (args: { data: Array<Record<string, unknown>>; skipDuplicates?: boolean }) => mocks.createMany(name, args),
         update: async (args: unknown) => { mocks.update(name, args); return {} },
+        deleteMany: async () => ({ count: 0 }),
         updateMany: async (args: unknown) => { mocks.updateMany(name, args); return { count: 0 } },
       }
     },
@@ -528,6 +529,25 @@ describe("sorties de lots liées à une consommation", () => {
     await importAccount("cible", JSON.parse(JSON.stringify(await exportAccount("source"))))
     const cles = mocks.create.mock.calls.filter(([name]) => name === "mouvementStockCommercial").map(([, args]) => (args as { data: { cleIdempotence: string | null } }).data.cleIdempotence)
     expect(cles).toEqual(["consommation:13:lot:40", "comptage:1700000000000:lot:40", null])
+  })
+})
+
+// Une décision de l'Économie de l'élevage désigne sa vente par son numéro : gardé
+// tel quel, il aurait rattaché une autre vente du compte restauré.
+describe("recettes d'élevage rattachées à une espèce", () => {
+  it("la décision suit le nouveau numéro de sa vente, et disparaît avec une vente supprimée", async () => {
+    vi.clearAllMocks()
+    const decision = (id: string, cle: string) => ({ id, userId: "source", cle, rang: 0, especeId: null, lotId: null, part: 100 })
+    const lignes: Record<string, Array<Record<string, unknown>>> = {
+      venteManuelle: [{ id: 5, userId: "source", date: new Date("2026-12-01T10:00:00Z"), categorie: "oeufs", description: "Œufs", montant: 6 }],
+      affectationElevage: [decision("a1", "vente:5:1"), decision("a2", "vente:4"), decision("a3", "commande_boutique:7:0")],
+    }
+    mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : lignes[name] ?? []))
+    mocks.count.mockResolvedValue(0)
+    mocks.create.mockImplementation(async (name: string, { data }: { data: Record<string, unknown> }) => ({ ...data, id: name === "venteManuelle" ? 40 : data.id ?? "nouveau" }))
+    await importAccount("cible", JSON.parse(JSON.stringify(await exportAccount("source"))))
+    const ecrites = [mocks.create, mocks.update].flatMap((m) => m.mock.calls).filter(([name]) => name === "affectationElevage").map(([, args]) => (args as { data: { cle: string } }).data.cle)
+    expect(ecrites.filter((cle) => !cle.startsWith("transfert:"))).toEqual(["vente:40:1", "commande_boutique:7:0"])
   })
 })
 

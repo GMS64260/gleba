@@ -33,7 +33,7 @@ export const SELECT_VENTE_EN_LIGNE = { id: true, montant: true, categorie: true,
 export type VenteEnLigne = { id: number; montant: number; categorie: string | null; auto: boolean; sourceType: string | null; sourceId: number | null; sourceRef: string | null; lignes: readonly LigneDetail[] }
 
 /** Part d'une ligne vendue dans sa vente ; négative pour une annulation, la quantité aussi. */
-export interface PartLigneEnLigne { module: ModuleCompta; montant: number; recolteId: number | null; quantite: number; unite: string }
+export interface PartLigneEnLigne { module: ModuleCompta; montant: number; recolteId: number | null; quantite: number; unite: string; libelle?: string; categorie?: string | null }
 
 /**
  * Atelier d'un produit de la boutique, le même au stock et aux revenus : son
@@ -127,7 +127,7 @@ export function partsDuDetail(v: Pick<VenteEnLigne, 'montant'> & { lignes?: read
   const signe = v.montant < 0 ? -1 : 1
   const montants = exact ? v.lignes.map((l) => l.montantTTC)
     : repartirAuProrata(Math.abs(v.montant), v.lignes.map((l) => Math.abs(l.montantTTC))).map((part) => signe * part)
-  return v.lignes.map((l, i) => ({ module: bucketModuleCompta(l.atelier), categorie: l.categorie, montant: montants[i], recolteId: l.recolteId, quantite: l.quantite, unite: l.unite }))
+  return v.lignes.map((l, i) => ({ module: bucketModuleCompta(l.atelier), categorie: l.categorie, libelle: l.libelle, montant: montants[i], recolteId: l.recolteId, quantite: l.quantite, unite: l.unite }))
 }
 
 /** Parts des lignes vendues, par identifiant de vente ; rien pour une vente d'un autre canal ou une commande offerte. */
@@ -145,7 +145,7 @@ export async function chargerPartsVentesEnLigne(db: Lecteur, userId: string, ven
   const commandes = await db.commandeBoutique.findMany({
     where: { userId, id: { in: [...new Set(commandeDe.values())] } },
     select: { id: true, lignes: {
-      select: { total: true, quantite: true, unite: true, stockLieType: true, laitCruLitres: true, produit: { select: { categorie: true, recolteId: true } } },
+      select: { nom: true, total: true, quantite: true, unite: true, stockLieType: true, laitCruLitres: true, produit: { select: { categorie: true, recolteId: true } } },
       orderBy: { id: 'asc' },
     } },
   })
@@ -159,6 +159,7 @@ export async function chargerPartsVentesEnLigne(db: Lecteur, userId: string, ven
       // Produit supprimé depuis : reste la catégorie figée sur l'écriture.
       module: atelierProduitBoutique({ stockLieType: l.stockLieType, laitCruLitres: l.laitCruLitres, recolteId: l.produit?.recolteId, categorie: l.produit ? l.produit.categorie : v.categorie }),
       montant: signe * montants[i], recolteId: l.produit?.recolteId ?? null, quantite: signe * l.quantite, unite: l.unite,
+      libelle: l.nom, categorie: categorieProduitBoutique({ stockLieType: l.stockLieType, laitCruLitres: l.laitCruLitres, recolteId: l.produit?.recolteId, categorie: l.produit ? l.produit.categorie : v.categorie }),
     })))
   }
   return parts

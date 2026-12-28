@@ -1,6 +1,6 @@
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { avecDeviseVersee, chargerDevisesDossiers, monnaieParCle } from './devise-ecritures'
-import { deviseCouranteExploitation, deviseFactureReglement } from './devise-reglement'
+import { deviseCouranteExploitation, monnaieFacture } from './devise-reglement'
 import { monnaieVente } from './devise-vente'
 import { MODES_REGLEMENT, modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { Prisma } from '@prisma/client'
@@ -80,6 +80,8 @@ export async function resoudreCibleReglement(
       _sum: { totalTTC: true },
     })
     const brut = enCentimes(f.totalTTC)
+    const monnaie = monnaieFacture(f.emetteurSnapshot, f.date)
+    if (!monnaie) throw new ErreurReglement('La devise historique de cette facture est inconnue. Faites vérifier la facture avant de la régler.')
     return {
       type: 'Facture',
       id: f.id,
@@ -88,7 +90,7 @@ export async function resoudreCibleReglement(
       sens: 'encaissement',
       total: Math.max(0, brut - enCentimes(avoirs._sum.totalTTC ?? 0)),
       brut,
-      devise: deviseFactureReglement(f.emetteurSnapshot, deviseCourante),
+      devise: monnaie,
       libelle: f.objet || 'Facture ' + f.numero,
       tiers: f.clientNom,
       piece: f.numero,

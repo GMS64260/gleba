@@ -188,6 +188,7 @@ model User {
   mouvementsEffectifLots MouvementEffectifLot[]
   inventairesCheptel InventaireCheptel[]
   blocagesLots BlocageLot[]
+  repartitionsCharges RepartitionCharge[]
 
   // Relations module comptabilité
   ventesManuelles   VenteManuelle[]
@@ -317,6 +318,7 @@ model User {
   mouvementsStockCommerciaux MouvementStockCommercial[]
   lotsTransformes       LotTransforme[]
 
+  affectationsElevage AffectationElevage[]
 }
 
 /// Adhésion d'un compte à l'exploitation d'un AUTRE compte (chantier P1
@@ -2584,6 +2586,7 @@ model EspeceAnimale {
   @@index([userId])
   @@index([filiere])
   @@map("especes_animales")
+  affectationsEconomiques AffectationElevage[]
 }
 
 /// Races animales (référentiel communautaire) — rattachées à une espèce animale.
@@ -2794,6 +2797,7 @@ model LotAnimaux {
   @@index([especeAnimaleId])
   @@index([statut])
   @@map("lots_animaux")
+  affectationsEconomiques AffectationElevage[]
 }
 
 /// Production d'œufs (quotidienne)
@@ -4514,6 +4518,8 @@ model DepenseManuelle {
   notes          String?   @map("notes")
   createdAt      DateTime  @default(now()) @map("created_at")
 
+  repartitions RepartitionCharge[]
+
   @@unique([userId, sourceType, sourceId])
   @@unique([userId, sourceType, sourceRef])
   @@index([userId])
@@ -4523,6 +4529,58 @@ model DepenseManuelle {
   @@index([sourceType, sourceId])
   @@index([sourceType, sourceRef])
   @@map("depenses_manuelles")
+}
+
+/// À quelle espèce, ou à quel lot, revient une recette ou une charge de l'élevage :
+/// décision prise à l'écran Économie. Une ligne par part ; `cle` désigne la vente
+/// d'origine (`src/lib/elevage/marge-atelier.server.ts`), que suivent sa facture et ses avoirs.
+model AffectationElevage {
+  id        String         @id @default(cuid())
+  userId    String         @map("user_id")
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cle       String
+  rang      Int
+  /// Vide : commun à l'élevage.
+  especeId  String?        @map("espece_animale")
+  espece    EspeceAnimale? @relation(fields: [especeId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  lotId     Int?           @map("lot_id")
+  lot       LotAnimaux?    @relation(fields: [lotId], references: [id], onDelete: SetNull)
+  /// Part en %, la somme d'une clé vaut 100.
+  part      Float
+  auteur    String?
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([userId, cle, rang])
+  @@index([especeId])
+  @@index([lotId])
+  @@map("affectations_elevage")
+}
+
+/// Clé de partage d'une charge entre ateliers. La dépense, sa TVA et son règlement
+/// restent uniques ; une clé corrigée est remplacée, l'ancienne reste lisible.
+model RepartitionCharge {
+  id        String          @id @default(cuid())
+  userId    String          @map("user_id")
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  depenseId Int             @map("depense_id")
+  depense   DepenseManuelle @relation(fields: [depenseId], references: [id], onDelete: Cascade)
+  /// `BASES_REPARTITION` : pourcentage, montant, heures ou surface.
+  base      String
+  /// Parts des ateliers dans cette base : `src/lib/comptabilite/repartition-charges.ts`.
+  parts     Json
+  /// Période d'utilisation que les parts décrivent.
+  du        DateTime        @db.Date
+  au        DateTime        @db.Date
+  auteur    String?
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Vide : la clé en vigueur, une seule par dépense. Sinon : corrigée ou retirée.
+  remplaceeLe    DateTime? @map("remplacee_le") @db.Timestamptz(3)
+  remplaceePar   String?   @map("remplacee_par")
+  remplaceeMotif String?   @map("remplacee_motif")
+
+  @@index([userId, remplaceeLe])
+  @@index([depenseId])
+  @@map("repartitions_charges")
 }
 
 // ============================================================

@@ -416,6 +416,8 @@ export const PERIMETRE_EFFACEMENT = {
   VenteManuelle: { ...COMPTA, domaine: 'comptabilite', motif: 'Recettes et miroirs de vente (source du FEC).', fichiers: 'Pièce jointe `pjUrl` sous `storage/justificatifs/<userId>/`.' },
   LigneVenteManuelle: { ...COMPTA, domaine: 'comptabilite', rattachement: 'parent', parent: 'VenteManuelle', motif: 'Produits d’une vente en ligne ou au marché (comptes de vente au FEC).' },
   DepenseManuelle: { ...COMPTA, domaine: 'comptabilite', motif: 'Dépenses et miroirs de dépense (source du FEC).', fichiers: 'Pièce jointe `pjUrl` sous `storage/justificatifs/<userId>/`.' },
+  AffectationElevage: { ...COMPTA, domaine: 'comptabilite', motif: 'Espèce ou lot d’où vient une recette ou une charge de l’élevage.' },
+  RepartitionCharge: { ...COMPTA, domaine: 'comptabilite', motif: 'Partage d’une dépense entre ateliers, avec ses clés remplacées.' },
   DossierReglement: { ...COMPTA, domaine: 'comptabilite', motif: 'Journal des règlements (justification des encaissements).' },
   CibleReglement: { ...COMPTA, domaine: 'comptabilite', motif: 'Pièces visées par un règlement.' },
   Reglement: { ...COMPTA, domaine: 'comptabilite', motif: 'Règlements reçus ou versés.' },

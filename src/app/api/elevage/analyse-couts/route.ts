@@ -1,15 +1,13 @@
-import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { NextRequest, NextResponse } from 'next/server'
 import { chargerMontantsFigesConsommations, coutConsommation } from '@/lib/elevage/cout-consommation'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { clientsVisibles } from '@/lib/blocage/http'
 import prisma from '@/lib/prisma'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
-import { libelleAtelierVentes } from '@/lib/elevage/types-vente'
+import { chargerLignesElevage } from '@/lib/elevage/marge-atelier.server'
+import { estCompte, grouperARattacher, partagerMontant, rattacherParProduction, type LigneElevage } from '@/lib/elevage/marge-atelier'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
-import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
-import { monnaieVente, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
-import { avecDeviseVersee } from '@/lib/comptabilite/devise-ecritures'
-import { chargerPartsVentesEnLigne, SELECT_VENTE_EN_LIGNE } from '@/lib/comptabilite/ventes-en-ligne'
+import { jourCivilStocke } from '@/lib/jour-civil'
 
 const round = (value: number) => Math.round(value * 100) / 100
 
@@ -17,8 +15,10 @@ type Atelier = {
   code: string
   libelle: string
   effectif: number
-  couts: { achat: number; soins: number; alimentation: number; total: number }
+  couts: { achat: number; soins: number; alimentation: number; autres: number; total: number }
   revenus: { ventes: number; abattages: number; paiesLait: number; total: number }
+  /** Recettes proposées à cet atelier, comptées dans « À répartir » tant qu'elles ne sont pas validées. */
+  aValider: number
   production: { oeufs: number; litresLivres: number; kgCarcasse: number; kgMiel: number }
   marge: number
   // Coûts unitaires par atelier, `null` quand la production correspondante
@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
       gte: start, lte: new Date(Math.min(end.getTime(), finJourLivraison(new Date()).getTime())),
     }
 
-    const [lots, animals, soins, consommations, abattages, ventes, productionsOeufs, productionsMiel, livraisons, paies, miroirs, exploitation] = await Promise.all([
+    const [lots, animals, soins, consommations, abattages, productionsOeufs, productionsMiel, livraisons, paies] = await Promise.all([
       prisma.lotAnimaux.findMany({ where: { userId }, include: { especeAnimale: { select: { id: true, nom: true } } } }),
       prisma.animal.findMany({ where: { userId }, include: { especeAnimale: { select: { id: true, nom: true } } } }),
       prisma.soinAnimal.findMany({ where: { userId, fait: true, date: period }, select: { lotId: true, animalId: true, cout: true } }),
@@ -70,8 +70,7 @@ export async function GET(request: NextRequest) {
           animal: { select: { especeAnimaleId: true } },
         },
       }),
-      prisma.abattage.findMany({ where: { userId, annule: false, date: period }, select: { lotId: true, animalId: true, prixVente: true, poidsCarcasse: true, quantite: true, destination: true } }),
-      prisma.venteProduit.findMany({ where: { userId, annule: false, date: period }, select: { type: true, prixTotal: true, animalId: true } }),
+      prisma.abattage.findMany({ where: { userId, annule: false, date: period }, select: { lotId: true, animalId: true, poidsCarcasse: true, quantite: true } }),
       prisma.productionOeuf.findMany({ where: { userId, date: productionPeriod }, select: { lotId: true, animalId: true, quantite: true } }),
       // QA cmswxw80j — l'atelier apicole portait ses coûts mais aucune
       // production : son coût unitaire restait « — » malgré 19,3 kg récoltés.
@@ -83,14 +82,6 @@ export async function GET(request: NextRequest) {
       }),
       prisma.livraisonLait.findMany({ where: { userId, date: period }, select: { date: true, litres: true, laiterie: true } }),
       prisma.paieLait.findMany({ where: { userId, annee }, select: { mois: true, litres: true, montantHT: true, laiterie: true } }),
-      // Recettes qui n'existent que par leur écriture comptable : la paie du
-      // lait (au montant réellement compté, TVA selon le régime), les cessions
-      // réservées (acomptes et soldes), la boutique et le marché.
-      prisma.venteManuelle.findMany({
-        where: { userId, auto: true, sourceType: { in: ['paie_lait', 'reservation_elevage', 'commande_boutique', 'caisse', 'caisse_avoir'] }, date: period },
-        select: { ...SELECT_VENTE_EN_LIGNE, ...SELECT_CONTEXTE_FISCAL_VENTE },
-      }),
-      prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
 
     const lotById = new Map(lots.map(l => [l.id, l]))
@@ -105,14 +96,15 @@ export async function GET(request: NextRequest) {
     const getAtelier = (code: string, libelle: string) => {
       let atelier = ateliers.get(code)
       if (!atelier) {
-        atelier = { code, libelle, effectif: 0, couts: { achat: 0, soins: 0, alimentation: 0, total: 0 }, revenus: { ventes: 0, abattages: 0, paiesLait: 0, total: 0 }, production: { oeufs: 0, litresLivres: 0, kgCarcasse: 0, kgMiel: 0 }, marge: 0, metriques: { coutParOeuf: null, coutParKgCarcasse: null, coutParLitre: null, coutParKgMiel: null } }
+        atelier = { code, libelle, effectif: 0, couts: { achat: 0, soins: 0, alimentation: 0, autres: 0, total: 0 }, revenus: { ventes: 0, abattages: 0, paiesLait: 0, total: 0 }, aValider: 0, production: { oeufs: 0, litresLivres: 0, kgCarcasse: 0, kgMiel: 0 }, marge: 0, metriques: { coutParOeuf: null, coutParKgCarcasse: null, coutParLitre: null, coutParKgMiel: null } }
         ateliers.set(code, atelier)
       }
       return atelier
     }
+    const aRepartir = () => getAtelier('non_affecte', 'À répartir')
     const speciesFor = (lotId: number | null, animalId: number | null) => {
       const species = animalId != null ? animalById.get(animalId)?.especeAnimale : lotId != null ? lotById.get(lotId)?.especeAnimale : null
-      return species ? getAtelier(species.id, species.nom) : getAtelier('non_affecte', 'Non affecté')
+      return species ? getAtelier(species.id, species.nom) : aRepartir()
     }
 
     // QA 2026-09-28 — l'effectif d'un atelier additionnait le compteur brut du
@@ -145,25 +137,37 @@ export async function GET(request: NextRequest) {
     }
     for (const soin of soins) speciesFor(soin.lotId, soin.animalId).couts.soins += soin.cout || 0
     for (const c of consommations) {
-      const a = c.animal ? getAtelier(c.animal.especeAnimaleId, animalById.get(c.animalId!)?.especeAnimale.nom || c.animal.especeAnimaleId) : c.lot ? getAtelier(c.lot.especeAnimaleId, lotById.get(c.lotId!)?.especeAnimale.nom || c.lot.especeAnimaleId) : getAtelier('non_affecte', 'Non affecté')
+      const a = c.animal ? getAtelier(c.animal.especeAnimaleId, animalById.get(c.animalId!)?.especeAnimale.nom || c.animal.especeAnimaleId) : c.lot ? getAtelier(c.lot.especeAnimaleId, lotById.get(c.lotId!)?.especeAnimale.nom || c.lot.especeAnimaleId) : aRepartir()
       a.couts.alimentation += coutAliment(c)
     }
-    // Seul un abattage VENDU rapporte, comme pour le miroir comptable, la TVA
-    // et le FEC : un prix resté sur un don ou une autoconsommation ne compte pas.
-    const recetteAbattage = (a: typeof abattages[number]) => (a.destination === 'vente' ? a.prixVente || 0 : 0)
-    for (const abattage of abattages) {
-      const a = speciesFor(abattage.lotId, abattage.animalId)
-      a.revenus.abattages += recetteAbattage(abattage)
-      a.production.kgCarcasse += abattage.poidsCarcasse || 0
-    }
-    for (const vente of ventes) {
-      const a = vente.animalId != null ? speciesFor(null, vente.animalId) : getAtelier(`vente_${vente.type}`, libelleAtelierVentes(vente.type))
-      a.revenus.ventes += vente.prixTotal
+    for (const abattage of abattages) speciesFor(abattage.lotId, abattage.animalId).production.kgCarcasse += abattage.poidsCarcasse || 0
+
+    // Recettes : les pièces du total comptable, chacune dans l'atelier d'où elle
+    // vient. Ce qui attend une décision reste dans « À répartir », une seule fois.
+    const notes = (poste: 'soins' | 'alimentation') => round([...ateliers.values()].reduce((s, a) => s + round(a.couts[poste]), 0))
+    const { lignes, decimales, especes, autreDevise, productions } = await chargerLignesElevage(userId, annee, { soins: notes('soins'), alimentation: notes('alimentation') })
+    const nomEspece = new Map(especes.map((e) => [e.id, e.nom]))
+    const revenusLot = new Map<number, number>(), chargesLot = new Map<number, number>()
+    const poste = (l: LigneElevage) => (l.canal === 'Abattage' ? 'abattages' : l.canal === 'Laiterie' ? 'paiesLait' : 'ventes')
+    for (const l of lignes) {
+      const compter = (a: Atelier, montant: number) => { if (l.sens === 'charge') a.couts.autres += montant; else a.revenus[poste(l)] += montant }
+      const parts = partagerMontant(l.montant, l.rattachement.parts, decimales)
+      const atelierDe = (especeId: string | null) => (especeId ? getAtelier(especeId, nomEspece.get(especeId) ?? especeId) : getAtelier('commun', 'Commun à l’élevage'))
+      if (!estCompte(l.rattachement.lien)) {
+        compter(aRepartir(), l.montant)
+        if (l.sens === 'recette') for (const p of parts) atelierDe(p.especeId).aValider += p.montant
+        continue
+      }
+      for (const p of parts) {
+        compter(atelierDe(p.especeId), p.montant)
+        const parLot = l.sens === 'charge' ? chargesLot : revenusLot
+        if (p.lotId) parLot.set(p.lotId, (parLot.get(p.lotId) ?? 0) + p.montant)
+      }
     }
     for (const production of productionsOeufs) speciesFor(production.lotId, production.animalId).production.oeufs += production.quantite
     // Les récoltes se saisissent en kg ou en g : on ramène tout au kilogramme.
     // Une récolte sans ruche désignée ne peut pas être rattachée à une espèce,
-    // mais elle ne relève pas pour autant du fourre-tout « Non affecté » : le
+    // mais elle ne relève pas pour autant de « À répartir » : le
     // produit lui-même désigne l'atelier. Même parti que le lait livré sans
     // espèce renseignée, juste en dessous.
     for (const recolte of productionsMiel) {
@@ -175,24 +179,12 @@ export async function GET(request: NextRequest) {
       atelier.production.kgMiel += kg
     }
 
-    const lait = getAtelier('lait_non_ventile', 'Lait — espèce non renseignée')
-    lait.production.litresLivres = livraisons.reduce((sum, l) => sum + Number(l.litres), 0)
-    // Montant de l'écriture comptable de chaque paie, pas « HT × 1,055 » : hors
-    // régime réel de TVA la paie n'est pas majorée, et les deux écrans doivent
-    // dire la même recette.
-    lait.revenus.paiesLait = miroirs.filter((m) => m.sourceType === 'paie_lait').reduce((sum, m) => sum + arrondiEuros(m.montant), 0)
-    const cessionsReservees = miroirs.filter((m) => m.sourceType === 'reservation_elevage').reduce((sum, m) => sum + arrondiEuros(m.montant), 0)
-    // Négatif l'année où une réservation d'un exercice passé est annulée : la comptabilité le compte aussi.
-    if (round(cessionsReservees) !== 0) getAtelier('reservations', 'Cessions réservées').revenus.ventes += cessionsReservees
-    // Suite de FB-LW35SX : une vente en ligne ou au marché dit de quel atelier
-    // vient chaque produit, pas de quel lot. Une ligne à part, sans partage.
-    const devise = deviseCouranteExploitation(exploitation)
-    const autreDevise = new Set((await avecDeviseVersee(userId, miroirs, devise)).filter((m) => monnaieVente(m, devise) !== devise).map((m) => m.id))
-    const partsElevage = [...await chargerPartsVentesEnLigne(prisma, userId, miroirs)].flatMap(([id, parts]) => parts.filter((p) => p.module === 'elevage').map((p) => ({ id, montant: p.montant })))
-    // Deux devises ne s'additionnent jamais : les ventes d'une autre devise sont laissées de côté, l'écran le dit.
-    const partsComptees = partsElevage.filter((p) => !autreDevise.has(p.id))
-    const boutiqueEtMarche = partsComptees.reduce((sum, p) => sum + p.montant, 0)
-    if (round(boutiqueEtMarche) !== 0) getAtelier('boutique_marche', 'Boutique et marché').revenus.ventes += boutiqueEtMarche
+    // Le lait livré ne dit pas son espèce : une seule en produit, il est à elle.
+    for (const l of livraisons) {
+      const { lien, parts } = rattacherParProduction('lait', Math.floor(Date.parse(jourCivilStocke(l.date)!) / 86_400_000), productions), especeId = parts[0]?.especeId
+      const a = lien === 'deduit' && especeId ? getAtelier(especeId, nomEspece.get(especeId) ?? especeId) : getAtelier('lait_non_ventile', 'Lait livré, espèce non notée')
+      a.production.litresLivres += Number(l.litres)
+    }
 
     const rapprochementLait = Array.from({ length: 12 }, (_, index) => {
       const mois = index + 1
@@ -211,7 +203,8 @@ export async function GET(request: NextRequest) {
     })
 
     for (const a of ateliers.values()) {
-      a.couts.total = round(a.couts.achat + a.couts.soins + a.couts.alimentation)
+      a.couts.autres = round(a.couts.autres); a.aValider = round(a.aValider)
+      a.couts.total = round(a.couts.achat + a.couts.soins + a.couts.alimentation + a.couts.autres)
       a.revenus.total = round(a.revenus.ventes + a.revenus.abattages + a.revenus.paiesLait)
       a.couts.achat = round(a.couts.achat); a.couts.soins = round(a.couts.soins); a.couts.alimentation = round(a.couts.alimentation)
       a.revenus.ventes = round(a.revenus.ventes); a.revenus.abattages = round(a.revenus.abattages); a.revenus.paiesLait = round(a.revenus.paiesLait)
@@ -240,35 +233,39 @@ export async function GET(request: NextRequest) {
     const data = lots.map(lot => {
       const lotSoins = soins.filter(s => s.lotId === lot.id)
       const lotConso = consommations.filter(c => c.lotId === lot.id)
-      const lotAbattages = abattages.filter(a => a.lotId === lot.id)
+      const lotAbattages = abattages.filter(a => a.lotId === lot.id), autres = chargesLot.get(lot.id) ?? 0
       const coutAchat = lot.dateArrivee && lot.dateArrivee >= start && lot.dateArrivee <= end ? lot.prixAchatTotal || 0 : 0
       const coutSoins = lotSoins.reduce((sum, s) => sum + (s.cout || 0), 0)
       const coutAlimentation = lotConso.reduce((sum, c) => sum + coutAliment(c), 0)
-      const revenus = lotAbattages.reduce((sum, a) => sum + recetteAbattage(a), 0)
-      const total = coutAchat + coutSoins + coutAlimentation
+      const revenus = revenusLot.get(lot.id) ?? 0
+      const total = coutAchat + coutSoins + coutAlimentation + autres
       const totalOeufs = productionsOeufs.filter(p => p.lotId === lot.id).reduce((sum, p) => sum + p.quantite, 0)
       // Revue 2026-10-20 — une seule valeur par lot : l'effectif reconstitué
       // (champ historique `quantiteActuelle` conservé), aussi pour le coût par
       // animal, au lieu du compteur stocké qui dérive.
       const effectif = effectifLot(lot)
-      return { lotId: lot.id, lotNom: lot.nom || `Lot #${lot.id}`, espece: lot.especeAnimale.nom, quantiteActuelle: effectif, quantiteInitiale: lot.quantiteInitiale, statut: lot.statut, couts: { achat: round(coutAchat), soins: round(coutSoins), alimentation: round(coutAlimentation), total: round(total) }, revenus: { ventes: round(revenus) }, marge: round(revenus - total), metriques: { coutParAnimal: round(effectif ? total / effectif : 0), coutParOeuf: totalOeufs ? round(total / totalOeufs) : null, totalOeufs, totalConsoKg: round(lotConso.reduce((sum, c) => sum + c.quantite, 0)), poidsCarcasse: round(lotAbattages.reduce((sum, a) => sum + (a.poidsCarcasse || 0), 0)), nbAbattages: lotAbattages.reduce((sum, a) => sum + a.quantite, 0), nbSoins: lotSoins.length } }
+      return { lotId: lot.id, lotNom: lot.nom || `Lot #${lot.id}`, espece: lot.especeAnimale.nom, quantiteActuelle: effectif, quantiteInitiale: lot.quantiteInitiale, statut: lot.statut, couts: { achat: round(coutAchat), soins: round(coutSoins), alimentation: round(coutAlimentation), autres: round(autres), total: round(total) }, revenus: { ventes: round(revenus) }, marge: round(revenus - total), metriques: { coutParAnimal: round(effectif ? total / effectif : 0), coutParOeuf: totalOeufs ? round(total / totalOeufs) : null, totalOeufs, totalConsoKg: round(lotConso.reduce((sum, c) => sum + c.quantite, 0)), poidsCarcasse: round(lotAbattages.reduce((sum, a) => sum + (a.poidsCarcasse || 0), 0)), nbAbattages: lotAbattages.reduce((sum, a) => sum + a.quantite, 0), nbSoins: lotSoins.length } }
     })
-    const atelierList = [...ateliers.values()].filter(a => a.effectif || a.couts.total || a.revenus.total || a.production.oeufs || a.production.litresLivres || a.production.kgCarcasse || a.production.kgMiel)
+    const atelierList = [...ateliers.values()].filter(a => a.effectif || a.couts.total || a.revenus.total || a.aValider || a.production.oeufs || a.production.litresLivres || a.production.kgCarcasse || a.production.kgMiel)
     const totalCouts = atelierList.reduce((sum, a) => sum + a.couts.total, 0)
     const totalRevenus = atelierList.reduce((sum, a) => sum + a.revenus.total, 0)
 
     return NextResponse.json({
       data,
       ateliers: atelierList,
+      // Les numéros de pièce restent à qui lit la comptabilité.
+      aRattacher: grouperARattacher(clientsVisibles(session) ? lignes : lignes.map((l) => ({ ...l, canal: l.canal.replace(/^(Facture|Avoir) .*$/, '$1') }))),
+      especes: especes.map((e) => ({ ...e, lots: lots.filter((l) => l.especeAnimaleId === e.id).map((l) => ({ id: l.id, nom: l.nom || `Lot #${l.id}` })) })),
       rapprochementLait,
       stats: { totalCouts: round(totalCouts), totalRevenus: round(totalRevenus), margeGlobale: round(totalRevenus - totalCouts), nbLots: lots.length, nbAnimaux: animals.length },
       methode: {
-        achats: "Comptés uniquement si la date d'arrivée est dans l'année sélectionnée.",
-        alimentsSoins: "Aliments et soins : la valeur de ce qui a été donné dans l'année. Coûts de production compte à la place vos achats d'aliments et de vétérinaire, dès qu'il y en a.",
-        affectation: "Lot ou animal : imputé directement à l'atelier de son espèce. Saisies sans lot ni animal (aliments, soins, abattages, œufs) : comptées dans « Non affecté », sans répartition ; miel sans ruche : atelier dédié. Ventes sans animal : un atelier « Ventes <type> » par type.",
-        boutiqueMarche: "Boutique et marché : produits de l'élevage vendus en ligne ou au marché, sur une ligne à part, sans partage entre les lots. Ne sont pas comptés ici : les articles libres de la caisse, les ventes saisies en comptabilité, les factures faites depuis vos stocks et les avoirs sur facture.",
-        ...(partsComptees.length < partsElevage.length ? { autreDevise: "Des ventes de la boutique ou du marché sont dans une autre devise : elles ne sont pas comptées ici." } : {}),
-        lait: "Les paies et livraisons sont rapprochées au mois mais non attribuées à une espèce faute de lien dans la saisie.",
+        achats: "Achats d’animaux : comptés à la date d'arrivée de l'animal ou du lot, à défaut à celle de son achat en comptabilité.",
+        alimentsSoins: "Aliments et soins : la valeur de ce qui a été donné dans l'année, à l'espèce nourrie ou soignée. Ce que vous avez acheté en plus compte dans « Autres charges », au total de l'élevage.",
+        affectation: "Une recette ou une charge revient à l'espèce que nomme la saisie. Sans animal ni lot, elle revient à la seule espèce qui produit ce qui est vendu. S'il y en a plusieurs, Gleba propose un partage au prorata de la production : il reste dans « À répartir » jusqu'à votre validation.",
+        revenus: "Les revenus sont les ventes et les factures de l'élevage inscrites en comptabilité cette année, tous canaux réunis, avoirs déduits : leur total ne change pas quand vous rattachez une vente.",
+        autres: "Autres charges : les dépenses de l'élevage en comptabilité, moins ce que les rations, les soins et les achats d'animaux comptent déjà.",
+        ...(autreDevise ? { autreDevise: "Des ventes ou des dépenses sont dans une autre devise : elles ne sont pas comptées ici." } : {}),
+        lait: "Les paies et livraisons du lait sont rapprochées au mois.",
         coutsUnitaires: "Coût unitaire = coûts totaux de l'atelier divisés par sa production de l'année (œufs, kg de carcasse, litres livrés). Affiché seulement si la production est non nulle.",
       },
     })
