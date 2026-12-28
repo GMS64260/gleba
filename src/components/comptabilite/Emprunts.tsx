@@ -142,7 +142,7 @@ function Paiement({ emprunt, echeance, onFait }: { emprunt: FicheEmprunt; echean
   return (
     <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
       <DialogHeader><DialogTitle>Noter le paiement</DialogTitle><DialogDescription>{emprunt.libelle}, échéance du {jourAffiche(echeance.date)} : {montantEn(echeance.reste, emprunt.devise)}, capital et charges ensemble. Avec un relevé importé, rapprochez plutôt le prélèvement dans <Link href="/comptabilite/banque" className="text-primary underline">Banque</Link>.</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
         <div className="grid grid-cols-2 gap-3">
           <Champ id={`${id}-jour`} label="Payé le"><Input id={`${id}-jour`} type="date" required max={auj} value={jour} onChange={(e) => setJour(e.target.value)} /></Champ>
           <Champ id={`${id}-mode`} label="Mode"><SelectNatif id={`${id}-mode`} value={mode} onChange={(e) => setMode(e.target.value)}>{MODES_ENCAISSEMENT.map((m) => <option key={m} value={m}>{m}</option>)}</SelectNatif></Champ>
@@ -169,7 +169,7 @@ function Annulation({ emprunt, echeance, onFait }: { emprunt: FicheEmprunt; eche
   return (
     <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
       <DialogHeader><DialogTitle>Annuler le paiement</DialogTitle><DialogDescription>L’échéance du {jourAffiche(echeance.date)} redevient à payer. La trace du paiement annulé reste.</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
         <Champ id={`${id}-nature`} label="Que s’est-il passé ?"><SelectNatif id={`${id}-nature`} value={nature} onChange={(e) => setNature(e.target.value as typeof nature)}><option value="erreur">Je l’ai noté par erreur</option><option value="rejet">La banque a rejeté le prélèvement</option></SelectNatif></Champ>
         <Champ id={`${id}-motif`} label="Pourquoi"><Input id={`${id}-motif`} required maxLength={500} value={motif} onChange={(e) => setMotif(e.target.value)} /></Champ>
         <Refus message={erreur} />
@@ -237,7 +237,7 @@ function Fiche({ emprunt, biens, devise, onFait }: { emprunt: FicheEmprunt | nul
   return (
     <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
       <DialogHeader><DialogTitle>{emprunt ? "Modifier l’emprunt" : "Ajouter un emprunt"}</DialogTitle><DialogDescription>Le tableau de votre banque fait foi. Une échéance déjà payée ne se modifie pas.</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-5" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-5" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Champ id={`${id}-nom`} label="Nom"><Input id={`${id}-nom`} required maxLength={200} placeholder="Prêt tracteur" value={f.libelle} onChange={(e) => changer({ libelle: e.target.value })} /></Champ>
           <Champ id={`${id}-preteur`} label="Prêteur"><Input id={`${id}-preteur`} maxLength={200} value={f.preteur} onChange={(e) => changer({ preteur: e.target.value })} /></Champ>

@@ -70,7 +70,7 @@ function Ouverture({ premier }: { premier: boolean }) {
   return (
     <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
       <DialogHeader><DialogTitle>Commencer un inventaire</DialogTitle><DialogDescription>Gleba prépare la liste de vos stocks. Vous comptez, vous corrigez, puis vous validez.</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); commencer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); commencer() }}>
         <Champ id={`${id}-jour`} label="Stock au soir du"><Input id={`${id}-jour`} type="date" required max={auj} value={jour} onChange={(e) => setJour(e.target.value)} /></Champ>
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={vide} onChange={(e) => setVide(e.target.checked)} /><span>Partir d’une liste vide{premier && ", par exemple pour noter le stock d’ouverture donné par votre comptable"}</span></label>
         <Refus message={erreur} />

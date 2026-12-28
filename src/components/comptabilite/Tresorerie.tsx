@@ -29,7 +29,7 @@ import { Champ, DialogueSaisie, enTexte, envoyerSaisie, montantEn, Refus, useEnv
 type Ouverte = { type: "solde"; poche: Poche | null } | { type: "prevision"; prevision: PrevisionLue | null } | { type: "traiter"; flux: Flux }
 const MOIS = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" })
 const JOUR_COURT = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" })
-const court = (jour: string) => JOUR_COURT.format(new Date(`${jour}T00:00:00Z`))
+const court = (jour: string) => JOUR_COURT.format(new Date(`${jour}T00:00:00Z`)).replace(/^1 /, "1er ")
 
 export function Tresorerie() {
   const { donnees, erreur, recharger } = useChargement<Lecture>("tresorerie", (signal) => lireJson<{ data: Lecture }>("/api/comptabilite/tresorerie", signal).then((r) => r.data))
@@ -252,7 +252,7 @@ function Solde({ poche, poches, auj, onFait }: { poche: Poche | null; poches: Po
   return (
     <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
       <DialogHeader><DialogTitle>Relever un solde</DialogTitle><DialogDescription>Le montant écrit par la banque, ou compté en caisse, en fin de journée. Gleba ajoute ce qui a bougé depuis.</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
         <Champ id={`${id}-ou`} label="Où"><SelectNatif id={`${id}-ou`} value={cible} onChange={(e) => setCible(e.target.value)}>{banques.map((p) => <option key={p.id} value={p.id!}>{p.nom}</option>)}<option value="nouveau">Un autre compte bancaire</option><option value="caisse">La caisse, en espèces</option></SelectNatif></Champ>
         {cible === "nouveau" && <Champ id={`${id}-nom`} label="Nom du compte"><Input id={`${id}-nom`} required maxLength={100} value={nom} onChange={(e) => setNom(e.target.value)} /></Champ>}
         <div className="grid grid-cols-2 gap-3">
@@ -287,7 +287,7 @@ function Prevision({ prevision, onFait }: { prevision: PrevisionLue | null; onFa
   return (
     <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
       <DialogHeader><DialogTitle>{prevision ? "Modifier la prévision" : "Ajouter une prévision"}</DialogTitle><DialogDescription>Toutes taxes comprises. Quand la vraie pièce arrive, reliez-la : elle prend la place de la prévision.</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Champ id={`${id}-nature`} label="Nature"><SelectNatif id={`${id}-nature`} value={f.nature} onChange={(e) => changer({ nature: e.target.value as NaturePrevision })}><optgroup label="Entrées d’argent">{options("entree")}</optgroup><optgroup label="Sorties d’argent">{options("sortie")}</optgroup></SelectNatif></Champ>
           <Champ id={`${id}-nom`} label="Nom"><Input id={`${id}-nom`} maxLength={200} placeholder={NATURES_PREVISION[f.nature].libelle} value={f.libelle} onChange={(e) => changer({ libelle: e.target.value })} /></Champ>
@@ -329,7 +329,7 @@ function Traiter({ flux: f, auj, argent, onFait }: { flux: Flux; auj: string; ar
   return (
     <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
       <DialogHeader><DialogTitle>{p ? "Traiter cette échéance" : "Nouveau jour"}</DialogTitle><DialogDescription>{f.libelle}, {argent(Math.abs(f.montant))}, attendu le {jourAffiche(f.enRetardDepuis ?? f.jour)}.{!p && " La pièce et son échéance ne changent pas."}</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
         {p && <Champ id={`${id}-geste`} label="Que s’est-il passé ?"><SelectNatif id={`${id}-geste`} value={geste} onChange={(e) => { setGeste(e.target.value as typeof geste); setErreur(null) }}><option value="relier">{f.montant > 0 ? "C’est arrivé, voici la vente" : "C’est arrivé, voici la dépense"}</option><option value="deplacer">Ce sera plus tard</option><option value="abandonner">Ça n’aura pas lieu</option></SelectNatif></Champ>}
         {geste === "relier" && <>
           {!!panne && <EchecChargement message="Les pièces n’ont pas pu être lues." onReessayer={() => void recharger()} />}

@@ -55,19 +55,21 @@ const Entete = ({ i, children }: { i: FicheInventaire; children?: React.ReactNod
 )
 
 function Comptage({ i, recharger }: { i: FicheInventaire; recharger: () => Promise<void> }) {
-  const [lignes, setLignes] = React.useState(i.contenu), [notes, setNotes] = React.useState(i.notes ?? ""), [ajout, setAjout] = React.useState(false), [aCompleter, setACompleter] = React.useState(false)
+  const [lignes, setLignes] = React.useState(i.contenu), [notes, setNotes] = React.useState(i.notes ?? ""), [ajout, setAjout] = React.useState(false), [choisies, setChoisies] = React.useState<ReadonlySet<string> | null>(null)
   /** Ce que le serveur a reçu en dernier : ce qui est tapé pendant l'envoi reste à l'écran, et reste à enregistrer. */
   const [enregistre, setEnregistre] = React.useState({ lignes: i.contenu, notes: i.notes ?? "", version: i.version }), [gele, setGele] = React.useState(false)
   const { erreur, setErreur, envoi, envoyer } = useEnvoi(), { toast } = useToast(), routeur = useRouter(), peutEcrire = usePeutEcrire() && !gele
   const modifie = lignes !== enregistre.lignes || notes !== enregistre.notes
   useSaisieNonEnregistree(modifie)
-  const changer: Changer = React.useCallback((cle, x) => setLignes((l) => l.map((v) => (v.cle === cle ? { ...v, ...x } : v))), [])
+  const changer: Changer = React.useCallback((cle, x) => { setErreur(null); setLignes((l) => l.map((v) => (v.cle === cle ? { ...v, ...x } : v))) }, [setErreur])
   const manques = lignes.filter((l) => manqueLigne(l)), memeJour = i.releveLe === i.date
   const aReprendre = lignes.filter((l) => l.traitement === "stock" && l.compte === null && l.releve !== null), estimees = lignes.filter((l) => l.traitement === "stock" && METHODES_COUT[l.methode].estime && !l.accepte && l.cout !== null && l.compte !== 0)
-  const visibles = aCompleter ? manques : lignes, categories = [...new Set(visibles.map((l) => l.categorie))]
+  // Les lignes à compléter sont retenues au moment du choix : une ligne ne disparaît pas au premier chiffre tapé.
+  const montrerManques = () => setChoisies(new Set(manques.map((l) => l.cle)))
+  const visibles = choisies ? lignes.filter((l) => choisies.has(l.cle)) : lignes, categories = [...new Set(visibles.map((l) => l.categorie))]
   const enregistrer = async (valider: boolean) => {
     if (valider) {
-      if (manques.length) { setACompleter(true); return setErreur(`${manques.length === 1 ? "Une ligne reste" : `${manques.length} lignes restent`} à compléter.`) }
+      if (manques.length) { montrerManques(); return setErreur(`${manques.length === 1 ? "Une ligne reste" : `${manques.length} lignes restent`} à compléter.`) }
       if (!(await confirmDialog(`${montantEn(valeurInventaire(lignes) / 100, i.devise)} de stock au ${jourAffiche(i.date)}. Validé, l’inventaire ne bouge plus ; une erreur se corrige par une nouvelle édition.`, { title: "Valider l’inventaire", confirmLabel: "Valider" }))) return
     }
     setGele(valider)
@@ -99,7 +101,7 @@ function Comptage({ i, recharger }: { i: FicheInventaire; recharger: () => Promi
           {aReprendre.length > 0 && <Button variant="outline" onClick={() => setLignes((l) => l.map((v) => (v.traitement === "stock" && v.compte === null && v.releve !== null ? { ...v, compte: v.releve } : v)))}>Reprendre {aReprendre.length === 1 ? "la quantité" : `les ${aReprendre.length} quantités`} {memeJour ? "de Gleba" : `du ${jourAffiche(i.releveLe)}`}</Button>}
           {estimees.length > 0 && <Button variant="outline" onClick={() => setLignes((l) => l.map((v) => (METHODES_COUT[v.methode].estime && v.cout !== null ? { ...v, accepte: true } : v)))}>Accepter {estimees.length === 1 ? "l’estimation" : `les ${estimees.length} estimations`} de coût</Button>}
           <Button variant="outline" onClick={() => setAjout(true)}>Ajouter un article</Button>
-          {manques.length + (aCompleter ? 1 : 0) > 0 && <Button variant="outline" aria-pressed={aCompleter} onClick={() => setACompleter((v) => !v)}>{aCompleter ? "Tout afficher" : "Seulement à compléter"}</Button>}
+          {(manques.length > 0 || choisies) && <Button variant="outline" aria-pressed={!!choisies} onClick={() => (choisies ? setChoisies(null) : montrerManques())}>{choisies ? "Tout afficher" : "Seulement à compléter"}</Button>}
         </div>
       )}
       {categories.map((c) => <Categorie key={c} nom={c} lignes={visibles.filter((l) => l.categorie === c)} devise={i.devise} memeJour={memeJour} peutEcrire={peutEcrire} changer={changer} retirer={(cle) => setLignes((l) => l.filter((v) => v.cle !== cle))} />)}
@@ -114,7 +116,7 @@ function Comptage({ i, recharger }: { i: FicheInventaire; recharger: () => Promi
           <Button variant="outline" disabled={envoi} onClick={() => void abandonner()}>Abandonner</Button>
         </div>
       )}
-      <Dialog open={ajout} onOpenChange={setAjout}>{ajout && <Ajout onAjout={(l) => { setLignes((v) => [...v, l]); setAjout(false) }} />}</Dialog>
+      <Dialog open={ajout} onOpenChange={setAjout}>{ajout && <Ajout onAjout={(l) => { setLignes((v) => [...v, l]); setChoisies((c) => c && new Set([...c, l.cle])); setAjout(false) }} />}</Dialog>
     </>
   )
 }
@@ -133,6 +135,9 @@ const nombre = (texte: string) => { const n = texte.trim() ? lireNombreSaisi(tex
 const Article = React.memo(function Article({ l, devise, memeJour, peutEcrire, changer, retirer }: { l: LigneInventaire; devise: string; memeJour: boolean; peutEcrire: boolean; changer: Changer; retirer: (cle: string) => void }) {
   const id = React.useId(), manque = manqueLigne(l), compte = l.traitement === "stock", ecart = memeJour && l.compte !== null && l.releve !== null ? Math.round((l.compte - l.releve) * 1000) / 1000 : 0
   const [quantite, setQuantite] = React.useState(l.compte === null ? "" : enTexte(l.compte)), [cout, setCout] = React.useState(l.cout === null ? "" : enTexte(l.cout))
+  // Une ligne sans rien à saisir reste repliée : une ferme en a vite cent. Une ligne ouverte le reste une fois complétée.
+  const [ouvert, setOuvert] = React.useState(!!manque)
+  if (manque && !ouvert) setOuvert(true)
   // « Reprendre » change la quantité depuis l'extérieur du champ.
   React.useEffect(() => { setQuantite((t) => (nombre(t) === l.compte ? t : l.compte === null ? "" : enTexte(l.compte))) }, [l.compte])
   return (
@@ -141,7 +146,13 @@ const Article = React.memo(function Article({ l, devise, memeJour, peutEcrire, c
         <div className="min-w-0"><p className="break-words font-medium">{l.nom}</p><p className="text-sm text-muted-foreground">{MODULE_COMPTA_LABELS[l.atelier]}{l.releve !== null && ` · Gleba : ${formatNombre(l.releve, 3)} ${l.unite}`}{ecart !== 0 && `, écart ${ecart > 0 ? "+" : "−"}${formatNombre(Math.abs(ecart), 3)}`}</p></div>
         <p className="shrink-0 font-medium tabular-nums">{compte ? montantEn(valeurLigne(l) / 100, devise) : TRAITEMENTS[l.traitement]}</p>
       </div>
-      <fieldset disabled={!peutEcrire} className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {!ouvert && (
+        <p className="flex flex-wrap items-baseline gap-x-4 text-sm text-muted-foreground">
+          <span className="min-w-0 break-words">{compte ? `${formatNombre(l.compte ?? 0, 3)} ${l.unite} à ${montantEn(l.cout ?? 0, devise)}. ${l.note || METHODES_COUT[l.methode].libelle}` : l.note}</span>
+          {peutEcrire && <button type="button" className="py-2 text-primary underline underline-offset-2 sm:py-0.5" aria-label={`Modifier ${l.nom}`} onClick={() => setOuvert(true)}>Modifier</button>}
+        </p>
+      )}
+      {ouvert && <fieldset disabled={!peutEcrire} className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <legend className="sr-only">{l.nom}</legend>
         <div className="col-span-2 sm:col-span-1"><Label htmlFor={`${id}-t`}>Traitement</Label><SelectNatif id={`${id}-t`} value={l.traitement} onChange={(e) => changer(l.cle, { traitement: e.target.value as Traitement, note: l.famille === "animaux" && e.target.value === "durable" && !l.note ? NOTES_GLEBA.reproducteurs : l.note })}>{traitementsDe(l).map((t) => <option key={t} value={t} disabled={t === "a_choisir"}>{TRAITEMENTS[t]}</option>)}</SelectNatif></div>
         {compte && <>
@@ -150,7 +161,7 @@ const Article = React.memo(function Article({ l, devise, memeJour, peutEcrire, c
           <div className="col-span-2 sm:col-span-1"><Label htmlFor={`${id}-m`}>D’où vient ce coût</Label><SelectNatif id={`${id}-m`} value={l.methode} onChange={(e) => changer(l.cle, { methode: e.target.value as MethodeCout })}>{Object.entries(METHODES_COUT).map(([cle, m]) => <option key={cle} value={cle}>{m.libelle}</option>)}</SelectNatif></div>
         </>}
         {(l.methode === "autre" || !compte || l.note) && l.traitement !== "a_choisir" && <div className="col-span-2 sm:col-span-4"><Label htmlFor={`${id}-n`}>{compte && l.methode === "autre" ? "Comment vous l’avez calculé" : "Note"}</Label><Input id={`${id}-n`} maxLength={500} value={l.note} onChange={(e) => changer(l.cle, { note: e.target.value })} /></div>}
-      </fieldset>
+      </fieldset>}
       {(manque || l.cle.startsWith("libre:")) && (
         <p className="flex flex-wrap items-center gap-x-4 text-sm">
           {manque && <span className="text-amber-800">{manque}</span>}
@@ -178,7 +189,7 @@ function Ajout({ onAjout }: { onAjout: (l: LigneInventaire) => void }) {
   return (
     <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
       <DialogHeader><DialogTitle>Ajouter un article</DialogTitle><DialogDescription>Ce que Gleba ne suit pas : emballages, gazole, bocaux. Ou un article épuisé depuis. Pour un total donné par votre comptable, mettez une quantité de 1.</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); ajouter() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); ajouter() }}>
         <Champ id={`${id}-nom`} label="Article"><Input id={`${id}-nom`} required maxLength={300} value={f.nom} onChange={(e) => x({ nom: e.target.value })} /></Champ>
         <div className="grid grid-cols-2 gap-3">
           <div className="col-span-2 sm:col-span-1"><Champ id={`${id}-f`} label="Nature"><SelectNatif id={`${id}-f`} value={f.famille} onChange={(e) => x({ famille: e.target.value as FamilleStock })}>{Object.entries(FAMILLES_STOCK).map(([cle, v]) => <option key={cle} value={cle}>{v.libelle}</option>)}</SelectNatif></Champ></div>
@@ -250,7 +261,7 @@ function Correction({ i }: { i: FicheInventaire }) {
   return (
     <DialogContent className="max-w-md">
       <DialogHeader><DialogTitle>Corriger cet inventaire</DialogTitle><DialogDescription>Une nouvelle édition reprend celle-ci. L’actuelle compte jusqu’à ce que vous validiez la nouvelle, puis reste lisible.</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); commencer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); commencer() }}>
         <Champ id={`${id}-motif`} label="Pourquoi"><Input id={`${id}-motif`} required maxLength={500} value={motif} onChange={(e) => setMotif(e.target.value)} /></Champ>
         <Refus message={erreur} />
         <DialogFooter><Button type="submit" disabled={envoi}>{envoi ? "Préparation…" : "Commencer la correction"}</Button></DialogFooter>

@@ -51,7 +51,7 @@ export function Investissements() {
       <div>
         <Link href="/comptabilite" className="text-sm text-primary underline">Comptabilité</Link>
         <h1 className="text-2xl font-bold">Investissements</h1>
-        <p className="max-w-2xl text-sm text-muted-foreground">Un matériel qui sert plusieurs années pèse un peu sur chacune, au lieu de peser en entier l’année de l’achat. Durées et comptes sont à faire valider par votre comptable.</p>
+        <p className="max-w-2xl text-sm text-muted-foreground">Un matériel qui sert plusieurs années pèse un peu sur chacune (c’est l’amortissement), au lieu de peser en entier l’année de l’achat. Durées et comptes sont à faire valider par votre comptable.</p>
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-32"><Label htmlFor="investissements-annee">Année</Label><SelectNatif id="investissements-annee" value={String(annee)} onChange={(e) => { const q = new URLSearchParams(params.toString()); q.set("annee", e.target.value); updateDashboardSearchParams(q, "replace") }}>{annees.map((a) => <option key={a} value={a}>{a}</option>)}</SelectNatif></div>
@@ -206,7 +206,7 @@ function Fiche({ bien, achat, argent, onFait }: { bien: FicheBien | null; achat:
         <DialogTitle>{bien ? "Modifier le bien" : achat ? "Suivre cet achat" : "Bien acheté avant Gleba"}</DialogTitle>
         <DialogDescription>{achat ? `Facture du ${jourAffiche(achat.date)}, ${argent(achat.montant)}. Elle ne change pas, ni son règlement.` : lie ? "Relié à son achat, qui ne change pas." : "Reprenez les chiffres de vos comptes d’alors."}</DialogDescription>
       </DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
         <Champ id={`${id}-nom`} label="Nom"><Input id={`${id}-nom`} required maxLength={200} value={f.libelle} onChange={(e) => changer({ libelle: e.target.value })} /></Champ>
         <div className="grid gap-4 sm:grid-cols-2">
           <Champ id={`${id}-nature`} label="Nature"><SelectNatif id={`${id}-nature`} value={f.nature} onChange={(e) => { const nature = e.target.value as NatureImmobilisation; changer({ nature, ans: enTexte((NATURES_IMMOBILISATION[nature].dureeMois ?? 0) / 12) }) }}>{Object.entries(NATURES_IMMOBILISATION).map(([cle, n]) => <option key={cle} value={cle}>{n.libelle}</option>)}</SelectNatif></Champ>
@@ -246,7 +246,7 @@ function Sortie({ bien, ventes, argent, onFait }: { bien: FicheBien; ventes: Ven
   return (
     <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
       <DialogHeader><DialogTitle>Vendre ou sortir</DialogTitle><DialogDescription>{bien.libelle}. Son usure s’arrête ce jour-là ; ce qu’il valait encore devient une charge, en face du prix de vente.</DialogDescription></DialogHeader>
-      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
+      <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
         <Champ id={`${id}-motif`} label="Que devient-il ?"><SelectNatif id={`${id}-motif`} value={motif} onChange={(e) => setMotif(e.target.value as MotifSortie)}>{Object.entries(MOTIFS_SORTIE).map(([cle, nom]) => <option key={cle} value={cle}>{nom}</option>)}</SelectNatif></Champ>
         {motif === "vente" && (
           <Champ id={`${id}-vente`} label="Vente" aide={<>Vente déjà notée dans la catégorie « Vente d’un matériel », ou facture déjà émise : le prix n’est compté qu’une fois. <Link href="/comptabilite/transactions?tab=revenus" className="text-primary underline">Noter la vente</Link></>}>
