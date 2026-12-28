@@ -139,6 +139,10 @@ interface BilanData {
   passif: {
     capital: number
     resultatExercice: number
+    /** Capital des prêts encore à rendre. */
+    emprunts?: number
+    /** Banque et caisse sous zéro. */
+    decouvert?: number
     dettesFournisseurs: number
     clientsARembourser: number
     /** Reçu avant la date de la vente. */
@@ -148,6 +152,8 @@ interface BilanData {
     tvaEnAttente?: number
     ecartEquilibrage: number
   }
+  /** Ce que les biens durables font au résultat. */
+  biens?: { achats: number; amortissements: number; valeurDesSorties: number; sansFiche: number; pretsEnRetard: number }
   totalActif: number
   totalPassif: number
   // BUG #10 — diagnostic d'équilibrage exposé pour bannière UI
@@ -892,7 +898,7 @@ export default function RapportsPage() {
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Immobilisations corporelles</div>
-                              <div className="text-xs text-muted-foreground">215x · matériel agricole</div>
+                              <div className="text-xs text-muted-foreground">21x · valeur après usure{(bilanData.biens?.sansFiche ?? 0) > 0 && <>. {formatMontant(bilanData.biens!.sansFiche)} d&apos;achats <Link href={`/comptabilite/investissements?annee=${bilanData.year}`} className="underline">sans durée</Link> y comptent en entier</>}</div>
                             </TableCell>
                             <TableCell className="text-right font-mono">
                               {formatMontant(bilanData.actif.immobilisations)}
@@ -941,9 +947,9 @@ export default function RapportsPage() {
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Disponibilités</div>
-                              <div className="text-xs text-muted-foreground">512 · banque <span className="italic">(à saisir manuellement)</span></div>
+                              <div className="text-xs text-muted-foreground">512 et 530 · banque et caisse{bilanData.diagnostic && !bilanData.diagnostic.dispoSaisies && <>. <Link href="/comptabilite/tresorerie" className="underline">Relever un solde</Link></>}</div>
                             </TableCell>
-                            <TableCell className="text-right font-mono text-muted-foreground">
+                            <TableCell className="text-right font-mono">
                               {formatMontant(bilanData.actif.disponibilites)}
                             </TableCell>
                           </TableRow>
@@ -988,12 +994,34 @@ export default function RapportsPage() {
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Résultat de l&apos;exercice{bilanData.resultatHorsTaxes ? ' (hors taxes)' : ''}</div>
-                              <div className="text-xs text-muted-foreground">12 · amortissement du matériel non déduit</div>
+                              <div className="text-xs text-muted-foreground">12 · {(bilanData.biens?.amortissements ?? 0) > 0 ? <>après {formatMontant(bilanData.biens!.amortissements)} d&apos;usure des biens durables</> : "aucune usure de biens durables déduite"}</div>
                             </TableCell>
                             <TableCell className={`text-right font-mono font-bold ${bilanData.passif.resultatExercice >= 0 ? 'text-emerald-600' : 'text-orange-600'}`}>
                               {formatMontant(bilanData.passif.resultatExercice)}
                             </TableCell>
                           </TableRow>
+                          {(bilanData.passif.emprunts ?? 0) !== 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">Emprunts</div>
+                                <div className="text-xs text-muted-foreground">164 · capital encore à rendre</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.passif.emprunts ?? 0)}
+                              </TableCell>
+                            </TableRow>
+                          )}
+                          {(bilanData.passif.decouvert ?? 0) > 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">Découvert</div>
+                                <div className="text-xs text-muted-foreground">519 · banque et caisse sous zéro</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.passif.decouvert ?? 0)}
+                              </TableCell>
+                            </TableRow>
+                          )}
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Dettes fournisseurs</div>

@@ -54,6 +54,8 @@ export interface Flux {
   /** Page où corriger ce flux. */
   lien: string | null
   prevision: { id: string; occurrence: string } | null
+  /** Pièce impayée dont on peut déplacer le jour attendu. */
+  piece: { type: TypePieceTresorerie; id: number } | null
 }
 
 export const plusJours = (jour: string, n: number) => new Date(Date.parse(jour) + n * 86_400_000).toISOString().slice(0, 10)

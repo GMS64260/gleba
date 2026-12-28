@@ -238,7 +238,7 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
     const jourPiece = jourCivilStocke(c.date)!
     poser({
       cle, jour: attendueLe.get(cle) ?? (c.source === 'Facture' ? echeanceDe.get(c.id) : null) ?? plusJours(jourPiece, DELAI_VENTE), montant: enCentimes(c.montant), statut: 'engage',
-      libelle: [c.numero, c.description, c.client].filter(Boolean).join(' · '), nature: 'piece', atelier: c.source === 'VenteProduit' ? 'elevage' : bucketModuleCompta(moduleDe.get(c.id) ?? null), lien: LIENS.recette, prevision: null,
+      libelle: [c.numero, c.description, c.client].filter(Boolean).join(' · '), nature: 'piece', atelier: c.source === 'VenteProduit' ? 'elevage' : bucketModuleCompta(moduleDe.get(c.id) ?? null), lien: LIENS.recette, prevision: null, piece: { type: c.source, id: c.id },
     })
   }
   const depenseDe = new Map(depenses.map((d) => [d.id, d])), duPret = new Set<string>(CHARGES_EMPRUNT.map((c) => c.sourceType))
@@ -249,10 +249,10 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
     if ((d.monnaie === undefined ? devise : d.monnaie) !== devise) { autreDevise++; continue }
     poser({
       cle, jour: attendueLe.get(cle) ?? jourCivilStocke(piece.dateEcheance) ?? jourCivilStocke(piece.date)!, montant: -enCentimes(d.montant), statut: 'engage',
-      libelle: [piece.description, piece.fournisseurNom].filter(Boolean).join(' · '), nature: 'piece', atelier: bucketModuleCompta(piece.module), lien: LIENS.depense, prevision: null,
+      libelle: [piece.description, piece.fournisseurNom].filter(Boolean).join(' · '), nature: 'piece', atelier: bucketModuleCompta(piece.module), lien: LIENS.depense, prevision: null, piece: { type: 'DepenseManuelle', id: d.id },
     })
   }
-  if (encours.aRendre.total > 0) poser({ cle: 'a-rendre', jour, montant: -enCentimes(encours.aRendre.total), statut: 'engage', libelle: 'Trop-perçus à rendre à des clients', nature: 'piece', atelier: 'autre', lien: LIENS.recette, prevision: null })
+  if (encours.aRendre.total > 0) poser({ cle: 'a-rendre', jour, montant: -enCentimes(encours.aRendre.total), statut: 'engage', libelle: 'Trop-perçus à rendre à des clients', nature: 'piece', atelier: 'autre', lien: LIENS.recette, prevision: null, piece: null })
   if (encours.aRecuperer.total > 0) manques.push({ cle: 'a-recuperer', texte: 'Trop versé à des fournisseurs : à récupérer, non compté.', montant: enCentimes(encours.aRecuperer.total), lien: LIENS.depense })
   if (autreDevise) manques.push({ cle: 'pieces-devise', texte: `${autreDevise === 1 ? 'Une pièce impayée' : `${autreDevise} pièces impayées`} dans une autre devise, non ${autreDevise === 1 ? 'comptée' : 'comptées'}.`, montant: null, lien: null })
 
@@ -260,9 +260,9 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
   for (const e of emprunts.emprunts) {
     if (e.devise !== devise) continue
     const parts = e.ateliers, atelier = parts.length === 1 ? bucketModuleCompta(parts[0].atelier) : 'autre'
-    for (const l of e.echeances) if (l.etat !== 'payee') poser({ cle: `echeance:${l.id}`, jour: l.date, montant: -enCentimes(l.reste), statut: 'engage', libelle: `Échéance · ${e.libelle}`, nature: 'emprunt', atelier, lien: '/comptabilite/emprunts', prevision: null })
+    for (const l of e.echeances) if (l.etat !== 'payee') poser({ cle: `echeance:${l.id}`, jour: l.date, montant: -enCentimes(l.reste), statut: 'engage', libelle: `Échéance · ${e.libelle}`, nature: 'emprunt', atelier, lien: '/comptabilite/emprunts', prevision: null, piece: null })
     const aVerser = e.verse ? enCentimes(e.verse.attendu) - enCentimes(e.verse.recu) : 0
-    if (aVerser > 0) poser({ cle: `versement:${e.id}`, jour: e.dateDeblocage, montant: aVerser, statut: 'engage', libelle: `Versement du prêt · ${e.libelle}`, nature: 'emprunt', atelier, lien: '/comptabilite/emprunts', prevision: null })
+    if (aVerser > 0) poser({ cle: `versement:${e.id}`, jour: e.dateDeblocage, montant: aVerser, statut: 'engage', libelle: `Versement du prêt · ${e.libelle}`, nature: 'emprunt', atelier, lien: '/comptabilite/emprunts', prevision: null, piece: null })
   }
 
   // ─── Prévisions ───────────────────────────────────────────────────────
@@ -284,7 +284,7 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
       if (o?.cle) { if (vivantes.has(o.cle)) continue; supprimees++ }
       poser({
         cle: `prevision:${p.id}:${origine}`, jour: o?.nouveauJour ? jourSql(o.nouveauJour) : origine, montant: signe * entierCentimes(o?.montantCentimes ?? p.montantCentimes), statut: p.engagee ? 'engage' : 'prevu',
-        libelle: p.libelle, nature, atelier: bucketModuleCompta(p.atelier), lien: null, prevision: { id: p.id, occurrence: origine },
+        libelle: p.libelle, nature, atelier: bucketModuleCompta(p.atelier), lien: null, prevision: { id: p.id, occurrence: origine }, piece: null,
       }, true)
     }
     return {

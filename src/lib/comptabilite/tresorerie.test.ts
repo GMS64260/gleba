@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { appliquerHypothese, joursPrevus, mois, previsionSchema, projeter, SANS_HYPOTHESE, semaines, type Flux } from './tresorerie'
 
-const flux = (jour: string, montant: number, nature: Flux['nature'] = 'autre_sortie'): Flux => ({ cle: `${jour}:${montant}`, jour, montant, statut: 'prevu', libelle: 'x', nature, atelier: 'autre', enRetardDepuis: null, lien: null, prevision: null })
+const flux = (jour: string, montant: number, nature: Flux['nature'] = 'autre_sortie'): Flux => ({ cle: `${jour}:${montant}`, jour, montant, statut: 'prevu', libelle: 'x', nature, atelier: 'autre', enRetardDepuis: null, lien: null, prevision: null, piece: null })
 /** Recette de la fiche : 2 000 € en janvier, 2 600 € de plants et d'aliment en février, 4 000 € au verger en septembre. */
 const FEVRIER = [flux('2027-02-10', -160_000, 'plants'), flux('2027-02-15', -100_000, 'aliments')], SEPTEMBRE = flux('2027-09-20', 400_000, 'recolte')
 
