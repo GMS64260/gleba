@@ -30,6 +30,7 @@ import {
   TreeDeciduous
 } from "lucide-react"
 
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -52,7 +53,7 @@ import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projecti
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { lienFicheEspece, lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
-import { accorderGraines, estEnStockSemences } from "@/lib/stocks/affichage-stock-variete"
+import { accorderGraines, estEnStockSemences, estSousSeuil } from "@/lib/stocks/affichage-stock-variete"
 import { formatNombre, symboleDevise } from "@/lib/format-utils"
 import { useDevise } from "@/hooks/use-devise"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
@@ -912,6 +913,11 @@ function StocksPageContent() {
                                 vide="Me prévenir sous…"
                               />
                             </span>
+                          )}
+                          {estSousSeuil(v.stockNbGraines, v.stockMinNbGraines) && (
+                            <Badge variant="outline" className="mt-1 whitespace-nowrap border-orange-300 bg-orange-100 text-orange-800">
+                              {v.stockNbGraines === 0 ? "Épuisé" : "Stock bas"}
+                            </Badge>
                           )}
                         </TableCell>
                         <TableCell className={GRAND_ECRAN}>{v.fournisseurId || "-"}</TableCell>
