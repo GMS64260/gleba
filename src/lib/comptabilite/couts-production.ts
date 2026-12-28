@@ -29,15 +29,33 @@ import {
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
 import { chargerOccupantsPlanches, surfaceOccupeeCulture } from '@/lib/recolte/prevision-culture'
+import { jourCivilStocke } from '@/lib/jour-civil'
+import { libelleTypeIntervention } from '@/lib/interventions/types'
 import type { SemencesAPreciser } from '@/lib/semences/cout-semis'
 import { chargerCoutsSemis } from '@/lib/semences/couts-semis-cultures'
 import { arrondiEuros, lignesAuCentime } from './arrondi'
 import { repartirAuProrata } from './categorie-fec'
 import { bucketModuleCompta, MODULES_COMPTA, type ModuleCompta } from './modules'
+import { culturesDuJour } from './occupation-du-jour'
 import { compteAchat } from './plan-comptable-agricole'
 import { POSTES_COUT, type CoutsParPoste } from './postes-couts'
+import { lignesParAtelier, type BaseRepartition } from './repartition-charges'
+import { chargerCles } from './repartition-charges.server'
 import { chargerVentesCultures, ventesParUnite, type VentesUnite } from './revenus-cultures'
 import { selectPrixFertilisant, valeurFertilisation } from './valorisation-fertilisation'
+
+/** Une ligne du coût d'un atelier, jusqu'à sa pièce. `total` : la pièce entière, quand l'atelier n'en porte qu'une part. */
+export interface LigneCoutAtelier {
+  type: 'depense' | 'intervention' | 'operation' | 'valeur'
+  id: number | null
+  date: string | null
+  libelle: string
+  montant: number
+  total?: number
+  piece?: { numero: string | null; url: string | null }
+}
+type ChargeAtelier = { montant: number; nature: string; id: number; date: string; description: string; piece: { numero: string | null; url: string | null }; total?: number }
+export interface ChargePartagee { id: number; date: string; description: string; montant: number; atelier: ModuleCompta; base: BaseRepartition; parts: { atelier: ModuleCompta; montant: number }[] }
 
 export interface CultureCost {
   cultureId: number
@@ -237,12 +255,15 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // poste, celui de son atelier, sinon les frais généraux. Une opération du
   // verger et une intervention du maraîchage se comptent plus bas par leur
   // fiche, qui porte aussi la culture et la durée.
-  const charges: Record<ModuleCompta, Array<{ montant: number; nature: string }>> = { potager: [], verger: [], elevage: [], autre: [] }
-  const achatsSemences: typeof charges.potager = []
+  const charges: Record<ModuleCompta, ChargeAtelier[]> = { potager: [], verger: [], elevage: [], autre: [] }
+  const achatsSemences: ChargeAtelier[] = []
+  // Charge partagée : elle entre au centime dans chaque atelier, et la pièce reste unique.
+  const cles = await chargerCles(userId)
+  const chargesPartagees: ChargePartagee[] = []
   const interventionsAuVerger = new Set<number | null>()
   for (const d of lignesAuCentime(await prisma.depenseManuelle.findMany({
     where: whereDepensesComptables(userId, startOfYear, endOfYear),
-    select: { montant: true, module: true, categorie: true, sourceType: true, sourceId: true, auto: true },
+    select: { id: true, date: true, description: true, numeroPiece: true, pjUrl: true, montant: true, module: true, categorie: true, sourceType: true, sourceId: true, auto: true },
   }), 'montant')) {
     const nature = compteAchat(d.categorie).num
     const choisi = bucketModuleCompta(d.module)
@@ -254,10 +275,16 @@ export async function computeCoutsProduction(userId: string, year: number) {
       interventionsAuVerger.add(d.sourceId)
     }
     // Semences et plants des cultures : du maraîchage ou sans atelier. Ceux du
-    // verger et de l'élevage sont comptés chez eux (FB-4YUF17).
-    const desCultures = cultures.some(semeeDansLAnnee) && ['potager', 'autre'].includes(atelier)
-      && CATEGORIES_SEMENCES.includes(d.categorie) && !PLANTS_DU_VERGER.includes(d.sourceType ?? '')
-    ;(desCultures ? achatsSemences : charges[atelier]).push({ montant: d.montant, nature })
+    // verger et de l'élevage sont comptés chez eux (FB-4YUF17), et la part qu'un
+    // partage laisse sans atelier reste dans les frais généraux.
+    const cle = cles.get(d.id), parts = lignesParAtelier({ montant: d.montant }, atelier, cle, enFrancs ? 0 : 2)
+    const commune = { id: d.id, date: jourCivilStocke(d.date)!, description: d.description }
+    for (const part of parts) {
+      const desCultures = cultures.some(semeeDansLAnnee) && (part.atelier === 'potager' || (part.atelier === 'autre' && !cle))
+        && CATEGORIES_SEMENCES.includes(d.categorie) && !PLANTS_DU_VERGER.includes(d.sourceType ?? '')
+      ;(desCultures ? achatsSemences : charges[part.atelier]).push({ montant: part.montant, nature, ...commune, piece: { numero: d.numeroPiece, url: d.pjUrl }, ...(cle && { total: d.montant }) })
+    }
+    if (cle) chargesPartagees.push({ ...commune, montant: d.montant, atelier, base: cle.base, parts: parts.map((p) => ({ atelier: p.atelier, montant: p.montant })) })
   }
   const achats = (atelier: ModuleCompta, compte?: string) =>
     somme(charges[atelier].filter((d) => !compte || d.nature === compte), (d) => d.montant)
@@ -272,35 +299,47 @@ export async function computeCoutsProduction(userId: string, year: number) {
     || [c.dateSemis, c.datePlantation].some((d) => d !== null && d >= startOfYear && d <= finAnnee)
   const culturesParPlanche = new Map<string, number[]>()
   for (const c of cultures) if (c.plancheId && surPiedDansLAnnee(c)) culturesParPlanche.set(c.plancheId, [...(culturesParPlanche.get(c.plancheId) ?? []), c.id])
+  // Un travail de planche revient aux cultures en place ce jour-là, sinon à la suivante.
+  // `[]` : à aucune de cet exercice, il reste au maraîchage. Sans dates, à toutes celles de l'année.
+  const culturesVisees = (plancheId: string, date: Date): number[] => {
+    const deLAnnee = culturesParPlanche.get(plancheId) ?? [], visees = culturesDuJour(occupants.get(plancheId) ?? [], date)
+    return visees.length === 0 ? deLAnnee : deLAnnee.filter((id) => visees.includes(id))
+  }
   const interventions = (await prisma.intervention.findMany({ where: { userId, fait: true, date: dateRange } }))
     .map((i) => ({ ...i, auVerger: i.arbreId != null || interventionsAuVerger.has(i.id) }))
   const idsCultures = new Set(cultures.map((c) => c.id))
   const intByCulture = new Map<number, typeof interventions>()
-  const intByPlanche = new Map<string, typeof interventions>()
+  /** Travaux partagés, par groupe de cultures qui les portent ensemble. */
+  const partages = new Map<string, { ids: number[]; interventions: typeof interventions; fertilisations: typeof fertilisations }>()
+  const groupe = (ids: number[]) => { const cle = ids.join(), g = partages.get(cle) ?? { ids, interventions: [], fertilisations: [] }; partages.set(cle, g); return g }
   const intSansCulture: typeof interventions = []
   for (const i of interventions) {
     if (i.cultureId && idsCultures.has(i.cultureId)) intByCulture.set(i.cultureId, [...(intByCulture.get(i.cultureId) ?? []), i])
-    else if (!i.cultureId && i.plancheId && culturesParPlanche.has(i.plancheId)) intByPlanche.set(i.plancheId, [...(intByPlanche.get(i.plancheId) ?? []), i])
-    else intSansCulture.push(i)
+    else {
+      const visees = !i.cultureId && i.plancheId ? culturesVisees(i.plancheId, i.date) : []
+      ;(visees.length > 0 ? groupe(visees).interventions : intSansCulture).push(i)
+    }
   }
-
-  // Index fertilisations par planche
-  const fertByPlanche = new Map<string, typeof fertilisations>()
+  const fertilisationsSansCulture: typeof fertilisations = []
   for (const f of fertilisations) {
-    const list = fertByPlanche.get(f.plancheId) || []
-    list.push(f)
-    fertByPlanche.set(f.plancheId, list)
+    const visees = culturesVisees(f.plancheId, f.date)
+    ;(visees.length > 0 ? groupe(visees).fertilisations : fertilisationsSansCulture).push(f)
   }
 
   // Un poste partagé se répartit une seule fois, au centime : lignes,
   // sous-totaux et totaux additionnent ces mêmes parts (FB-XJBRLQ).
   const partsDePlanche = new Map<number, { intrants: number; travail: number; minutes: number; fertilisation: number }>()
-  for (const [plancheId, ids] of culturesParPlanche) {
-    const cumul = cumulInterventions(intByPlanche.get(plancheId) ?? [])
-    const poids = ids.map(() => 1)
+  for (const g of partages.values()) {
+    const cumul = cumulInterventions(g.interventions), poids = g.ids.map(() => 1)
     const intrants = partager(cumul.intrants, poids), travail = partager(cumul.travail, poids)
-    const fertilisation = partager(somme(fertByPlanche.get(plancheId) ?? [], (f) => arrondiEuros(valeurFertilisation(f) ?? 0)), poids)
-    ids.forEach((id, i) => partsDePlanche.set(id, { intrants: intrants[i], travail: travail[i], minutes: cumul.minutes / ids.length, fertilisation: fertilisation[i] }))
+    const fertilisation = partager(somme(g.fertilisations, (f) => arrondiEuros(valeurFertilisation(f) ?? 0)), poids)
+    g.ids.forEach((id, i) => {
+      const p = partsDePlanche.get(id) ?? { intrants: 0, travail: 0, minutes: 0, fertilisation: 0 }
+      partsDePlanche.set(id, {
+        intrants: arrondir(p.intrants + intrants[i]), travail: arrondir(p.travail + travail[i]),
+        minutes: p.minutes + cumul.minutes / g.ids.length, fertilisation: arrondir(p.fertilisation + fertilisation[i]),
+      })
+    })
   }
 
   // Engrais : chaque culture porte ce qui a été épandu sur sa planche, dans la
@@ -434,11 +473,37 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // 4. CE QUI N'A PAS DE CULTURE : maraîchage, puis frais généraux
   // ============================================================
   const sansCulture = cumulInterventions(intSansCulture.filter((i) => !i.auVerger))
-  const epanduSansCulture = achatsEngrais > 0 ? 0 : somme(fertilisations.filter((f) => !culturesParPlanche.has(f.plancheId)), (f) => arrondiEuros(valeurFertilisation(f) ?? 0))
+  const epanduSansCulture = achatsEngrais > 0 ? 0 : somme(fertilisationsSansCulture, (f) => arrondiEuros(valeurFertilisation(f) ?? 0))
   // Les engrais portés par les cultures quittent d'abord les achats du maraîchage.
   const engraisDuPotager = Math.min(engraisAffectes, achats('potager', COMPTE_ENGRAIS))
   const coutMaraichage = arrondir(achats('potager') - engraisDuPotager + sansCulture.intrants + sansCulture.travail + epanduSansCulture)
-  const coutsGeneraux = arrondir(achats('autre') - (engraisAffectes - engraisDuPotager))
+  const engraisDesGeneraux = arrondir(engraisAffectes - engraisDuPotager)
+  const coutsGeneraux = arrondir(achats('autre') - engraisDesGeneraux)
+
+  // ============================================================
+  // DÉTAIL : chaque coût d'atelier jusqu'à sa pièce. La somme des lignes est ce coût.
+  // ============================================================
+  const pieces = (liste: ChargeAtelier[]): LigneCoutAtelier[] => liste.map((c) => ({ type: 'depense', id: c.id, date: c.date, libelle: c.description, montant: c.montant, piece: c.piece, ...(c.total !== undefined && { total: c.total }) }))
+  const valeur = (libelle: string, montant: number): LigneCoutAtelier[] => (arrondir(montant) !== 0 ? [{ type: 'valeur', id: null, date: null, libelle, montant: arrondir(montant) }] : [])
+  const detail: Record<ModuleCompta, LigneCoutAtelier[]> = {
+    potager: [
+      ...pieces(charges.potager), ...pieces(achatsSemences),
+      ...interventions.filter((i) => !i.auVerger).flatMap((i) => depensesIntervention(i).map((d): LigneCoutAtelier => ({ type: 'intervention', id: i.id, date: jourCivilStocke(i.date), libelle: [libelleTypeIntervention(i.type), d.sourceType === 'intervention_travail' && 'travail', i.description].filter(Boolean).join(', '), montant: d.montant }))),
+      ...valeur('Engrais épandus, achetés sans atelier', engraisDesGeneraux),
+      ...(achatsEngrais > 0 ? [] : valeur('Engrais épandus, sans achat noté', somme(fertilisations, (f) => arrondiEuros(valeurFertilisation(f) ?? 0)))),
+      ...(totalSemences > 0 ? [] : valeur('Semences, au prix des variétés', somme(cultureCosts, (c) => c.coutSemences))),
+    ],
+    verger: [
+      ...pieces(charges.verger),
+      ...lignesAuCentime(opsArbres, 'cout').filter((o) => o.cout).map((o): LigneCoutAtelier => ({ type: 'operation', id: o.id, date: jourCivilStocke(o.date), libelle: [o.type, o.description].filter(Boolean).join(', '), montant: o.cout! })),
+    ],
+    elevage: [
+      ...pieces(charges.elevage),
+      ...(sansAchat(COMPTE_ALIMENTS) ? valeur('Aliments consommés, sans achat noté', elevageCoutAlim) : []),
+      ...(sansAchat(COMPTE_SOINS) ? valeur('Soins, sans achat noté', elevageCoutSoins) : []),
+    ],
+    autre: [...pieces(charges.autre), ...valeur('Engrais épandus, comptés au maraîchage', -engraisDesGeneraux)],
+  }
 
   // ============================================================
   // AGGREGATION PAR ESPECE (potager)
@@ -566,7 +631,33 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // se pèse (`RecolteArbre.quantite` en kg).
   const productionFermeParUnite = productionTotaleParUnite(productionEspecesParUnite, vergerProduction)
 
+  // Avant partage, chaque pièce pèse entière sur l'atelier choisi à sa saisie.
+  const partage = (atelier: ModuleCompta) => {
+    const recu = somme(chargesPartagees.flatMap((c) => c.parts), (p) => (p.atelier === atelier ? p.montant : 0))
+    const entier = somme(chargesPartagees, (c) => (c.atelier === atelier ? c.montant : 0))
+    return round2(recu - entier)
+  }
+  // Le temps sans salaire n'est pas une charge : il se valorise à part, au prix que l'éleveur ou le maraîcher lui donne.
+  const minutesPayees = (liste: typeof interventions) => minutesPersonnes(liste.filter((i) => (i.coutMainOeuvre ?? 0) > 0))
+  const heure = (minutes: number) => Math.round(minutes / 6) / 10
+  const { tauxHoraireFamilial } = await prisma.exploitation.findUnique({ where: { userId }, select: { tauxHoraireFamilial: true } }) ?? { tauxHoraireFamilial: null }
+  const analyse = (atelier: ModuleCompta, revenus: number, couts: number, minutes: number, payees: number) => {
+    const marge = revenus - couts, heures = minutes / 60, propres = Math.max(0, minutes - payees) / 60, effet = partage(atelier)
+    return {
+      margeAvantPartage: round2(marge + effet), chargesPartagees: effet,
+      margeParHeure: heures > 0 ? round2(marge / heures) : null,
+      heuresPayees: heure(payees), heuresSansSalaire: heure(minutes - payees),
+      tempsValorise: tauxHoraireFamilial ? round2(propres * tauxHoraireFamilial) : null,
+      margeApresTemps: tauxHoraireFamilial ? round2(marge - propres * tauxHoraireFamilial) : null,
+    }
+  }
+  // Une opération qui a un coût sans produit est un travail payé : l'élagueur, pas la famille.
+  const payeesAuVerger = minutesPayees(interventions.filter((i) => i.auVerger)) + minutesVerger(opsArbres.filter((o) => (o.cout ?? 0) > 0 && !o.produit)), payeesAuPotager = minutesPayees(interventions.filter((i) => !i.auVerger))
+
   return {
+    detail,
+    chargesPartagees,
+    tauxHoraireFamilial,
     parEspece,
     parCulture: cultureCosts,
     totauxEspeces,
@@ -579,6 +670,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
         production: partKg(productionEspecesParUnite),
         productionParUnite: productionEspecesParUnite,
         heures: Math.round(potagerMinutes / 60 * 10) / 10,
+        ...analyse('potager', revenusPotagerComptables, potagerCouts, potagerMinutes, payeesAuPotager),
       },
       verger: {
         revenus: round2(vergerRevenus),
@@ -586,6 +678,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
         marge: round2(vergerRevenus - vergerCouts),
         production: round2(vergerProduction),
         heures: Math.round(vergerHeures * 10) / 10,
+        ...analyse('verger', vergerRevenus, vergerCouts, vergerHeures * 60, payeesAuVerger),
       },
       elevage: {
         revenus: round2(elevageRevenus),
@@ -596,9 +689,11 @@ export async function computeCoutsProduction(userId: string, year: number) {
           soins: elevageCoutSoins,
           autres: elevageCoutAutre,
         },
+        ...analyse('elevage', elevageRevenus, elevageCoutsTotal, 0, 0),
       },
       general: {
         couts: round2(coutsGeneraux),
+        chargesPartagees: partage('autre'),
       },
     },
     totaux: {

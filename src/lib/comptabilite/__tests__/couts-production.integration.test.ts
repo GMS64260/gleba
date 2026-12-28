@@ -470,7 +470,7 @@ describe.skipIf(!active)('coûts de production', () => {
         .toEqual({ maraichage: 7.22, verger: 5, elevage: 47.43, ferme: 59.65 })
     })
 
-    it('un avoir baisse la carte Élevage ; Économie de l’élevage, qui part des ventes, dit ne pas le compter', async () => {
+    it('un avoir baisse la carte Élevage et l’Économie de l’élevage du même montant', async () => {
       const f = await ferme({ regimeTva: 'franchise-293b' })
       const vente = await f.envoyer<{ data: { id: number } }>(creerVenteElevage, { date: '2026-12-20', type: 'autre', description: 'Fumier', quantite: 1, unite: 'unite', prixUnitaire: 25, paye: true })
       await f.envoyer(modifierVenteElevage, { id: vente.data.id, creerFacture: true }, 'PATCH')
@@ -479,11 +479,10 @@ describe.skipIf(!active)('coûts de production', () => {
         lignes: [{ description: 'Rabais', quantite: 1, unite: 'unité', prixUnitaire: 10, tauxTVA: 0, montantHT: 10, montantTVA: 0, montantTTC: 10 }] })
 
       const economie = await (await economieElevage(new NextRequest('http://localhost/api/elevage/analyse-couts?annee=2026'))).json()
-      expect({ carte: (await f.lire()).parModule.elevage.revenus, economie: economie.stats.totalRevenus }).toEqual({ carte: 15, economie: 25 })
-      expect(economie.methode.boutiqueMarche).toContain('les avoirs sur facture')
+      expect({ carte: (await f.lire()).parModule.elevage.revenus, economie: economie.stats.totalRevenus }).toEqual({ carte: 15, economie: 15 })
     })
 
-    it('Économie de l’élevage compte aussi la boutique et le marché, sans les partager entre les lots', async () => {
+    it('Économie de l’élevage compte aussi la boutique et le marché, et laisse à répartir ce que rien ne rattache', async () => {
       const f = await ferme()
       const poule = await prisma.especeAnimale.create({ data: { id: `poule-${f.userId}`, nom: 'Poule fictive', type: 'volaille', production: 'oeufs' } })
       const { id: lotId } = await prisma.lotAnimaux.create({ data: { userId: f.userId, especeAnimaleId: poule.id, quantiteInitiale: 10, quantiteActuelle: 10 } })
@@ -505,7 +504,8 @@ describe.skipIf(!active)('coûts de production', () => {
       const economie = await reponse.json()
       expect(reponse.status, JSON.stringify(economie)).toBe(200)
       const revenus = economie.ateliers.flatMap((a: { libelle: string; revenus: { total: number } }) => (a.revenus.total ? [[a.libelle, a.revenus.total]] : []))
-      expect(Object.fromEntries(revenus)).toEqual({ 'Ventes autre': 25, 'Boutique et marché': 12 })
+      expect(Object.fromEntries(revenus)).toEqual({ 'À répartir': 37 })
+      expect(economie.aRattacher.map((g: { famille: string; montant: number }) => [g.famille, g.montant])).toEqual([['Autre', 25], ['Œufs', 6], ['Miel', 6]])
       expect(economie.data.map((lot: { revenus: { ventes: number } }) => lot.revenus.ventes)).toEqual([0])
       // Le même total que la carte Élevage de Coûts de production.
       expect({ economie: economie.stats.totalRevenus, couts: (await f.lire()).parModule.elevage.revenus }).toEqual({ economie: 37, couts: 37 })

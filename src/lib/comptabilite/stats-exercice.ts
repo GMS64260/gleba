@@ -5,6 +5,9 @@
 
 import prisma from '@/lib/prisma'
 import { bucketModuleCompta } from '@/lib/comptabilite/modules'
+import { decimalesMontant } from '@/lib/comptabilite/prix-unitaire'
+import { lignesParAtelier } from '@/lib/comptabilite/repartition-charges'
+import { chargerCles } from '@/lib/comptabilite/repartition-charges.server'
 import { getKpiCompta } from '@/lib/kpi'
 import { bornesExerciceKpi, chargerFacturesRevenus, chargerLignesDepensesDevise, chargerMensuelComptaParDevise, whereVentesRevenus } from '@/lib/kpi/compta'
 import { arrondiEuros, lignesAuCentime } from './arrondi'
@@ -295,6 +298,7 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
   // ========================================
   // Dépenses : dossier de règlement figé, sinon devise courante. Les coûts
   // analytiques (soins, aliments, fertilisations) n'ont jamais de règlement.
+  const cles = await chargerCles(userId)
   const [devisesDossiers, ecrituresInterventions, montantsFiges] = await Promise.all([
     chargerDevisesDossiers(userId, [
       ...depensesManuellesParModule.map(cleDossierDepense),
@@ -350,7 +354,11 @@ export async function calculerStatsExercice(userId: string, year: number, asOf: 
     ...achatsArbres.map((a) => ({ module: 'verger' as const, montant: a.prixAchat || 0, monnaie: monnaieDossier(cleDossierDepenseSource('achat_arbre', a.id)) })),
     ...campagnesPlantation.map((c) => ({ module: 'verger' as const, montant: c.coutReel || 0, monnaie: monnaieDossier(cleDossierDepenseSource('campagne_plantation', c.id)) })),
     { module: 'potager' as const, montant: depensesFertilisation, monnaie: devise },
-    ...depensesManuellesParModule.map((d) => ({ module: bucketModuleCompta(d.module), montant: d.montant || 0, monnaie: monnaieDossier(cleDossierDepense(d)) })),
+    // Une charge partagée pèse dans chaque atelier pour sa part ; la pièce reste unique.
+    ...depensesManuellesParModule.flatMap((d) => {
+      const monnaie = monnaieDossier(cleDossierDepense(d))
+      return lignesParAtelier({ montant: d.montant || 0 }, bucketModuleCompta(d.module), cles.get(d.id), decimalesMontant(monnaie ?? devise)).map((p) => ({ module: p.atelier, montant: p.montant, monnaie }))
+    }),
     // Le travail suit sa propre écriture ; sans elle, l'écriture unique d'avant la
     // séparation porte les deux et donne leur devise (FB-XACPCX).
     ...interventionsAvecCout.flatMap((i) => depensesIntervention(i).map((d) => ({

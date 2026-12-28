@@ -44,6 +44,7 @@ import {
 } from "recharts"
 import { ResponsiveContainer } from "@/components/ui/responsive-container"
 import {
+  ArrowDownToLine,
   ArrowRight,
   Calendar,
   TrendingUp,
@@ -65,6 +66,7 @@ import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
 import { liensAlertesCompta } from "@/lib/comptabilite/alertes"
 // Modules du dashboard comptabilité (rationalisé)
 const modulesCompta = [
+  { title: "Encaissements", description: "L’argent reçu, au jour où il est entré", href: "/comptabilite/encaissements", icon: ArrowDownToLine, color: "text-emerald-700", bgColor: "bg-emerald-50" },
   { title: "Banque", description: "Stripe, relevés et rapprochement", href: "/comptabilite/banque", icon: Wallet, color: "text-sky-700", bgColor: "bg-sky-50" },
   {
     title: "Transactions",
@@ -151,7 +153,7 @@ const modulesCompta = [
 const groupesCompta = [
   { title: "Au quotidien", description: "Saisir, facturer et suivre les règlements", hrefs: ["/comptabilite/transactions", "/comptabilite/factures", "/comptabilite/banque"] },
   { title: "Mes partenaires", description: "Retrouver rapidement clients et fournisseurs", hrefs: ["/comptabilite/clients", "/comptabilite/fournisseurs"] },
-  { title: "Piloter et déclarer", description: "Comprendre les résultats, les stocks et préparer les exports", hrefs: ["/comptabilite/stocks", "/comptabilite/rapports", "/comptabilite/export", "/comptabilite/couts-production"] },
+  { title: "Piloter et déclarer", description: "Comprendre les résultats, les stocks et préparer les exports", hrefs: ["/comptabilite/encaissements", "/comptabilite/stocks", "/comptabilite/rapports", "/comptabilite/export", "/comptabilite/couts-production"] },
   { title: "Suivi terrain", description: "Relier les opérations aux coûts et aux registres", hrefs: ["/interventions", "/tracabilite"] },
 ]
 

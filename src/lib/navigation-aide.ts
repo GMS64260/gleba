@@ -36,6 +36,7 @@ export const CIBLES_AIDE: readonly CibleAide[] = [
   { href: "/elevage?tab=production", libelle: "Production animale", menu: "elevage", onglet: "production", suite: "Production" },
   { href: "/comptabilite/factures?tab=generer", libelle: "Nouvelle facture", menu: "comptabilite", suite: "Devis et facturation › Nouvelle facture" },
   { href: "/comptabilite/banque", libelle: "Banque", menu: "comptabilite", suite: "Banque" },
+  { href: "/comptabilite/encaissements", libelle: "Encaissements", menu: "comptabilite", suite: "Encaissements" },
   { href: "/comptabilite/export", libelle: "Export FEC", menu: "comptabilite", suite: "Export FEC" },
   { href: "/parametres?rubrique=carnet", libelle: "Mon carnet", menu: "parametres", suite: "Mon carnet" },
   { href: "/parametres?rubrique=notifications", libelle: "Assistant et notifications", menu: "parametres", suite: "Assistant et notifications" },

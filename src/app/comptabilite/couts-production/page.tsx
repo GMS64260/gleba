@@ -8,6 +8,7 @@
 import { comparerTexte } from "@/lib/recherche/texte"
 import * as React from "react"
 import { useDevise } from "@/hooks/use-devise"
+import { AnalyseAtelier, ValeurDuTemps, type MargeAtelier } from "@/components/comptabilite/AnalyseAtelier"
 import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { formatMontantDevise } from "@/lib/format-utils"
 import Link from "next/link"
@@ -147,10 +148,9 @@ interface Totaux extends Partial<CoutsParPoste> {
   nbCultures: number
 }
 
-interface ModuleData {
+interface ModuleData extends MargeAtelier {
   revenus: number
   couts: number
-  marge: number
   production?: number
   productionParUnite?: QuantiteParUnite
   heures?: number
@@ -170,6 +170,7 @@ interface CoutsData {
     elevage: ModuleData
     general: { couts: number }
   }
+  tauxHoraireFamilial?: number | null
   totaux: Totaux
   // Sous-total des lignes espèces affichées (QA cmsno0ixf) — optionnel pour
   // tolérer une réponse d'une version antérieure de l'API pendant une bascule.
@@ -291,6 +292,8 @@ export default function CoutsProductionPage() {
   const availableYears = getAvailableYears()
 
   const [erreur, setErreur] = React.useState("")
+  const [relecture, setRelecture] = React.useState(0)
+  const relire = React.useCallback(() => setRelecture((n) => n + 1), [])
 
   // Fetch data
   React.useEffect(() => {
@@ -320,7 +323,7 @@ export default function CoutsProductionPage() {
       fetchData()
     }
     return () => { actif = false }
-  }, [selectedYear, session?.user, yearHydrated])
+  }, [selectedYear, session?.user, yearHydrated, relecture])
 
   // Sorting
   const handleSort = (key: SortKey) => {
@@ -523,6 +526,8 @@ export default function CoutsProductionPage() {
           ) : null}
         </div>
 
+        {data?.parModule && <ValeurDuTemps taux={data.tauxHoraireFamilial ?? null} onChange={relire} />}
+
         {/* Résumé par module */}
         {data?.parModule && (
           <div className="grid gap-4 md:grid-cols-3 mb-6">
@@ -536,6 +541,7 @@ export default function CoutsProductionPage() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Revenus</span><span className="font-medium text-green-700">{formatMontant(data.parModule.potager.revenus)}</span></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Coûts</span><span className="font-medium text-red-600">{formatMontant(data.parModule.potager.couts)}</span></div>
                 <div className="flex justify-between border-t pt-1"><span className="font-medium">Marge</span><span className={`font-bold ${data.parModule.potager.marge >= 0 ? 'text-green-700' : 'text-red-600'}`}>{formatMontant(data.parModule.potager.marge)}</span></div>
+                <AnalyseAtelier atelier="potager" nom="Maraîchage" annee={selectedYear} donnees={data.parModule.potager} formatMontant={formatMontant} />
                 {data.parModule.potager.productionParUnite || data.parModule.potager.production ? <div className="flex justify-between text-muted-foreground"><span>Production</span><span>{data.parModule.potager.productionParUnite ? formatQuantiteParUnite(data.parModule.potager.productionParUnite) : `${formatNumber(data.parModule.potager.production ?? 0)} kg`}</span></div> : null}
               </CardContent>
             </Card>
@@ -549,6 +555,7 @@ export default function CoutsProductionPage() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Revenus</span><span className="font-medium text-green-700">{formatMontant(data.parModule.verger.revenus)}</span></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Coûts</span><span className="font-medium text-red-600">{formatMontant(data.parModule.verger.couts)}</span></div>
                 <div className="flex justify-between border-t pt-1"><span className="font-medium">Marge</span><span className={`font-bold ${data.parModule.verger.marge >= 0 ? 'text-green-700' : 'text-red-600'}`}>{formatMontant(data.parModule.verger.marge)}</span></div>
+                <AnalyseAtelier atelier="verger" nom="Verger" annee={selectedYear} donnees={data.parModule.verger} formatMontant={formatMontant} />
                 {data.parModule.verger.production ? <div className="flex justify-between text-muted-foreground"><span>Production</span><span>{formatNumber(data.parModule.verger.production)} kg</span></div> : null}
               </CardContent>
             </Card>
@@ -562,6 +569,7 @@ export default function CoutsProductionPage() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Revenus</span><span className="font-medium text-green-700">{formatMontant(data.parModule.elevage.revenus)}</span></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Coûts</span><span className="font-medium text-red-600">{formatMontant(data.parModule.elevage.couts)}</span></div>
                 <div className="flex justify-between border-t pt-1"><span className="font-medium">Marge</span><span className={`font-bold ${data.parModule.elevage.marge >= 0 ? 'text-green-700' : 'text-red-600'}`}>{formatMontant(data.parModule.elevage.marge)}</span></div>
+                <AnalyseAtelier atelier="elevage" nom="Élevage" annee={selectedYear} donnees={data.parModule.elevage} formatMontant={formatMontant} />
                 {data.parModule.elevage.detailCouts && (
                   <div className="text-xs text-muted-foreground pt-1 border-t space-y-0.5">
                     <div className="flex justify-between"><span>Alimentation</span><span>{formatMontant(data.parModule.elevage.detailCouts.alimentation)}</span></div>
