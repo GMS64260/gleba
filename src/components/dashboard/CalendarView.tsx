@@ -20,7 +20,7 @@ import {
   subMonths,
 } from "date-fns"
 import { fr } from "date-fns/locale"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { ChevronLeft, ChevronRight, Sprout, Leaf, Package, Droplets, Calendar, CalendarDays, CloudRain } from "lucide-react"
 
 import { libelleIrrigationInutile } from "@/lib/irrigation-meteo-decision"
@@ -118,7 +118,7 @@ export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps
     const ranger = viewMode === 'month' ? setEvents : setYearEvents
     try {
       const response = await fetch(
-        `/api/calendrier?start=${start.toISOString()}&end=${end.toISOString()}`
+        `/api/calendrier?start=${jourLocalISO(start)}&end=${jourLocalISO(end)}`
       )
       if (!response.ok) throw new Error(`Lecture impossible (${response.status})`)
       const data = await response.json()

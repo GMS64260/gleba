@@ -2,6 +2,7 @@
  * API Route pour les cultures à irriguer — intégration météo complète
  * GET  /api/cultures/irriguer - Liste avec urgence météo-aware
  * PATCH /api/cultures/irriguer - Marquer arrosage (avec ou sans litres versés), l'annuler / toggle aIrriguer
+ * POST /api/cultures/irriguer - Le même corps, pour un arrosage avec ses litres : il crée une intervention, un second envoi ne la compte pas deux fois
  *
  * Le calcul (bilan hydrique, urgences, consommations) vit dans
  * src/lib/irrigation-conseil.ts, partagé avec l'assistant IA pour que les
@@ -22,6 +23,7 @@ import {
 import { computeConseilIrrigation } from '@/lib/irrigation-conseil'
 import { tourneeDuJour } from '@/lib/irrigation/a-arroser'
 import { AccesServiceRefuse } from '@/lib/abonnement/serveur'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 
 // ── GET ─────────────────────────────────────────────────────
 
@@ -207,6 +209,11 @@ export async function PATCH(request: NextRequest) {
     )
   }
 }
+
+// ── POST ────────────────────────────────────────────────────
+// Arrosage avec ses litres : il crée une intervention, un second envoi la rend.
+
+export const POST = creationRejouable(PATCH)
 
 // ── DELETE ──────────────────────────────────────────────────
 // Supprime un arrosage noté (ligne « via Irrigations » du registre).

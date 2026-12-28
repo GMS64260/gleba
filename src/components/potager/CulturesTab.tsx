@@ -366,6 +366,8 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
   const [reportDate, setReportDate] = React.useState("")
   const [reportLoading, setReportLoading] = React.useState(false)
   const latestRequestRef = React.useRef(0)
+  /** Lecture de la liste affichée, même si le filtre a changé pendant un envoi. */
+  const relire = React.useRef<(silencieux?: boolean) => Promise<void>>(async () => {})
   const pageSize = 50
 
   const executeQuickUpdate = React.useCallback(
@@ -405,6 +407,8 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
         } else {
           toast({ title: value ? "Fait !" : "Annulé" })
         }
+        // L'étape cochée décide du filtre, du total et des pages.
+        void relire.current(true)
       } catch (e) {
         toast({
           variant: "destructive",
@@ -468,9 +472,9 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
     return { total7j: Math.round(total7j * 10) / 10, joursSansPluie, nbPlanches: items.length }
   }, [pluieMap])
 
-  const fetchData = React.useCallback(async () => {
+  const fetchData = React.useCallback(async (silencieux = false) => {
     const requestId = ++latestRequestRef.current
-    setIsLoading(true)
+    if (!silencieux) setIsLoading(true)
     try {
       let url = `/api/cultures?page=${pageIndex + 1}&pageSize=${pageSize}`
       if (year) {
@@ -509,7 +513,9 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
         setPluieMap(new Map())
       }
     } catch {
-      if (requestId !== latestRequestRef.current) return
+      // Relecture discrète après une étape cochée : la ligne est déjà à jour, et ce
+      // message remplacerait le « Fait ! » ou l'avertissement de la modification.
+      if (requestId !== latestRequestRef.current || silencieux) return
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les cultures" })
     } finally {
       if (requestId === latestRequestRef.current) {
@@ -521,6 +527,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
   React.useEffect(() => {
     fetchData()
   }, [fetchData])
+  relire.current = fetchData
 
   const executerReport = React.useCallback(async () => {
     if (!reportCible || !reportDate) return
@@ -617,7 +624,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
             ? `/maraichage/cultures/new?annee=${year}`
             : "/maraichage/cultures/new"
         )}
-        onRefresh={fetchData}
+        onRefresh={() => void fetchData()}
         onRowClick={(row) => router.push(`/maraichage/cultures/${row.id}`)}
         onRowEdit={(row) => router.push(`/maraichage/cultures/${row.id}`)}
         onRowDelete={(row) => setCultureToDelete(row)}

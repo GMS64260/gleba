@@ -84,13 +84,6 @@ export function motifSaillieApresSuites(dateSaillie: Date | string, suites: { mi
   return null
 }
 
-/** Vrai si la date tombe après aujourd'hui (jours civils) : une pesée, un soin fait, une collecte ne se datent pas dans le futur. */
-export function estApresAujourdhui(date: Date | string | null | undefined, maintenant = new Date()): boolean {
-  const jour = jourCivilStocke(date)
-  const aujourdhui = jourCivilStocke(maintenant)
-  return !!jour && !!aujourdhui && jour > aujourdhui
-}
-
 /** Message de refus si la fin précède le début (jours civils), sinon `null` (D151, D154). */
 export function motifFinAvantDebut(
   debut: Date | string | null | undefined,

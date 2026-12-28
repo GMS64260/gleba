@@ -157,6 +157,11 @@ type PropsChampNombre = Omit<React.ComponentProps<"input">, "type" | "value"> & 
   negatif?: boolean
   /** Balise `<input>` nue, sans les classes du champ standard (écrans qui stylent eux-mêmes). */
   brut?: boolean
+  /**
+   * Écran qui enregistre tout seul : une frappe illisible (« 3,5. ») n'est pas
+   * transmise. Reçue comme un champ vidé, elle effaçait la valeur enregistrée.
+   */
+  ignorerIllisible?: boolean
 }
 
 const nombreOuNull = (v: string | number | null | undefined): number | null => {
@@ -182,7 +187,7 @@ const nombreOuNull = (v: string | number | null | undefined): number | null => {
  * en pratique un champ natif contrôlé (voir `motifRefusNombre`).
  */
 export const ChampNombre = React.forwardRef<HTMLInputElement, PropsChampNombre>(
-  ({ value, defaultValue, onChange, entier, negatif, brut, min, max, step, ...props }, ref) => {
+  ({ value, defaultValue, onChange, entier, negatif, brut, ignorerIllisible, min, max, step, ...props }, ref) => {
     const controle = value !== undefined
     const [saisie, setSaisie] = React.useState(() =>
       versSaisieNombre(controle ? value : (defaultValue as string | number | undefined)),
@@ -220,6 +225,7 @@ export const ChampNombre = React.forwardRef<HTMLInputElement, PropsChampNombre>(
           setSaisie(texte)
           if (!onChange) return
           const n = lireNombreSaisi(texte)
+          if (ignorerIllisible && Number.isNaN(n)) return
           const cible = {
             value: valeurDeSaisie(texte),
             valueAsNumber: n === null ? NaN : n,

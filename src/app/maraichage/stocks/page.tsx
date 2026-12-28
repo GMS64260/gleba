@@ -115,11 +115,39 @@ interface Comptage {
   /** Valeur enregistrée au moment de la saisie : celle à laquelle on peut revenir. */
   confirmee: number | null
 }
-type Attente = Comptage & { valeur: number | null; etat: "envoi" | "echec"; numero: number }
+/** `relue` : la liste a été relue depuis l'échec ; `confirmee` est alors la valeur en base, pas celle d'avant l'envoi. */
+type Attente = Comptage & { valeur: number | null; etat: "envoi" | "echec"; numero: number; relue?: boolean }
 
 const cleDe = (c: Pick<Comptage, "type" | "id">) => `${c.type}:${c.id}`
 const valeurEcrite = (c: Comptage, valeur: number | null) =>
   valeur === null ? c.efface ?? "stock effacé" : `${formatNombre(valeur, 3)} ${c.unite(valeur)}`.trim()
+
+/** Valeur de cette case dans une lecture ; `undefined` : la ligne n'y est plus. */
+function valeurLue(data: StockData, c: Pick<Comptage, "type" | "id">): number | null | undefined {
+  const variete = [...data.graines, ...data.plants].find((v) => v.id === c.id)
+  switch (c.type) {
+    case "graines": return variete?.stockGraines
+    case "nbGraines": return variete?.stockNbGraines
+    case "plants": return variete?.stockPlants
+    case "fertilisant": return data.fertilisants.find((f) => f.id === c.id)?.stock
+    case "recolte": return data.recoltes.find((e) => e.id === c.id)?.inventaire
+  }
+}
+
+/**
+ * Saisies restées sans réponse, après une relecture. Celle qu'on retrouve en base
+ * était enregistrée : annoncée « pas enregistrée », elle proposait de « revenir »
+ * à une valeur que la base n'avait plus (contre-revue du 2026-12-28).
+ */
+function apresRelecture(attentes: Record<string, Attente>, data: StockData): Record<string, Attente> {
+  return Object.fromEntries(Object.entries(attentes).flatMap(([cle, a]): [string, Attente][] => {
+    if (a.etat !== "echec") return [[cle, a]]
+    const lue = valeurLue(data, a)
+    if (lue === undefined) return [[cle, { ...a, relue: true }]]
+    if (lue === a.valeur && a.valeur !== a.confirmee) return []
+    return [[cle, { ...a, confirmee: lue, relue: true }]]
+  }))
+}
 
 /** La valeur que le serveur vient d'enregistrer, sans attendre la relecture. */
 function avecValeur(data: StockData, c: Comptage, valeur: number | null): StockData {
@@ -368,6 +396,7 @@ function StockInput({
 
 function StocksPageContent() {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const searchParams = useSearchParams()
   const especeType = searchParams.get('especeType') // 'arbres' | 'legumes' | null
   const isArbresMode = especeType === 'arbres'
@@ -413,6 +442,8 @@ function StocksPageContent() {
     recoltes: "",
   })
 
+  // Saisies pas encore confirmées par le serveur, par case.
+  const [attentes, setAttentes] = React.useState<Record<string, Attente>>({})
   // La dernière demande gagne.
   const demandeStocks = React.useRef(0)
   const fetchData = React.useCallback(async () => {
@@ -424,6 +455,7 @@ function StocksPageContent() {
       const result: StockData = await response.json()
       if (numero !== demandeStocks.current) return
       setLecture({ url, data: result })
+      setAttentes((avant) => apresRelecture(avant, result))
       setRelecture(null)
     } catch {
       if (numero === demandeStocks.current) setRelecture("echec")
@@ -437,15 +469,12 @@ function StocksPageContent() {
   const relire = React.useRef(fetchData)
   relire.current = fetchData
 
-  // Saisies pas encore confirmées par le serveur, par case.
-  const [attentes, setAttentes] = React.useState<Record<string, Attente>>({})
   const envois = React.useRef(new Map<string, Promise<void>>())
   const dernierEnvoi = React.useRef(0)
   const oublier = (cle: string, numero?: number) =>
     setAttentes((avant) => {
       if (!avant[cle] || (numero !== undefined && avant[cle].numero !== numero)) return avant
-      const { [cle]: _faite, ...reste } = avant
-      return reste
+      return Object.fromEntries(Object.entries(avant).filter(([autre]) => autre !== cle))
     })
 
   /** Une case à la fois : deux comptages de suite partent dans l'ordre de la saisie. */
@@ -495,7 +524,8 @@ function StocksPageContent() {
       // Réseau coupé ou serveur en panne : la saisie reste, marquée, avec la
       // valeur enregistrée à laquelle revenir. Affichée comme acquise, elle
       // disparaissait à la lecture suivante (fiche du 2026-12-27).
-      setAttentes((avant) => (avant[cle]?.numero === numero ? { ...avant, [cle]: { ...avant[cle], etat: "echec" } } : avant))
+      setAttentes((avant) => (avant[cle]?.numero === numero ? { ...avant, [cle]: { ...avant[cle], etat: "echec", relue: false } } : avant))
+      void relire.current()
     }
   }
 
@@ -631,15 +661,15 @@ function StocksPageContent() {
         )}
         {enEchec.length > 0 && (
           <div role="alert" className="mb-4 space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-            <p className="font-semibold">{enEchec.length > 1 ? `${enEchec.length} comptages ne sont pas enregistrés` : "Un comptage n’est pas enregistré"}</p>
+            <p className="font-semibold">{!enEchec.every((a) => a.relue) ? "Pas de réponse du serveur : on ne sait pas encore si votre comptage est enregistré" : enEchec.length > 1 ? `${enEchec.length} comptages ne sont pas enregistrés` : "Un comptage n’est pas enregistré"}</p>
             <ul className="space-y-3">
               {enEchec.map((a) => (
                 <li key={cleDe(a)} className="flex flex-wrap items-center gap-2">
                   <span className="min-w-0 flex-1 basis-56 break-words">{a.libelle} : {valeurEcrite(a, a.valeur)}</span>
-                  <Button size="sm" onClick={() => void enregistrer(a, a.valeur)}>Réessayer</Button>
-                  <Button variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal" onClick={() => oublier(cleDe(a))}>
+                  <Button size="sm" disabled={!peutEcrire} onClick={() => void enregistrer(a, a.valeur)}>Réessayer</Button>
+                  {a.relue && <Button variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal" onClick={() => oublier(cleDe(a))}>
                     {a.confirmee === null ? "Annuler la saisie" : `Revenir à ${valeurEcrite(a, a.confirmee)}`}
-                  </Button>
+                  </Button>}
                 </li>
               ))}
             </ul>

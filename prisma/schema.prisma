@@ -5228,6 +5228,8 @@ model Exploitation {
   // Option pour le paiement de la TVA d'après les débits (art. 269-2-c CGI) :
   // mention obligatoire sur les factures depuis la réforme, BT-8 = 5.
   optionTvaDebits        Boolean  @default(false) @map("option_tva_debits")
+  // Changements datés de cette option (`src/lib/comptabilite/option-debits.ts`) ; null : elle vaut depuis l'origine.
+  optionTvaDebitsHistorique Json? @map("option_tva_debits_historique")
   // Adresse siège
   adresseSiege           String   @map("adresse_siege")
   codePostal             String   @map("code_postal")
@@ -5830,6 +5832,8 @@ model Reglement {
   annuleLe DateTime? @map("annule_le")
   annulePar String? @map("annule_par")
   motifAnnulation String? @map("motif_annulation")
+  // 'erreur' : saisie corrigée ; 'rejet' : paiement reçu puis repris. Null : annulé avant le 2026-12-28.
+  natureAnnulation String? @map("nature_annulation")
   createdAt DateTime @default(now()) @map("created_at")
   @@unique([userId, cleIdempotence])
   @@index([dossierId, annuleLe])

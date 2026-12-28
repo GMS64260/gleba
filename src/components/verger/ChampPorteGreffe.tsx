@@ -45,6 +45,8 @@ interface ChampPorteGreffeProps {
   onChange: (valeur: ValeurPorteGreffe) => void
   /** Vrai tant que l'espèce a changé sans que ce porte-greffe ait été gardé ou retiré. */
   onAConfirmer?: (aConfirmer: boolean) => void
+  /** Espèce en base, si la fiche affichée en porte déjà une autre : une question laissée sans réponse se repose. */
+  choisiPourInitial?: string | null
   className?: string
 }
 
@@ -60,11 +62,12 @@ export function ChampPorteGreffe({
   suggestions,
   onChange: changer,
   onAConfirmer,
+  choisiPourInitial,
   className,
 }: ChampPorteGreffeProps) {
   // Espèce pour laquelle ce porte-greffe a été lu ou choisi. La changer laissait
   // M26 sur un prunier, au milieu de ses choix compatibles (fiche du 2026-12-27).
-  const [choisiPour, setChoisiPour] = React.useState(espece ?? "")
+  const [choisiPour, setChoisiPour] = React.useState(choisiPourInitial ?? espece ?? "")
   const onChange = (valeur: ValeurPorteGreffe) => {
     setChoisiPour(espece ?? "")
     changer(valeur)

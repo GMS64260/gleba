@@ -425,6 +425,8 @@ function TransactionsPageInner() {
     date: "",
     description: "",
     montant: "",
+    quantite: "",
+    unite: "",
     categorie: "",
     module: "",
     tauxTVA: "",
@@ -471,6 +473,8 @@ function TransactionsPageInner() {
       date: jourCivilStocke(t.date) ?? "",
       description: t.description ?? "",
       montant: String(t.montant ?? ""),
+      quantite: t.quantite == null ? "" : String(t.quantite),
+      unite: t.unite ?? "",
       // La liste affiche un libellé ; la valeur canonique n'est pas rendue, on
       // laisse donc le choix vide plutôt que de deviner une catégorie fausse.
       categorie: "",
@@ -504,6 +508,11 @@ function TransactionsPageInner() {
       toast({ variant: "destructive", title: "Montant invalide", description: "Saisissez un montant, par exemple 2,50." })
       return
     }
+    const quantite = lireNombreSaisi(editForm.quantite)
+    if (change("quantite") && quantite !== null && !(quantite > 0)) {
+      toast({ variant: "destructive", title: "Quantité invalide", description: "Saisissez une quantité, par exemple 2,50, ou videz le champ." })
+      return
+    }
     if (!editForm.description.trim()) {
       toast({ variant: "destructive", title: "Description manquante", description: "Dites en quelques mots ce que cette écriture enregistre." })
       return
@@ -518,6 +527,9 @@ function TransactionsPageInner() {
       if (change("date")) body.date = new Date(editForm.date).toISOString()
       if (change("description")) body.description = editForm.description.trim()
       if (change("montant")) body.montant = montant
+      // Le prix unitaire se déduit de la quantité et du total enregistrés.
+      if (editing.source === "VenteManuelle" && change("quantite")) body.quantite = quantite
+      if (editing.source === "VenteManuelle" && change("unite")) body.unite = editForm.unite.trim() || null
       if (change("paye")) body.paye = editForm.paye === "true"
       if (editForm.categorie) body.categorie = editForm.categorie
       if (editForm.module && change("module")) body.module = editForm.module
@@ -1688,6 +1700,18 @@ function TransactionsPageInner() {
               <Label htmlFor="edit-montant">Montant TTC ({libelleDeviseEdition})</Label>
               <ChampDecimal id="edit-montant" value={editForm.montant} onValeur={(montant) => setEditForm({ ...editForm, montant })} />
             </div>
+            {editing?.source === "VenteManuelle" && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label htmlFor="edit-quantite">Quantité</Label>
+                  <ChampDecimal id="edit-quantite" placeholder="Aucune" value={editForm.quantite} onValeur={(quantite) => setEditForm({ ...editForm, quantite })} />
+                </div>
+                <div>
+                  <Label htmlFor="edit-unite">Unité</Label>
+                  <Input id="edit-unite" placeholder="kg, pièce…" maxLength={50} value={editForm.unite} onChange={(e) => setEditForm({ ...editForm, unite: e.target.value })} />
+                </div>
+              </div>
+            )}
             <div>
               <Label htmlFor="edit-categorie">Catégorie</Label>
               <Select value={editForm.categorie} onValueChange={(v) => setEditForm({ ...editForm, categorie: v })}>

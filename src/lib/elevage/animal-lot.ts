@@ -1,3 +1,4 @@
+import { jourCivilStocke } from '@/lib/jour-civil'
 import prisma from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
@@ -180,6 +181,40 @@ export async function redaterAffectationInitiale(
   return ecrireEcartement(db, userId, aEcarter, aReintegrer)
 }
 
+/** Parmi ces animaux, ceux qu'un autre lot payé compte déjà dans son prix. */
+async function comptesDansUnAutreLot(db: Prisma.TransactionClient, userId: string, animalIds: number[], lotId: number): Promise<Set<number>> {
+  if (animalIds.length === 0) return new Set()
+  const autres = await db.historiqueLotAnimal.findMany({
+    where: { userId, animalId: { in: animalIds }, lotId: { not: lotId } }, select: { animalId: true, lotId: true },
+  })
+  const payes = new Set((await db.lotAnimaux.findMany({
+    where: { userId, id: { in: autres.map((h) => h.lotId) }, prixAchatTotal: { gt: 0 } }, select: { id: true },
+  })).map((l) => l.id))
+  return new Set(autres.filter((h) => payes.has(h.lotId)).map((h) => h.animalId))
+}
+
+/**
+ * Animaux dont la dépense suit un changement de prix de CE lot.
+ *
+ * Prix retiré : ses membres et ceux qui en sont sortis retrouvent leur propre
+ * dépense, sauf si un autre lot payé les compte déjà (un animal acheté dans un
+ * lot de 1 000 €, passé ici, portait les achats à 1 200 €). Prix remis : ses
+ * membres, et ceux qui en sont sortis après y être arrivés avec lui.
+ */
+export async function animauxSelonPrixDuLot(db: Prisma.TransactionClient, userId: string, lot: { id: number; dateArrivee: Date | null }, inclus: boolean) {
+  const membres = await db.animal.findMany({ where: { userId, lotId: lot.id, prixAchat: { gt: 0 } } })
+  if (!inclus) {
+    const ailleurs = await comptesDansUnAutreLot(db, userId, membres.filter((a) => a.prixAchatInclusDansLot).map((a) => a.id), lot.id)
+    return [...membres.filter((a) => !ailleurs.has(a.id)), ...await animauxSortisInclusDansLot(db, userId, lot.id)]
+  }
+  const passages = await db.historiqueLotAnimal.findMany({ where: { userId, lotId: lot.id }, select: { animalId: true }, distinct: ['animalId'] })
+  const sortis = passages.length === 0 || !lot.dateArrivee ? [] : (await db.animal.findMany({
+    where: { userId, id: { in: passages.map((p) => p.animalId) }, prixAchatInclusDansLot: false, prixAchat: { gt: 0 }, OR: [{ lotId: null }, { lotId: { not: lot.id } }] },
+  })).filter((a) => jourCivilStocke(a.dateArrivee) === jourCivilStocke(lot.dateArrivee))
+  const ailleurs = await comptesDansUnAutreLot(db, userId, sortis.map((a) => a.id), lot.id)
+  return [...membres, ...sortis.filter((a) => !ailleurs.has(a.id))]
+}
+
 /**
  * Animaux sortis d'un lot dont le prix reste compté dans l'achat de CE lot :
  * ils y sont passés, et aucun autre de leurs lots ne porte d'achat. Leur coût
@@ -191,14 +226,7 @@ export async function animauxSortisInclusDansLot(db: Prisma.TransactionClient, u
   const animaux = await db.animal.findMany({
     where: { userId, id: { in: passages.map((p) => p.animalId) }, prixAchatInclusDansLot: true, prixAchat: { gt: 0 }, OR: [{ lotId: null }, { lotId: { not: lotId } }] },
   })
-  if (animaux.length === 0) return []
-  const autres = await db.historiqueLotAnimal.findMany({
-    where: { userId, animalId: { in: animaux.map((a) => a.id) }, lotId: { not: lotId } }, select: { animalId: true, lotId: true },
-  })
-  const payes = new Set((await db.lotAnimaux.findMany({
-    where: { userId, id: { in: autres.map((h) => h.lotId) }, prixAchatTotal: { gt: 0 } }, select: { id: true },
-  })).map((l) => l.id))
-  const ailleurs = new Set(autres.filter((h) => payes.has(h.lotId)).map((h) => h.animalId))
+  const ailleurs = await comptesDansUnAutreLot(db, userId, animaux.map((a) => a.id), lotId)
   return animaux.filter((a) => !ailleurs.has(a.id))
 }
 

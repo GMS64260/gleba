@@ -17,8 +17,12 @@
  */
 import type { Prisma } from '@prisma/client'
 import { entierCentimes } from './monnaie'
+import { jourParisIso } from './regime-tva-historique'
 
 export const REGIME_A_L_ENCAISSEMENT = 'reel-simplifie'
+
+/** Avant ce jour, l'aide comptait la TVA à la date de la vente : une vente antérieure a pu être déclarée ainsi. */
+export const AIDE_A_L_ENCAISSEMENT_LE = '2026-12-28'
 
 /** La TVA de cette vente se déclare-t-elle quand le client paie ? */
 export const tvaALEncaissement = (regimeTva: string | null | undefined, optionDebits?: boolean | null) =>
@@ -36,9 +40,12 @@ export interface PieceATaxer {
   corrige?: boolean
   /** Jour du paiement déclaré sans versement détaillé ; `null` : rien n'a été reçu. */
   payeLe: Date | null
+  /** Ce que l'écran montre de la vente quand il faut la retrouver. */
+  libelle?: string
 }
 
-type Versement = { centimes: number; date: Date; annuleLe: Date | null }
+/** `rejete` : reçu puis repris (chèque sans provision). Une saisie corrigée, elle, n'a compté à aucune date. */
+type Versement = { centimes: number; date: Date; annuleLe: Date | null; rejete?: boolean }
 type DbVersements = Pick<Prisma.TransactionClient, 'cibleReglement'>
 
 const total = (lignes: readonly LigneTaxe[]) => lignes.reduce((n, l) => n + l.ht + l.tva, 0)
@@ -53,7 +60,7 @@ export function cumulExigible(pieces: readonly PieceATaxer[], versements: readon
   }
   const du = total([...net.values()])
   const recu = versements
-    ? versements.filter((v) => v.date <= date && (!v.annuleLe || v.annuleLe > date)).reduce((n, v) => n + v.centimes, 0)
+    ? versements.filter((v) => v.date <= date && (!v.annuleLe || (v.rejete && v.annuleLe > date))).reduce((n, v) => n + v.centimes, 0)
     : pieces.filter((p) => !p.corrige && p.payeLe && p.payeLe <= date).reduce((n, p) => n + total(p.lignes), 0)
   // Même signe des deux côtés : un remboursement de caisse est une pièce négative, soldée par une somme rendue.
   const part = du === 0 ? 0 : Math.min(1, Math.max(0, recu / du))
@@ -68,6 +75,8 @@ export interface TvaExigible {
   lignes: LigneTaxe[]
   /** Facturé ou vendu à la fin de la période, pas encore payé par le client (centimes). */
   enAttente: { ht: number; tva: number; nombre: number }
+  /** Ventes d'avant la période, payées pendant, que l'ancienne aide comptait à leur date (centimes). */
+  dejaDeclarables: Array<{ libelle: string; date: Date; tva: number }>
 }
 
 export async function tvaExigible(db: DbVersements, userId: string, pieces: readonly PieceATaxer[], debut: Date, fin: Date): Promise<TvaExigible> {
@@ -75,18 +84,24 @@ export async function tvaExigible(db: DbVersements, userId: string, pieces: read
   for (const p of pieces) parCle.set(p.cle, [...(parCle.get(p.cle) ?? []), p])
   const cibles = parCle.size === 0 ? [] : await db.cibleReglement.findMany({
     where: { userId, cle: { in: [...parCle.keys()] } },
-    select: { cle: true, dossier: { select: { reglements: { where: { userId, date: { lte: fin } }, select: { montantCentimes: true, date: true, annuleLe: true } } } } },
+    select: { cle: true, dossier: { select: { reglements: { where: { userId, date: { lte: fin } }, select: { montantCentimes: true, date: true, annuleLe: true, natureAnnulation: true } } } } },
   })
-  const versements = new Map(cibles.map((c) => [c.cle, c.dossier.reglements.map((r) => ({ centimes: entierCentimes(r.montantCentimes), date: r.date, annuleLe: r.annuleLe }))]))
+  const versements = new Map(cibles.map((c) => [c.cle, c.dossier.reglements.map((r) => ({ centimes: entierCentimes(r.montantCentimes), date: r.date, annuleLe: r.annuleLe, rejete: r.natureAnnulation === 'rejet' }))]))
   const veille = new Date(debut.getTime() - 1)
   const lignes = new Map<string, LigneTaxe>()
   const enAttente = { ht: 0, tva: 0, nombre: 0 }
+  const dejaDeclarables: TvaExigible['dejaDeclarables'] = []
   for (const [cle, groupe] of parCle) {
     const avant = new Map(cumulExigible(groupe, versements.get(cle), veille).map((l) => [l.taux, l]))
     const apres = cumulExigible(groupe, versements.get(cle), fin)
     for (const l of apres) {
       const n = lignes.get(l.taux) ?? { taux: l.taux, ht: 0, tva: 0 }, a = avant.get(l.taux)
       lignes.set(l.taux, { taux: l.taux, ht: n.ht + l.ht - (a?.ht ?? 0), tva: n.tva + l.tva - (a?.tva ?? 0) })
+    }
+    const vente = groupe.find((p) => !p.corrige)
+    if (vente && vente.date < debut && jourParisIso(vente.date) < AIDE_A_L_ENCAISSEMENT_LE) {
+      const tva = apres.reduce((n, l) => n + l.tva - (avant.get(l.taux)?.tva ?? 0), 0)
+      if (tva > 0) dejaDeclarables.push({ libelle: vente.libelle ?? 'Vente', date: vente.date, tva })
     }
     // Un acompte reçu avant la pièce est déjà déclaré : il ne diminue pas ce que doivent les autres.
     const vendu = groupe.filter((p) => p.date <= fin).flatMap((p) => p.lignes)
@@ -95,5 +110,5 @@ export async function tvaExigible(db: DbVersements, userId: string, pieces: read
     for (const l of apres) { reste.ht -= l.ht; reste.tva -= l.tva }
     if (reste.ht + reste.tva > 0) { enAttente.ht += reste.ht; enAttente.tva += reste.tva; enAttente.nombre++ }
   }
-  return { lignes: [...lignes.values()], enAttente }
+  return { lignes: [...lignes.values()], enAttente, dejaDeclarables: dejaDeclarables.sort((a, b) => a.date.getTime() - b.date.getTime()) }
 }

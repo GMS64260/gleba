@@ -94,9 +94,14 @@ describe('une création dont la réponse se perd (fiche du 2026-12-27)', () => {
     expect((await peser(1)).status).toBe(201)
   })
 
-  it('une panne du serveur libère la clé', async () => {
-    creer.mockRejectedValueOnce(new Error('base arrêtée'))
-    await expect(peser(1)).rejects.toThrow('base arrêtée')
+  // La panne peut suivre l'écriture (relecture qui échoue) : libérée, la clé laissait
+  // le second essai créer un doublon (contre-revue du 2026-12-28).
+  it.each([['une panne', async () => { throw new Error('base arrêtée') }], ['une réponse 500', async () => NextResponse.json({ error: 'base arrêtée' }, { status: 500 })]] as const)('après %s du serveur, le second essai invite à vérifier', async (_cas, echouer) => {
+    creer.mockImplementationOnce(echouer)
+    await peser(1).catch(() => null)
+    const verification = await peser(1)
+    expect(verification.status).toBe(409)
+    expect(await verification.json()).toMatchObject({ error: expect.stringContaining('Vérifiez ce qui est déjà noté') })
     expect((await peser(1)).status).toBe(201)
     expect(lots).toHaveLength(1)
   })
@@ -167,6 +172,8 @@ const AUTREMENT: Record<string, string> = {
   'comptabilite/documents': 'une reprise met le même brouillon à jour (`creerDocument`)',
   'comptabilite/reglements': 'compare sa clé métier et son contenu (`reglements.ts`)',
   'elevage/tournee': 'clé par tâche réalisée (`clientOperationId`), gardée hors ligne',
+  'arbres/[id]/generer-calendrier': 'recalcule les travaux non faits : le second envoi retrouve ceux du premier',
+  'elevage/collectes-lait': 'une collecte par animal ou lot, jour et traite : le second envoi met la même à jour',
   'planches/[id]/convertir-en-objet': 'la planche disparaît : le second envoi ne la trouve plus',
   'planification/commandes': 'compare sa clé métier et son contenu (`creerCommande`)',
 }
@@ -174,14 +181,15 @@ const AUTREMENT: Record<string, string> = {
 it('toute route qui crée un enregistrement métier est rejouable', () => {
   const racine = 'src/app/api'
   const oubliees = (readdirSync(racine, { recursive: true }) as string[])
-    .filter((f) => f.endsWith('route.ts') && /^(arbres|comptabilite|consommations|cultures|elevage|interventions|irrigations|objets-jardin|planches|planification|recoltes)\b/.test(f))
+    .filter((f) => f.endsWith('route.ts') && /^(arbres|carte|comptabilite|consommations|cultures|elevage|interventions|irrigations|objets-jardin|planches|planification|recoltes|soins|verger)\b/.test(f))
     .filter((f) => {
       const source = readFileSync(path.join(racine, f), 'utf8')
       const route = path.dirname(f)
       if (!/export (async function|const) POST/.test(source) || source.includes('creationRejouable(')) return false
       if (AUTREMENT[route]) return false
-      // Une création directe dans la route : `prisma.x.create(` ou `tx.x.create(`.
-      return /\b(prisma|tx)\.\w+\.create\(/.test(source.slice(source.search(/export (async function|const) POST/)).split(/\nexport async function (PATCH|PUT|DELETE)/)[0])
+      // Une création n'importe où dans le fichier : une fonction placée avant `POST` y
+      // échappait (prophylaxies, revue du 2026-12-28).
+      return /\b(prisma|tx|db)\.\w+\.create(Many)?\(/.test(source)
     })
   expect(oubliees).toEqual([])
   for (const route of Object.keys(AUTREMENT)) expect(existsSync(path.join(racine, route, 'route.ts')), route).toBe(true)

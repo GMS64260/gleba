@@ -1,5 +1,6 @@
 /** Saisie d'une commande : mêmes règles à l'écran et au serveur. */
 import { z } from 'zod'
+import { normalizeReferentielKey } from '@/lib/normalize'
 import { UNITES_QUANTITE, libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 
 export const STATUTS_COMMANDE = ['a_confirmer', 'confirmee', 'livree', 'annulee'] as const
@@ -31,23 +32,64 @@ const seCompteEnEntier = (l: { quantite: number; unite: UniteQuantite }) => l.un
 /** Un poids se tient au gramme, comme le stock : en dessous, l'écran affichait « 0 kg ». */
 const auGramme = (l: { quantite: number; unite: UniteQuantite }) => l.unite !== 'kg' || Math.abs(l.quantite * 1000 - Math.round(l.quantite * 1000)) < 1e-6
 
-/** Quantités d'une commande que son bon ne livre pas, par unité. Une unité inconnue ne se compare pas. */
-export function resteAServir(commande: readonly { quantite: number; unite: string }[], bon: readonly { quantite: number; unite: string }[]): { unite: UniteQuantite; quantite: number }[] {
+type LigneAServir = { quantite: number; unite: string; produit: string; especeId?: string | null }
+export type ResteAServir = { produit: string; unite: UniteQuantite; quantite: number }
+
+/** « Carottes de Nantes » et « Carotte » : mêmes mots, au pluriel près, dans un sens ou dans l'autre. */
+function memeProduit(a: string, b: string): boolean {
+  const mots = (texte: string) => normalizeReferentielKey(texte).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((m) => (m.length > 3 ? m.replace(/[sx]$/, '') : m))
+  const [ma, mb] = [mots(a), mots(b)]
+  const dans = (petit: string[], grand: string[]) => petit.length > 0 && petit.every((m) => grand.includes(m))
+  return dans(ma, mb) || dans(mb, ma)
+}
+
+/**
+ * Ce qu'un bon ne livre pas de sa commande, produit par produit et par unité.
+ *
+ * Vingt kilos de carottes ne servent pas dix kilos de carottes et dix de
+ * tomates ; et une seule ligne en « cagette » faisait taire tout le contrôle :
+ * un bon de 3 kg fermait une commande de 30 (contre-revue du 2026-12-28).
+ * Une ligne du bon va au produit de son lot, sinon à celui qu'elle nomme, sinon
+ * au seul produit commandé. Sans produit reconnu, elle sert ce qui manque dans
+ * son unité. `nonComparees` : ses lignes dans une unité que Gleba ne connaît pas.
+ */
+export function resteAServir(commande: readonly LigneAServir[], bon: readonly LigneAServir[]): { reste: ResteAServir[]; nonComparees: { produit: string; unite: string; quantite: number }[] } {
   const uniteDe = (texte: string) => {
     const t = texte.trim().toLowerCase()
     return UNITES_QUANTITE.find((u) => [u, libelleUniteQuantite(u, 1), libelleUniteQuantite(u, 2)].includes(t))
   }
-  const livre = new Map<UniteQuantite, number>()
+  const demandes: (ResteAServir & { especeId?: string | null })[] = []
+  for (const l of commande) {
+    const unite = uniteDe(l.unite)
+    if (!unite) continue
+    const deja = demandes.find((d) => d.unite === unite && (l.especeId ? d.especeId === l.especeId : !d.especeId && memeProduit(d.produit, l.produit)))
+    if (deja) deja.quantite += l.quantite
+    else demandes.push({ produit: l.produit, especeId: l.especeId, unite, quantite: l.quantite })
+  }
+  const unSeul = new Set(demandes.map((d) => d.especeId ?? d.produit)).size === 1
+  const vise = (l: LigneAServir) =>
+    demandes.filter((d) => (l.especeId && d.especeId ? l.especeId === d.especeId : memeProduit(d.produit, l.produit)))
+  const sansProduit = new Map<UniteQuantite, number>()
+  const nonComparees: { produit: string; unite: string; quantite: number }[] = []
   for (const l of bon) {
     const unite = uniteDe(l.unite)
-    if (!unite) return []
-    livre.set(unite, (livre.get(unite) ?? 0) + l.quantite)
+    if (!unite) {
+      nonComparees.push({ produit: l.produit, unite: l.unite, quantite: l.quantite })
+      continue
+    }
+    const visees = vise(l)
+    const cible = (visees.length ? visees : unSeul ? demandes : []).find((d) => d.unite === unite)
+    if (cible) cible.quantite -= l.quantite
+    else if (!visees.length) sansProduit.set(unite, (sansProduit.get(unite) ?? 0) + l.quantite)
   }
-  return UNITES_QUANTITE.flatMap((unite) => {
-    const demande = commande.reduce((s, l) => (l.unite === unite ? s + l.quantite : s), 0)
-    const reste = Math.round((demande - (livre.get(unite) ?? 0)) * 1000) / 1000
-    return reste > 0 ? [{ unite, quantite: reste }] : []
-  })
+  const reste: ResteAServir[] = []
+  for (const d of demandes) {
+    const libre = Math.min(Math.max(0, d.quantite), sansProduit.get(d.unite) ?? 0)
+    if (libre > 0) sansProduit.set(d.unite, sansProduit.get(d.unite)! - libre)
+    const quantite = Math.round((d.quantite - libre) * 1000) / 1000
+    if (quantite > 0) reste.push({ produit: d.produit, unite: d.unite, quantite })
+  }
+  return { reste, nonComparees }
 }
 
 export const contenuCommandeSchema = z.object({

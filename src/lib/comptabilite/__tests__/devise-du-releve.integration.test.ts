@@ -66,7 +66,7 @@ describe.skipIf(!active)('devise d’un relevé bancaire importé (FB-QWHXIC)', 
   it('importe et rapproche toujours un relevé en euros', async () => {
     const [f, compteId] = [await facture(), await compte('EUR')]
     const r = await importer(compteId, 'Date;Libellé;Montant (EUR);Devise\n03/06/2026;Panier;29,52;EUR')
-    expect(r).toEqual({ statut: 200, corps: { importees: 1, dejaPresentes: 0 } })
+    expect(r).toEqual({ statut: 200, corps: { importees: 1, dejaPresentes: 0, corrigees: 0 } })
     const op = await prisma.operationBancaire.findFirstOrThrow({ where: { userId, compteId } })
     expect(Number(op.montantCentimes)).toBe(2952)
     const lien = await banque({ action: 'rapprocher', rapprochement: { operationId: op.id, partie: 'principal', cible: { type: 'Facture', id: f.id }, montant: '29.52', modeReglement: 'Virement', remboursement: false, cleIdempotence: randomUUID() } })
@@ -77,7 +77,7 @@ describe.skipIf(!active)('devise d’un relevé bancaire importé (FB-QWHXIC)', 
   it('importe un relevé en francs CFP sur un compte en francs, et le refuse sur un compte en euros', async () => {
     const csv = 'Date;Libellé;Débit XPF;Crédit XPF\n03/06/2026;Achat;1 200;\n04/06/2026;Vente;;3 500'
     const [francs, euros] = [await compte('XPF'), await compte('EUR')]
-    expect(await importer(francs, csv)).toEqual({ statut: 200, corps: { importees: 2, dejaPresentes: 0 } })
+    expect(await importer(francs, csv)).toEqual({ statut: 200, corps: { importees: 2, dejaPresentes: 0, corrigees: 0 } })
     expect(await operations(francs)).toEqual([-120000, 350000])
     const refus = await importer(euros, csv)
     expect(refus.statut).toBe(400)
@@ -89,10 +89,10 @@ describe.skipIf(!active)('devise d’un relevé bancaire importé (FB-QWHXIC)', 
     const csv = 'Date;Libellé;Montant\n03/06/2026;Panier;29,52'
     for (const devise of ['EUR', 'XPF']) {
       const compteId = await compte(devise)
-      expect(await importer(compteId, csv)).toEqual({ statut: 200, corps: { importees: 1, dejaPresentes: 0 } })
+      expect(await importer(compteId, csv)).toEqual({ statut: 200, corps: { importees: 1, dejaPresentes: 0, corrigees: 0 } })
       expect(await operations(compteId)).toEqual([2952])
       // Le même fichier réimporté ne crée aucun doublon.
-      expect(await importer(compteId, csv)).toEqual({ statut: 200, corps: { importees: 0, dejaPresentes: 1 } })
+      expect(await importer(compteId, csv)).toEqual({ statut: 200, corps: { importees: 0, dejaPresentes: 1, corrigees: 0 } })
     }
   })
 })

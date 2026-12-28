@@ -82,7 +82,7 @@ export async function supprimerSoin(userId: string, soinId: number, options: Opt
       if (demande && !demande.ok) throw new RefusSousVerrou(demande)
       // Un rappel oublié sur le mauvais animal restait à faire (tableau de bord,
       // calendrier, registre) : son sort se décide avec celui du soin.
-      const rappels = existing.fait ? await rappelsDuSoin(tx, userId, existing) : []
+      const rappels = await rappelsDuSoin(tx, userId, existing)
       if (rappels.length > 0 && options.rappels !== 'annuler' && options.rappels !== 'garder') {
         const plusieurs = rappels.length > 1
         throw new RefusSousVerrou({

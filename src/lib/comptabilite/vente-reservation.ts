@@ -165,7 +165,7 @@ export async function supprimerRecettesReservation(db: Db, acteurId: string, use
     if (suivi ? suivi.actifs > 0 : vente.paye)
       throw new ErreurReglement(reservation.statut === 'annulee'
         ? 'Cette réservation annulée porte une somme reçue, qui reste dans vos comptes : elle ne se supprime pas.'
-        : 'De l’argent a été reçu pour cette réservation : annulez-la au lieu de la supprimer. Si l’acompte a été saisi par erreur, remettez-le d’abord à 0.')
+        : `De l’argent a été reçu pour cette réservation : annulez-la au lieu de la supprimer.${passee(vente) ? '' : ' Si l’acompte a été saisi par erreur, remettez-le d’abord à 0.'}`)
     if (!passee(vente) || enCentimes(vente.montant) === 0) continue
     const annee = vente.date.getFullYear()
     if (reservation.statut !== 'annulee')

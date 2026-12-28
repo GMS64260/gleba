@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createElement } from "react"
+import { createElement, type FunctionComponent, type ReactNode } from "react"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -7,7 +7,7 @@ import { ListeRepliable } from "./liste-repliable"
 
 afterEach(cleanup)
 const poser = (noms: string[], plus: object = {}) =>
-  createElement(ListeRepliable<string>, { elements: noms, limite: 2, nom: "espèces", children: (nom: string) => createElement("span", { key: nom }, nom), ...plus })
+  createElement(ListeRepliable as unknown as FunctionComponent<Record<string, unknown>>, { elements: noms, limite: 2, nom: "espèces", ...plus }, ((nom: string) => createElement("span", { key: nom }, nom)) as unknown as ReactNode)
 
 describe("« +3 » ouvre ce qu'il annonce (fiche du 2026-12-27)", () => {
   it("déplie puis replie, sans déclencher la ligne qui le porte", () => {

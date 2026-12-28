@@ -708,7 +708,10 @@ describe("Plan 2D : parcelle d'un objet", () => {
     await waitFor(() => expect(comboboxes(panneau)).toHaveLength(2))
     fireEvent.change(comboboxes(panneau)[1], { target: { value: "b" } })
     await waitFor(() => expect(envois("PUT")).toHaveLength(1), { timeout: 3000 })
-    expect(JSON.parse(String(envois("PUT")[0][1]?.body))).toMatchObject({ posX: 1, parcelleGeoId: "b" })
+    const corps = JSON.parse(String(envois("PUT")[0][1]?.body))
+    expect(corps).toMatchObject({ parcelleGeoId: "b" })
+    // Seul ce qui change part : la place, déplacée ailleurs entre-temps, n'est pas remise.
+    expect(corps).not.toHaveProperty("posX")
   })
 })
 

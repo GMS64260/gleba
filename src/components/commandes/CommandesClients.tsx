@@ -40,7 +40,7 @@ function Besoin({ b }: { b: BesoinVu }) {
   const q = (n: number) => formatQuantite(n, b.unite)
   // Une culture doit en donner, sans qu'on sache combien : ce n'est pas un manque annoncé.
   const aEstimer = b.previsionInconnue && b.verdict === "manque"
-  const [texte, couleur] = aEstimer ? ["À vérifier : récolte prévue inconnue", "text-amber-800"] : {
+  const [texte, couleur] = aEstimer ? [`Il manquera ${q(b.manque)}, sans compter la récolte à estimer`, "text-amber-800"] : {
     couvert: ["Couvert", "text-green-800"],
     si_garde: ["À vérifier : compte sur le reste des semaines d’avant", "text-amber-800"],
     manque: [`Il manquera ${q(b.manque)}`, "text-red-700"],
@@ -100,6 +100,10 @@ export function CommandesClients() {
     return () => { actif = false }
   }, [version])
   const actualiser = () => setVersion((v) => v + 1)
+  const fermerSaisie = () => {
+    setSaisie(null)
+    actualiser()
+  }
 
   async function enregistrer(contenu: ContenuCommande & { confirmee: boolean }) {
     if (!saisie) return
@@ -118,7 +122,11 @@ export function CommandesClients() {
         actualiser()
         throw new Error(`${refus.message} Enregistrez de nouveau pour la remplacer par ce qui est affiché ici, ou fermez cette fenêtre pour garder la première version.`)
       }
-      if (!commande || refus.code !== "MODIFIE_AILLEURS" || typeof refus.versionActuelle !== "number") throw e
+      if (!commande || refus.code !== "MODIFIE_AILLEURS" || typeof refus.versionActuelle !== "number") {
+        // Réponse perdue : la commande est peut-être enregistrée.
+        actualiser()
+        throw e
+      }
       // La saisie reste ouverte ; un second enregistrement l'impose.
       setSaisie({ cle, commande: { ...commande, version: refus.versionActuelle } })
       actualiser()
@@ -190,13 +198,13 @@ export function CommandesClients() {
 
       <CommandesPassees version={version} enCours={!!enCours} onRouvrir={peutEcrire ? (c) => void changerStatut(c, c.statut === "annulee" ? "a_confirmer" : "confirmee") : undefined} />
 
-      <Dialog open={!!saisie} onOpenChange={(ouvert) => { if (!ouvert) setSaisie(null) }}>
+      <Dialog open={!!saisie} onOpenChange={(ouvert) => { if (!ouvert) fermerSaisie() }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{saisie?.commande ? "Modifier la commande" : "Nouvelle commande"}</DialogTitle>
             <DialogDescription>Les produits proposés sont ceux que vous avez en stock ou en culture.</DialogDescription>
           </DialogHeader>
-          {saisie && tableau && <FormulaireCommande initiale={saisie.commande} produits={tableau.produits} aujourdhui={tableau.aujourdhui} onEnregistrer={enregistrer} onFermer={() => setSaisie(null)} />}
+          {saisie && tableau && <FormulaireCommande initiale={saisie.commande} produits={tableau.produits} aujourdhui={tableau.aujourdhui} onEnregistrer={enregistrer} onFermer={fermerSaisie} />}
         </DialogContent>
       </Dialog>
     </div>

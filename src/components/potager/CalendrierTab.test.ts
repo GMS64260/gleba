@@ -130,7 +130,7 @@ it("une récolte notée au calendrier porte le jour choisi, aujourd'hui par déf
   fireEvent.change(screen.getByLabelText("Quantité récoltée"), { target: { value: "2,5" } })
   fireEvent.change(jour, { target: { value: "2026-01-15" } })
   fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
-  await waitFor(() => expect(demandes.find((d) => d.url === "/api/recoltes")?.corps).toMatchObject({ cultureId: 12, quantite: 2.5, date: "2026-01-15T00:00:00.000Z" }))
+  await waitFor(() => expect(demandes.find((d) => d.url === "/api/recoltes")?.corps).toMatchObject({ cultureId: 12, quantite: 2.5, date: "2026-01-15" }))
 })
 
 it("une récolte enregistrée ferme la fenêtre même si la culture n'a pas pu être marquée", async () => {

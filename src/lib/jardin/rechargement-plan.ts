@@ -19,19 +19,47 @@ import { entitesModifiees, type EmpreinteEntite } from "./sauvegarde-differentie
 type Id = string | number
 type Entite = { id: Id }
 
-/** Empreinte et report construits sur la MÊME liste de champs persistés. */
+/** Ce qu'aucun champ ne vaut : sa valeur en base n'est pas connue. */
+const INCONNU = { inconnu: true }
+
+/** Empreinte, champs changés et report construits sur la MÊME liste de champs persistés. */
 export function champsPersistes<T>(champs: readonly (keyof T)[]) {
+  const valeurs = (sauvee: string | undefined): unknown[] => (sauvee === undefined ? champs.map(() => INCONNU) : JSON.parse(sauvee))
+  /**
+   * Champs différents du dernier état connu en base : les seuls à écrire. Envoyée
+   * entière, la fiche d'un plan resté ouvert remettait l'état, la note et le prix
+   * d'achat corrigés ailleurs entre-temps (revue du 2026-12-28).
+   */
+  const changes = (entite: T, sauvee: string | undefined): Partial<T> => {
+    const avant = valeurs(sauvee)
+    const partiel: Partial<T> = {}
+    champs.forEach((champ, i) => {
+      if (JSON.stringify(avant[i] ?? null) !== JSON.stringify(entite[champ] ?? null)) partiel[champ] = entite[champ]
+    })
+    return partiel
+  }
   return {
     /** Valeurs des champs, dans l'ordre : comparée à la référence sauvée. */
     empreinte: (entite: T) => JSON.stringify(champs.map((champ) => entite[champ])),
-    /** Version relue en base, avec les champs persistés de la version locale. */
-    reporter: (serveur: T, locale: T): T => {
-      const fusion = { ...serveur }
-      for (const champ of champs) fusion[champ] = locale[champ]
-      return fusion
+    changes,
+    /** Valeur en base d'un champ, `undefined` si elle n'est pas connue. */
+    enBase: (sauvee: string | undefined, champ: keyof T): unknown => {
+      const valeur = valeurs(sauvee)[champs.indexOf(champ)]
+      return JSON.stringify(valeur) === JSON.stringify(INCONNU) ? undefined : valeur
     },
+    /** Référence une fois ces champs écrits, ou partis sans que l'on sache s'ils le sont. */
+    avancer: (sauvee: string | undefined, envoyes: Partial<T>, ecrits: boolean): string => {
+      const apres = valeurs(sauvee)
+      champs.forEach((champ, i) => { if (champ in envoyes) apres[i] = ecrits ? envoyes[champ] : INCONNU })
+      return JSON.stringify(apres)
+    },
+    /** Version relue en base, avec les champs modifiés ici et pas encore écrits. */
+    reporter: (serveur: T, locale: T, sauvee?: string): T => ({ ...serveur, ...changes(locale, sauvee) }),
   }
 }
+
+/** Un élément à écrire, réduit à ses champs changés. */
+export interface EnvoiPlan<T> { entite: T; champs: Partial<T> }
 
 export interface ResultatRechargement<T> {
   /** Entités à afficher. */
@@ -64,7 +92,7 @@ export function fusionnerRechargement<T extends Entite>(params: {
    */
   placementsLocaux?: ReadonlyMap<Id, string>
   empreinte: EmpreinteEntite<T>
-  reporter: (serveur: T, locale: T) => T
+  reporter: (serveur: T, locale: T, sauvee?: string) => T
 }): ResultatRechargement<T> {
   const enAttente = new Map(params.horsVue)
   for (const locale of entitesModifiees(params.locales, params.etatSauve, params.empreinte)) {
@@ -77,9 +105,15 @@ export function fusionnerRechargement<T extends Entite>(params: {
     const locale = enAttente.get(serveur.id)
     if (!locale) return serveur
     enAttente.delete(serveur.id)
-    return params.reporter(serveur, locale)
+    return params.reporter(serveur, locale, params.etatSauve.get(serveur.id))
   })
-  return { entites, etatSauve: new Map(params.etatServeur), horsVue: enAttente }
+  // Hors de la vue, un élément en attente garde sa référence : lui seul dira ce qui a changé.
+  const etatSauve = new Map(params.etatServeur)
+  for (const id of enAttente.keys()) {
+    const reference = params.etatSauve.get(id)
+    if (reference !== undefined && !etatSauve.has(id)) etatSauve.set(id, reference)
+  }
+  return { entites, etatSauve, horsVue: enAttente }
 }
 
 /** Entités de la file hors vue qui ne sont pas (ou plus) affichées. */
@@ -98,19 +132,26 @@ export function aSauvegarder<T extends Entite>(
   return [...entitesModifiees(entites, etatSauve, empreinte), ...enAttenteHorsVue(entites, horsVue)]
 }
 
+type Avancer<T> = (sauvee: string | undefined, envoyes: Partial<T>, ecrits: boolean) => string
+
+/** Pendant l'envoi, la valeur en base des champs partis est inconnue : ils restent à envoyer, même revenus à leur valeur d'avant. */
+export function oublierEtatSauve<T extends Entite>(etatSauve: Map<Id, string>, envois: readonly EnvoiPlan<T>[], avancer: Avancer<T>): void {
+  for (const { entite, champs } of envois) etatSauve.set(entite.id, avancer(etatSauve.get(entite.id), champs, false))
+}
+
 /**
- * Après un envoi réussi : la référence avance pour les entités envoyées, et la
- * file hors vue les oublie, sauf si une version plus récente y a été mise
+ * Après un envoi réussi : la référence avance pour les champs envoyés, et la
+ * file hors vue oublie l'élément, sauf si une version plus récente y a été mise
  * pendant l'envoi.
  */
 export function confirmerSauvegarde<T extends Entite>(
   etatSauve: Map<Id, string>,
   horsVue: Map<Id, T>,
-  envoyees: readonly T[],
-  empreinte: EmpreinteEntite<T>
+  envois: readonly EnvoiPlan<T>[],
+  avancer: Avancer<T>
 ): void {
-  for (const entite of envoyees) {
-    etatSauve.set(entite.id, empreinte(entite))
+  for (const { entite, champs } of envois) {
+    etatSauve.set(entite.id, avancer(etatSauve.get(entite.id), champs, true))
     if (horsVue.get(entite.id) === entite) horsVue.delete(entite.id)
   }
 }

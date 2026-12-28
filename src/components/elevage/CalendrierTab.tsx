@@ -205,10 +205,8 @@ function libelleEcheance(e: Pick<AgendaEcheance, 'joursRestants' | 'gravite'>): 
 
 /** Jours entiers écoulés depuis la date prévue (0 si à venir ou aujourd'hui). */
 function joursDeRetard(date: string): number {
-  const prevue = new Date(date)
-  if (Number.isNaN(prevue.getTime())) return 0
-  const debutJour = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  return Math.max(0, Math.round((debutJour(new Date()) - debutJour(prevue)) / 86_400_000))
+  const prevue = jourCivilStocke(date)
+  return prevue ? Math.max(0, Math.round((Date.parse(jourLocalISO(new Date())) - Date.parse(prevue)) / 86_400_000)) : 0
 }
 
 function libelleCibleSoin(soin: Pick<SoinTask, 'animal' | 'lot'>): string {
@@ -261,17 +259,20 @@ export function CalendrierTab() {
   const [delaisNonCharges, setDelaisNonCharges] = React.useState(false)
 
   React.useEffect(() => {
+    let annule = false
     const fp = filiereSel !== "toutes" ? `&filiere=${filiereSel}` : ""
     Promise.all([
       fetch(`/api/elevage/agenda?jours=21${fp}`).then((r) => (r.ok ? r.json() : null)),
       fetch("/api/elevage/attentes").then((r) => (r.ok ? r.json() : null)),
     ])
       .then(([agenda, attentes]) => {
+        if (annule) return
         if (agenda?.echeances) setEcheances(agenda.echeances)
         if (attentes?.data) setAttentesActives(attentes.data)
         setDelaisNonCharges(!agenda?.echeances || !attentes?.data)
       })
-      .catch(() => setDelaisNonCharges(true))
+      .catch(() => { if (!annule) setDelaisNonCharges(true) })
+    return () => { annule = true }
   }, [filiereSel])
 
   const weekStart = React.useMemo(() => getWeekStart(weekOffset), [weekOffset])
@@ -297,7 +298,7 @@ export function CalendrierTab() {
     setIsLoading(true)
     try {
       const res = await fetch(
-        `/api/elevage/taches?start=${weekStart.toISOString()}&end=${weekEnd.toISOString()}${filiereSel !== "toutes" ? `&filiere=${filiereSel}` : ""}`
+        `/api/elevage/taches?start=${jourLocalISO(weekStart)}&end=${jourLocalISO(weekEnd)}${filiereSel !== "toutes" ? `&filiere=${filiereSel}` : ""}`
       )
       if (!res.ok) throw new Error("semaine non chargée")
       const lu = await res.json()
@@ -396,21 +397,22 @@ export function CalendrierTab() {
     const map = new Map<string, { soins: SoinTask[]; productions: ProductionEntry[]; consommations: ConsoEntry[]; reproduction: ReproEntry[] }>()
     weekDays.forEach(d => map.set(d.dateKey, { soins: [], productions: [], consommations: [], reproduction: [] }))
 
+    // Le jour enregistré : lu à l'heure du navigateur, un vaccin prévu lundi passait au dimanche aux Antilles.
     data.soins.forEach(s => {
-      const key = localDateKey(new Date(s.date))
+      const key = jourCivilStocke(s.date) ?? ""
       if (map.has(key)) map.get(key)!.soins.push(s)
     })
     data.productions.forEach(p => {
-      const key = localDateKey(new Date(p.date))
+      const key = jourCivilStocke(p.date) ?? ""
       if (map.has(key)) map.get(key)!.productions.push(p)
     })
     data.consommations.forEach(c => {
-      const key = localDateKey(new Date(c.date))
+      const key = jourCivilStocke(c.date) ?? ""
       if (map.has(key)) map.get(key)!.consommations.push(c)
     })
     // QA caprin cms1vevyb — mises-bas prévues et tarissements dans la grille.
     data.reproduction?.forEach(r => {
-      const key = localDateKey(new Date(r.date))
+      const key = jourCivilStocke(r.date) ?? ""
       if (map.has(key)) map.get(key)!.reproduction.push(r)
     })
 

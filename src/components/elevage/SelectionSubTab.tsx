@@ -9,6 +9,7 @@
  * Le pedigree complet reste accessible depuis la fiche de l'animal.
  */
 
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import type { ReponseConsanguinite } from "@/lib/reproduction"
 import * as React from "react"
 import { ouvrirApercu } from "@/lib/apercu-document"
@@ -240,7 +241,7 @@ export function SelectionSubTab() {
   }
 
   const savePed = async () => {
-    if (isSavingPed || !pedPour || pedPour !== testAnimalId) return
+    if (isSavingPed || !pedPour || pedPour !== testAnimalId || saisieInvalide()) return
     setIsSavingPed(true)
     try {
       const res = await fetch("/api/elevage/pedigree", {
@@ -313,7 +314,7 @@ export function SelectionSubTab() {
             </div>
             <div className="space-y-1"><Label className="text-xs">Résultat</Label><Input className="h-9" value={form.resultat} onChange={(e) => setForm((f) => ({ ...f, resultat: e.target.value }))} placeholder={hint} /></div>
             <div className="space-y-1"><Label className="text-xs">Labo</Label><Input className="h-9" value={form.laboratoire} onChange={(e) => setForm((f) => ({ ...f, laboratoire: e.target.value }))} /></div>
-            <div className="space-y-1"><Label className="text-xs">Date</Label><Input className="h-9" type="date" required value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
+            <div className="space-y-1"><Label className="text-xs">Date</Label><Input className="h-9" type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
             <div className="lg:col-span-6"><Button type="submit" size="sm" disabled={!peutEcrire || isSubmittingTest || !animalTest}><Plus className="h-4 w-4 mr-1" />{isSubmittingTest ? "Enregistrement..." : "Ajouter le test"}</Button></div>
           </form>
           </ZoneSaisie>

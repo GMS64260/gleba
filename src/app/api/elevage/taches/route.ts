@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
 import prisma from '@/lib/prisma'
 import { oeufsAttendusJour } from '@/lib/elevage/taux-ponte'
 import {
@@ -43,8 +44,14 @@ export async function GET(request: NextRequest) {
     const now = new Date()
 
     // Defaut : semaine courante
-    const start = startStr ? new Date(startStr) : new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + 1)
-    const end = endStr ? new Date(endStr) : new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000)
+    // Jours civils compris (`bornesPeriode`) : un soin du lundi, stocké à minuit
+    // UTC, sortait de la semaine demandée depuis les Antilles.
+    const demandees = bornesPeriode(startStr, endStr)
+    const start = demandees.gte ?? new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + 1)
+    const end = demandees.lte ?? new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000)
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return NextResponse.json({ error: 'Dates start et end illisibles' }, { status: 400 })
+    }
 
     // Scoping optionnel par filière d'atelier (modes d'élevage).
     const filiere = searchParams.get('filiere')

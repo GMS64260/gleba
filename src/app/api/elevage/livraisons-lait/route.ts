@@ -10,7 +10,7 @@ import prisma from '@/lib/prisma'
 import { livraisonLaitSchema } from '@/lib/validations/livraison-lait'
 import { corpsLaitIndisponible, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
-import { estApresAujourdhui } from '@/lib/elevage/chronologie'
+import { apresDemain } from '@/lib/interventions/date-realisee'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -45,7 +45,7 @@ async function creer(request: NextRequest) {
     }
     const d = parsed.data
     // Du lait livré demain comptait dans la paie du mois et vidait le tank du jour.
-    if (estApresAujourdhui(d.date)) {
+    if (apresDemain(d.date)) {
       return NextResponse.json({ error: 'Une livraison ne peut pas être datée après aujourd’hui.', champ: 'date' }, { status: 422 })
     }
     // Bilan matière du lait (2026-11-03) : une livraison qui dépasse le lait

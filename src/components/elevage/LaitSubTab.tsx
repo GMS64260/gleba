@@ -1911,6 +1911,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
                       <td className="p-2">
                         <input
                           type="checkbox"
+                          aria-label={`Utiliser la collecte du ${jourAffiche(c.date)}, ${c.traite}, ${formatNombre(Number(c.quantiteLitres), 2)} L`}
                           checked={selection.has(c.id)}
                           onChange={(e) => {
                             const next = new Set(selection)

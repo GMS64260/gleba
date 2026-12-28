@@ -147,7 +147,8 @@ export async function enregistrerSortieConsommation(
   }
   invalidateKpi(userId)
   // Décision B du 2026-11-25 : signalé, jamais refusé (`avertissement-comptage`).
-  const comptage = (await chargerDatesComptage(prisma, userId, [preparation.especeId])).get(preparation.especeId)
+  // Lecture ratée : la sortie est déjà enregistrée, on tait l'avertissement.
+  const comptage = (await chargerDatesComptage(prisma, userId, [preparation.especeId]).catch(() => new Map<string, Date>())).get(preparation.especeId)
   const avertissementComptage = avertissementSaisieComptee('sortie', { date, nomEspece: preparation.nom }, comptage)
   return {
     ok: true,

@@ -16,6 +16,7 @@ import { GROUPES_USAGE } from "@/lib/admin-usage-groupes"
 import { MODULES } from "@/lib/modules"
 import type { CompteUsage, FicheUsage } from "./types"
 import { GROUPE_VISUEL, fmtBucketLabel, fmtDate, fmtDay, ilYa, nf } from "./visuel"
+import { todayLocalISO } from "@/lib/format-utils"
 
 export function FicheCompteUsage({ compte, days }: { compte: CompteUsage; days: number }) {
   const [fiche, setFiche] = React.useState<FicheUsage | null>(null)
@@ -192,7 +193,7 @@ function CalendrierPresence({ debut, jours }: { debut: string; jours: string[] }
     const el = defilement.current
     if (el) el.scrollLeft = el.scrollWidth
   }, [])
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayLocalISO()
   const colonnes: Array<Array<{ iso: string; futur: boolean }>> = []
   const cur = new Date(debut + "T00:00:00Z")
   for (let w = 0; w < 53; w++) {

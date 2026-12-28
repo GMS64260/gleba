@@ -217,37 +217,33 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
     if (open) load()
   }, [open, load])
 
+  /** Écrit, relit la campagne, dit le refus ou la coupure ; faux si rien n'est enregistré. */
+  const ecrire = async (chemin: string, init: RequestInit, echec: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/arbres/campagnes/${campagneId}${chemin}`, init)
+      if (res.ok) {
+        load()
+        onUpdate?.()
+        return true
+      }
+      const data = await res.json().catch(() => null)
+      toast({ title: echec, description: data?.error, variant: "destructive" })
+    } catch {
+      toast({ title: echec, description: "Vérifiez votre connexion, puis réessayez.", variant: "destructive" })
+    }
+    return false
+  }
+  const enJson = (method: string, corps: object): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) })
+
   const toggleEtape = async (etape: Etape) => {
     const newFait = !etape.fait
-    const res = await fetch(`/api/arbres/campagnes/${campagneId}/etapes/${etape.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        fait: newFait,
-        dateRealisation: newFait ? new Date().toISOString() : null,
-      }),
-    })
-    if (res.ok) {
-      load()
-      onUpdate?.()
-      toast({ title: newFait ? "Étape marquée comme faite" : "Étape rouverte" })
-    } else {
-      toast({ title: "Échec de la mise à jour de l'étape", variant: "destructive" })
-    }
+    const corps = { fait: newFait, dateRealisation: newFait ? jourLocalISO(new Date()) : null }
+    if (await ecrire(`/etapes/${etape.id}`, enJson("PUT", corps), "Étape non modifiée")) toast({ title: newFait ? "Étape marquée comme faite" : "Étape rouverte" })
   }
 
   const deleteEtape = async (etape: Etape) => {
     if (!(await confirmDialog(`Supprimer l'étape "${etape.description || ETAPE_LIBELLES[etape.type]}" ?`))) return
-    const res = await fetch(`/api/arbres/campagnes/${campagneId}/etapes/${etape.id}`, {
-      method: "DELETE",
-    })
-    if (res.ok) {
-      load()
-      onUpdate?.()
-    } else {
-      const data = await res.json().catch(() => null)
-      toast({ title: "Erreur", description: data?.error || "Suppression de l'étape impossible", variant: "destructive" })
-    }
+    await ecrire(`/etapes/${etape.id}`, { method: "DELETE" }, "Étape non supprimée")
   }
 
   // FB-BA8KU8 — reconnue par son type, jamais par son libellé.
@@ -306,19 +302,9 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
     }
     setIsSubmittingObs(true)
     try {
-      const res = await fetch(`/api/arbres/campagnes/${campagneId}/observations`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(obsForm),
-      })
-      if (res.ok) {
+      if (await ecrire("/observations", enJson("POST", obsForm), "Observation non enregistrée")) {
         toast({ title: "Observation enregistrée" })
         setObsForm({ nbVivants: "", nbMorts: "", nbManquants: "", hauteurMoyenneCm: "", vigueur: "", problemes: "", notes: "" })
-        load()
-        onUpdate?.()
-      } else {
-        const data = await res.json().catch(() => null)
-        toast({ title: "Erreur", description: data?.error || "Enregistrement de l'observation impossible", variant: "destructive" })
       }
     } finally {
       setIsSubmittingObs(false)
@@ -326,19 +312,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
   }
 
   const updateStatut = async (statut: string) => {
-    const res = await fetch(`/api/arbres/campagnes/${campagneId}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ statut }),
-    })
-    if (res.ok) {
-      setEditingStatut(false)
-      load()
-      onUpdate?.()
-    } else {
-      const data = await res.json().catch(() => null)
-      toast({ title: "Erreur", description: data?.error || "Mise à jour du statut impossible", variant: "destructive" })
-    }
+    if (await ecrire("", enJson("PUT", { statut }), "Statut non modifié")) setEditingStatut(false)
   }
 
   if (!campagne && !loading) return null

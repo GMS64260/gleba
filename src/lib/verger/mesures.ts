@@ -47,7 +47,7 @@ export const MESURES_OBSERVATION = {
   surfaceTraiteeHa: { libelle: 'Surface traitée', min: 0 },
   volumeBouillieLHa: { libelle: 'Volume de bouillie par hectare', min: 0 },
   volumeBouillieLTotal: { libelle: 'Volume de bouillie total', min: 0 },
-  zntDistanceM: { libelle: 'Distance de la zone non traitée', min: 0 },
+  zntDistanceM: { libelle: 'Distance de la zone non traitée', min: 0, entier: true },
   ...METEO,
 } satisfies Record<string, RegleMesure>
 

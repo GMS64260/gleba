@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { indexerEtatSauve } from "./sauvegarde-differentielle"
+import { entitesModifiees, indexerEtatSauve } from "./sauvegarde-differentielle"
 import {
   annonceSauvegarde,
   aSauvegarder,
   champsPersistes,
   confirmerSauvegarde,
   fusionnerRechargement,
+  oublierEtatSauve,
 } from "./rechargement-plan"
 
 /**
@@ -18,7 +19,7 @@ import {
  */
 
 type Planche = { id: string; nom: string; posX: number | null; posY: number | null; cultures?: string[] }
-const { empreinte, reporter } = champsPersistes<Planche>(["posX", "posY"])
+const { empreinte, reporter, changes, avancer } = champsPersistes<Planche>(["posX", "posY"])
 
 const planche = (id: string, posX: number | null = 0, extra: Partial<Planche> = {}): Planche =>
   ({ id, nom: id, posX, posY: 0, ...extra })
@@ -188,7 +189,7 @@ describe("confirmerSauvegarde", () => {
     const envoyeeA = planche("A", 7)
     const etatSauve = new Map<string | number, string>()
     const horsVue = new Map([["A", envoyeeA], ["Z", planche("Z", 9)]])
-    confirmerSauvegarde(etatSauve, horsVue, [envoyeeA], empreinte)
+    confirmerSauvegarde(etatSauve, horsVue, [{ entite: envoyeeA, champs: changes(envoyeeA, undefined) }], avancer)
     expect(etatSauve.get("A")).toBe(empreinte(envoyeeA))
     expect([...horsVue.keys()]).toEqual(["Z"])
   })
@@ -196,7 +197,7 @@ describe("confirmerSauvegarde", () => {
   it("une version plus récente mise en file pendant l'envoi y reste", () => {
     const envoyee = planche("A", 7)
     const horsVue = new Map([["A", planche("A", 8)]])
-    confirmerSauvegarde(new Map(), horsVue, [envoyee], empreinte)
+    confirmerSauvegarde(new Map(), horsVue, [{ entite: envoyee, champs: { posX: 7 } }], avancer)
     expect(horsVue.get("A")?.posX).toBe(8)
   })
 })
@@ -242,6 +243,53 @@ describe("annonceSauvegarde", () => {
 describe("champsPersistes", () => {
   it("l'empreinte reste celle des valeurs des champs, dans l'ordre (comme avant)", () => {
     expect(empreinte(planche("A", 7))).toBe(JSON.stringify([7, 0]))
+  })
+
+  it("n'envoie que les champs changés depuis le dernier état connu", () => {
+    const enBase = empreinte(planche("A", 0))
+    expect(changes(planche("A", 0), enBase)).toEqual({})
+    expect(changes(planche("A", 7), enBase)).toEqual({ posX: 7 })
+    // Référence inconnue : tout part.
+    expect(changes(planche("A", 7), undefined)).toEqual({ posX: 7, posY: 0 })
+  })
+
+  it("ce qui a été corrigé ailleurs n'est ni renvoyé ni écrasé au rechargement", () => {
+    type Arbre = { id: number; posX: number; etat: string; prixAchat: number | null }
+    const arbre = champsPersistes<Arbre>(["posX", "etat", "prixAchat"])
+    const matin: Arbre = { id: 1, posX: 0, etat: "bon", prixAchat: 12 }
+    const etatSauve = indexerEtatSauve([matin], arbre.empreinte)
+    const deplace = { ...matin, posX: 0.5 }
+    expect(arbre.changes(deplace, etatSauve.get(1))).toEqual({ posX: 0.5 })
+    // Entre-temps, la fiche a été corrigée sur un autre appareil ; le plan se relit avant son envoi.
+    const midi: Arbre = { id: 1, posX: 0, etat: "mort", prixAchat: 120 }
+    const apres = fusionnerRechargement<Arbre>({
+      rechargees: [midi], etatServeur: indexerEtatSauve([midi], arbre.empreinte), locales: [deplace], etatSauve,
+      horsVue: new Map(), empreinte: arbre.empreinte, reporter: arbre.reporter,
+    })
+    expect(apres.entites[0]).toEqual({ id: 1, posX: 0.5, etat: "mort", prixAchat: 120 })
+    expect(arbre.changes(apres.entites[0], apres.etatSauve.get(1))).toEqual({ posX: 0.5 })
+  })
+
+  it("hors de la vue, un élément en attente ne renvoie que ce qui a changé", () => {
+    const etatSauve = indexerEtatSauve([planche("A")], empreinte)
+    const vue = fusionnerRechargement<Planche>({ rechargees: [], etatServeur: new Map(), locales: [planche("A", 7)], etatSauve, horsVue: new Map(), empreinte, reporter })
+    expect(changes(vue.horsVue.get("A")!, vue.etatSauve.get("A"))).toEqual({ posX: 7 })
+  })
+
+  it("garde à envoyer un geste annulé pendant que son enregistrement est en vol", () => {
+    const origine = [planche("A", 0)]
+    const etatSauve = indexerEtatSauve(origine, empreinte)
+    oublierEtatSauve(etatSauve, [{ entite: planche("A", 1), champs: { posX: 1 } }], avancer)
+    // Revenue à sa place d'avant : la base, elle, va recevoir l'autre.
+    expect(entitesModifiees(origine, etatSauve, empreinte)).toEqual(origine)
+    expect(changes(origine[0], etatSauve.get("A"))).toEqual({ posX: 0 })
+  })
+
+  it("un champ retenu (question sans réponse) reste à envoyer après l'écriture des autres", () => {
+    const etatSauve = indexerEtatSauve([planche("A", 0)], empreinte)
+    const locale = { ...planche("A", 7), posY: 3 }
+    confirmerSauvegarde(etatSauve, new Map(), [{ entite: locale, champs: { posX: 7 } }], avancer)
+    expect(changes(locale, etatSauve.get("A"))).toEqual({ posY: 3 })
   })
 
   it("le report ne copie que les champs persistés", () => {

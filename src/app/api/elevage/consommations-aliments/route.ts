@@ -400,7 +400,7 @@ export async function PATCH(request: NextRequest) {
         alimentId: result.alimentId,
         quantite: result.quantite,
         date: result.date,
-      }, tx)
+      }, tx, { alimentId: existing.alimentId, quantite: existing.quantite })
       return result
     })
     invalidateKpi(userId)

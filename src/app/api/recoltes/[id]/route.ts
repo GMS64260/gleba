@@ -26,7 +26,7 @@ import { dateIsoFacture } from '@/lib/facture-regles'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { createVenteFromRecolte, deleteAutoEntry } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
-import { creerFacture, annulerFactureLiee } from '@/lib/facture-utils'
+import { creerFacture, annulerFactureLiee, garderClassementFacture } from '@/lib/facture-utils'
 import {
   OPTIONS_TRANSACTION_CULTURE,
   SELECT_ETAPES,
@@ -451,6 +451,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (existing.factureId && existing.statut === 'vendu' && statut !== 'vendu') {
         const annulation = await annulerFactureLiee(tx, userId, existing.factureId, body.prudent === true)
         if (!annulation.ok) return refuser(annulation.raison, 409)
+        await garderClassementFacture(tx, userId, existing.factureId, { articleStockType: 'recolte', articleStockId: String(recolteId), categorieComptable: 'legumes', atelier: 'potager' })
         updateData.factureId = null
       }
       if (statut === 'vendu' && donnees.creerFacture) {
@@ -468,6 +469,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           objet: `Vente de ${description}`, totalHT, totalTVA, totalTTC: prixTotal!,
           statut: suivi?.paye === false ? 'emise' : 'payee',
           datePaiement: suivi?.paye === false ? null : dateVenteRetenue,
+          jourVente: dateVenteRetenue,
           // La facture garde sa date d'émission (aujourd'hui) ; le jour réel
           // de la vente, s'il diffère, est sa date de livraison.
           ...(dateVenteRetenue && jourSortie(dateVenteRetenue) !== dateIsoFacture(new Date()) ? { dateLivraison: dateVenteRetenue } : {}),
@@ -555,6 +557,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       if (recolte.factureId) {
         const liee = await annulerFactureLiee(tx, userId, recolte.factureId)
         if (!liee.ok) return liee
+        await garderClassementFacture(tx, userId, recolte.factureId, { articleStockType: 'recolte', articleStockId: String(recolteId), categorieComptable: 'legumes', atelier: 'potager' })
       }
       await deleteAutoEntry('recolte', recolteId, 'vente', userId, tx)
       // Lignée : la part la plus ancienne devient la récolte saisie des autres.

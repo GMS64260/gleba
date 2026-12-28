@@ -4,6 +4,7 @@
  * Onglet Calendrier & Taches du verger - Stats, graphiques et operations en attente
  */
 
+import { todayLocalISO } from "@/lib/format-utils"
 import { jourAffiche } from "@/lib/jour-civil"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
@@ -309,6 +310,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   }, [relireOperations])
 
   React.useEffect(() => {
+    // Année changée pendant la lecture : ses chiffres ne s'affichent pas sous la nouvelle.
+    let perimee = false
     async function fetchData() {
       const lecture = ++lectureOperations.current
       setLoading(true)
@@ -319,10 +322,13 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           fetch("/api/arbres"),
         ])
 
+        if (perimee) return
         const recente = lecture === lectureOperations.current
         setEchec((e) => ({ chiffres: !statsRes.ok, operations: recente ? !opsRes.ok : e.operations }))
         if (statsRes.ok) {
-          setData(await statsRes.json())
+          const chiffres = await statsRes.json()
+          if (perimee) return
+          setData(chiffres)
         }
 
         if (opsRes.ok) {
@@ -350,12 +356,13 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           setEspecesUtilisateur([...paires.values()])
         }
       } catch {
-        setEchec({ chiffres: true, operations: true })
+        if (!perimee) setEchec({ chiffres: true, operations: true })
       } finally {
-        setLoading(false)
+        if (!perimee) setLoading(false)
       }
     }
     fetchData()
+    return () => { perimee = true }
   }, [year, tentative])
 
   // Trois lots, dérivés d'une seule règle de statut partagée avec le briefing
@@ -420,7 +427,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         const res = await fetch("/api/arbres/operations/bulk", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids, action }),
+          body: JSON.stringify({ ids, action, jour: todayLocalISO() }),
         })
         if (!res.ok) {
           const payload = await res.json().catch(() => null)
@@ -472,7 +479,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const res = await fetch("/api/arbres/operations/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, action: "solder" }),
+        body: JSON.stringify({ ids, action: "solder", jour: todayLocalISO() }),
       })
       if (!res.ok) {
         const payload = await res.json().catch(() => null)
@@ -526,7 +533,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const res = await fetch(`/api/arbres/operations/${op.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fait: true, date: new Date().toISOString() }),
+        body: JSON.stringify({ fait: true, date: todayLocalISO() }),
       })
       if (res.ok) {
         retirerOperations([op.id])

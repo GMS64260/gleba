@@ -28,7 +28,7 @@ import {
 } from '@/lib/recolte/quantites'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
-import { chargerOccupantsPlanches, surfacePrevisionCulture } from '@/lib/recolte/prevision-culture'
+import { chargerOccupantsPlanches, surfaceOccupeeCulture } from '@/lib/recolte/prevision-culture'
 import type { SemencesAPreciser } from '@/lib/semences/cout-semis'
 import { chargerCoutsSemis } from '@/lib/semences/couts-semis-cultures'
 import { arrondiEuros, lignesAuCentime } from './arrondi'
@@ -200,7 +200,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
     include: {
       espece: true,
       variete: true,
-      itp: { select: { doseSemis: true, nbGrainesPlant: true, nbRangs: true, espacement: true } },
+      itp: { select: { doseSemis: true, nbGrainesPlant: true, nbRangs: true, espacement: true, semainePlantation: true } },
       planche: { select: { id: true, nom: true, surface: true, largeur: true, longueur: true } },
       recoltes: { where: { date: dateRange } },
     },
@@ -208,12 +208,17 @@ export async function computeCoutsProduction(userId: string, year: number) {
     orderBy: { id: 'asc' },
   })
 
-  const semeeDansLExercice = (c: (typeof cultures)[number]) => {
+  // Les achats de semences valent pour toute l'année, cultures encore à semer
+  // comprises ; un coût de semis calculé, lui, attend que le semis ait eu lieu.
+  const finAnnee = new Date(year, 11, 31, 23, 59, 59, 999)
+  const semeeAvant = (c: (typeof cultures)[number], fin: Date) => {
     const semis = c.dateSemis ?? c.datePlantation
-    return semis ? semis >= startOfYear && semis <= endOfYear : c.annee === year
+    return semis ? semis >= startOfYear && semis <= fin : c.annee === year
   }
+  const semeeDansLAnnee = (c: (typeof cultures)[number]) => semeeAvant(c, finAnnee)
+  const semeeDansLExercice = (c: (typeof cultures)[number]) => semeeAvant(c, endOfYear)
   const occupants = await chargerOccupantsPlanches(prisma, userId, cultures.flatMap((c) => (c.plancheId ? [c.plancheId] : [])))
-  const surfaces = cultures.map((c) => surfacePrevisionCulture(c, occupants.get(c.plancheId ?? '') ?? []))
+  const surfaces = cultures.map((c) => surfaceOccupeeCulture(c, occupants.get(c.plancheId ?? '') ?? [], { debut: startOfYear, fin: finAnnee }))
 
   // Rendement déclaré par la ferme : il fixe l'unité dans laquelle se lisent
   // production, quantité vendue, coût unitaire et prix moyen.
@@ -250,7 +255,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
     }
     // Semences et plants des cultures : du maraîchage ou sans atelier. Ceux du
     // verger et de l'élevage sont comptés chez eux (FB-4YUF17).
-    const desCultures = cultures.some(semeeDansLExercice) && ['potager', 'autre'].includes(atelier)
+    const desCultures = cultures.some(semeeDansLAnnee) && ['potager', 'autre'].includes(atelier)
       && CATEGORIES_SEMENCES.includes(d.categorie) && !PLANTS_DU_VERGER.includes(d.sourceType ?? '')
     ;(desCultures ? achatsSemences : charges[atelier]).push({ montant: d.montant, nature })
   }
@@ -262,8 +267,11 @@ export async function computeCoutsProduction(userId: string, year: number) {
   const sansAchat = (compte: string) => MODULES_COMPTA.every((atelier) => achats(atelier, compte) === 0)
 
   // Interventions par culture, par planche partagée, ou sans culture cette année
+  // Une culture finie, présente ici pour son seul reliquat vendu, n'a rien reçu de sa planche cette année.
+  const surPiedDansLAnnee = (c: (typeof cultures)[number]) => c.annee === year || c.recoltes.length > 0
+    || [c.dateSemis, c.datePlantation].some((d) => d !== null && d >= startOfYear && d <= finAnnee)
   const culturesParPlanche = new Map<string, number[]>()
-  for (const c of cultures) if (c.plancheId) culturesParPlanche.set(c.plancheId, [...(culturesParPlanche.get(c.plancheId) ?? []), c.id])
+  for (const c of cultures) if (c.plancheId && surPiedDansLAnnee(c)) culturesParPlanche.set(c.plancheId, [...(culturesParPlanche.get(c.plancheId) ?? []), c.id])
   const interventions = (await prisma.intervention.findMany({ where: { userId, fait: true, date: dateRange } }))
     .map((i) => ({ ...i, auVerger: i.arbreId != null || interventionsAuVerger.has(i.id) }))
   const idsCultures = new Set(cultures.map((c) => c.id))
@@ -306,12 +314,12 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // Semences : les achats enregistrés, répartis selon la surface. Sans achat, le
   // coût de semis se calcule au prix de chaque variété, l'année où elle est semée.
   const totalSemences = somme(achatsSemences, (d) => d.montant)
-  // Seules les cultures semées dans l'exercice prennent une part : vendre le
+  // Seules les cultures semées ou à semer dans l'année prennent une part : vendre le
   // reliquat d'une ancienne ne lui impute pas les graines de l'année. Chacune
   // pour la surface qu'elle occupe vraiment sur sa planche, comme l'écran
   // Semences ; sans planche mesurée, un mètre carré (revue du 2026-12-27).
-  const poidsSemences = cultures.map((c, i) => !semeeDansLExercice(c) ? 0 : surfaceCultureM2(c) > 0 ? surfaces[i] : 1)
-  const partsSemences = totalSemences <= 0 ? [] : partager(totalSemences, poidsSemences.some((p) => p > 0) ? poidsSemences : cultures.map((c) => (semeeDansLExercice(c) ? 1 : 0)))
+  const poidsSemences = cultures.map((c, i) => !semeeDansLAnnee(c) ? 0 : surfaceCultureM2(c) > 0 ? surfaces[i] : 1)
+  const partsSemences = totalSemences <= 0 ? [] : partager(totalSemences, poidsSemences.some((p) => p > 0) ? poidsSemences : cultures.map((c) => (semeeDansLAnnee(c) ? 1 : 0)))
   const coutsSemis = totalSemences > 0 ? null : await chargerCoutsSemis(userId, cultures.filter(semeeDansLExercice))
 
   // Calcul coûts par culture

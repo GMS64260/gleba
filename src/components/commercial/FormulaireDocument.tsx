@@ -18,7 +18,8 @@ import type { ArticleStockCommercial, TypeStockCommercial } from '@/lib/commerci
 import { mentionPrixUnitaireTTC, prixDansUnChamp } from '@/lib/comptabilite/prix-unitaire'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import type { CommandeVue } from '@/lib/commandes/service'
-import type { DocumentVue } from './DocumentsCommerciaux'
+import { copieDeCommande, type DocumentVue } from './DocumentsCommerciaux'
+import type { EmetteurSnapshot } from '@/lib/facture-utils'
 
 interface ClientVue extends FicheAChoisir { exonererTVA: boolean }
 const nouvelleLigne = () => ({ cle: crypto.randomUUID(), description: '', quantite: '1', unite: 'kg', prixUnitaire: '', tauxTVA: '5.5', articleStockType: null as TypeStockCommercial | null, articleStockId: null as string | null, prixExact: null as number | null })
@@ -31,17 +32,22 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   onSauver: (contenu: ContenuDocument) => Promise<void>; onFermer: () => void;
 }) {
   const [clients, setClients] = React.useState<ClientVue[]>([])
+  // Établi sans TVA, le document garde 0 % sur ses lignes : repris tel quel quand
+  // la vente devient taxable, il repartait sans TVA (revue du 2026-12-28).
+  const sansTvaALOrigine = !!initial && (initial.clientExonere || factureSansTaxe((initial.emetteurSnapshot as unknown as EmetteurSnapshot | null)?.regimeTva))
   const [regime, setRegime] = React.useState<string | null>(null)
   const [devise, setDevise] = React.useState('EUR')
   const [charge, setCharge] = React.useState(true)
   const [erreur, setErreur] = React.useState('')
   const [clientId, setClientId] = React.useState(String((initial ?? commande)?.clientId || ''))
   const [adresseLivraison, setAdresseLivraison] = React.useState(initial?.adresseLivraison || '')
-  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, ...prixRepris(l.prixUnitaire), tauxTVA: String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.lignes.map((l) => ({ ...nouvelleLigne(), description: l.produit, quantite: String(l.quantite), unite: libelleUniteQuantite(l.unite, 1) })) || [nouvelleLigne()])
+  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, ...prixRepris(l.prixUnitaire), tauxTVA: sansTvaALOrigine && !l.tauxTVA ? '' : String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.lignes.map((l) => ({ ...nouvelleLigne(), description: l.produit, quantite: String(l.quantite), unite: libelleUniteQuantite(l.unite, 1) })) || [nouvelleLigne()])
   // Bon né d'une commande (#14) : ses lignes attendent leur lot.
-  const deCommande = type === 'livraison' && (!!commande || (!copie && !!initial?.commandeClient))
+  const deCommande = type === 'livraison' && (!!commande || (copie ? copieDeCommande(initial) : !!initial?.commandeClient))
   // Le bon livre la commande de son client : l'établir à un autre nom soldait la mauvaise (revue du 2026-12-27).
   const clientCommande = deCommande ? (commande ?? initial?.commandeClient)?.clientId ?? null : null
+  // Fiche désactivée après la commande : absente de la liste, sans un mot.
+  const clientDesactive = !charge && !erreur && clientCommande && !clients.some((c) => c.id === clientCommande) ? (commande ?? initial?.commandeClient)?.clientNom ?? null : null
   const verrou = React.useRef(false)
   const [sauve, setSauve] = React.useState(false)
   // Jour de Paris, celui que le serveur compare aux pièces (D312). Une pièce est
@@ -54,9 +60,10 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   const dans30jours = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10)
   const fermeSansTaxe = factureSansTaxe(regime)
   const sansTaxe = fermeSansTaxe || !!clients.find((c) => c.id === Number(clientId))?.exonererTVA
+  const tauxAChoisir = lignes.some((l) => l.tauxTVA === '')
   // D402 — même lecture que les autres formulaires (« 2,50 », « 1 200,5 »).
   const nombre = (s: string) => lireNombreSaisi(s) ?? NaN
-  const totaux = calculerDocument(lignes.map((l) => ({ ...l, quantite: nombre(l.quantite), prixUnitaire: l.prixExact ?? nombre(l.prixUnitaire), tauxTVA: nombre(l.tauxTVA) as 5.5 })), sansTaxe, devise)
+  const totaux = calculerDocument(lignes.map((l) => ({ ...l, quantite: nombre(l.quantite), prixUnitaire: l.prixExact ?? nombre(l.prixUnitaire), tauxTVA: (nombre(l.tauxTVA) || 0) as 5.5 })), sansTaxe, devise)
   /** « soit 7,00 € TTC » sous un prix repris du stock. */
   const mentionTTC = (l: (typeof lignes)[number]) => sansTaxe || l.prixExact == null ? null : mentionPrixUnitaireTTC({ prixUnitaire: l.prixExact, tauxTVA: nombre(l.tauxTVA) }, devise)
   const argent = (n: number) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(Number.isFinite(n) ? n : 0)
@@ -119,7 +126,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
         // D'un client à l'autre, l'adresse du premier ne suit pas : vide, celle de la fiche est reprise.
         if (clientId) setAdresseLivraison('')
         setClientId(e.target.value)
-      }}><option value="">Choisir un client</option>{optionsClients(clients).filter(({ client: c }) => !clientCommande || c.id === clientCommande).map(({ client: c, label }) => <option key={c.id} value={c.id}>{label}</option>)}</SelectNatif>{clientCommande ? <p className="text-sm text-muted-foreground">Ce bon livre une commande : il reste au nom de son client.</p> : null}<Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
+      }}><option value="">Choisir un client</option>{optionsClients(clients).filter(({ client: c }) => !clientCommande || c.id === clientCommande).map(({ client: c, label }) => <option key={c.id} value={c.id}>{label}</option>)}</SelectNatif>{clientCommande ? <p className="text-sm text-muted-foreground">Ce bon livre une commande : il reste au nom de son client.</p> : null}{clientDesactive ? <p role="alert" className="text-sm text-amber-800">La fiche client de {clientDesactive} est désactivée. Réactivez-la depuis « Gérer les fiches clients » pour établir ce bon.</p> : null}<Link href="/comptabilite/clients" className="text-sm text-primary underline">Gérer les fiches clients</Link></div>
       <div><Label htmlFor="doc-objet">Objet *</Label><Input id="doc-objet" name="objet" required maxLength={500} defaultValue={initial?.objet || ''} placeholder="Légumes pour le restaurant" /></div>
       <div><Label htmlFor="doc-date">Date du brouillon *</Label><Input id="doc-date" name="date" type="date" required value={dateBrouillon} onChange={e => setDateBrouillon(e.target.value)} /></div>
       {type === 'devis' && <div><Label htmlFor="doc-validite">Valable jusqu’au *</Label><Input id="doc-validite" name="dateValidite" type="date" required defaultValue={copie ? dans30jours : jourPiece(initial?.dateValidite, dans30jours)} /></div>}
@@ -128,6 +135,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
     </div>
     <div><Label htmlFor="doc-adresse">Adresse de livraison</Label><Textarea id="doc-adresse" name="adresseLivraison" maxLength={500} value={adresseLivraison} onChange={(e) => setAdresseLivraison(e.target.value)} placeholder="Laisser vide pour reprendre l’adresse de la fiche client" /></div>
     {sansTaxe && <p className="rounded-md bg-amber-50 p-3 text-sm">TVA à 0 % : régime de l’exploitation ou exonération de la fiche client. Les prix HT saisis restent les prix à payer.</p>}
+    {!charge && !sansTaxe && tauxAChoisir && <p role="note" className="rounded-md bg-amber-50 p-3 text-sm">Ce document avait été établi sans TVA. Vos ventes y sont maintenant soumises : choisissez le taux de chaque ligne, il s’ajoute à vos prix hors taxes.</p>}
     {!charge && <ChoisirStock dateEffet={dateLivraison || dateBrouillon} onChoisir={ajouterStock} preselection={preselection} />}
     <p className="text-sm text-muted-foreground">{type === 'devis' ? 'Les quantités restent disponibles jusqu’à la livraison ou la facturation directe du devis.' : 'Les produits liés au stock seront déduits lorsque vous confirmerez la livraison.'} Les lignes libres restent possibles pour les prestations et produits sans stock suivi.</p>
     <div className="space-y-3">{lignes.map((l, index) => <fieldset key={l.cle} className="grid gap-3 rounded-lg border bg-slate-50 p-3 sm:grid-cols-6">
@@ -136,7 +144,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
       <div><Label htmlFor={`${l.cle}-quantite`}>Quantité *</Label><ChampDecimal id={`${l.cle}-quantite`} name={`${l.cle}-quantite`} required value={l.quantite} onValeur={(v) => changerLigne(l.cle, 'quantite', v)} /></div>
       <div><Label htmlFor={`${l.cle}-unite`}>Unité *</Label><Input id={`${l.cle}-unite`} name={`${l.cle}-unite`} required readOnly={!!l.articleStockId} maxLength={20} value={l.unite} onChange={(e) => changerLigne(l.cle, 'unite', e.target.value)} /></div>
       <div className="sm:col-span-2"><Label htmlFor={`${l.cle}-prixUnitaire`}>Prix unitaire HT *</Label><ChampDecimal id={`${l.cle}-prixUnitaire`} name={`${l.cle}-prixUnitaire`} required value={l.prixUnitaire} onValeur={(v) => changerLigne(l.cle, 'prixUnitaire', v)} aria-describedby={mentionTTC(l) ? `${l.cle}-prix-ttc` : undefined} />{mentionTTC(l) && <p id={`${l.cle}-prix-ttc`} className="mt-1 text-xs text-muted-foreground">{mentionTTC(l)}</p>}</div>
-      <div><Label htmlFor={`${l.cle}-tauxTVA`}>TVA</Label><SelectNatif id={`${l.cle}-tauxTVA`} name={`${l.cle}-tauxTVA`} value={sansTaxe ? '0' : l.tauxTVA} onChange={(e) => changerLigne(l.cle, 'tauxTVA', e.target.value)}>{[0, 2.1, 5.5, 10, 20].map((t) => <option key={t} value={t}>{t.toLocaleString('fr-FR')} %</option>)}</SelectNatif></div>
+      <div><Label htmlFor={`${l.cle}-tauxTVA`}>TVA</Label><SelectNatif id={`${l.cle}-tauxTVA`} name={`${l.cle}-tauxTVA`} required value={sansTaxe ? '0' : l.tauxTVA} onChange={(e) => changerLigne(l.cle, 'tauxTVA', e.target.value)}>{!sansTaxe && l.tauxTVA === '' && <option value="">Choisir un taux</option>}{[0, 2.1, 5.5, 10, 20].map((t) => <option key={t} value={t}>{t.toLocaleString('fr-FR')} %</option>)}</SelectNatif></div>
       <div className="flex items-end"><Button type="button" variant="ghost" disabled={lignes.length === 1} onClick={() => setLignes((ls) => ls.filter((v) => v.cle !== l.cle))} aria-label={`Retirer la ligne ${index + 1}`}>Retirer</Button></div>
       {l.articleStockId && <div className="sm:col-span-6"><Button type="button" variant="ghost" size="sm" onClick={() => setLignes((ls) => ls.map((v) => v.cle === l.cle ? { ...v, articleStockType: null, articleStockId: null } : v))}>Passer en ligne libre (sans sortie de stock)</Button></div>}
       {deCommande && !l.articleStockId && l.description && <p className="text-sm text-amber-800 sm:col-span-6">Cette ligne ne sortira rien de votre stock. Pour la relier, ajoutez ce produit avec « Ajouter depuis mes stocks » : il prendra sa place.</p>}

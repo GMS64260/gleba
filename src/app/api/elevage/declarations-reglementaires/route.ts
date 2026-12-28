@@ -9,7 +9,7 @@ import {
 } from "@/lib/elevage/declarations-reglementaires"
 import { chargerDeclarationsReglementaires } from "@/lib/elevage/declarations-reglementaires.server"
 import { enregistrerSuiviDeclaration } from "@/lib/elevage/suivi-declarations.server"
-import { estApresAujourdhui } from "@/lib/elevage/chronologie"
+import { apresDemain } from '@/lib/interventions/date-realisee'
 import { jourCivilStocke } from "@/lib/jour-civil"
 
 const currentYear = () => new Date().getUTCFullYear()
@@ -113,7 +113,7 @@ export async function PATCH(request: NextRequest) {
 
   // Une déclaration ne peut pas avoir été envoyée demain : le registre la
   // comptait comme transmise avec une date future (équipe debug, D255).
-  if (data.transmisAt && estApresAujourdhui(data.transmisAt)) {
+  if (data.transmisAt && apresDemain(data.transmisAt)) {
     return NextResponse.json(
       { error: "La date d’envoi ne peut pas être postérieure à aujourd’hui." },
       { status: 400 },

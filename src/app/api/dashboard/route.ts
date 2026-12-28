@@ -323,6 +323,7 @@ export async function GET(request: NextRequest) {
         recoltesRealiseesParUnite: recoltesAggregat.realiseesParUnite,
         recoltesProjectionParUnite: recoltesAggregat.projectionParUnite,
         recoltesTotalAttenduParUnite: recoltesAggregat.totalAttenduParUnite,
+        culturesSansRendement: recoltesAggregat.culturesSansRendement,
       },
 
       // Graphiques

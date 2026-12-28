@@ -17,10 +17,10 @@ import { Prisma } from '@prisma/client'
 import { lotSchema } from '@/lib/validations/elevage-lot'
 import { deleteAutoEntry, createDepenseFromLotAnimaux } from '@/lib/auto-compta'
 import { isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
-import { animauxSortisInclusDansLot, enregistrerChangementLot, isOwnedParcelle } from '@/lib/elevage/animal-lot'
+import { animauxSelonPrixDuLot, animauxSortisInclusDansLot, enregistrerChangementLot, isOwnedParcelle } from '@/lib/elevage/animal-lot'
 import { jourChange } from '@/lib/elevage/chronologie'
 import { especeBaseId } from '@/lib/elevage/espece-base'
-import { apresDemain, MESSAGE_ARRIVEE_LOT_FUTURE } from '@/lib/interventions/date-realisee'
+import { apresDemain, MESSAGE_ARRIVEE_LOT_FUTURE, MESSAGE_ARRIVEE_VIDEE } from '@/lib/interventions/date-realisee'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { calculerTetesNonPondeuses, effectifPondeuses, estEspecePondeuse } from '@/lib/elevage/pondeuses'
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
@@ -264,8 +264,10 @@ export async function PATCH(request: NextRequest) {
       updateData.especeAnimaleId = especeAnimaleId
     }
     if (dateArrivee !== undefined) {
-      if (!dateArrivee) updateData.dateArrivee = null
-      else {
+      if (!dateArrivee) {
+        if (existing.dateArrivee) return NextResponse.json({ error: MESSAGE_ARRIVEE_VIDEE('ce lot'), champ: 'dateArrivee' }, { status: 422 })
+        updateData.dateArrivee = null
+      } else {
         const d = new Date(dateArrivee)
         if (!isPlausibleAnimalDate(d)) {
           return NextResponse.json({ error: `Date d'arrivée invalide (année attendue entre 1990 et ${new Date().getFullYear() + 1})` }, { status: 400 })
@@ -392,10 +394,7 @@ export async function PATCH(request: NextRequest) {
       // prix total du lot est ensuite supprimé.
       if (updateData.prixAchatTotal !== undefined) {
         const inclus = Number(updated.prixAchatTotal || 0) > 0
-        const animaux = await tx.animal.findMany({
-          where: { userId: session.user.id, lotId: updated.id, prixAchat: { gt: 0 } },
-        })
-        if (!inclus) animaux.push(...await animauxSortisInclusDansLot(tx, session.user.id, updated.id))
+        const animaux = await animauxSelonPrixDuLot(tx, session.user.id, updated, inclus)
         if (animaux.length > 0) {
           await tx.animal.updateMany({
             where: { id: { in: animaux.map((a) => a.id) }, userId: session.user.id },

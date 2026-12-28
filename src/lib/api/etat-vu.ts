@@ -48,9 +48,17 @@ export const vueLot = (lot: { statut?: string | null; reste: number; sorties: nu
 export const vueRecolte = (r: { statut?: string | null; quantite: number; stockDisponibleCommercial?: number | null }) =>
   vueLot({ statut: r.statut, reste: r.stockDisponibleCommercial ?? r.quantite, sorties: 0 })
 
-/** Opération du verger : prévue ou faite, et sa dépense. */
-export const vueTravail = (travail: { fait: boolean; cout?: number | null }) =>
-  empreinteVue({ fait: travail.fait, cout: travail.cout ?? null })
+const jourVu = (date: Date | string | null | undefined) => (date ? new Date(date).toISOString() : null)
+
+/** Opération du verger : prévue ou faite, ses dates, son produit et sa dépense. Un traitement corrigé ailleurs n'est plus celui de la question. */
+export const vueTravail = (travail: {
+  fait: boolean; cout?: number | null; date: Date | string; datePrevue?: Date | string | null
+  produit?: string | null; quantite?: number | null; description?: string | null
+}) =>
+  empreinteVue({
+    fait: travail.fait, cout: travail.cout ?? null, le: jourVu(travail.date), prevu: jourVu(travail.datePrevue),
+    produit: travail.produit ?? null, quantite: travail.quantite ?? null, note: travail.description ?? null,
+  })
 
 /** Fiche à version (`version-fiche.ts`) : toute correction la change. */
 export const vueVersion = (fiche: { version?: number | null }) => empreinteVue({ version: fiche.version })

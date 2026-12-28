@@ -26,8 +26,9 @@ export async function verifierSuiviIndividuel(
 
 /** L'inverse : des arbres de cette espèce ont déjà leur fiche sur la parcelle.
  * Un arbre archivé comme mort garde sa fiche, mais ne gêne plus une replantation en lot. */
-export async function suiviIndividuelExiste(tx: Prisma.TransactionClient, userId: string, parcelleGeoId: string, espece: string) {
-  const arbres = await tx.arbre.findMany({ where: { ...filtreArbresVivants(userId), parcelleGeoId }, select: { espece: true }, distinct: ['espece'] })
+export async function suiviIndividuelExiste(tx: Prisma.TransactionClient, userId: string, parcelleGeoId: string, espece: string): Promise<{ nom: string; espece: string } | null> {
+  const arbres = await tx.arbre.findMany({ where: { ...filtreArbresVivants(userId), parcelleGeoId }, select: { nom: true, espece: true }, distinct: ['espece'] })
   const concernee = memeEspece([espece])
-  return arbres.some((arbre) => concernee(arbre.espece))
+  const arbre = arbres.find((a) => concernee(a.espece))
+  return arbre ? { nom: arbre.nom?.trim() || 'sans nom', espece: arbre.espece! } : null
 }

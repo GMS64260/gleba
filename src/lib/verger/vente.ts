@@ -7,7 +7,7 @@ import { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { createVenteFromRecolteArbre, createVenteFromProductionBois, deleteAutoEntry } from '@/lib/auto-compta'
-import { annulerFactureLiee, creerFacture } from '@/lib/facture-utils'
+import { annulerFactureLiee, creerFacture, garderClassementFacture } from '@/lib/facture-utils'
 import { ajouterReglementTx } from '@/lib/comptabilite/reglements'
 import { modeReglementSchema, modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { nouveauReglementSchema } from '@/lib/validations/reglements'
@@ -112,6 +112,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     if (factureId && courant.statut === 'vendu' && statut !== 'vendu') {
       const annulation = await annulerFactureLiee(tx, userId, factureId, saisie.prudent === true)
       if (!annulation.ok) throw new ErreurVerger(annulation.raison, 409)
+      await garderClassementFacture(tx, userId, factureId, { articleStockType: type, articleStockId: String(id), categorieComptable: fruit ? 'fruits' : categorieFecBois(bois!.qualiteBois), atelier: 'verger' })
       factureId = null
     }
     const dateVente = statut === 'vendu'
@@ -146,7 +147,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       const textes = bois ? libellesVenteBois({ ...bois, arbreNom: (bois.lotArbres ?? bois.arbre)?.nom }) : null
       const origine = fruit ? cibleDe(fruit) : null
       const description = origine ? `${origine.nom}${origine.espece ? ` - ${origine.espece}` : ''}` : textes!.ligneFacture
-      const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, date: dateVente!,
+      const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, date: dateVente!, jourVente: dateVente!,
         objet: fruit ? `Vente de ${description}` : textes!.objetFacture,
         totalHT, totalTVA, totalTTC: total, statut: historique?.paye ? 'payee' : 'emise',
         datePaiement: historique?.paye ? dateVente! : null,

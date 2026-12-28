@@ -1,6 +1,6 @@
 import { jourChange, motifArriveeAvantNaissance, motifSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
-import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
+import { MESSAGE_ARRIVEE_VIDEE, refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -627,7 +627,15 @@ export async function PATCH(request: NextRequest) {
       ['dateArrivee', dateArrivee, "d'arrivée"],
     ] as const) {
       if (raw === undefined) continue
-      if (raw === null || raw === '') { updateData[field] = null; continue }
+      if (raw === null || raw === '') {
+        // Né ici, un animal n'a pas d'arrivée : sa naissance le fait entrer au registre.
+        const naissanceConnue = dateNaissance !== undefined ? dateNaissance : existing.dateNaissance
+        if (field === 'dateArrivee' && existing.dateArrivee && !naissanceConnue) {
+          return NextResponse.json({ error: MESSAGE_ARRIVEE_VIDEE('cet animal'), champ: 'dateArrivee' }, { status: 422 })
+        }
+        updateData[field] = null
+        continue
+      }
       const d = new Date(raw)
       if (!isPlausibleAnimalDate(d)) {
         return NextResponse.json(

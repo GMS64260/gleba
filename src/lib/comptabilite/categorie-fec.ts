@@ -83,11 +83,10 @@ export function categorieFecBois(qualite: string | null | undefined): string {
  * `null` : facture sans source unique ; la ligne passe à l'origine d'un avoir,
  * puis à son libellé.
  *
- * Limite connue : annuler la vente d'une récolte facturée (avoir total puis
- * remise en stock) efface le lien de la récolte vers sa facture ; la facture
- * et son avoir, qui se compensent, retombent alors ensemble sur le classement
- * par libellé. Une trace d'origine portée par la ligne de facture lèverait
- * cette limite.
+ * Annuler la vente d'une récolte facturée (avoir total puis remise en stock)
+ * efface le lien de la récolte vers sa facture : `garderClassementFacture`
+ * inscrit d'abord ce classement sur la ligne de facture, qui le garde. Les
+ * factures détachées avant le 2026-12-28 se classent encore par libellé.
  */
 export function categorieFecLigneFactureElevage(
   facture: {

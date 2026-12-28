@@ -811,6 +811,8 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
   const [naissances, setNaissances] = React.useState<Naissance[]>([])
   const [limite, setLimite] = React.useState(PAS_LISTE)
   const [totalLignes, setTotalLignes] = React.useState(0)
+  // Sommes du serveur sur toute la période : la liste, elle, s'arrête aux lignes chargées.
+  const [statsServeur, setStatsServeur] = React.useState<NaissanceStats | null>(null)
   const [nonCharge, setNonCharge] = React.useState(false)
   const [femelles, setFemelles] = React.useState<AnimalFemelle[]>([])
   // Lots actifs pour rattacher une portée (élevage en lot, cmpm79lql)
@@ -1054,6 +1056,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
         if (!actuelle()) return
         setNaissances(result.data)
         setTotalLignes(result.stats?.totalNaissances ?? result.data.length)
+        setStatsServeur(result.stats ?? null)
       }
       if (animauxRes.ok) {
         const result = await animauxRes.json()
@@ -1330,6 +1333,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
   )
   const stats = React.useMemo<NaissanceStats | null>(() => {
     if (naissancesF.length === 0) return null
+    if (filiereSel === "toutes" && statsServeur) return { ...statsServeur, tauxSurvie: statsServeur.tauxSurvie === null ? null : Math.round(statsServeur.tauxSurvie) }
     let totalNes = 0, totalVivants = 0, totalMales = 0, totalFemelles = 0
     const parMois = Array.from({ length: 12 }, (_, i) => ({ mois: i + 1, nes: 0, vivants: 0 }))
     for (const n of naissancesF) {
@@ -1346,7 +1350,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
       tauxSurvie: totalNes > 0 ? Math.round((totalVivants / totalNes) * 100) : null,
       parMois,
     }
-  }, [naissancesF])
+  }, [naissancesF, filiereSel, statsServeur])
   const naissancesIncluentEclosions = naissancesF.some((n) =>
     naitParEclosion(n.mere?.especeAnimale ?? n.lot?.especeAnimale))
   const nbFichesPetitsACreer = naissancesF.reduce(
@@ -1366,6 +1370,11 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
   return (
     <div className="space-y-4">
       {/* Stats */}
+      {filiereSel !== "toutes" && naissances.length < totalLignes && (
+        <p className="text-sm text-muted-foreground">
+          Ces totaux portent sur les {naissances.length} naissances les plus récentes, sur {totalLignes}. Affichez la suite en bas de la liste pour les compléter.
+        </p>
+      )}
       {stats && stats.totalNaissances > 0 && (
         <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
           <Card className="bg-gradient-to-br from-pink-400 to-pink-500 text-white">
@@ -2019,7 +2028,7 @@ function SailliesSubTab({ year }: { year?: number } = {}) {
     if (statut === s.statut) return
     const body: Record<string, unknown> = { id: s.id, statut }
     if (statut === "Gestante" && !s.confirmationGestation) {
-      body.confirmationGestation = new Date().toISOString()
+      body.confirmationGestation = todayLocalISO()
     }
     const res = await fetch("/api/elevage/saillies", {
       method: "PATCH",

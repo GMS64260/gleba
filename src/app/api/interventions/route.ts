@@ -1,3 +1,4 @@
+import { filtrePeriodeRegistreSoins } from '@/lib/elevage/date-registre-soin'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { darIndicatifApresCorrection, MESSAGE_NATURE_AVEC_AMM, natureContreditAmm } from '@/lib/phyto/delai-avant-recolte'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -445,7 +446,8 @@ export async function GET(request: NextRequest) {
     const soins = await prisma.soinAnimal.findMany({
       where: {
         userId,
-        date: periode,
+        // Un parage saisi en décembre pour janvier compte à sa date prévue, comme au registre des soins.
+        ...filtrePeriodeRegistreSoins(periode),
       },
       include: {
         animal: true,

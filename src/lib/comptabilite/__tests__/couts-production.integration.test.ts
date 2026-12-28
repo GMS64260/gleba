@@ -141,6 +141,34 @@ describe.skipIf(!active)('coûts de production', () => {
     })
   })
 
+  describe('cultures à venir et cultures passées (contre-revue du 2026-12-28)', () => {
+    const jour = (j: string) => new Date(`${j}T12:00:00Z`)
+    it('une culture encore à semer cette année prend sa part des semences', async () => {
+      const f = await ferme()
+      vi.setSystemTime(new Date('2026-06-15T10:00:00.000Z'))
+      const tomate = await f.espece()
+      const planches = [await f.planche(30), await f.planche(10)]
+      const enTerre = await f.culture(tomate.id, { plancheId: planches[0].id, dateSemis: jour('2026-03-01') })
+      await f.culture(tomate.id, { plancheId: planches[1].id, datePlantation: null, dateSemis: jour('2026-09-01') })
+      await f.depense('potager', 'semences', 40)
+      const couts = await f.lire()
+      expect(Object.fromEntries(couts.parCulture.map((c) => [c.cultureId === enTerre.id ? '30 m²' : '10 m²', c.coutSemences]))).toEqual({ '30 m²': 30, '10 m²': 10 })
+    })
+
+    it('une culture de l’an dernier, vendue cette année, ne prend rien des coûts de sa planche', async () => {
+      const f = await ferme()
+      const tomate = await f.espece()
+      const planche = await f.planche(10)
+      const ancienne = await f.culture(tomate.id, { plancheId: planche.id, annee: 2025, datePlantation: null, dateSemis: jour('2025-04-01'), dateRecolte: jour('2025-08-15'), terminee: 'x' })
+      const actuelle = await f.culture(tomate.id, { plancheId: planche.id, dateSemis: jour('2026-04-01'), dateRecolte: jour('2026-08-15') })
+      await prisma.recolte.create({ data: { userId: f.userId, especeId: tomate.id, cultureId: ancienne.id, date: jour('2025-08-15'), quantite: 5, statut: 'vendu', dateVente: jour('2026-02-01'), prixTotal: 20 } })
+      await f.intervention({ plancheId: planche.id, coutMainOeuvre: 50 })
+      const couts = await f.lire()
+      const parts = Object.fromEntries(couts.parCulture.map((c) => [c.cultureId, c.coutTotal]))
+      expect([parts[ancienne.id] ?? 0, parts[actuelle.id]]).toEqual([0, 50])
+    })
+  })
+
   describe('« Répartition des coûts » explique tout le total (FB-4JHEVT)', () => {
     it('180 € de matériel d’élevage, puis une taille de 60 € au verger', async () => {
       const f = await ferme()

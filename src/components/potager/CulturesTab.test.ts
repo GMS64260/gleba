@@ -46,12 +46,23 @@ const cultureListe = {
   _count: { recoltes: 2 },
 }
 
+/** La liste que le serveur rendrait : l'écran la relit après chaque étape cochée (revue du 2026-12-28). */
+let enBase: Array<typeof cultureListe> = []
+const etatDe = (c: { semisFait: boolean; plantationFaite: boolean; recolteFaite: boolean }) =>
+  c.recolteFaite ? "En récolte" : c.plantationFaite ? "Plantée" : c.semisFait ? "Semée" : "Planifiée"
+
 const fetchMock = vi.fn((url: string, options?: RequestInit) => {
   if (/^\/api\/cultures\/\d+$/.test(url) && options?.method === "PATCH") {
-    return mocks.patch(options) as Promise<Response>
+    return (mocks.patch(options) as Promise<Response>).then(async (reponse) => {
+      if (reponse.ok) {
+        const ecrite = await reponse.clone().json()
+        enBase = enBase.map((c) => (String(c.id) === url.split("/").pop() ? { ...c, ...ecrite, etat: etatDe({ ...c, ...ecrite }) } : c))
+      }
+      return reponse
+    })
   }
   if (url === "/api/cultures?page=1&pageSize=50&annee=2027&reportees=1" && !options?.method) {
-    return Promise.resolve(Response.json({ data: [cultureListe], totalPages: 1 }))
+    return Promise.resolve(Response.json({ data: enBase, totalPages: 1 }))
   }
   if (url === "/api/meteo/pluviometrie-bulk?ids=planche-test") {
     return Promise.resolve(Response.json([{ plancheId: "planche-test", sousAbri: false, total7j: 18.4, joursSansPluie: mocks.joursSansPluie }]))
@@ -63,6 +74,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.meteo = false
   mocks.patch.mockReset()
+  enBase = [cultureListe]
   vi.stubGlobal("fetch", fetchMock)
 })
 
@@ -122,7 +134,8 @@ describe("CulturesTab : dates des actions rapides", () => {
     expect(mocks.patch.mock.calls.map(([options]) => JSON.parse(options.body))).toEqual([
       { semisFait: true }, { plantationFaite: true }, { recolteFaite: true },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(4) // Un GET initial, trois PATCH, aucun rechargement.
+    // Un GET initial, trois PATCH, chacun suivi d'une relecture discrète : le filtre et le total en dépendent.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7))
     expect(mocks.push).not.toHaveBeenCalled()
   })
 
@@ -160,12 +173,12 @@ describe("CulturesTab : dates des actions rapides", () => {
     expect(mocks.patch.mock.calls.map(([options]) => JSON.parse(options.body))).toEqual([
       { semisFait: true }, { plantationFaite: true },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
   })
 
   it("laisse les actions d'une autre culture disponibles pendant un PATCH lent", async () => {
     const autreCulture = { ...cultureListe, id: 64, espece: { ...cultureListe.espece, nom: "Autre laitue témoin" } }
-    fetchMock.mockResolvedValueOnce(Response.json({ data: [cultureListe, autreCulture], totalPages: 1 }))
+    enBase = [cultureListe, autreCulture]
     const ligne = await afficherCulture()
     const autreLigne = screen.getByText("Autre laitue témoin").closest("tr")!
     const semis = reponseDifferee()
@@ -208,6 +221,20 @@ describe("CulturesTab : dates des actions rapides", () => {
     expect(mocks.patch).toHaveBeenCalledTimes(2)
   })
 
+  it("relecture discrète en échec : l'étape enregistrée reste affichée, sans message d'erreur", async () => {
+    const ligne = await afficherCulture()
+    mocks.patch.mockImplementationOnce(async () => {
+      fetchMock.mockResolvedValueOnce(Response.json({ error: "Panne fictive" }, { status: 503 }))
+      return Response.json({ ...cultureServeur, semisFait: true, dateSemis: jourReel })
+    })
+    fireEvent.click(within(ligne).getByRole("button", { name: "Marquer le semis fait" }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+    await act(async () => {})
+    verifierLigne(ligne, ["15/11", "15/10", "12/11"], "Semée")
+    expect(screen.queryByText("Impossible de charger les cultures")).toBeNull()
+    expect(screen.getByText("Fait !")).toBeTruthy()
+  })
+
   it("réaffiche la date prévue renvoyée par le serveur après une annulation confirmée", async () => {
     const ligne = await afficherCulture()
     mocks.patch
@@ -224,7 +251,7 @@ describe("CulturesTab : dates des actions rapides", () => {
 
     await waitFor(() => verifierLigne(ligne, ["01/10", "15/10", "12/11"], "Planifiée"))
     expect(JSON.parse(mocks.patch.mock.calls[1][0].body)).toEqual({ semisFait: false })
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5))
   })
 })
 

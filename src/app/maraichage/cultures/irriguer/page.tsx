@@ -7,7 +7,6 @@
  * « à arroser » des tâches en dérivent (src/lib/irrigation/a-arroser.ts).
  */
 
-import { libelleJourCivil } from "@/lib/jour-civil"
 import * as React from "react"
 import { Suspense } from "react"
 import Link from "next/link"
@@ -966,12 +965,13 @@ function CulturesIrriguerContent() {
                         )}
                       </div>
                       <span className="text-muted-foreground text-xs">
-                        {(libelleJourCivil(c.derniereIrrigation!, {
+                        {/* Un arrosage est un instant : avec son heure, pas le midi d'un jour civil. */}
+                        {new Date(c.derniereIrrigation!).toLocaleString('fr-FR', {
                           day: 'numeric',
                           month: 'short',
                           hour: '2-digit',
                           minute: '2-digit',
-                        }) ?? "")}
+                        })}
                       </span>
                     </div>
                   ))}

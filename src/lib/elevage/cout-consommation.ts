@@ -18,9 +18,17 @@ export type PrixAliment = {
   userStocks?: { prix?: number | null; coutUnitaire?: number | null }[] | null
 } | null | undefined
 
-/** Prix du jour : coût unitaire du stock, sinon son prix, sinon celui du catalogue. Zéro est un prix connu. */
+/**
+ * Prix de la ferme pour un aliment : celui que l'écran Alimentation montre et
+ * corrige (`prix`). `coutUnitaire` n'a été rempli qu'une fois, le 2026-05-14 :
+ * lu en premier, il gardait 390 €/kg à une orge corrigée depuis à 0,39 €.
+ */
+export const prixFermeAliment = (stock: { prix?: number | null; coutUnitaire?: number | null } | null | undefined): number | null =>
+  stock?.prix ?? stock?.coutUnitaire ?? null
+
+/** Prix du jour : celui de la ferme, sinon celui du catalogue. Zéro est un prix connu. */
 export function prixDuJourAliment(aliment: PrixAliment): number {
-  return aliment?.userStocks?.[0]?.coutUnitaire ?? aliment?.userStocks?.[0]?.prix ?? aliment?.prix ?? 0
+  return prixFermeAliment(aliment?.userStocks?.[0]) ?? aliment?.prix ?? 0
 }
 
 /** PUR : montant figé s'il existe, sinon quantité × prix du jour. */

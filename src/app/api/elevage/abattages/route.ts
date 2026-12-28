@@ -534,7 +534,7 @@ export async function PATCH(request: NextRequest) {
           // POSTREVIEW — 'abattage' cassait PDF + FEC ; mettre 'facture'
           type: 'facture', neeDUneVente: true,
           clientNom: 'Client vente abattage',
-          date: updateData.date ?? existing.date,
+          date: updateData.date ?? existing.date, jourVente: updateData.date ?? existing.date,
           objet: `Vente abattage - ${animalInfo}`,
           totalHT,
           totalTVA,

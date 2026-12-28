@@ -6,14 +6,14 @@
 import prisma from '@/lib/prisma'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
 import { chargerRangsDeRepli, mesurerCulture } from '@/lib/planification'
-import { chargerOccupantsPlanches, surfacePrevisionCulture, type OccupantPlanche } from '@/lib/recolte/prevision-culture'
+import { chargerOccupantsPlanches, surfaceOccupeeCulture, type OccupantPlanche } from '@/lib/recolte/prevision-culture'
 import { modeDeSemisRetenu } from './calcul'
 import { coutSemis, type CoutSemis, type PrixGraines } from './cout-semis'
 
 type CultureASemer = OccupantPlanche & {
   especeId: string
   espece: Parameters<typeof coutSemis>[0]['espece'] & { densite?: number | null }
-  itp?: { doseSemis: number | null; nbGrainesPlant: number | null; nbRangs: number | null; espacement: number | null } | null
+  itp?: { doseSemis: number | null; nbGrainesPlant: number | null; nbRangs: number | null; espacement: number | null; semainePlantation: number | null } | null
   variete: PrixGraines | null
   planche: { surface: number | null; largeur: number | null; longueur: number | null } | null
   quantite: number | null
@@ -34,10 +34,10 @@ export async function chargerCoutsSemis(userId: string, cultures: readonly Cultu
       nbRangs: c.nbRangs || c.itp?.nbRangs || null, espacement: c.espacement || c.itp?.espacement || null,
       plancheLargeur: c.planche?.largeur ?? null, plancheLongueur: c.planche?.longueur ?? null,
     }, {
-      surfaceRetenue: surfacePrevisionCulture(c, occupants.get(c.plancheId ?? '') ?? []),
+      surfaceRetenue: surfaceOccupeeCulture(c, occupants.get(c.plancheId ?? '') ?? []),
       itpFallback, densiteFallback: new Map<string, number>(c.espece.densite ? [[c.especeId, c.espece.densite]] : []),
     })
     // Espèce officielle : son identifiant est son nom.
-    return [c.id, coutSemis({ espece: { ...c.espece, nom: c.espece.nom ?? c.especeId, modeSemis: modeDeSemisRetenu(c.espece.modeSemis, !!c.datePlantation).mode }, itp: c.itp, variete: c.variete, mesure })]
+    return [c.id, coutSemis({ espece: { ...c.espece, nom: c.espece.nom ?? c.especeId, modeSemis: modeDeSemisRetenu(c.espece.modeSemis, !!c.datePlantation || c.itp?.semainePlantation != null).mode }, itp: c.itp, variete: c.variete, mesure })]
   }))
 }

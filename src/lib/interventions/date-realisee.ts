@@ -84,6 +84,10 @@ export const MESSAGE_ABATTAGE_FUTUR =
 export const MESSAGE_ARRIVEE_LOT_FUTURE =
   "L'arrivée d'un lot se date au plus tard aujourd'hui : ses animaux entrent au cheptel dès son enregistrement. Notez-la le jour où ils arrivent."
 
+/** Vidée, la date d'arrivée retirait l'entrée des registres et des déclarations, sans un mot (revue du 2026-12-28). */
+export const MESSAGE_ARRIVEE_VIDEE = (qui: 'ce lot' | 'cet animal') =>
+  `La date d'arrivée inscrit ${qui} au registre d'élevage : corrigez-la au lieu de la vider.`
+
 /** Sortie posée à la main sur la fiche d'un animal : même règle que le geste qu'elle remplace. */
 export function refusSortieAnimalFuture(statut: unknown, date: Date, maintenant: Date = new Date()): string | null {
   if (statut === 'mort') return apresDemain(date, maintenant) ? MESSAGE_DECES_FUTUR : null

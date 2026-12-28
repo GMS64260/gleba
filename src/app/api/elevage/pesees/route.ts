@@ -9,7 +9,8 @@
 
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { finJourCivil } from '@/lib/jour-civil'
-import { estApresAujourdhui, motifPeseeAvantNaissance } from '@/lib/elevage/chronologie'
+import { motifPeseeAvantNaissance } from '@/lib/elevage/chronologie'
+import { apresDemain } from '@/lib/interventions/date-realisee'
 import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { z } from 'zod'
@@ -99,7 +100,7 @@ async function creer(request: NextRequest) {
       return NextResponse.json({ error: 'Animal introuvable dans votre cheptel.' }, { status: 400 })
     }
     // Une pesée de demain remplaçait le poids courant de l'animal (équipe debug, D135).
-    if (estApresAujourdhui(d.date)) {
+    if (apresDemain(d.date)) {
       return NextResponse.json({ error: 'Une pesée ne peut pas être datée après aujourd’hui.', champ: 'date' }, { status: 422 })
     }
     const animal = await prisma.animal.findFirst({ where: { id: d.animalId, userId: session.user.id }, select: { dateNaissance: true } })

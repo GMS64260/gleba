@@ -13,7 +13,22 @@ const jourNote = (date: Date) => date.toLocaleDateString('fr-FR', { timeZone: 'U
 
 export interface RappelAFaire { id: number; datePrevue: string | null; type: string; produit: string | null }
 
-type SoinOrigine = Pick<SoinAnimal, 'id' | 'animalId' | 'lotId' | 'type' | 'produit' | 'produitId' | 'date'>
+type SoinOrigine = Pick<SoinAnimal, 'id' | 'animalId' | 'lotId' | 'type' | 'produit' | 'produitId' | 'date' | 'fait'>
+
+/**
+ * Soin dont ce rappel est né : le dernier enregistré avant lui, à la date que
+ * porte sa note. Deux vaccins identiques le même jour ont chacun leur rappel :
+ * effacer le doublon emportait celui de l'autre (revue du 2026-12-28). Un soin
+ * redaté depuis garde son rappel, un soin rouvert aussi.
+ */
+function origineDuRappel(rappel: { id: number; notes: string | null }, soins: readonly Pick<SoinOrigine, 'id' | 'date' | 'fait'>[]): number | null {
+  const jour = (rappel.notes ?? '').slice(DEBUT_NOTE.length, DEBUT_NOTE.length + 10)
+  const avant = soins.filter((s) => s.id < rappel.id)
+  const duJour = avant.filter((s) => jourNote(s.date) === jour)
+  const faits = (duJour.length > 0 ? duJour : avant).filter((s) => s.fait)
+  const possibles = faits.length > 0 ? faits : duJour
+  return possibles.length > 0 ? Math.max(...possibles.map((s) => s.id)) : null
+}
 
 /** Rappels de ce soin encore à faire, sans injection réalisée ni dose prélevée. */
 export async function rappelsDuSoin(tx: Prisma.TransactionClient, userId: string, soin: SoinOrigine): Promise<RappelAFaire[]> {
@@ -26,18 +41,11 @@ export async function rappelsDuSoin(tx: Prisma.TransactionClient, userId: string
   if (candidats.length === 0) return []
   const [commences, autres] = await Promise.all([
     tx.injectionSoin.findMany({ where: { userId, soinId: { in: candidats.map((c) => c.id) }, statut: 'realisee' }, select: { soinId: true } }),
-    tx.soinAnimal.findMany({ where: { ...memeSoin, fait: true }, select: { date: true } }),
+    tx.soinAnimal.findMany({ where: { ...memeSoin, fait: true }, select: { id: true, date: true, fait: true } }),
   ])
   const dejaCommences = new Set(commences.map((i) => i.soinId))
-  // La note garde la date du soin à la création du rappel : si le soin a été redaté
-  // depuis, le rappel lui revient tant qu'aucun autre soin fait ne porte cette date.
-  const datesAutres = new Set(autres.map((a) => jourNote(a.date)))
   return candidats
-    .filter((c) => !dejaCommences.has(c.id))
-    .filter((c) => {
-      const jour = (c.notes ?? '').slice(DEBUT_NOTE.length, DEBUT_NOTE.length + 10)
-      return jour === jourNote(soin.date) || !datesAutres.has(jour)
-    })
+    .filter((c) => !dejaCommences.has(c.id) && origineDuRappel(c, [soin, ...autres]) === soin.id)
     .map((c) => ({ id: c.id, datePrevue: (c.datePrevue ?? c.date)?.toISOString() ?? null, type: c.type, produit: c.produit }))
 }
 

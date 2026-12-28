@@ -439,7 +439,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
     } finally {
       if (actuelle()) setIsLoading(false)
     }
-  }, [toast, effectiveYear, derniereDemande])
+  }, [toast, effectiveYear, limite, derniereDemande])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -1276,6 +1276,8 @@ interface Vente extends PieceAvecDevise {
   resteAPayer?: number | null
   modeReglement?: string | null
   factureId?: number | null
+  /** Lot de cave vendu ; absent d'anciennes ventes de fromage, qui restent corrigeables. */
+  lotFromageId?: string | null
   tauxTVA: number
   notes: string | null
 }
@@ -1327,6 +1329,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
   // QA 2026-05-15 — édition par ligne
   const [editingId, setEditingId] = React.useState<number | null>(null)
+  const [lotFromageId, setLotFromageId] = React.useState<string | null>(null)
   // Version de la ligne ouverte en modification (refus si elle a changé ailleurs).
   const versionLigne = useVersionFiche()
   const [isSubmittingVente, setIsSubmittingVente] = React.useState(false)
@@ -1362,10 +1365,11 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   }, [formData.type, editingId])
 
   // Fromage vendu depuis la cave : la sortie de stock suit la vente d'origine.
-  const venteDeCave = editingId !== null && formData.type === "fromage"
+  const venteDeCave = editingId !== null && formData.type === "fromage" && lotFromageId !== null
 
   const handleEdit = (v: Vente) => {
     setEditingId(v.id)
+    setLotFromageId(v.lotFromageId ?? null)
     versionLigne.retenir(v)
     setFormData({
       date: jourCivilStocke(v.date) ?? "",
@@ -1906,6 +1910,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
   const anneeExercice = year ?? new Date().getFullYear()
   const [periode, setPeriode] = React.useState<PeriodeListe>("exercice")
   const [abattages, setAbattages] = React.useState<Abattage[]>([])
+  const [totaux, setTotaux] = React.useState<{ totalAnimaux: number; poidsVifTotal: number; poidsCarcasseTotal: number; revenusVente: number } | null>(null)
   const [limite, setLimite] = React.useState(PAS_LISTE)
   const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
@@ -1963,7 +1968,13 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
         fetch(`/api/elevage/abattages?limit=${limite}&${parametreAnnee(periode, anneeExercice)}`),
         fetch('/api/elevage/lots?statut=actif'),
       ])
-      if (abatRes.ok) { const r = await abatRes.json(); setAbattages(r.data); setTotalLignes(r.meta?.total ?? r.data.length) }
+      if (abatRes.ok) {
+        const r = await abatRes.json()
+        if (!actuelle()) return
+        setAbattages(r.data)
+        setTotalLignes(r.meta?.total ?? r.data.length)
+        setTotaux(r.stats ?? null)
+      }
       // Une ruche ne s'abat pas : le rucher n'est pas proposé (la route le refuse aussi).
       if (lotsRes.ok) {
         const lu = await lotsRes.json()
@@ -2052,11 +2063,18 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
     }
     const poidsVif = lireNombreSaisi(formData.poidsVif)
     const poidsCarcasse = lireNombreSaisi(formData.poidsCarcasse)
+    // Un ancien abattage aux poids inversés garde le droit de corriger sa note : seuls des poids changés se contrôlent, comme à la route.
+    const poidsChanges = !abattageEdite || poidsVif !== (abattageEdite.poidsVif ?? null) || poidsCarcasse !== (abattageEdite.poidsCarcasse ?? null)
     const refusPoids = Number.isNaN(poidsVif) || Number.isNaN(poidsCarcasse)
       ? "Un des deux poids est illisible. Exemple de saisie : 12,5"
-      : motifCarcasseTropLourde(poidsVif, poidsCarcasse)
+      : poidsChanges ? motifCarcasseTropLourde(poidsVif, poidsCarcasse) : null
     if (refusPoids) {
       toast({ variant: "destructive", title: "Poids à vérifier", description: refusPoids })
+      return
+    }
+    const prixVente = formData.destination === 'vente' ? lireNombreSaisi(formData.prixVente) : null
+    if (Number.isNaN(prixVente)) {
+      toast({ variant: "destructive", title: "Prix de vente à vérifier", description: "Ce prix est illisible. Exemple de saisie : 120,50. Rien n’est enregistré." })
       return
     }
     setIsSubmittingAbattage(true)
@@ -2070,7 +2088,7 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
         poidsVif,
         poidsCarcasse,
         destination: formData.destination,
-        prixVente: formData.destination === 'vente' ? lireNombreSaisi(formData.prixVente) : null,
+        prixVente,
         lieu: formData.lieu || null,
         nEtablissementDestination: formData.nEtablissementDestination.trim() || null,
         notes: formData.notes || null,
@@ -2145,10 +2163,13 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
       {/* Stats — recalculées selon le filtre espece */}
       {(() => {
         const src = especeFilter.size > 0 ? filteredAbattages : abattages
-        const totalAnimaux = src.reduce((s, a) => s + a.quantite, 0)
-        const poidsVifTotal = src.reduce((s, a) => s + (a.poidsVif || 0), 0)
-        const poidsCarcasseTotal = src.reduce((s, a) => s + (a.poidsCarcasse || 0), 0)
-        const revenusVente = src.reduce((s, a) => s + (a.destination === 'vente' ? a.prixVente || 0 : 0), 0)
+        // Sans filtre d'espèce, les sommes du serveur : la liste s'arrête aux lignes affichées, pas elles.
+        const { totalAnimaux, poidsVifTotal, poidsCarcasseTotal, revenusVente } = especeFilter.size === 0 && totaux ? totaux : {
+          totalAnimaux: src.reduce((s, a) => s + a.quantite, 0),
+          poidsVifTotal: src.reduce((s, a) => s + (a.poidsVif || 0), 0),
+          poidsCarcasseTotal: src.reduce((s, a) => s + (a.poidsCarcasse || 0), 0),
+          revenusVente: src.reduce((s, a) => s + (a.destination === 'vente' ? a.prixVente || 0 : 0), 0),
+        }
         return (
         <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
           <Card>

@@ -10,6 +10,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, getUserId } from '@/lib/auth-utils'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
 import prisma from '@/lib/prisma'
 import { jourCivilLocalISO } from '@/lib/irrigation-meteo-decision'
 import { whereArrosageNote } from '@/lib/irrigation/arrosages-notes'
@@ -34,8 +35,10 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const start = new Date(startStr)
-    const end = new Date(endStr)
+    const { gte: start, lte: end } = bornesPeriode(startStr, endStr)
+    if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return NextResponse.json({ error: 'Dates start et end illisibles' }, { status: 400 })
+    }
 
     // Récupérer toutes les cultures avec des dates dans la période
     const [culturesAvecSemis, culturesAvecPlantation, culturesAvecRecolte, irrigationsPlanifiees] = await Promise.all([

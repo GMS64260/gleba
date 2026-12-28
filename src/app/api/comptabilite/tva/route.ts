@@ -40,6 +40,8 @@ export async function GET(request: NextRequest) {
       solde: tva.solde,
       regimeTva: tva.regimeTva,
       enAttente: tva.enAttente,
+      aLEncaissement: tva.aLEncaissement,
+      dejaDeclarables: tva.dejaDeclarables,
       details: tva.details,
     })
   } catch (error) {

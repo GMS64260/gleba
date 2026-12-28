@@ -10,6 +10,8 @@
  * et au tableau de bord.
  */
 
+import { jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
+
 const UN_JOUR_MS = 24 * 3_600_000
 
 export function echeanceAncienne(echeance: string | Date | null | undefined, maintenant = new Date()): boolean {
@@ -18,8 +20,7 @@ export function echeanceAncienne(echeance: string | Date | null | undefined, mai
   return !Number.isNaN(prevue.getTime()) && maintenant.getTime() - prevue.getTime() > UN_JOUR_MS
 }
 
-const versJourFr = (date: Date) =>
-  `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`
+const versJourFr = (date: Date) => (jourCivilStocke(date) ?? jourLocalISO(date)).split('-').reverse().join('/')
 
 /**
  * Lit un jour « JJ/MM/AAAA » (ou « AAAA-MM-JJ ») et rend midi, heure locale, de
@@ -42,12 +43,17 @@ export function lireJourRealisation(saisie: string, maintenant = new Date()): Da
 }
 
 /**
- * Date ISO à envoyer pour un « fait » : l'instant présent, ou le jour demandé à
- * l'éleveur quand l'échéance est ancienne. `null` : abandon (annulation, ou
- * saisie invalide, signalée).
+ * Date à envoyer pour un « fait » : aujourd'hui, ou le jour demandé à l'éleveur
+ * quand l'échéance est ancienne. `null` : abandon (annulation, ou saisie
+ * invalide, signalée).
+ *
+ * Un soin part avec le JOUR de l'appareil : envoyé en instant, il était lu à
+ * l'heure de Paris, et une vache traitée l'après-midi à Tahiti l'était le
+ * lendemain, sans que sa traite du soir soit écartée. Une injection garde son
+ * heure : les suivantes du protocole se calculent en heures à partir d'elle.
  */
-export function dateRealisationPourFait(echeance: string | Date | null | undefined, quoi = 'Ce soin'): string | null {
-  if (!echeanceAncienne(echeance)) return new Date().toISOString()
+export function dateRealisationPourFait(echeance: string | Date | null | undefined, quoi: 'Ce soin' | 'Cette injection' = 'Ce soin'): string | null {
+  if (!echeanceAncienne(echeance)) return quoi === 'Ce soin' ? jourLocalISO(new Date()) : new Date().toISOString()
   const prevue = new Date(echeance as string | Date)
   const saisie = window.prompt(
     `${quoi} était prévu le ${versJourFr(prevue)}. Quel jour a-t-il été fait ? (JJ/MM/AAAA)`,

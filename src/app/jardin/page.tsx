@@ -74,7 +74,6 @@ import { partitionnerArbresPourSauvegarde } from "@/lib/plan-sauvegarde"
 import {
   entitesModifiees,
   indexerEtatSauve,
-  oublierEtatSauve,
 } from "@/lib/jardin/sauvegarde-differentielle"
 import {
   annonceSauvegarde,
@@ -83,6 +82,7 @@ import {
   confirmerSauvegarde,
   enAttenteHorsVue,
   fusionnerRechargement,
+  oublierEtatSauve,
   type AnnonceSauvegarde,
   type RefusSauvegarde,
 } from "@/lib/jardin/rechargement-plan"
@@ -352,6 +352,8 @@ const ARBRE_PERSISTE = champsPersistes<Arbre>([
   "parcelleGeoId",
 ])
 const empreinteArbre = ARBRE_PERSISTE.empreinte
+/** Attendent la réponse à « garder ou retirer ce porte-greffe, cette variété ? ». */
+const CHAMPS_DE_L_ESPECE = ["espece", "variete", "portGreffe", "porteGreffeId"] as const
 
 export default function JardinPage() {
   return (
@@ -1058,8 +1060,23 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   // Espèce affichée quand la variété a été choisie, par arbre ("nouveau" pour le
   // dialogue) : la changer demande de confirmer la variété.
   const [varieteChoisiePour, setVarieteChoisiePour] = React.useState<Record<string, string>>({})
+  // « Garder ou retirer M26 ? » : tant que la question est posée, l'espèce changée ne
+  // s'enregistre pas ; la réponse relance l'envoi.
+  const questionsArbresRef = React.useRef<Set<string>>(new Set())
+  const noterQuestion = React.useCallback((cle: string, ouverte: boolean) => {
+    if (ouverte) questionsArbresRef.current.add(cle)
+    else if (questionsArbresRef.current.delete(cle)) marquerChangement()
+  }, [marquerChangement])
   const varieteIncertaine = (cle: string | number, variete: string | null, espece: string | null, proposees: { value: string }[]) =>
     varieteAConfirmer({ variete, choisiePour: varieteChoisiePour[cle], espece, proposees: proposees.map((v) => v.value), especes: arbreEspecesRef, userId: tenantId })
+  const arbreEnQuestion = arbres.find(a => a.id === selectedArbre)
+  const varieteEnQuestion = !!arbreEnQuestion && varieteIncertaine(arbreEnQuestion.id, arbreEnQuestion.variete, arbreEnQuestion.espece, varietesSelection)
+  React.useEffect(() => {
+    if (selectedArbre) noterQuestion(`${selectedArbre}:variete`, varieteEnQuestion)
+  }, [selectedArbre, varieteEnQuestion, noterQuestion])
+  const noterQuestionPorteGreffe = React.useCallback((ouverte: boolean) => {
+    if (selectedArbre) noterQuestion(`${selectedArbre}:porteGreffe`, ouverte)
+  }, [selectedArbre, noterQuestion])
 
   const arbreFournisseurOptions = React.useMemo(() => {
     const userFournisseurs = arbres.map(a => a.fournisseur).filter(Boolean) as string[]
@@ -1336,6 +1353,10 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   const selectedPlancheData = isLoading ? undefined : planches.find(p => p.id === selectedPlanche)
   const selectedObjetData = objets.find(o => o.id === selectedObjet)
   const selectedArbreData = arbres.find(a => a.id === selectedArbre)
+  const especeEnBase = (a: Arbre) => {
+    const lue = ARBRE_PERSISTE.enBase(arbresSauvesRef.current.get(a.id), "espece")
+    return typeof lue === "string" ? lue : null
+  }
   // Pas un vrai `<button>` : en consultation, le panneau est verrouillé, et on
   // doit encore pouvoir le refermer.
   const boutonDeselection = (
@@ -1544,8 +1565,9 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   // Sauvegarder les positions. `depart` : on quitte le plan, rien ne rejouera
   // cet envoi ; à la fermeture de l'onglet, il doit en plus lui survivre.
   const handleSave = async (depart?: "ecran" | "fermeture") => {
-    // Hors d'un formulaire, rien n'arrêtait une cote illisible ou hors bornes.
-    if (saisieInvalide()) return
+    // Jamais retenu par un champ de l'inspecteur : une planche sans largeur, une fois
+    // sélectionnée, arrêtait l'envoi de tout le plan sans un mot (revue du 2026-12-28).
+    // Une frappe illisible n'arrive pas jusqu'à l'état (`ignorerIllisible`).
     // Témoin d'ordre : incrémenté à chaque changement d'état du plan (effet
     // ci-dessous). Si un déplacement survient pendant l'écriture, le compteur
     // aura bougé et `hasChanges` doit rester armé (ticket cmsx6ak15).
@@ -1561,102 +1583,70 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
     const idsArbresHorsVue = new Set(arbresHorsVue.map(a => a.id))
     const { aEcrire: arbresAEcrire, differes: arbresDifferes } =
       partitionnerArbresPourSauvegarde([...arbres, ...arbresHorsVue], pendingGpsMovesRef.current.keys())
-    const planchesAEcrire = aSauvegarder(
-      planches,
-      planchesSauveesRef.current,
-      planchesHorsVueRef.current,
-      empreintePlanche
-    )
+    const planchesAEcrire = aSauvegarder(planches, planchesSauveesRef.current, planchesHorsVueRef.current, empreintePlanche)
+      .map(entite => ({ entite, champs: PLANCHE_PERSISTEE.changes(entite, planchesSauveesRef.current.get(entite.id)) }))
     const objetsAEcrire = aSauvegarder(objets, objetsSauvesRef.current, objetsHorsVueRef.current, empreinteObjet)
-    const arbresModifies = arbresAEcrire.filter(a =>
-      idsArbresHorsVue.has(a.id) || arbresSauvesRef.current.get(a.id) !== empreinteArbre(a)
-    )
+      .map(entite => ({ entite, champs: OBJET_PERSISTE.changes(entite, objetsSauvesRef.current.get(entite.id)) }))
+    const enQuestion: string[] = []
+    const arbresModifies = arbresAEcrire
+      .filter(a => idsArbresHorsVue.has(a.id) || arbresSauvesRef.current.get(a.id) !== empreinteArbre(a))
+      .map(entite => {
+        const champs = ARBRE_PERSISTE.changes(entite, arbresSauvesRef.current.get(entite.id))
+        if (questionsArbresRef.current.has(`${entite.id}:porteGreffe`) || questionsArbresRef.current.has(`${entite.id}:variete`)) {
+          for (const champ of CHAMPS_DE_L_ESPECE) delete champs[champ]
+          enQuestion.push(entite.nom || "sans nom")
+        }
+        return { entite, champs }
+      })
+      .filter(({ champs }) => Object.keys(champs).length > 0)
     const annoncerEchec = (annonce: AnnonceSauvegarde, refus: boolean) => {
       setEchecEnvoi({ ...annonce, refus, vue: [planches, objets, arbres] })
       // Le bandeau part avec le plan : le message suit sur l'écran suivant.
       if (depart) toast({ ...annonce, duration: Number.POSITIVE_INFINITY })
     }
+    // On quitte le plan sans avoir répondu : l'espèce n'est pas enregistrée, le dire.
+    if (depart && enQuestion.length > 0) {
+      toast({
+        variant: "destructive",
+        title: "Changement d’espèce non enregistré",
+        description: `Arbre « ${enQuestion[0]} » : il restait à garder ou retirer son porte-greffe ou sa variété. À refaire sur le plan.`,
+        duration: Number.POSITIVE_INFINITY,
+      })
+    }
     setSaving(true)
     try {
-      const planchePromises = planchesAEcrire.map(p =>
-        fetch(`/api/planches/${encodeURIComponent(p.id)}`, {
+      const planchePromises = planchesAEcrire.map(({ entite, champs }) =>
+        fetch(`/api/planches/${encodeURIComponent(entite.id)}`, {
           method: "PUT",
           keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            posX: p.posX,
-            posY: p.posY,
-            rotation2D: p.rotation2D,
-            largeur: p.largeur,
-            longueur: p.longueur
-          })
+          body: JSON.stringify(champs)
         })
       )
 
-      const objetPromises = objetsAEcrire.map(o =>
-        fetch(`/api/objets-jardin/${o.id}`, {
+      const objetPromises = objetsAEcrire.map(({ entite, champs }) =>
+        fetch(`/api/objets-jardin/${entite.id}`, {
           method: "PUT",
           keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            nom: o.nom,
-            type: o.type,
-            largeur: o.largeur,
-            longueur: o.longueur,
-            posX: o.posX,
-            posY: o.posY,
-            rotation2D: o.rotation2D,
-            couleur: o.couleur,
-            parcelleGeoId: o.parcelleGeoId
-          })
+          body: JSON.stringify(champs)
         })
       )
 
-      const arbrePromises = arbresModifies.map(a =>
-        fetch(`/api/arbres/${a.id}`, {
+      const arbrePromises = arbresModifies.map(({ entite, champs }) =>
+        fetch(`/api/arbres/${entite.id}`, {
           method: "PUT",
           keepalive: depart === "fermeture",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            nom: a.nom,
-            type: a.type,
-            espece: a.espece,
-            variete: a.variete,
-            portGreffe: a.portGreffe,
-            porteGreffeId: a.porteGreffeId,
-            formeTaille: a.formeTaille,
-            circonferenceCm: a.circonferenceCm,
-            fournisseur: a.fournisseur,
-            datePlantation: a.datePlantation,
-            age: a.age,
-            dateAchat: a.dateAchat,
-            prixAchat: a.prixAchat,
-            posX: a.posX,
-            posY: a.posY,
-            envergure: a.envergure,
-            envergureAdulte: a.envergureAdulte,
-            hauteur: a.hauteur,
-            etat: a.etat,
-            productif: a.productif,
-            anneeProduction: a.anneeProduction,
-            rendementMoyen: a.rendementMoyen,
-            pollinisateur: a.pollinisateur,
-            couleur: a.couleur,
-            notes: a.notes,
-            gpsLat: a.gpsLat,
-            gpsLng: a.gpsLng,
-            // Envoyé explicitement : la sauvegarde du plan ne doit jamais
-            // déclencher l'auto-rattachement parcellaire côté API.
-            parcelleGeoId: a.parcelleGeoId
-          })
+          body: JSON.stringify(champs)
         })
       )
 
       // Envoi en vol : la base n'a plus forcément l'état de référence. Un geste
       // annulé entre-temps, puis le plan quitté, y laissait la place annulée.
-      oublierEtatSauve(planchesSauveesRef.current, planchesAEcrire)
-      oublierEtatSauve(objetsSauvesRef.current, objetsAEcrire)
-      oublierEtatSauve(arbresSauvesRef.current, arbresModifies)
+      oublierEtatSauve(planchesSauveesRef.current, planchesAEcrire, PLANCHE_PERSISTEE.avancer)
+      oublierEtatSauve(objetsSauvesRef.current, objetsAEcrire, OBJET_PERSISTE.avancer)
+      oublierEtatSauve(arbresSauvesRef.current, arbresModifies, ARBRE_PERSISTE.avancer)
       const results = await Promise.all([...planchePromises, ...objetPromises, ...arbrePromises])
       const reussi = results.every(r => r.ok)
 
@@ -1664,9 +1654,9 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
       const accepte = (debut: number) => (_: unknown, i: number) => results[debut + i].ok
       const debutObjets = planchesAEcrire.length
       const debutArbres = debutObjets + objetsAEcrire.length
-      confirmerSauvegarde(planchesSauveesRef.current, planchesHorsVueRef.current, planchesAEcrire.filter(accepte(0)), empreintePlanche)
-      confirmerSauvegarde(objetsSauvesRef.current, objetsHorsVueRef.current, objetsAEcrire.filter(accepte(debutObjets)), empreinteObjet)
-      confirmerSauvegarde(arbresSauvesRef.current, arbresHorsVueRef.current, arbresModifies.filter(accepte(debutArbres)), empreinteArbre)
+      confirmerSauvegarde(planchesSauveesRef.current, planchesHorsVueRef.current, planchesAEcrire.filter(accepte(0)), PLANCHE_PERSISTEE.avancer)
+      confirmerSauvegarde(objetsSauvesRef.current, objetsHorsVueRef.current, objetsAEcrire.filter(accepte(debutObjets)), OBJET_PERSISTE.avancer)
+      confirmerSauvegarde(arbresSauvesRef.current, arbresHorsVueRef.current, arbresModifies.filter(accepte(debutArbres)), ARBRE_PERSISTE.avancer)
       let refus: RefusSauvegarde | undefined
       // Session expirée ou trop d'envois : cela passe, comme une panne.
       let aCorriger = results.every(r => r.status < 500 && r.status !== 401 && r.status !== 429)
@@ -1675,9 +1665,9 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
         if (versionPlanRef.current === versionAuDepart) setHasChanges(false)
       } else {
         const premier = results.findIndex(r => !r.ok)
-        const planche = planchesAEcrire[premier]
-        const objet = objetsAEcrire[premier - debutObjets]
-        const arbre = arbresModifies[premier - debutArbres]
+        const planche = planchesAEcrire[premier]?.entite
+        const objet = objetsAEcrire[premier - debutObjets]?.entite
+        const arbre = arbresModifies[premier - debutArbres]?.entite
         const corps = await results[premier].json().catch(() => null)
         refus = {
           element: planche ? `planche « ${planche.nom || planche.id} »`
@@ -1694,9 +1684,9 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
         // ailleurs) ne peut plus être écrit : le garder ferait échouer
         // toutes les sauvegardes suivantes. Le reste repart sans lui.
         const files = [
-          ...planchesAEcrire.map(p => [planchesHorsVueRef.current, p.id] as const),
-          ...objetsAEcrire.map(o => [objetsHorsVueRef.current, o.id] as const),
-          ...arbresModifies.map(a => [arbresHorsVueRef.current, a.id] as const),
+          ...planchesAEcrire.map(({ entite }) => [planchesHorsVueRef.current, entite.id] as const),
+          ...objetsAEcrire.map(({ entite }) => [objetsHorsVueRef.current, entite.id] as const),
+          ...arbresModifies.map(({ entite }) => [arbresHorsVueRef.current, entite.id] as const),
         ]
         results.forEach((r, i) => { if (r.status === 404 && files[i][0].delete(files[i][1])) aCorriger = false })
       }
@@ -1718,7 +1708,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   }
   // Le minuteur s'arrête avec la page : un geste suivi aussitôt d'un clic vers
   // un autre écran, ou de la fermeture de l'onglet, était perdu sans un mot.
-  envoiAuDepartRef.current = hasChanges ? handleSave : null
+  envoiAuDepartRef.current = hasChanges || questionsArbresRef.current.size > 0 ? handleSave : null
   React.useEffect(() => {
     const fermer = () => { void envoiAuDepartRef.current?.("fermeture") }
     window.addEventListener("pagehide", fermer)
@@ -2325,8 +2315,15 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   // 2026-10-29 : une dépense d'achat par copie naissait sans prévenir).
   const handleDuplicateArbre = async (nombre = 1, recopierAchat = false) => {
     if (!selectedArbre) return
+    const source = arbres.find(a => a.id === selectedArbre)
     try {
-      if (hasChanges) await handleSave()
+      if (hasChanges) {
+        await handleSave()
+        // La route part de la fiche EN BASE : pas de copie d'un arbre qui n'a pas pu y être écrit.
+        if (source && entitesModifiees([source], arbresSauvesRef.current, empreinteArbre).length > 0) {
+          throw new Error("Les dernières modifications de cet arbre ne sont pas enregistrées : duplication annulée.")
+        }
+      }
       const response = await fetch(`/api/arbres/${selectedArbre}/dupliquer`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3302,14 +3299,16 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                   <div className="grid grid-cols-2 gap-2 text-sm">
                     <div>
                       <label htmlFor="selection-planche-largeur" className="text-muted-foreground block text-xs">Largeur (m)</label>
-                      <ChampNombre brut
+                      <ChampNombre brut ignorerIllisible
                         step="any"
-                        min="0.1"
+                        min="0.01"
                         className="w-full border rounded px-2 py-1 text-sm font-medium"
                         id="selection-planche-largeur"
-                        value={selectedPlancheData.largeur || 0}
+                        value={selectedPlancheData.largeur || ""}
                         onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0
+                          // « 0,8 » passe par un champ vide puis « 0 » : ni l'un ni l'autre n'est une cote.
+                          const val = parseFloat(e.target.value)
+                          if (!(val > 0)) return
                           setPlanches(prev => prev.map(p =>
                             p.id === selectedPlancheData.id ? { ...p, largeur: val } : p
                           ))
@@ -3319,14 +3318,16 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                     </div>
                     <div>
                       <label htmlFor="selection-planche-longueur" className="text-muted-foreground block text-xs">Longueur (m)</label>
-                      <ChampNombre brut
+                      <ChampNombre brut ignorerIllisible
                         step="any"
-                        min="0.1"
+                        min="0.01"
                         className="w-full border rounded px-2 py-1 text-sm font-medium"
                         id="selection-planche-longueur"
-                        value={selectedPlancheData.longueur || 0}
+                        value={selectedPlancheData.longueur || ""}
                         onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0
+                          // « 0,8 » passe par un champ vide puis « 0 » : ni l'un ni l'autre n'est une cote.
+                          const val = parseFloat(e.target.value)
+                          if (!(val > 0)) return
                           setPlanches(prev => prev.map(p =>
                             p.id === selectedPlancheData.id ? { ...p, longueur: val } : p
                           ))
@@ -3493,13 +3494,14 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label className="text-xs text-muted-foreground">Largeur (m)</Label>
-                          <ChampNombre
+                          <ChampNombre ignorerIllisible
                             className="h-8 text-sm"
                             step="any"
-                            min="0.1"
+                            min="0.01"
                             value={selectedObjetData.largeur}
                             onChange={(e) => {
-                              const val = parseFloat(e.target.value) || 0.1
+                              const val = parseFloat(e.target.value)
+                              if (!(val > 0)) return
                               setObjets(prev => prev.map(o =>
                                 o.id === selectedObjet ? { ...o, largeur: val } : o
                               ))
@@ -3509,13 +3511,14 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Longueur (m)</Label>
-                          <ChampNombre
+                          <ChampNombre ignorerIllisible
                             className="h-8 text-sm"
                             step="any"
-                            min="0.1"
+                            min="0.01"
                             value={selectedObjetData.longueur}
                             onChange={(e) => {
-                              const val = parseFloat(e.target.value) || 0.1
+                              const val = parseFloat(e.target.value)
+                              if (!(val > 0)) return
                               setObjets(prev => prev.map(o =>
                                 o.id === selectedObjet ? { ...o, longueur: val } : o
                               ))
@@ -3708,6 +3711,8 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                               effacé par une simple réouverture. */}
                           <ChampPorteGreffe
                             key={selectedArbreData.id}
+                            choisiPourInitial={especeEnBase(selectedArbreData)}
+                            onAConfirmer={noterQuestionPorteGreffe}
                             id="inspecteur-porte-greffe"
                             espece={selectedArbreData.espece}
                             porteGreffeId={selectedArbreData.porteGreffeId}
@@ -3797,6 +3802,8 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                             type="date"
                             value={jourCivilStocke(selectedArbreData.datePlantation) ?? ""}
                             onChange={(e) => {
+                              // À moitié écrite, la date rend « vide » : l'enregistrée reste.
+                              if (e.target.validity.badInput) return
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, datePlantation: e.target.value || null } : a
                               ))
@@ -3806,7 +3813,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Âge plantation (ans)</Label>
-                          <ChampNombre entier
+                          <ChampNombre entier ignorerIllisible
                             className="h-8 text-sm"
                             min="0"
                             value={selectedArbreData.age ?? ""}
@@ -3847,6 +3854,8 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                             type="date"
                             value={jourCivilStocke(selectedArbreData.dateAchat) ?? ""}
                             onChange={(e) => {
+                              // À moitié écrite, la date rend « vide » : l'enregistrée reste.
+                              if (e.target.validity.badInput) return
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, dateAchat: e.target.value || null } : a
                               ))
@@ -3856,7 +3865,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Prix d&apos;achat (€)</Label>
-                          <ChampNombre
+                          <ChampNombre ignorerIllisible
                             className="h-8 text-sm"
                             step="0.01"
                             min="0"
@@ -3876,15 +3885,15 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label className="text-xs text-muted-foreground">Envergure (m)</Label>
-                          <ChampNombre
+                          <ChampNombre ignorerIllisible
                             className="h-8 text-sm"
                             step="any"
-                            min="0.5"
+                            min="0"
                             value={selectedArbreData.envergure}
                             onChange={(e) => {
                               // « 0,5 » passe par « 0 » : un repli sur 1 en cours de frappe donnait 1,5 m.
                               const val = parseFloat(e.target.value)
-                              if (!Number.isFinite(val)) return
+                              if (!(val > 0)) return
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, envergure: val } : a
                               ))
@@ -3894,10 +3903,10 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Adulte (m)</Label>
-                          <ChampNombre
+                          <ChampNombre ignorerIllisible
                             className="h-8 text-sm"
                             step="any"
-                            min="0.5"
+                            min="0"
                             value={selectedArbreData.envergureAdulte ?? ""}
                             placeholder={selectedArbreData.especeEtalement ? String(selectedArbreData.especeEtalement) : "—"}
                             onChange={(e) => {
@@ -3919,7 +3928,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label className="text-xs text-muted-foreground">Hauteur (m)</Label>
-                          <ChampNombre
+                          <ChampNombre ignorerIllisible
                             className="h-8 text-sm"
                             step="any"
                             min="0"
@@ -3935,7 +3944,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Circonf. tronc (cm)</Label>
-                          <ChampNombre
+                          <ChampNombre ignorerIllisible
                             className="h-8 text-sm"
                             step="any"
                             min="0"
@@ -4001,7 +4010,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label className="text-xs text-muted-foreground">1re année de prod.</Label>
-                          <ChampNombre entier
+                          <ChampNombre entier ignorerIllisible
                             className="h-8 text-sm"
                             min="1900"
                             max="2100"
@@ -4017,7 +4026,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                         </div>
                         <div>
                           <Label className="text-xs text-muted-foreground">Rendement (kg/an)</Label>
-                          <ChampNombre
+                          <ChampNombre ignorerIllisible
                             className="h-8 text-sm"
                             step="any"
                             min="0"
