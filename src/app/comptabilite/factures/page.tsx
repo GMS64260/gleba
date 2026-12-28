@@ -220,19 +220,6 @@ export default function FacturesPage() {
   const [exploitationOk, setExploitationOk] = React.useState<boolean | null>(null)
 
   const [regimeTva, setRegimeTva] = React.useState<string | null>(null)
-  // Ticket cmvfljaru — fiches clients actives, et réglages de la ferme. Non lus,
-  // ils ne passent ni pour « aucune fiche » ni pour « identité non configurée ».
-  const lectures = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
-    "les fiches clients": { url: '/api/comptabilite/clients?actif=true', recevoir: (json) => setClientsFiches(lignesDe<ClientFiche>(json)) },
-    "les réglages de la ferme": {
-      url: '/api/exploitation',
-      recevoir: (json) => {
-        const { data } = json as { data: { regimeTva?: string | null } | null }
-        setExploitationOk(!!data)
-        setRegimeTva(data?.regimeTva ?? null)
-      },
-    },
-  }), []))
 
   // Fiche choisie au sélecteur, sinon fiche désignée par le nom saisi
   // (`clientDesigneParNom`, même règle que le contrôle de la route) : dans les
@@ -309,6 +296,19 @@ export default function FacturesPage() {
   const [savingAvoir, setSavingAvoir] = React.useState(false)
   // Lecture refusée ou coupée : à distinguer d'une liste vide.
   const [emisesIllisibles, setEmisesIllisibles] = React.useState(false)
+  // Ticket cmvfljaru — fiches clients actives, et réglages de la ferme. Non lus,
+  // ils ne passent ni pour « aucune fiche » ni pour « identité non configurée ».
+  const lectures = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
+    "les fiches clients": { url: '/api/comptabilite/clients?actif=true', recevoir: (json) => setClientsFiches(lignesDe<ClientFiche>(json)) },
+    "les réglages de la ferme": {
+      url: '/api/exploitation',
+      recevoir: (json) => {
+        const { data } = json as { data: { regimeTva?: string | null } | null }
+        setExploitationOk(!!data)
+        setRegimeTva(data?.regimeTva ?? null)
+      },
+    },
+  }), []))
   const origineAvoir = facturesEmises.find((f) => String(f.id) === avoirData.factureOrigineId)
   // Une note de crédit suit la devise figée de la pièce qu'elle corrige,
   // même si l'exploitation a changé de territoire depuis son émission.

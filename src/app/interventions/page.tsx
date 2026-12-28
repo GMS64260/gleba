@@ -297,7 +297,6 @@ export default function InterventionsPage() {
   // D366 : arbres du verger, chargés seulement quand une fiche porte un arbre
   // (traitement déclenché depuis une observation de santé). `null` : pas encore lus.
   const [arbres, setArbres] = React.useState<{ id: number; nom: string | null }[] | null>(null)
-  const [arbresNonLus, setArbresNonLus] = React.useState<string[]>([])
 
   // Filter state
   const [filterType, setFilterType] = React.useState("")
@@ -398,6 +397,7 @@ export default function InterventionsPage() {
   }
   const [form, setForm] = React.useState(emptyForm)
   const [erreurSaisie, setErreurSaisie] = React.useState<ErreurSaisieIntervention>(null)
+  const [arbresNonLus, setArbresNonLus] = React.useState<string[]>([])
   const erreurChamp = (champ: string) => <ErreurChampIntervention champ={champ} erreur={erreurSaisie} />
   React.useEffect(() => { setErreurSaisie(null) }, [form, dialogOpen])
 
