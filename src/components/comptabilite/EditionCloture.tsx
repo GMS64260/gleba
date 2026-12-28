@@ -42,6 +42,9 @@ function Ligne({ nom, valeur, avant, devise, fort }: { nom: string; valeur: numb
   )
 }
 
+/** Trois montants par ligne : au téléphone, le dernier sortait de l'écran. */
+const TABLE_SERREE = "text-xs sm:text-sm [&_td]:px-1.5 [&_th]:px-1.5 sm:[&_td]:px-2 sm:[&_th]:px-2"
+
 export function EditionCloture({ id }: { id: string }) {
   const devise = useDevise() ?? "EUR"
   const { donnees: c, erreur, recharger } = useChargement<Edition>(`cloture:${id}`, (signal) => lireJson<{ data: Edition }>(`/api/comptabilite/clotures/${encodeURIComponent(id)}`, signal).then((r) => r.data))
@@ -72,8 +75,8 @@ export function EditionCloture({ id }: { id: string }) {
           {tva && (tva.collectee.total !== 0 || tva.deductible.total !== 0) && (
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-lg">TVA</CardTitle></CardHeader>
-              <CardContent>
-                <Table>
+              <CardContent className="px-3 sm:px-6">
+                <Table className={TABLE_SERREE}>
                   <TableHeader><TableRow><TableHead>Période</TableHead><TableHead className="text-right">Collectée</TableHead><TableHead className="text-right">Déductible</TableHead><TableHead className="text-right">À payer</TableHead></TableRow></TableHeader>
                   <TableBody>{[...c.etats.trimestres.map((t, i) => [`${i + 1}${i ? "e" : "er"} trimestre`, t] as const), ["Année", tva] as const].map(([nom, t]) => t && (
                     <TableRow key={nom} className={nom === "Année" ? "font-semibold" : undefined}>
@@ -87,10 +90,10 @@ export function EditionCloture({ id }: { id: string }) {
           )}
           {c.soldes.length > 0 && (
             <Card>
-              <CardContent className="py-4">
+              <CardContent className="px-3 py-4 sm:px-6">
                 <details>
                   <summary className="cursor-pointer font-medium">Soldes repris au 01/01/{c.annee + 1} ({c.soldes.length} comptes)</summary>
-                  <Table className="mt-3">
+                  <Table className={`mt-3 ${TABLE_SERREE}`}>
                     <TableHeader><TableRow><TableHead>Compte</TableHead><TableHead className="text-right">Débit</TableHead><TableHead className="text-right">Crédit</TableHead></TableRow></TableHeader>
                     <TableBody>{c.soldes.map((s) => (
                       <TableRow key={`${s.compte}|${s.tiers}`}>
