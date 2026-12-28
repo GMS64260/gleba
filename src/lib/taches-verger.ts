@@ -26,7 +26,8 @@ export async function getTachesVerger(
       // abandons d'un arbre mort se consultent dans l'historique Opérations,
       // sans redevenir des tâches prévues si leur échéance est encore future.
       // Soldée, elle ne sera pas faite cette saison : ce n'est plus une tâche.
-      OR: [{ fait: true }, { AND: [filtreCiblesVivantes(userId)], abandonneeLe: null }],
+      // Ni une proposition du référentiel que personne n'a encore décidée.
+      OR: [{ fait: true }, { AND: [filtreCiblesVivantes(userId)], abandonneeLe: null, aConfirmer: false }],
       datePrevue: { gte: start, lte: end },
     },
     include: {
@@ -48,6 +49,7 @@ export async function getTachesVerger(
       AND: [filtreCiblesVivantes(userId)],
       fait: false,
       abandonneeLe: null,
+      aConfirmer: false,
       datePrevue: { lt: start },
       OR: [{ dateLimite: null }, { dateLimite: { gte: start } }],
     },

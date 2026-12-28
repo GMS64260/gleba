@@ -10,7 +10,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 import { estVisibleReferentiel, visibiliteReferentiel } from '@/lib/referentiel-communaute'
-import { enregistrerStockVariete, stockVarieteSchema } from '@/lib/stocks/stock-variete'
+import { enregistrerSeuilGraines, enregistrerStockVariete, seuilGrainesSchema, stockVarieteSchema } from '@/lib/stocks/stock-variete'
 import { enregistrerInventaireEspece, inventaireEspeceSchema, messageAjustementLots } from '@/lib/stocks/inventaire-espece'
 import { ESPECE_TYPES_MARAICHAGE, ESPECE_TYPES_VERGER } from '@/lib/validations/espece'
 
@@ -121,6 +121,15 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ success: true, data: userStock })
     }
 
+    // Seuil d'alerte en graines : un réglage, pas un comptage, la date du stock ne bouge pas.
+    if (type === 'seuilNbGraines') {
+      const seuil = seuilGrainesSchema.safeParse(stock ?? null)
+      if (!seuil.success) return NextResponse.json({ error: 'Seuil invalide : saisissez un nombre entier de graines, ou videz la case.' }, { status: 400 })
+      const variete = await prisma.variete.findFirst({ where: { AND: [{ id: String(id) }, whereVarietesStock(userId)] }, select: { id: true } })
+      if (!variete) return NextResponse.json({ error: 'Variété introuvable' }, { status: 404 })
+      return NextResponse.json({ success: true, data: await enregistrerSeuilGraines(prisma, userId, variete.id, seuil.data) })
+    }
+
     switch (type) {
 
       case 'fertilisant': {
@@ -213,6 +222,7 @@ export async function GET(request: NextRequest) {
         ...champsAffiches(us.variete, userId),
         stockGraines: us.stockGraines,
         stockNbGraines: us.stockNbGraines,
+        stockMinNbGraines: us.stockMinNbGraines,
         stockPlants: us.stockPlants,
         dateStock: us.dateStock,
       }))
@@ -236,6 +246,7 @@ export async function GET(request: NextRequest) {
             select: {
               stockGraines: true,
               stockNbGraines: true,
+              stockMinNbGraines: true,
               stockPlants: true,
               dateStock: true,
             },
@@ -248,6 +259,7 @@ export async function GET(request: NextRequest) {
         ...champsAffiches(v, userId),
         stockGraines: v.userStocks[0]?.stockGraines ?? null,
         stockNbGraines: v.userStocks[0]?.stockNbGraines ?? null,
+        stockMinNbGraines: v.userStocks[0]?.stockMinNbGraines ?? null,
         stockPlants: v.userStocks[0]?.stockPlants ?? null,
         dateStock: v.userStocks[0]?.dateStock ?? null,
       }))

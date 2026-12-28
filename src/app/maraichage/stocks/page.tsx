@@ -63,6 +63,8 @@ interface VarieteStock {
   especeNom?: string
   stockGraines: number | null
   stockNbGraines: number | null
+  /** Seuil d'alerte choisi pour cette variété, en graines. */
+  stockMinNbGraines?: number | null
   stockPlants: number | null
   dateStock: string | null
   nbGrainesG: number | null
@@ -100,7 +102,7 @@ interface StockData {
 
 /** Une case, telle que l'écran la compte et que le serveur la reçoit. */
 interface Comptage {
-  type: "graines" | "nbGraines" | "plants" | "fertilisant" | "recolte"
+  type: "graines" | "nbGraines" | "seuilNbGraines" | "plants" | "fertilisant" | "recolte"
   id: string
   /** Rappelé dans la confirmation : « Nantaise 2 (Carotte) ». */
   libelle: string
@@ -121,10 +123,11 @@ const valeurEcrite = (c: Comptage, valeur: number | null) =>
 
 /** La valeur que le serveur vient d'enregistrer, sans attendre la relecture. */
 function avecValeur(data: StockData, c: Comptage, valeur: number | null): StockData {
-  const variete = (champ: "stockGraines" | "stockNbGraines" | "stockPlants") => (v: VarieteStock) => (v.id === c.id ? { ...v, [champ]: valeur } : v)
+  const variete = (champ: "stockGraines" | "stockNbGraines" | "stockMinNbGraines" | "stockPlants") => (v: VarieteStock) => (v.id === c.id ? { ...v, [champ]: valeur } : v)
   switch (c.type) {
     case "graines": return { ...data, graines: data.graines.map(variete("stockGraines")), plants: data.plants.map(variete("stockGraines")) }
     case "nbGraines": return { ...data, graines: data.graines.map(variete("stockNbGraines")), plants: data.plants.map(variete("stockNbGraines")) }
+    case "seuilNbGraines": return { ...data, graines: data.graines.map(variete("stockMinNbGraines")), plants: data.plants.map(variete("stockMinNbGraines")) }
     case "plants": return { ...data, graines: data.graines.map(variete("stockPlants")), plants: data.plants.map(variete("stockPlants")) }
     case "fertilisant": return { ...data, fertilisants: data.fertilisants.map((f) => (f.id === c.id ? { ...f, stock: valeur } : f)) }
     // Vider un comptage de récolte ne vide pas les lots : le stock affiché reste leur somme.
@@ -197,6 +200,26 @@ function SousNom({ details }: { details: (string | null | undefined | false)[] }
 const nomVariete = (v: { id: string; varieteNom?: string | null; especeId: string; especeNom?: string | null }) =>
   `${v.varieteNom ?? v.id} (${v.especeNom ?? v.especeId})`
 
+/** Tour des sachets : ce qu'on a, ou tout le catalogue pour en ajouter un. */
+function FiltreEnStock({ seul, onChange, enStock, total }: { seul: boolean; onChange: (seul: boolean) => void; enStock: number; total: number }) {
+  return (
+    <div role="group" aria-label="Variétés affichées" className="mb-4 flex flex-wrap gap-2">
+      <Button type="button" size="sm" className="max-md:min-h-11" variant={seul ? "outline" : "default"} aria-pressed={!seul} onClick={() => onChange(false)}>Tout le catalogue ({total})</Button>
+      <Button type="button" size="sm" className="max-md:min-h-11" variant={seul ? "default" : "outline"} aria-pressed={seul} onClick={() => onChange(true)}>En stock ({enStock})</Button>
+    </div>
+  )
+}
+
+function ListeVide({ recherche, seul, total, aucun, onToutVoir }: { recherche: string; seul: boolean; total: number; aucun: string; onToutVoir: () => void }) {
+  if (!seul || total === 0) return <>{recherche.trim() && total ? RECHERCHE_SANS_RESULTAT : aucun}</>
+  return (
+    <span className="flex flex-col items-center gap-3">
+      {recherche.trim() ? "Aucune variété en stock ne correspond à cette recherche" : aucun}
+      <Button type="button" variant="outline" size="sm" className="max-md:min-h-11" onClick={onToutVoir}>{recherche.trim() ? "Chercher dans tout le catalogue" : "Voir tout le catalogue"}</Button>
+    </span>
+  )
+}
+
 const accorderPlants = (n: number | null) => (n !== null && Math.abs(n) < 2 ? "plant" : "plants")
 
 // Composant pour editer un stock inline
@@ -208,6 +231,8 @@ function StockInput({
   unit = "",
   isInteger = false,
   comptage = false,
+  avant = "",
+  vide,
 }: {
   /**
    * Ce que la cellule compte : « Nantaise 2 (Carotte), stock en grammes ».
@@ -225,6 +250,10 @@ function StockInput({
   /** Une fonction accorde l'unité au nombre, y compris pendant la frappe : « 1 graine », « 35 graines ». */
   unit?: string | ((n: number | null) => string)
   isInteger?: boolean
+  /** Mot placé devant la valeur : « seuil 40 graines ». */
+  avant?: string
+  /** Invite quand rien n'est saisi ; à défaut « Ajouter ». */
+  vide?: string
 }) {
   const { toast } = useToast()
   const peutEcrire = usePeutEcrire()
@@ -300,7 +329,7 @@ function StockInput({
 
   const isNegative = value !== null && value < 0
   const texte = value !== null ? `${formatNombre(value, 3)} ${uniteDe(value)}`.trim() : null
-  if (!peutEcrire) return <span className={isNegative ? "text-red-600 font-bold" : ""}>{value !== null ? `${formatNombre(value, 3)} ${uniteDe(value)}` : "-"}</span>
+  if (!peutEcrire) return <span className={isNegative ? "text-red-600 font-bold" : ""}>{value !== null ? `${avant}${formatNombre(value, 3)} ${uniteDe(value)}` : vide ? "" : "-"}</span>
 
   return (
     <button
@@ -320,7 +349,9 @@ function StockInput({
         }
       >
         {isNegative && "⚠️ "}
-        {value !== null ? `${formatNombre(value, 3)} ${uniteDe(value)}` : (
+        {value !== null ? `${avant}${formatNombre(value, 3)} ${uniteDe(value)}` : vide ? (
+          <span className="underline decoration-dotted underline-offset-4">{vide}</span>
+        ) : (
           <>
             <span className="underline decoration-dotted underline-offset-4 md:hidden">Ajouter</span>
             <span className="hidden md:inline">Cliquer pour ajouter</span>
@@ -487,13 +518,17 @@ function StocksPageContent() {
     return count
   }, [data])
 
+  // Tour des sachets avant commande : 9 variétés en stock parmi 387 lignes du catalogue.
+  const [enStockSeulement, setEnStockSeulement] = React.useState<Record<"graines" | "plants", boolean>>({ graines: false, plants: false })
+  const filtrerStock = (onglet: "graines" | "plants", seul: boolean) => setEnStockSeulement((avant) => ({ ...avant, [onglet]: seul }))
+
   const updateSearch = React.useCallback((tab: SearchableStockTab, value: string) => {
     setSearches(current => ({ ...current, [tab]: value }))
   }, [])
 
   const filteredGraines = React.useMemo(
     () => (data?.graines ?? []).filter(item =>
-      matchesSearch(searches.graines, [
+      (!enStockSeulement.graines || estEnStockSemences(item)) && matchesSearch(searches.graines, [
         item.id,
         item.varieteNom,
         item.especeId,
@@ -501,12 +536,12 @@ function StocksPageContent() {
         item.fournisseurId,
       ])
     ),
-    [data?.graines, searches.graines]
+    [data?.graines, searches.graines, enStockSeulement.graines]
   )
 
   const filteredPlants = React.useMemo(
     () => (data?.plants ?? []).filter(item =>
-      matchesSearch(searches.plants, [
+      (!enStockSeulement.plants || (item.stockPlants ?? 0) > 0) && matchesSearch(searches.plants, [
         item.id,
         item.varieteNom,
         item.especeId,
@@ -514,11 +549,11 @@ function StocksPageContent() {
         item.fournisseurId,
       ])
     ),
-    [data?.plants, searches.plants]
+    [data?.plants, searches.plants, enStockSeulement.plants]
   )
   // Catalogue de plusieurs centaines de variétés : 50 lignes, puis à la demande.
-  const grainesAffichees = useAffichageProgressif(filteredGraines, `graines:${searches.graines}`)
-  const plantsAffiches = useAffichageProgressif(filteredPlants, `plants:${searches.plants}`)
+  const grainesAffichees = useAffichageProgressif(filteredGraines, `graines:${searches.graines}:${enStockSeulement.graines}`)
+  const plantsAffiches = useAffichageProgressif(filteredPlants, `plants:${searches.plants}:${enStockSeulement.plants}`)
 
   const filteredFertilisants = React.useMemo(
     () => (data?.fertilisants ?? []).filter(item =>
@@ -777,6 +812,12 @@ function StocksPageContent() {
                   value={searches.graines}
                   onChange={(value) => updateSearch("graines", value)}
                 />
+                <FiltreEnStock
+                  seul={enStockSeulement.graines}
+                  onChange={(seul) => filtrerStock("graines", seul)}
+                  enStock={data.graines.filter(estEnStockSemences).length}
+                  total={data.graines.length}
+                />
                 <Table className={TABLEAU_STOCK}>
                   <TableHeader>
                     <TableRow>
@@ -822,6 +863,20 @@ function StocksPageContent() {
                             isInteger
                             unit={accorderGraines}
                           />
+                          {(v.stockNbGraines !== null || (v.stockMinNbGraines ?? null) !== null) && (
+                            <span className="mt-0.5 block text-xs">
+                              <StockInput
+                                quoi={`${nomVariete(v)}, seuil d’alerte en graines`}
+                                value={v.stockMinNbGraines ?? null}
+                                attente={attentes[`seuilNbGraines:${v.id}`]}
+                                onSave={(val) => void enregistrer({ type: "seuilNbGraines", id: v.id, libelle: `${nomVariete(v)}, seuil d’alerte`, unite: accorderGraines, efface: "aucun seuil", confirmee: v.stockMinNbGraines ?? null }, val)}
+                                isInteger
+                                unit={accorderGraines}
+                                avant="me prévenir sous "
+                                vide="Me prévenir sous…"
+                              />
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell className={GRAND_ECRAN}>{v.fournisseurId || "-"}</TableCell>
                         <TableCell className={GRAND_ECRAN}>{dateCourte(v.dateStock) ?? "-"}</TableCell>
@@ -830,7 +885,7 @@ function StocksPageContent() {
                     {filteredGraines.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
-                          {searches.graines.trim() && data.graines.length ? RECHERCHE_SANS_RESULTAT : "Aucune semence en stock"}
+                          <ListeVide recherche={searches.graines} seul={enStockSeulement.graines} total={data.graines.length} aucun="Aucune semence en stock" onToutVoir={() => filtrerStock("graines", false)} />
                         </TableCell>
                       </TableRow>
                     )}
@@ -855,6 +910,12 @@ function StocksPageContent() {
                   label="Plants"
                   value={searches.plants}
                   onChange={(value) => updateSearch("plants", value)}
+                />
+                <FiltreEnStock
+                  seul={enStockSeulement.plants}
+                  onChange={(seul) => filtrerStock("plants", seul)}
+                  enStock={data.plants.filter((p) => (p.stockPlants ?? 0) > 0).length}
+                  total={data.plants.length}
                 />
                 <Table className={TABLEAU_STOCK}>
                   <TableHeader>
@@ -891,7 +952,7 @@ function StocksPageContent() {
                     {filteredPlants.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                          {searches.plants.trim() && data.plants.length ? RECHERCHE_SANS_RESULTAT : "Aucun plant en stock"}
+                          <ListeVide recherche={searches.plants} seul={enStockSeulement.plants} total={data.plants.length} aucun="Aucun plant en stock" onToutVoir={() => filtrerStock("plants", false)} />
                         </TableCell>
                       </TableRow>
                     )}

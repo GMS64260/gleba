@@ -50,7 +50,7 @@ export function construirePayloadAlerteUrgente(alerte: AlerteUrgente): PushPaylo
   return {
     title: alerte.titre,
     body: alerte.message,
-    url: `${APP_URL}${alerte.type === "stock-bas" ? "/comptabilite/stocks" : CHEMIN_TACHES}`,
+    url: `${APP_URL}${alerte.type === "stock-bas" ? alerte.lien ?? "/comptabilite/stocks" : CHEMIN_TACHES}`,
     tag: alerte.key,
   }
 }

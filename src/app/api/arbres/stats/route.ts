@@ -269,6 +269,7 @@ export async function GET(request: NextRequest) {
         AND: [filtreCiblesVivantes(userId)],
         fait: false,
         abandonneeLe: null,
+        aConfirmer: false,
         datePrevue: { gte: new Date() },
       },
       select: {

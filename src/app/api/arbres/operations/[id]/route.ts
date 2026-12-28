@@ -19,6 +19,7 @@ import { ErreurVerger } from "@/lib/verger/erreur"
 import { lireMesures, MESURES_OPERATION } from "@/lib/verger/mesures"
 import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueTravail } from "@/lib/api/etat-vu"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
+import { resoudreOperateurExploitation } from "@/lib/tracabilite/operateur-exploitation"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 import {
   journaliserRectificationPhyto,
@@ -110,6 +111,12 @@ export async function PUT(request: NextRequest, { params }: Params) {
     const delai = lireDelaiEtNatureDeclares(body)
     if ("refus" in delai) {
       return NextResponse.json({ error: delai.refus, champ: delai.champ }, { status: 400 })
+    }
+
+    // Intervenant corrigé : titulaire ou membre de l'exploitation, comme à la création.
+    const operateur = body.operateurId === undefined ? null : await resoudreOperateurExploitation(session!.user.id, body.operateurId)
+    if (operateur && "refus" in operateur) {
+      return NextResponse.json({ error: operateur.refus, champ: "operateurId" }, { status: 400 })
     }
 
     // FB-0U5AW9 : un ancien coût négatif renvoyé tel quel reste corrigeable sur
@@ -206,6 +213,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
               ? (body.abandonneeLe ? new Date(body.abandonneeLe) : null)
               : undefined,
         fait: body.fait,
+        // « Planifier » lève la proposition ; réalisée, elle est décidée de fait.
+        aConfirmer: body.fait === true ? false : typeof body.aConfirmer === 'boolean' ? body.aConfirmer : undefined,
+        operateurId: operateur ? operateur.operateurId : undefined,
         notes: body.notes,
         dureeMinutes: mesures.dureeMinutes,
         nbPersonnes: mesures.nbPersonnes,

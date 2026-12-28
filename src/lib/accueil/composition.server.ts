@@ -596,7 +596,7 @@ export async function composerAujourdhui(
           async () =>
             regrouperLotsVerger(
               await prisma.operationArbre.findMany({
-                where: { userId, AND: [filtreCiblesVivantes(userId)], fait: false, abandonneeLe: null },
+                where: { userId, AND: [filtreCiblesVivantes(userId)], fait: false, abandonneeLe: null, aConfirmer: false },
                 select: {
                   id: true,
                   type: true,

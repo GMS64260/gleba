@@ -36,7 +36,7 @@ import {
 } from '@/lib/recolte/projection'
 import { partKg, formatQuantiteParUnite } from '@/lib/recolte/quantites'
 import { prixReferenceKg, PRIX_REF_OEUF_UNITAIRE } from '@/lib/stocks/prix-reference'
-import { texteSemencesAPreciser, valeurGraines } from '@/lib/semences/cout-semis'
+import { valeurStockGraines } from '@/lib/semences/cout-semis'
 import {
   chargerPrixVentesMoyens,
   libelleMethodesValorisation,
@@ -123,6 +123,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         OR: [
           { stockGraines: { gt: 0 } },
           { stockNbGraines: { gt: 0 } },
+          { stockNbGraines: { not: null }, stockMinNbGraines: { gt: 0 } },
           { stockPlants: { gt: 0 } },
         ],
       },
@@ -353,9 +354,9 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
 
   // Variétés -> stocks graines (per-user)
   userVarietes.forEach(uv => {
+    // Le prix se lit dans son unité, comme dans les coûts de production (FB-X7RLIX).
+    const valeurs = valeurStockGraines({ grammes: uv.stockGraines, nombre: uv.stockNbGraines }, uv.variete)
     if (uv.stockGraines && uv.stockGraines > 0) {
-      // Le prix se lit dans son unité, comme dans les coûts de production (FB-X7RLIX).
-      const { valeur, aPreciser } = valeurGraines(uv.stockGraines, uv.variete)
       stocks.push({
         id: `variete-graines-${uv.varieteId}`,
         module: 'potager',
@@ -365,12 +366,14 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         unite: 'g',
         stockMin: 100,
         alerteBas: uv.stockGraines < 100,
-        valeur,
-        valeurMethode: aPreciser && texteSemencesAPreciser(aPreciser, 'valeur inconnue'),
+        valeur: valeurs.poids.valeur,
+        valeurMethode: valeurs.poids.methode,
       })
     }
-    // Graines comptées à l'unité : indépendantes du poids, ni seuil ni valeur.
-    if (uv.stockNbGraines && uv.stockNbGraines > 0) {
+    // Graines comptées à l'unité : le seuil est celui que la personne a choisi.
+    // Épuisée, la variété reste listée tant qu'un seuil la surveille.
+    const seuilGraines = uv.stockMinNbGraines || null
+    if (uv.stockNbGraines !== null && (uv.stockNbGraines > 0 || seuilGraines !== null)) {
       stocks.push({
         id: `variete-nbgraines-${uv.varieteId}`,
         module: 'potager',
@@ -378,9 +381,10 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
         nom: `${uv.variete.nom ?? uv.variete.id} (${uv.variete.espece.nom ?? uv.variete.espece.id})`,
         stock: uv.stockNbGraines,
         unite: accorderGraines(uv.stockNbGraines),
-        stockMin: null,
-        alerteBas: false,
-        valeur: null,
+        stockMin: seuilGraines,
+        alerteBas: seuilGraines !== null && uv.stockNbGraines < seuilGraines,
+        valeur: valeurs.nombre.valeur,
+        valeurMethode: valeurs.nombre.methode,
       })
     }
     if (uv.stockPlants && uv.stockPlants > 0) {

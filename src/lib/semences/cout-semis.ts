@@ -48,6 +48,27 @@ export function valeurGraines(grammes: number, v: PrixGraines): { valeur: number
   return { valeur: (grammes * v.prixGraine) / 1000, aPreciser: v.unitePrixGraine === 'kg' ? null : { etat: 'estimation', raison: 'unite_prix' } }
 }
 
+export interface ValeurStockGraines { valeur: number | null; methode: string | null }
+
+/**
+ * Valeur d'un stock de semences dont le poids et le nombre de graines se saisissent
+ * à part. Les deux décrivent les mêmes graines : une seule des deux lignes porte la
+ * valeur, l'autre dit laquelle. Un prix aux 1 000 graines se calcule sur le nombre
+ * sans connaître le poids ; sans prix ou sans unité, rien n'est deviné.
+ */
+export function valeurStockGraines(stock: { grammes?: number | null; nombre?: number | null }, v: PrixGraines): { poids: ValeurStockGraines; nombre: ValeurStockGraines } {
+  const grammes = stock.grammes ?? 0, nombre = stock.nombre ?? 0
+  const poids = grammes > 0 ? valeurGraines(grammes, v) : { valeur: null, aPreciser: null }
+  const auCompte = nombre > 0 && v.prixGraine && v.unitePrixGraine === 'mille_graines' ? (nombre * v.prixGraine) / 1000 : null
+  if (poids.valeur === null && auCompte !== null) {
+    return { poids: { valeur: null, methode: grammes > 0 ? 'comptée avec le nombre de graines' : null }, nombre: { valeur: auCompte, methode: null } }
+  }
+  return {
+    poids: { valeur: poids.valeur, methode: poids.aPreciser && texteSemencesAPreciser(poids.aPreciser, 'valeur inconnue') },
+    nombre: { valeur: null, methode: nombre > 0 && poids.valeur !== null ? 'comptée avec le poids' : null },
+  }
+}
+
 export interface CoutSemis { cout: number; aPreciser: SemencesAPreciser | null }
 
 /**
