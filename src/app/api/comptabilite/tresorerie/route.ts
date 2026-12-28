@@ -1,10 +1,10 @@
 /** Trésorerie prévisionnelle : solde du jour, entrées et sorties à venir, ce qui manque. */
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { refus } from '@/lib/comptabilite/reponses-patrimoine'
 import { chargerTresorerie } from '@/lib/comptabilite/tresorerie.server'
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   const { session, error } = await requireAuthApi()
   if (error) return error
   try {

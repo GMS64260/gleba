@@ -6,7 +6,7 @@ import { empruntSchema } from '@/lib/comptabilite/emprunts'
 import { enregistrerEmprunt, lireEmprunts } from '@/lib/comptabilite/emprunts.server'
 import { invalide, refus } from '@/lib/comptabilite/reponses-patrimoine'
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   const { session, error } = await requireAuthApi()
   if (error) return error
   try {

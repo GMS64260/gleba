@@ -9,7 +9,7 @@ import { jourSchema } from '@/lib/comptabilite/tresorerie'
 
 const ouvertureSchema = z.object({ jour: jourSchema, vide: z.boolean().default(false) })
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   const { session, error } = await requireAuthApi()
   if (error) return error
   try {
