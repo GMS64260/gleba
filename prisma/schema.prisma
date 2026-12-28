@@ -326,6 +326,8 @@ model User {
   previsionsTresorerie PrevisionTresorerie[]
   occurrencesPrevision OccurrencePrevision[]
   datesAttendues DateAttendue[]
+  inventairesStocks InventaireStock[]
+  cloturesExercices ClotureExercice[]
 }
 
 /// Adhésion d'un compte à l'exploitation d'un AUTRE compte (chantier P1
@@ -6506,4 +6508,60 @@ model DateAttendue {
 
   @@unique([userId, cle])
   @@map("dates_attendues")
+}
+
+/// Inventaire des stocks au coût, à une date (évolution E64). Validé, il ne change plus ; une correction crée une édition de plus.
+model InventaireStock {
+  id         Int       @id @default(autoincrement())
+  userId     String    @map("user_id")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date       DateTime  @db.Date
+  /// brouillon, valide ou remplace.
+  statut     String    @default("brouillon")
+  edition    Int       @default(1)
+  devise     String    @default("EUR")
+  /// `LigneInventaire[]` (`inventaire-stocks.ts`).
+  lignes     Json
+  notes      String?
+  /// Pourquoi cette édition remplace la précédente.
+  motif      String?
+  releveLe   DateTime  @default(now()) @map("releve_le") @db.Timestamptz(3)
+  version    Int       @default(1)
+  auteur     String?
+  valideLe   DateTime? @map("valide_le") @db.Timestamptz(3)
+  validePar  String?   @map("valide_par")
+  remplaceLe DateTime? @map("remplace_le") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([userId, date, edition])
+  @@index([userId, statut, date])
+  @@map("inventaires_stocks")
+}
+
+/// Clôture d'un exercice (évolution E63) : les comptes remis, figés, et le verrou de leur période (déclencheurs `gleba_exercice_clos`).
+model ClotureExercice {
+  id           Int       @id @default(autoincrement())
+  userId       String    @map("user_id")
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  annee        Int
+  edition      Int       @default(1)
+  /// close, ou rouverte : une réouverture garde cette édition et lève le verrou.
+  statut       String    @default("close")
+  /// Bilan, résultat, TVA et contrôles au jour de la clôture (`InstantaneCloture`).
+  instantane   Json
+  /// Solde de chaque compte du FEC, à-nouveaux compris, en centimes au débit : l'exercice suivant les reprend.
+  soldes       Json
+  fecNom       String    @map("fec_nom")
+  fec          String
+  empreinte    String
+  note         String?
+  auteur       String?
+  closLe       DateTime  @default(now()) @map("clos_le") @db.Timestamptz(3)
+  rouverteLe   DateTime? @map("rouverte_le") @db.Timestamptz(3)
+  rouvertePar  String?   @map("rouverte_par")
+  rouverteMotif String?  @map("rouverte_motif")
+
+  @@unique([userId, annee, edition])
+  @@map("clotures_exercices")
 }

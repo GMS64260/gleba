@@ -165,7 +165,7 @@ export function appliquerHypothese(flux: readonly Flux[], h: Hypothese, depart: 
   })
 }
 
-const jour = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date invalide.').refine((j) => !Number.isNaN(Date.parse(j)) && new Date(j).toISOString().slice(0, 10) === j && j >= '2000-01-01' && j <= '2100-12-31', 'Date invalide.')
+export const jourSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date invalide.').refine((j) => !Number.isNaN(Date.parse(j)) && new Date(j).toISOString().slice(0, 10) === j && j >= '2000-01-01' && j <= '2100-12-31', 'Date invalide.')
 const montant = z.number({ error: 'Montant invalide.' }).finite().max(100_000_000, 'Montant trop grand.')
 export const soldeSchema = z.object({
   /** `caisse` : les espèces. `nouveau` : un compte que Gleba ne connaît pas encore, sous ce nom. */
@@ -174,16 +174,16 @@ export const soldeSchema = z.object({
     z.object({ type: z.literal('banque'), id: z.string().min(1).max(100) }),
     z.object({ type: z.literal('nouveau'), nom: z.string().trim().min(1, 'Donnez un nom à ce compte.').max(100) }),
   ]),
-  jour, montant: montant.min(-100_000_000, 'Montant trop grand.'),
+  jour: jourSchema, montant: montant.min(-100_000_000, 'Montant trop grand.'),
 })
 export type SoldeDemande = z.infer<typeof soldeSchema>
 export const previsionSchema = z.object({
   libelle: z.string().trim().min(1, 'Donnez un nom à cette prévision.').max(200),
   nature: z.enum(Object.keys(NATURES_PREVISION) as [NaturePrevision, ...NaturePrevision[]]),
   montant: montant.positive('Le montant doit dépasser zéro.'),
-  jour,
+  jour: jourSchema,
   rythme: z.enum(Object.keys(RYTHMES) as [Rythme, ...Rythme[]]),
-  jusquAu: jour.nullable(),
+  jusquAu: jourSchema.nullable(),
   engagee: z.boolean(),
   atelier: z.enum(MODULES_COMPTA),
   notes: z.string().trim().max(2000).nullable(),
@@ -194,11 +194,11 @@ export const previsionSchema = z.object({
 export type PrevisionDemandee = z.infer<typeof previsionSchema>
 /** Ce qu'on fait d'une échéance prévue, désignée par son jour d'origine. */
 export const occurrenceSchema = z.discriminatedUnion('geste', [
-  z.object({ geste: z.literal('deplacer'), previsionId: z.string().min(1).max(100), occurrence: jour, jour, montant: montant.positive('Le montant doit dépasser zéro.') }),
-  z.object({ geste: z.literal('relier'), previsionId: z.string().min(1).max(100), occurrence: jour, type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle', 'OperationBancaire']), reference: z.string().min(1).max(100) }),
-  z.object({ geste: z.literal('abandonner'), previsionId: z.string().min(1).max(100), occurrence: jour }),
-  z.object({ geste: z.literal('retablir'), previsionId: z.string().min(1).max(100), occurrence: jour }),
+  z.object({ geste: z.literal('deplacer'), previsionId: z.string().min(1).max(100), occurrence: jourSchema, jour: jourSchema, montant: montant.positive('Le montant doit dépasser zéro.') }),
+  z.object({ geste: z.literal('relier'), previsionId: z.string().min(1).max(100), occurrence: jourSchema, type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle', 'OperationBancaire']), reference: z.string().min(1).max(100) }),
+  z.object({ geste: z.literal('abandonner'), previsionId: z.string().min(1).max(100), occurrence: jourSchema }),
+  z.object({ geste: z.literal('retablir'), previsionId: z.string().min(1).max(100), occurrence: jourSchema }),
 ])
 export type GesteOccurrence = z.infer<typeof occurrenceSchema>
 export type TypePieceTresorerie = 'VenteManuelle' | 'VenteProduit' | 'Facture' | 'DepenseManuelle'
-export const dateAttendueSchema = z.object({ type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle']), id: z.number().int().positive(), jour: jour.nullable() })
+export const dateAttendueSchema = z.object({ type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle']), id: z.number().int().positive(), jour: jourSchema.nullable() })
