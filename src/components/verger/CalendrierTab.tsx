@@ -390,7 +390,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     }
     fetchData()
     return () => { perimee = true }
-  }, [year, tentative])
+  }, [year, tentative, nouvelleLecture])
 
   // Trois lots, dérivés d'une seule règle de statut partagée avec le briefing
   // et les autres écrans. `aujourdhui` est figé au rendu : recalculer minuit à
