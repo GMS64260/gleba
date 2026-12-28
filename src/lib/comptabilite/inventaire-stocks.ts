@@ -23,7 +23,7 @@ export const METHODES_COUT = {
   achat: { libelle: 'Prix d’achat de la ferme', estime: false },
   production: { libelle: 'Coût de production', estime: false },
   catalogue: { libelle: 'Prix indicatif d’une fiche', estime: true },
-  vente_decote: { libelle: 'Prix de vente moins 30 %', estime: true },
+  vente_decote: { libelle: 'Prix de vente − 30 %', estime: true },
   autre: { libelle: 'Autre, à expliquer', estime: false },
 } as const
 export type MethodeCout = keyof typeof METHODES_COUT

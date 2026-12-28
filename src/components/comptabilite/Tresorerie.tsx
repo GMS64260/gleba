@@ -95,7 +95,7 @@ function Projections({ t, argent, ouvrir }: { t: Lecture; argent: (c: number) =>
       {recoltes && depart !== null && (
         <fieldset className="grid grid-cols-2 gap-3 sm:max-w-md">
           <legend className="mb-1 text-sm font-medium">Et si les récoltes changeaient ?</legend>
-          <div><label htmlFor={`${id}-decalage`} className="text-sm">Vendues</label><SelectNatif id={`${id}-decalage`} value={String(decalage)} onChange={(e) => setDecalage(Number(e.target.value))}><option value="-2">2 semaines plus tôt</option><option value="0">Comme prévu</option>{[2, 4, 6, 8, 12].map((n) => <option key={n} value={n}>{n} semaines plus tard</option>)}</SelectNatif></div>
+          <div><label htmlFor={`${id}-decalage`} className="text-sm">Vendues</label><SelectNatif id={`${id}-decalage`} value={String(decalage)} onChange={(e) => setDecalage(Number(e.target.value))}><option value="-2">2 sem. plus tôt</option><option value="0">Comme prévu</option>{[2, 4, 6, 8, 12].map((n) => <option key={n} value={n}>{n} sem. plus tard</option>)}</SelectNatif></div>
           <div><label htmlFor={`${id}-ventes`} className="text-sm">Pour</label><SelectNatif id={`${id}-ventes`} value={String(ventes)} onChange={(e) => setVentes(Number(e.target.value))}>{[120, 100, 80, 60, 40, 20, 0].map((n) => <option key={n} value={n}>{n === 100 ? "Le montant prévu" : `${n} % du montant prévu`}</option>)}</SelectNatif></div>
         </fieldset>
       )}

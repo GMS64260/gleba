@@ -181,8 +181,8 @@ function Ajout({ onAjout }: { onAjout: (l: LigneInventaire) => void }) {
       <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); ajouter() }}>
         <Champ id={`${id}-nom`} label="Article"><Input id={`${id}-nom`} required maxLength={300} value={f.nom} onChange={(e) => x({ nom: e.target.value })} /></Champ>
         <div className="grid grid-cols-2 gap-3">
-          <Champ id={`${id}-f`} label="Nature"><SelectNatif id={`${id}-f`} value={f.famille} onChange={(e) => x({ famille: e.target.value as FamilleStock })}>{Object.entries(FAMILLES_STOCK).map(([cle, v]) => <option key={cle} value={cle}>{v.libelle}</option>)}</SelectNatif></Champ>
-          <Champ id={`${id}-a`} label="Atelier"><SelectNatif id={`${id}-a`} value={f.atelier} onChange={(e) => x({ atelier: e.target.value as ModuleCompta })}>{MODULES_COMPTA.map((m) => <option key={m} value={m}>{MODULE_COMPTA_LABELS[m]}</option>)}</SelectNatif></Champ>
+          <div className="col-span-2 sm:col-span-1"><Champ id={`${id}-f`} label="Nature"><SelectNatif id={`${id}-f`} value={f.famille} onChange={(e) => x({ famille: e.target.value as FamilleStock })}>{Object.entries(FAMILLES_STOCK).map(([cle, v]) => <option key={cle} value={cle}>{v.libelle}</option>)}</SelectNatif></Champ></div>
+          <div className="col-span-2 sm:col-span-1"><Champ id={`${id}-a`} label="Atelier"><SelectNatif id={`${id}-a`} value={f.atelier} onChange={(e) => x({ atelier: e.target.value as ModuleCompta })}>{MODULES_COMPTA.map((m) => <option key={m} value={m}>{MODULE_COMPTA_LABELS[m]}</option>)}</SelectNatif></Champ></div>
           <Champ id={`${id}-q`} label="Quantité"><ChampDecimal id={`${id}-q`} value={f.quantite} onValeur={(v) => x({ quantite: v })} /></Champ>
           <Champ id={`${id}-u`} label="Unité"><Input id={`${id}-u`} maxLength={40} placeholder="kg, litres…" value={f.unite} onChange={(e) => x({ unite: e.target.value })} /></Champ>
         </div>
