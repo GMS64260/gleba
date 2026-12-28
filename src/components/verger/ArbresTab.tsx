@@ -909,8 +909,8 @@ export function ArbresTab() {
     place: newArbre.place || null,
     modeObtention: newArbre.modeObtention,
     situationPorteGreffe: porteGreffeChoisi ? null : newArbre.situationPorteGreffe,
-    // Le remplaçant prend le point du plan de l'arbre qui était là, rien d'autre.
-    ...(placeReprise ? { posX: placeReprise.posX, posY: placeReprise.posY } : {}),
+    // Le remplaçant prend le point du plan de l'arbre qui était là, rien d'autre ; sauf si sa place a été changée depuis.
+    ...(placeReprise && placeReprise.parcelleGeoId === (parcelleChoisie || null) && placeReprise.place === Number(newArbre.place) ? { posX: placeReprise.posX, posY: placeReprise.posY } : {}),
     // « Aucune parcelle » choisi exprès : le serveur n'en attribue pas une à la place.
     ...(newArbre.parcelleGeoId === SANS_PARCELLE ? { sansParcelle: true } : {}),
   })

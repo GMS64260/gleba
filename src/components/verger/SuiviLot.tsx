@@ -45,7 +45,7 @@ export function SuiviLot({ lot, peutEcrire, onFait }: { lot: LotSuivi; peutEcrir
         <History className="mr-1 h-4 w-4" aria-hidden="true" />Pertes et mouvements
       </Button>
       {peutEcrire && !lot.closLe && lot.effectif > 0 && (
-        <Button size="sm" variant="ghost" className="min-h-11" aria-label={`Passer le lot ${lot.nom} en fiches`} onClick={() => setOuvert("fiches")}>
+        <Button size="sm" variant="ghost" className="min-h-11" aria-label={`Passer en fiches le lot ${lot.nom}`} onClick={() => setOuvert("fiches")}>
           <Tags className="mr-1 h-4 w-4" aria-hidden="true" />Passer en fiches
         </Button>
       )}

@@ -844,7 +844,9 @@ function RecoltesFruitsSubTab() {
           <CardContent className="pb-3 px-4">
             <p className="text-2xl font-bold">{formatNombre(stock.vendable, 2)} kg</p>
             <p className="text-xs text-muted-foreground">
-              {formatNombre(stock.valeur, 2)} € estimés{stock.lotsSansPrix > 0 ? `, hors ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""} sans prix` : ""}
+              {stock.valeur > 0 || stock.lotsSansPrix === 0
+                ? `${formatNombre(stock.valeur, 2)} € estimés${stock.lotsSansPrix > 0 ? `, hors ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""} sans prix` : ""}`
+                : `Prix à renseigner sur ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""}`}
             </p>
           </CardContent>
         </Card>
