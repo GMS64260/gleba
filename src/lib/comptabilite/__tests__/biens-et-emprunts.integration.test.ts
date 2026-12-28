@@ -167,14 +167,15 @@ describe.skipIf(!BASE_JETABLE)('biens durables et emprunts', () => {
   it('un versement de prêt pas noté se dit au bilan ; en banque, l’échéance ouverte passe avant celle notée payée', async () => {
     au('2026-02-06')
     await emprunter()
-    await prisma.compteBancaire.create({ data: { userId, nom: 'Compte fictif', devise: 'EUR', soldes: { create: { userId, jour: new Date('2026-02-05T00:00:00.000Z'), montantCentimes: BigInt(10_000), devise: 'EUR' } } } })
+    const compte = await prisma.compteBancaire.create({ data: { userId, nom: 'Compte fictif', devise: 'EUR' } })
+    await prisma.soldeTresorerie.create({ data: { userId, compteId: compte.id, jour: new Date('2026-02-05T00:00:00.000Z'), montantCentimes: BigInt(10_000), devise: 'EUR' } })
     const b = await bilan()
     expect(b.passif.emprunts).toBe(1000)
     expect(b.diagnostic.reasons.join(' ')).toMatch(/Le versement du prêt « Prêt tracteur » n’est pas noté/)
     expect(b.diagnostic.reasons.join(' ')).not.toMatch(/viennent d’avant cette année/)
     await regler((await prets()).emprunts[0].echeances[0].id)
     const cibles = (await appeler(lireCibles, 'comptabilite/reglements/cibles?q=tracteur')).data.filter((c: { type: string }) => c.type === 'EcheanceEmprunt')
-    expect(cibles.map((c: { libelle: string }) => c.libelle)).toEqual(['Prêt · Prêt tracteur, échéance du 05/03/2026', 'Prêt · Prêt tracteur, échéance du 05/02/2026, notée payée'])
+    expect(cibles.map((c: { libelle: string }) => c.libelle)).toEqual(['Prêt · Prêt tracteur, échéance du 05/03/2026', 'Prêt · Prêt tracteur, échéance du 05/04/2026', 'Prêt · Prêt tracteur, échéance du 05/02/2026, notée payée'])
   })
 
   it('une échéance de 220 € rend 200 € de dette, coûte 20 €, et sort 220 € d’un coup', async () => {
