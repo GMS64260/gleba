@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   recolteFindUnique: vi.fn(),
   recolteUpdate: vi.fn(),
   cultureFindUnique: vi.fn(),
-  recolteCreate: vi.fn(),
+  recolteCreate: vi.fn<(requete: { data: Record<string, unknown> }) => Promise<{ id: number }>>(async () => ({ id: 1151 })),
   recolteFindMany: vi.fn<(requete: unknown) => Promise<Array<{ id: number }>>>(async () => []),
   recolteUpdateMany: vi.fn<(requete: unknown) => Promise<{ count: number }>>(async () => ({ count: 0 })),
   recolteDelete: vi.fn<(requete: unknown) => Promise<object>>(async () => ({})),
@@ -25,6 +25,10 @@ vi.mock("@/lib/auto-compta", () => ({ createVenteFromRecolte: vi.fn(), deleteAut
 vi.mock("@/lib/facture-utils", () => ({ creerFacture: mocks.creerFacture, annulerFactureLiee: vi.fn() }))
 vi.mock("@/lib/prisma", () => {
   const tx = {
+    blocageLot: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn(), updateMany: vi.fn() },
+    // Aucune commande de client n'attend ces lots.
+    affectationCommande: { updateMany: vi.fn() },
+    commandeClient: { findFirst: vi.fn() },
     caisseLot: { findMany: async () => [] },
     caisseAffectation: { findMany: vi.fn().mockResolvedValue([]) },
     // Recalage de la récolte faite après redatation (contre-revue adverse 2) :

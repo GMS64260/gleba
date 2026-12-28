@@ -6,7 +6,7 @@
  */
 import { confirmDialog } from "@/lib/global-dialog"
 import { CODE_RECOLTE_PERIMEE } from "@/lib/recolte/peremption"
-import { CODE_COMMANDE_PARTIELLE, CODE_FISCALITE_CHANGEE, CODE_FROMAGE_LAIT_ECARTE, CODE_FROMAGE_PIECES_ENTIERES, CODE_LAIT_INDISPONIBLE, CODE_STOCK_PROMIS_BOUTIQUE } from "./lait-indisponible"
+import { CODE_FISCALITE_CHANGEE, CODE_FROMAGE_LAIT_ECARTE, CODE_FROMAGE_PIECES_ENTIERES, CODE_LAIT_INDISPONIBLE, CODE_LOT_BLOQUE_A_REMPLACER, CODE_STOCK_MIS_DE_COTE, CODE_STOCK_PROMIS_BOUTIQUE } from "./lait-indisponible"
 
 /** Corps JSON de la dernière réponse, `{}` s'il n'est pas lisible. */
 export interface CorpsReponse {
@@ -35,10 +35,12 @@ export interface ConfirmationsLait {
   recoltePerimee?: boolean
   /** Bon ou facture qui prend un stock promis à la boutique (`confirmerStockPromis`). */
   stockPromis?: boolean
-  /** Bon qui livre moins que la commande qu'il clôt (`confirmerCommandePartielle`). */
-  commandePartielle?: boolean
   /** Bon livré avant un changement de TVA, facturé aux montants recalculés (`confirmerFiscalite`). */
   fiscalite?: boolean
+  /** Commande servie sur un lot bloqué depuis, à servir sur un autre (`confirmerLotRemplace`). */
+  lotRemplace?: boolean
+  /** Bon ou facture qui entame un lot mis de côté pour une autre commande (`confirmerMisDeCote`). */
+  misDeCote?: boolean
 }
 
 /**
@@ -48,7 +50,7 @@ export interface ConfirmationsLait {
  * `confirmerStockPromis` quand la confirmation du même nom l'est. Chaque refus confirmable (422) ouvre sa question une fois ;
  * la requête repart avec les confirmations données. Rend `null` si l'utilisateur renonce.
  * `libelleConfirmerLaitEcarte` nomme le geste confirmé (« Livrer quand même »),
- * `libelleConfirmerStockPromis` aussi,
+ * `libelleConfirmerStockPromis` aussi, pour la boutique comme pour une commande,
  * `libelleConfirmerRecoltePerimee` le fait déclaré (« Lot remplacé ») ;
  * un refus 409 (DLC dépassée) ne pose aucune question.
  */
@@ -60,8 +62,8 @@ export async function envoyerAvecConfirmationLait(
   const confirmations: ConfirmationsLait = { laitEcarte: false, piecesEntieres: false }
   let res = await envoyer(confirmer, confirmations)
   let json: CorpsReponse = await res.json().catch(() => ({}))
-  // Sept questions au plus : une par refus confirmable.
-  for (let tour = 0; tour < 7 && res.status === 422; tour++) {
+  // Neuf questions au plus : une par refus confirmable.
+  for (let tour = 0; tour < 9 && res.status === 422; tour++) {
     if (json?.code === CODE_LAIT_INDISPONIBLE && !confirmer) {
       const confirme = await confirmDialog(String(json.error), {
         title: "Plus de lait sorti que collecté",
@@ -107,15 +109,6 @@ export async function envoyerAvecConfirmationLait(
       })
       if (!confirme) return null
       confirmations.stockPromis = true
-    } else if (json?.code === CODE_COMMANDE_PARTIELLE && !confirmations.commandePartielle) {
-      const confirme = await confirmDialog(String(json.error), {
-        title: "La commande n’est pas livrée en entier",
-        confirmLabel: "Livrer et clore la commande",
-        cancelLabel: "Revenir au bon",
-        variant: "warning",
-      })
-      if (!confirme) return null
-      confirmations.commandePartielle = true
     } else if (json?.code === CODE_FISCALITE_CHANGEE && !json.tauxRequis && !confirmations.fiscalite) {
       const confirme = await confirmDialog(String(json.error), {
         title: "La TVA a changé depuis ce bon",
@@ -125,6 +118,24 @@ export async function envoyerAvecConfirmationLait(
       })
       if (!confirme) return null
       confirmations.fiscalite = true
+    } else if (json?.code === CODE_LOT_BLOQUE_A_REMPLACER && !confirmations.lotRemplace) {
+      const confirme = await confirmDialog(String(json.error), {
+        title: "Lot bloqué depuis cette commande",
+        confirmLabel: "Servir avec un autre lot",
+        cancelLabel: "Revenir à la commande",
+        variant: "warning",
+      })
+      if (!confirme) return null
+      confirmations.lotRemplace = true
+    } else if (json?.code === CODE_STOCK_MIS_DE_COTE && !confirmations.misDeCote) {
+      const confirme = await confirmDialog(String(json.error), {
+        title: "Mis de côté pour une autre commande",
+        confirmLabel: options.libelleConfirmerStockPromis ?? "Sortir quand même",
+        cancelLabel: "Garder pour la commande",
+        variant: "warning",
+      })
+      if (!confirme) return null
+      confirmations.misDeCote = true
     } else break
     res = await envoyer(confirmer, confirmations)
     json = await res.json().catch(() => ({}))

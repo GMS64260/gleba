@@ -85,7 +85,7 @@ const base = {
   recoltes: delegueMemoire([]),
   cultures: delegueMemoire([]),
 }
-export const tx = { caisseLot: { findMany: async () => [] }, caisseAffectation: { findMany: vi.fn(async () => []) }, recolte: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn() }, culture: { update: vi.fn(), findMany: vi.fn(async () => []) }, intervention: { findMany: vi.fn(async () => []) }, produitBoutique: { count: vi.fn(async () => 0) }, $queryRaw: vi.fn(async () => []), $executeRaw: vi.fn(async () => 1) }
+export const tx = { blocageLot: { findMany: vi.fn(async () => []) }, caisseLot: { findMany: async () => [] }, caisseAffectation: { findMany: vi.fn(async () => []) }, recolte: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn() }, culture: { update: vi.fn(), findMany: vi.fn(async () => []) }, intervention: { findMany: vi.fn(async () => []) }, produitBoutique: { count: vi.fn(async () => 0) }, $queryRaw: vi.fn(async () => []), $executeRaw: vi.fn(async () => 1) }
 
 /** À appeler dans `beforeEach`. */
 export function preparerBase() {

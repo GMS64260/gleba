@@ -644,6 +644,7 @@ export default function FacturesPage() {
         body: JSON.stringify({
           ...(confirmations.laitEcarte ? { confirmerLaitEcarte: true } : {}),
           ...(confirmations.stockPromis ? { confirmerStockPromis: true } : {}),
+          ...(confirmations.misDeCote ? { confirmerMisDeCote: true } : {}),
           type: 'facture',
           cleCreationStock: cleStockFacture.current ||= crypto.randomUUID(),
           // Ticket cmvfljaru — fiche choisie : son id ; refus explicite : null ;

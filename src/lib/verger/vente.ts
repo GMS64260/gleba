@@ -1,4 +1,6 @@
-import { etatSortiesLotVerger, sortirReliquatVerger } from './sortie-stock'
+import { messageBlocage } from '@/lib/blocage/blocage'
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
+import { etatSortiesLotVerger, NATURES_SORTIE_VERGER, sortirReliquatVerger } from './sortie-stock'
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { jourCivilStocke } from '@/lib/jour-civil'
@@ -50,9 +52,9 @@ function exigerQuantiteLue(lue: unknown, lot: { quantite: number; unite: string 
 export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string, acteurId: string, id: number, saisie: Record<string, unknown>) {
   if (!saisie || typeof saisie !== 'object' || Array.isArray(saisie)) throw new ErreurVerger('Données invalides.')
   if (!Number.isInteger(id) || id <= 0) throw new ErreurVerger('ID invalide.')
-  const sortiePhysique = (type === 'fruit' ? ['perte', 'consomme'] : ['utilise']).includes(String(saisie.statut))
+  const sortiePhysique = NATURES_SORTIE_VERGER[type].includes(String(saisie.statut))
   if (!sortiePhysique && ['quantite', 'quantiteVendue', 'arbreId', 'parcelleId', 'date'].some(c => saisie[c] !== undefined)) throw new ErreurVerger('Corrigez la récolte avant sa vente. Pour une vente partielle, préparez un bon de livraison.')
-  const autorises = type === 'fruit' ? ['en_stock', 'vendu', 'consomme', 'perte'] : ['en_stock', 'vendu', 'utilise']
+  const autorises = type === 'fruit' ? ['en_stock', 'vendu', 'consomme', 'perte'] : ['en_stock', 'vendu', 'utilise', 'perte']
   if (saisie.statut !== undefined && !autorises.includes(String(saisie.statut))) throw new ErreurVerger('Statut invalide.', 400, 'statut')
   for (const champ of ['paye', 'creerFacture']) if (saisie[champ] !== undefined && typeof saisie[champ] !== 'boolean') throw new ErreurVerger('Valeur attendue : oui ou non.', 400, champ)
   const prixKgSaisi = prixFruitApi(saisie.prixKg, 'prixKg')
@@ -103,7 +105,11 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     // Mise en vente d'une récolte de fruits : refusée (ErreurDarEnCours, 409)
     // tant qu'un délai avant récolte légal court ; un rappel n'empêche rien.
     const dar = fruit ? await verdictDarFruit(tx, userId, refCible(fruit), fruit.parcelleId, fruit.date) : null
-    if (nouvelleVente) exigerVenteHorsDar(dar)
+    if (nouvelleVente) {
+      const blocage = (await chargerBlocages(tx, userId, type, [id], { le: dateRecolteApi(saisie.dateVente, 'dateVente', new Date()) })).get(id)
+      if (blocage) throw new ErreurVerger(`Mise en vente refusée. ${messageBlocage(blocage)}`, 409)
+      exigerVenteHorsDar(dar)
+    }
     if (saisie.clientId) {
       const client = await tx.client.findFirst({ where: { id: Number(saisie.clientId), userId }, select: { id: true } })
       if (!client) throw new ErreurVerger('Client introuvable.', 400, 'clientId')

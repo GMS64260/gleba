@@ -3,6 +3,7 @@ import {verrouillerStockCommercial} from '@/lib/stocks/verrou-commercial'
 import type { Prisma } from "@prisma/client"
 import { OEUFS_PAR_UNITE, oeufsDepuisUnite } from "@/lib/stocks-helpers"
 import { statutLotOeufs, stockRestantLotOeufs } from "./stock-oeufs"
+import { chargerBlocages } from "@/lib/blocage/blocage.server"
 import { blocagesVetoPontes } from "./stock-oeufs-lots"
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 
@@ -58,13 +59,14 @@ export async function synchroniserStockOeufsVente(
   await verrouillerStockCommercial(tx,input.userId)
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:stock-oeufs:${input.userId}`}))`
   const marqueur = marqueurVenteOeufs(input.venteId)
-  await tx.mouvementStockOeuf.deleteMany({
-    where: {
-      userId: input.userId,
-      type: "vente",
-      notes: { startsWith: marqueur },
-    },
-  })
+  const dejaSortis = { userId: input.userId, type: "vente", notes: { startsWith: marqueur } }
+  // Une vente corrigée après le blocage d'un lot garde les œufs qu'elle en avait
+  // déjà pris : les reporter sur un autre lot perdrait la trace du destinataire.
+  const servis = new Map<number, number>()
+  for (const m of await tx.mouvementStockOeuf.findMany({ where: dejaSortis, select: { productionId: true, quantite: true } })) {
+    servis.set(m.productionId, (servis.get(m.productionId) ?? 0) + m.quantite)
+  }
+  await tx.mouvementStockOeuf.deleteMany({ where: dejaSortis })
 
   let restantAVentiler = quantiteOeufsVendus(input.quantite, input.unite)
   const productions = await tx.productionOeuf.findMany({
@@ -81,41 +83,45 @@ export async function synchroniserStockOeufsVente(
   // Ticket cmsoeyhs5 — les pontes sous délai d'attente vétérinaire (soin avec
   // finAttenteOeufs) ne sont pas vendables : même règle que computeStockOeufsParLots.
   const blocagesVeto = await blocagesVetoPontes(tx, input.userId, productions)
+  const retraits = await chargerBlocages(tx, input.userId, 'oeufs', productions.map((p) => p.id), { le: input.date })
+  const plafond = (id: number) => (retraits.has(id) ? servis.get(id) ?? 0 : Infinity)
   const reserves = await lotsReservesCaisse(tx, input.userId)
   const reserve = reserves.filter(l => l.ponteId !== null).reduce((q, l) => q + resteLot(l), 0)
-  const disponibleTotal=productions.filter(p=>!blocagesVeto.has(p.id)&&statutLotOeufs(p.date,input.date)==='commercialisable').reduce((q,p)=>q+Math.max(0,stockRestantLotOeufs({quantite:p.quantite,casses:p.casses,sales:p.sales,sorties:p.mouvementsStock})-reserves.filter(l=>l.ponteId===p.id).reduce((r,l)=>r+resteLot(l),0)),0)
+  const disponibleTotal=productions.filter(p=>!blocagesVeto.has(p.id)&&statutLotOeufs(p.date,input.date)==='commercialisable').reduce((q,p)=>q+Math.min(plafond(p.id),Math.max(0,stockRestantLotOeufs({quantite:p.quantite,casses:p.casses,sales:p.sales,sorties:p.mouvementsStock})-reserves.filter(l=>l.ponteId===p.id).reduce((r,l)=>r+resteLot(l),0))),0)
   if(reserve>0&&restantAVentiler>disponibleTotal)throw new StockOeufsVenteError(`Le stock disponible hors marché est de ${disponibleTotal} œuf(s). ${reserve} œuf(s) restent réservés aux marchés.`,409)
 
 
-  for (const production of productions) {
-    if (restantAVentiler === 0) break
-    if (blocagesVeto.has(production.id)) continue
-    if (statutLotOeufs(production.date, input.date) !== "commercialisable") continue
-    const disponible = Math.max(0, stockRestantLotOeufs({
-      quantite: production.quantite,
-      casses: production.casses,
-      sales: production.sales,
-      sorties: production.mouvementsStock,
-    }) - reserves.filter(l => l.ponteId === production.id).reduce((q, l) => q + resteLot(l), 0))
-    if (disponible <= 0) continue
-
-    const sortie = Math.min(disponible, restantAVentiler)
-    await tx.mouvementStockOeuf.create({
+  const libre = (p: (typeof productions)[number]) => Math.max(0, stockRestantLotOeufs({ quantite: p.quantite, casses: p.casses, sales: p.sales, sorties: p.mouvementsStock })
+    - reserves.filter(l => l.ponteId === p.id).reduce((q, l) => q + resteLot(l), 0))
+  const vendables = productions.filter(p => !blocagesVeto.has(p.id) && statutLotOeufs(p.date, input.date) === 'commercialisable')
+  const pris = new Map<number, number>()
+  const prendre = (p: (typeof productions)[number], max: number) => {
+    const deja = pris.get(p.id) ?? 0, quantite = Math.min(restantAVentiler, max, libre(p) - deja)
+    if (quantite <= 0) return
+    pris.set(p.id, deja + quantite)
+    restantAVentiler -= quantite
+  }
+  // D'abord les lots qu'elle avait pris, puis les plus anciens : corriger un prix
+  // ou un nom ne change pas les œufs que ce client a reçus.
+  for (const p of vendables) prendre(p, servis.get(p.id) ?? 0)
+  for (const p of vendables) if (!retraits.has(p.id)) prendre(p, Infinity)
+  for (const production of vendables) {
+    const quantite = pris.get(production.id)
+    if (quantite) await tx.mouvementStockOeuf.create({
       data: {
         userId: input.userId,
         productionId: production.id,
         date: input.date,
         type: "vente",
-        quantite: sortie,
+        quantite,
         notes: `${marqueur} Sortie automatique depuis Production > Ventes`,
       },
     })
-    restantAVentiler -= sortie
   }
 
   if (restantAVentiler > 0) {
     throw new StockOeufsVenteError(
-      `Stock d’œufs commercialisables insuffisant : il manque ${restantAVentiler} œuf(s).`,
+      `Stock d’œufs commercialisables insuffisant : il manque ${restantAVentiler} œuf(s).${retraits.size ? ' Des pontes bloquées ne se vendent pas.' : ''}`,
       409,
     )
   }

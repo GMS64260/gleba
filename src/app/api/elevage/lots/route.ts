@@ -22,6 +22,8 @@ import { jourChange } from '@/lib/elevage/chronologie'
 import { especeBaseId } from '@/lib/elevage/espece-base'
 import { apresDemain, MESSAGE_ARRIVEE_LOT_FUTURE, MESSAGE_ARRIVEE_VIDEE } from '@/lib/interventions/date-realisee'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { LIBELLES_NATURE } from '@/lib/elevage/effectif-au-jour'
+import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
 import { calculerTetesNonPondeuses, effectifPondeuses, estEspecePondeuse } from '@/lib/elevage/pondeuses'
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
@@ -99,6 +101,7 @@ export async function GET(request: NextRequest) {
         // au lieu de recalculer.
         nominatifsActifs: e?.nominatifsActifs ?? 0,
         effectifCollectif: e?.effectifCollectif ?? l.quantiteActuelle,
+        mouvementsEffectif: e?.mouvementsEffectif ?? 0,
       }
     })
 
@@ -274,6 +277,13 @@ export async function PATCH(request: NextRequest) {
         }
         if (apresDemain(d) && jourChange(d, existing.dateArrivee)) {
           return NextResponse.json({ error: MESSAGE_ARRIVEE_LOT_FUTURE, champ: 'dateArrivee' }, { status: 422 })
+        }
+        // On ne compte pas un lot, on n'y note pas une mort, avant qu'il arrive.
+        const dejaNote = !jourChange(d, existing.dateArrivee) ? null : await prisma.mouvementEffectifLot.findFirst({
+          where: { userId: session.user.id, lotId: existing.id, annuleLe: null, date: { lt: new Date(jourCivilStocke(d)!) } }, orderBy: { date: 'asc' }, select: { date: true, nature: true },
+        })
+        if (dejaNote) {
+          return NextResponse.json({ error: `« ${LIBELLES_NATURE[dejaNote.nature]} » est noté sur ce lot le ${jourAffiche(dejaNote.date)} : il était déjà arrivé. Choisissez une arrivée plus ancienne, ou annulez ce mouvement sur la fiche du lot.`, champ: 'dateArrivee' }, { status: 422 })
         }
         updateData.dateArrivee = d
       }
@@ -485,7 +495,7 @@ export async function DELETE(request: NextRequest) {
     // de parcelle : `MOTIFS_MOUVEMENTS_AUTOMATIQUES_LOT`).
     const deps = existing._count
     const lotIdNum = parseInt(id)
-    const [animauxPresents, mouvementsTous, mouvementsAuto] = await Promise.all([
+    const [animauxPresents, mouvementsTous, mouvementsAuto, mouvementsEffectif] = await Promise.all([
       deps.animaux > 0
         ? prisma.animal.count({ where: { userId: session.user.id, lotId: lotIdNum, statut: 'actif' } })
         : Promise.resolve(0),
@@ -493,9 +503,10 @@ export async function DELETE(request: NextRequest) {
       prisma.mouvementCheptel.count({
         where: { userId: session.user.id, lotId: lotIdNum, motif: { in: MOTIFS_MOUVEMENTS_AUTOMATIQUES_LOT } },
       }),
+      prisma.mouvementEffectifLot.count({ where: { userId: session.user.id, lotId: lotIdNum, annuleLe: null } }),
     ])
     const animauxSortis = deps.animaux - animauxPresents
-    const mouvements = Math.max(0, mouvementsTous - mouvementsAuto)
+    const mouvements = Math.max(0, mouvementsTous - mouvementsAuto) + mouvementsEffectif
     if (animauxPresents > 0) {
       return NextResponse.json(
         {

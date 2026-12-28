@@ -14,6 +14,7 @@ import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { naissanceSchema } from '@/lib/validations/elevage-naissance'
 import { isAssignableAnimalLot } from '@/lib/elevage/animal-lot'
+import { noterFichesEnTrop, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
 import { erreurMereSortieAvantNaissance } from '@/lib/elevage/sortie-animal'
 import { apresDemain, MESSAGE_NAISSANCE_FUTURE } from '@/lib/interventions/date-realisee'
 import { jourCivilStocke } from '@/lib/jour-civil'
@@ -206,6 +207,7 @@ async function creer(request: NextRequest) {
     // ne doit ni créditer le lot de la mère, ni créer automatiquement un lot :
     // l'éleveur peut choisir ici un lot annuel existant ou le faire plus tard.
     const naissance = await prisma.$transaction(async (tx) => {
+      if (parsed.data.lotId && parsed.data.nombreVivants > 0) await noterFichesEnTrop(tx, userId, parsed.data.lotId)
       const created = await tx.naissanceAnimale.create({
         data: {
           userId,
@@ -399,6 +401,8 @@ export async function PATCH(request: NextRequest) {
         if (change || petitsChanges) throw new NaissanceLieeError('Des fiches de petits existent déjà. Corrigez ces fiches ; les effectifs, la date et le détail de cette naissance ne peuvent plus être remplacés ici. Les notes restent modifiables.')
       }
       if (ancienLot !== nouveauLot || ancienVivants !== nouveauVivants) {
+        await verrouillerLots(tx, userId, [ancienLot, nouveauLot].filter((l): l is number => l !== null))
+        if (nouveauLot && nouveauVivants > (ancienLot === nouveauLot ? ancienVivants : 0)) await noterFichesEnTrop(tx, userId, nouveauLot)
         if (ancienLot && ancienVivants > 0) {
           const lot = await tx.lotAnimaux.findFirst({
             where: { id: ancienLot, userId },
@@ -502,19 +506,22 @@ export async function DELETE(request: NextRequest) {
     // a ajusté manuellement entre temps.
     // Seul un lot explicitement choisi a été crédité : une naissance laissée
     // sans lot ne doit jamais modifier l'effectif du lot courant de la mère.
-    const lotCredite = existing.lotId
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM naissances_animales WHERE id = ${existing.id} AND user_id = ${session.user.id} FOR UPDATE`
       if (await tx.petitNaissance.count({ where: { naissanceId: existing.id, animalId: { not: null } } })) {
         throw new NaissanceLieeError('Cette naissance a créé des fiches de petits. Conservez-la pour préserver leur origine et l’effectif du lot.')
       }
-      if (lotCredite && existing.nombreVivants > 0) {
+      // Le lot et le nombre se lisent sur la ligne verrouillée : une correction a pu passer juste avant.
+      const courante = await tx.naissanceAnimale.findFirst({ where: { id: existing.id, userId: session.user.id }, select: { lotId: true, nombreVivants: true } })
+      if (!courante) throw new NaissanceLieeError('Cette naissance est déjà supprimée. Rechargez la liste.')
+      if (courante.lotId && courante.nombreVivants > 0) {
+        await verrouillerLots(tx, session.user.id, [courante.lotId])
         const lot = await tx.lotAnimaux.findFirst({
-          where: { id: lotCredite, userId: session.user.id },
+          where: { id: courante.lotId, userId: session.user.id },
           select: { id: true, quantiteActuelle: true },
         })
         if (lot) {
-          const next = Math.max(0, lot.quantiteActuelle - existing.nombreVivants)
+          const next = Math.max(0, lot.quantiteActuelle - courante.nombreVivants)
           await tx.lotAnimaux.update({
             where: { id: lot.id },
             data: { quantiteActuelle: next },

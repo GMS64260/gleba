@@ -10,6 +10,7 @@
  *  - Courbe lactation : par animal (305 j depuis dernière mise-bas)
  */
 
+import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
 import { lireJson, useLecture } from "@/hooks/use-chargement"
 import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
@@ -1358,6 +1359,7 @@ export function DialogueAnalysesCollecte(props: {
             {collecte.traite} du {jour}, {Number(collecte.quantiteLitres).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L. Laissez vide un résultat non mesuré.
           </DialogDescription>
         </DialogHeader>
+        <LienSuiviLot type="lait" id={collecte.id} nom={`de la traite du ${jour}, ${collecte.traite.toLowerCase()}`}>Où est passé ce lait, et blocage</LienSuiviLot>
         <form className="space-y-3" onSubmit={enregistrer} noValidate>
           <div className="space-y-1">
             <Label htmlFor="analyse-cellules">Cellules (milliers par mL)</Label>
@@ -1569,6 +1571,7 @@ function FabricationsView({ anneeEntete }: { anneeEntete?: number }) {
                   <tr key={l.id} className="border-b hover:bg-slate-50">
                     <td className="p-2 font-mono">
                       {l.numeroLot}
+                      <span className="block font-sans"><LienSuiviLot type="fromage" id={l.id} nom={l.numeroLot} /></span>
                       {litresEcartes(l) > 0 && (
                         <span className="mt-0.5 block font-sans text-xs text-amber-700">
                           Contient du lait écarté ({litresEcartes(l).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L)

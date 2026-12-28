@@ -19,7 +19,7 @@ import { DUREE_CULTURE_DEFAUT } from "@/lib/plan-croissance"
 import { jourLocalISO } from "@/lib/jour-civil"
 import type { AlerteMeteoNotification, AlerteUrgente, TypeAlerteMeteo } from "./types"
 import { lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
-import { accorderGraines } from "@/lib/stocks/affichage-stock-variete"
+import { accorderGraines, estSousSeuil } from "@/lib/stocks/affichage-stock-variete"
 import { formatNombre } from "@/lib/format-utils"
 
 export const SEUILS_METEO = {
@@ -439,20 +439,18 @@ export function detecterStocksVarietesBas(
     }
     // Graines comptées : un seuil à part, sans conversion avec le poids. L'épuisement
     // a sa propre clé : le rappel du passage sous le seuil ne le tait pas.
-    if (stock.stockMinNbGraines != null && stock.stockMinNbGraines > 0 && stock.stockNbGraines != null) {
-      if (stock.stockNbGraines < stock.stockMinNbGraines) {
-        bas.push({
-          type: "variete",
-          stockId: stock.id,
-          nom: stock.varieteNom,
-          unite: accorderGraines(stock.stockNbGraines),
-          quantite: stock.stockNbGraines,
-          seuilMin: stock.stockMinNbGraines,
-          lien,
-          ratio: stock.stockNbGraines / stock.stockMinNbGraines,
-          key: `stock-bas:variete:${stock.id}:${stock.stockMinNbGraines}:nbgraines${stock.stockNbGraines === 0 ? ":epuise" : ""}`,
-        })
-      }
+    if (estSousSeuil(stock.stockNbGraines, stock.stockMinNbGraines)) {
+      bas.push({
+        type: "variete",
+        stockId: stock.id,
+        nom: stock.varieteNom,
+        unite: accorderGraines(stock.stockNbGraines!),
+        quantite: stock.stockNbGraines!,
+        seuilMin: stock.stockMinNbGraines!,
+        lien,
+        ratio: stock.stockNbGraines! / stock.stockMinNbGraines!,
+        key: `stock-bas:variete:${stock.id}:${stock.stockMinNbGraines}:nbgraines${stock.stockNbGraines === 0 ? ":epuise" : ""}`,
+      })
     }
     // Plants
     if (stock.stockMinPlants != null && stock.stockMinPlants > 0 && stock.stockPlants != null) {

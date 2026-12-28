@@ -25,6 +25,7 @@ vi.mock("@/lib/prisma", () => ({
     soinAnimal: { findMany: vi.fn().mockResolvedValue([]) },
     lotAnimaux: { findMany: mocks.lotFindMany },
     abattage: { findMany: mocks.abattageFindMany },
+    mouvementEffectifLot: { findMany: async () => [] },
     user: { findUnique: vi.fn().mockResolvedValue({ name: "Ferme démo" }) },
     exploitation: { findUnique: mocks.exploitationFindUnique },
   },

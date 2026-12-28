@@ -82,7 +82,7 @@ export async function GET(request: NextRequest) {
     const aVendre = (r: (typeof recoltes)[number]) => {
       if (r.statut !== 'en_stock') return {}
       const groupeVente = cleFruits(libelleFruits(cibleDe(r)))
-      return { groupeVente, promisBoutique: retenu.get(cleStockLie({ type: 'fruit', ref: groupeVente })) ?? 0, affecteMarche: emportes.get(`fruit:${r.id}:kg`) ?? 0, delaiAvantRecolte: verdicts.get(r.id)?.niveau === 'bloquant' }
+      return { groupeVente, promisBoutique: retenu.get(cleStockLie({ type: 'fruit', ref: groupeVente })) ?? 0, affecteMarche: emportes.get(`fruit:${r.id}:kg`) ?? 0, delaiAvantRecolte: verdicts.get(r.id)?.niveau === 'bloquant', bloque: !!verdicts.get(r.id)?.retrait }
     }
     const suivi = await chargerSuiviDesLignes(userId, recoltes.filter(r => r.statut === 'vendu').map(r => ({ id: String(r.id), source: 'RecolteArbre', sourceId: r.id, factureId: r.factureId })))
     const commercial = await chargerSuiviCommercialVerger(userId, 'fruit', recoltes.filter(r => r.stockDisponibleCommercial != null).map(r => r.id))

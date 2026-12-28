@@ -66,6 +66,8 @@ export async function DELETE() {
       await oublierCreations(tx, userId)
       await oublierEnvois(tx, userId)
       const lotsTransformes = await tx.lotTransforme.deleteMany({ where: { userId } })
+      // Blocages de ces lots, tous supprimés ici ; ceux de l'élevage restent avec leurs lots.
+      await tx.blocageLot.deleteMany({ where: { userId, type: { in: ['recolte', 'fruit', 'bois', 'transforme'] } } })
 
       // 1. Irrigations planifiées (dépendent de cultures)
       const irrigations = await tx.irrigationPlanifiee.deleteMany({

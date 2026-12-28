@@ -24,6 +24,7 @@ import {
 } from '@/lib/elevage/audit-reglementaire'
 import { animalNeSurExploitation, destinationAbattage, empreinteDeclaration } from '@/lib/elevage/declarations-reglementaires'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { mouvementsEffectifRegistre } from '@/lib/elevage/effectif-au-jour.server'
 import {
   dessinerEnteteTableauPdf,
   dessinerLigneTableauPdf,
@@ -58,7 +59,7 @@ export async function GET(request: NextRequest) {
   const end = new Date(year, 11, 31, 23, 59, 59)
   const userId = session.user.id
 
-  const [entrees, sorties, lotsArrives, lotsTermine, abattagesLots, naissances, exploitation] = await Promise.all([
+  const [entrees, sorties, lotsArrives, lotsTermine, abattagesLots, naissances, exploitation, mouvementsEffectif] = await Promise.all([
     prisma.animal.findMany({
       where: { userId, dateArrivee: { gte: start, lte: end } },
       include: {
@@ -107,6 +108,7 @@ export async function GET(request: NextRequest) {
       orderBy: { date: 'asc' },
     }),
     prisma.exploitation.findUnique({ where: { userId } }),
+    mouvementsEffectifRegistre(userId, year),
   ])
 
   const lignes: Ligne[] = []
@@ -203,6 +205,12 @@ export async function GET(request: NextRequest) {
       origine: '',
       destination: destinationAbattage(a),
       motif: `Abattage${a.destination === 'vente' ? ' (vente)' : a.destination === 'auto_consommation' ? ' (autoconsommation)' : a.destination === 'don' ? ' (don)' : ''}`,
+    })
+  }
+  for (const m of mouvementsEffectif) {
+    lignes.push({
+      date: m.date, sens: m.quantite > 0 ? 'Entrée' : 'Sortie', espece: m.espece,
+      ident: `Lot #${m.lotId} (×${Math.abs(m.quantite)})`, lot: m.lot, origine: '', destination: '', motif: m.motif,
     })
   }
   lignes.sort((a, b) => a.date.getTime() - b.date.getTime())

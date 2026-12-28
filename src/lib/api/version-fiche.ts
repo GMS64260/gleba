@@ -117,7 +117,7 @@ export const CLE_PRIMAIRE_TABLE_A_VERSION = {
   animaux: 'id', lots_animaux: 'id', naissances_animales: 'id', saillies: 'id', especes_animales: 'espece_animale',
   abattages: 'id', ventes_produits: 'id', production_oeufs: 'id', productions_ruche: 'id',
   soins_animaux: 'id', consommations_aliments: 'id', plans_ration: 'id', reservations_elevage: 'id',
-  justificatifs_aliments_elevage: 'id', justificatifs_equarrissage_elevage: 'id', prophylaxies_elevage: 'id',
+  justificatifs_aliments_elevage: 'id', justificatifs_equarrissage_elevage: 'id', prophylaxies_elevage: 'id', echeances_administratives_elevage: 'id',
   lieux_detention_elevage: 'id', intervenants_elevage: 'id',
   clients: 'id', fournisseurs: 'fournisseur', documents_commerciaux: 'id', boutiques: 'id', commandes_boutique: 'id',
 } as const

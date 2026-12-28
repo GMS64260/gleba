@@ -80,6 +80,23 @@ export async function suivreDansLesSaisies(tx: Prisma.TransactionClient, userId:
 }
 
 /**
+ * Un blocage est posé sur la récolte saisie et vaut pour toutes ses parts. Quand
+ * une part s'en détache, il la suit : sinon un lot suspect redevenait vendable
+ * parce qu'on avait supprimé ou reclassé sa récolte d'origine (revue du
+ * 2026-12-28). `remplace` : l'ancienne récolte disparaît, son journal passe à la
+ * part ; sinon chacune garde le sien.
+ */
+export async function suivreLesBlocages(tx: Prisma.TransactionClient, userId: string, racineId: number, detacheeId: number, remplace = false): Promise<void> {
+  if (remplace) {
+    await tx.blocageLot.updateMany({ where: { userId, recolteId: racineId }, data: { recolteId: detacheeId } })
+    return
+  }
+  for (const { nom, type, date, motif, auteur, avecDerives } of await tx.blocageLot.findMany({ where: { userId, recolteId: racineId, leveLe: null } })) {
+    await tx.blocageLot.create({ data: { userId, nom, type, date, motif, auteur, avecDerives, recolteId: detacheeId } })
+  }
+}
+
+/**
  * La récolte saisie `racineId` quitte sa lignée : sa part la plus ancienne en
  * devient la récolte saisie, les autres la suivent. Sans cela, la base détache
  * chaque part d'une racine supprimée (SET NULL) et une seule récolte se
@@ -96,6 +113,7 @@ export async function cederLaLignee(tx: Prisma.TransactionClient, userId: string
   }
   await tx.recolte.updateMany({ where: { userId, id: heritiere.id }, data: { recolteOrigineId: null } })
   await suivreDansLesSaisies(tx, userId, racineId, heritiere.id, supprimee)
+  await suivreLesBlocages(tx, userId, racineId, heritiere.id, supprimee)
   return parts.length
 }
 

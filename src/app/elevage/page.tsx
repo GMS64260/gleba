@@ -17,6 +17,7 @@ import { useAnneeModule } from "@/hooks/use-annee-module"
 import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import {
+  Archive,
   Baby,
   Calendar,
   CalendarDays,
@@ -241,6 +242,9 @@ function ElevageDashboardInner() {
                 <DropdownMenuContent align="end" className="w-48">
                   <DropdownMenuItem asChild>
                     <Link href="/elevage/tournee"><ClipboardCheck className="h-4 w-4 mr-2 text-emerald-600" />Tournée</Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link href="/elevage/inventaire"><Archive className="h-4 w-4 mr-2 text-amber-600" />Inventaire</Link>
                   </DropdownMenuItem>
                   {/* Pâturage (UGB/fourrage) et Économie de rente sans objet pour
                       un atelier compagnie/équin/NAC — masqués (2026-07-25). */}

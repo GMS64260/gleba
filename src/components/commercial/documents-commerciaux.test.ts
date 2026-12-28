@@ -11,6 +11,7 @@ vi.mock("@/lib/global-dialog", () => ({ confirmDialog: vi.fn(async () => true) }
 vi.mock("./EnvoyerDocument", () => ({ EnvoyerDocument: () => null }))
 import { copieDeCommande, DocumentsCommerciaux, type DocumentVue } from "./DocumentsCommerciaux"
 import { FormulaireDocument } from "./FormulaireDocument"
+import { confirmDialog } from "@/lib/global-dialog"
 
 const ligne = (id: string, description: string, tauxTVA = 0) => ({ id, description, quantite: 2, unite: "kg", prixUnitaire: 10, tauxTVA, articleStockType: null, articleStockId: null })
 const bon = (plus: object = {}) => ({
@@ -92,4 +93,14 @@ describe("formulaire repris d'un document établi sans TVA", () => {
     ouvrir(bon({ statut: "annule", commandeClient: { id: "c1", statut: "confirmee", clientId: 7, clientNom: "Client fictif" } }))
     expect(await screen.findByText(/Client fictif.*(désactivé|réactiv)/)).toBeTruthy()
   })
+})
+
+// Revue du 2026-12-28 : sans ligne liée au stock, un bon livré ne se reprenait pas et sa commande restait close.
+it("un bon livré se reprend toujours : retour en stock, ou livraison annulée quand rien n'en est sorti", async () => {
+  documents = [bon({ commandeClient: { id: "c1", clientId: 7, clientNom: "Client fictif", statut: "livree" } }), bon({ id: "b2", numero: "BL-2026-0002", mouvementsStock: [{ quantite: 2 }] })]
+  render(createElement(DocumentsCommerciaux, { type: "livraison", onFacture: vi.fn() }))
+  fireEvent.click(await screen.findByRole("button", { name: "Annuler la livraison" }))
+  expect(screen.getAllByRole("button", { name: "Retour en stock" })).toHaveLength(1)
+  await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledWith("/api/comptabilite/documents/b1", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ action: "retourner" }) })))
+  expect(vi.mocked(confirmDialog)).toHaveBeenCalledWith(expect.stringContaining("Sa commande reprend ce qui reste à livrer."), expect.objectContaining({ title: "Annuler cette livraison ?" }))
 })

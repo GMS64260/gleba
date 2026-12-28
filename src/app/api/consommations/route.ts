@@ -29,6 +29,8 @@ const consommationSchema = z.object({
   prix: z.number().min(0).optional(),
   destinationId: z.string().optional(),
   notes: z.string().max(1000).optional(),
+  // Perte d'un lot désigné : ce qu'il reste d'un lot déjà livré en partie.
+  recolteId: z.number().int().positive().optional(),
 })
 
 // GET /api/consommations

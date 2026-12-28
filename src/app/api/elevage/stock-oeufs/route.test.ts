@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/prisma", () => {
   const db = {
+    blocageLot: { findMany: vi.fn().mockResolvedValue([]) },
     $executeRaw: vi.fn(),
     productionOeuf: { findFirst: mocks.productionFindFirst },
     mouvementStockOeuf: { create: mocks.mouvementCreate, findFirst: mocks.mouvementFindFirst, delete: mocks.mouvementDelete },

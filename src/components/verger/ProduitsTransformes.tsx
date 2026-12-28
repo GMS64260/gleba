@@ -6,7 +6,8 @@
  * vendable ensuite par BL ou facture depuis « Ajouter depuis mes stocks ».
  */
 
-import { jourAffiche } from "@/lib/jour-civil"
+import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
+import { jourAffiche, jourCivilStocke } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
 import { Card, CardContent } from "@/components/ui/card"
@@ -30,6 +31,7 @@ import { recolteArbreAVenir } from "@/lib/verger/statut-recolte-arbre"
 import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { lignesTransformation, nombreSaisi, refusFruitsPerimes } from "@/lib/verger/saisie-transformation"
 import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME } from "@/lib/verger/transformation-options"
+import { uniteAccordee } from "@/lib/comptabilite/unites-facture"
 
 interface LotFruit extends LigneCiblee {
   id: number
@@ -57,6 +59,8 @@ interface LotTransforme {
   statutBioSnapshot: string | null
   notes: string | null
   annulable: boolean
+  /** Pertes et destructions notées sur ce lot. */
+  pertes?: { id: string; date: string; quantite: number; notes: string | null }[]
   sources: { id: string; quantite: number; unite: string; sourceNom: string; fruit: { id: number; numLot: string | null; date: string } & LigneCiblee | null }[]
   /** Délai avant récolte de ses fruits. */
   warnings?: string[]
@@ -292,6 +296,54 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
   )
 }
 
+/** Perte ou destruction d'un produit, bloqué ou non. */
+function PerteDialog({ lot, onClose, onFait }: { lot: LotTransforme; onClose: () => void; onFait: () => void }) {
+  const { toast } = useToast()
+  const [form, setForm] = React.useState({ quantite: String(lot.stockDisponibleCommercial).replace(".", ","), date: todayLocalISO(), notes: "" })
+  const [erreur, setErreur] = React.useState<string | null>(null)
+  const [envoi, setEnvoi] = React.useState(false)
+  const cle = React.useRef(crypto.randomUUID())
+  const enregistrer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (envoi) return
+    const quantite = nombre(form.quantite)
+    if (quantite == null || !(quantite > 0)) return setErreur("Indiquez la quantité perdue.")
+    if (quantite > lot.stockDisponibleCommercial + 1e-6) return setErreur(`Il ne reste que ${fmt(lot.stockDisponibleCommercial)} ${uniteAccordee(lot.unite, lot.stockDisponibleCommercial)} de ce lot.`)
+    setEnvoi(true)
+    setErreur(null)
+    try {
+      const res = await fetch(`/api/arbres/transformations/${lot.id}/pertes`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ quantite, date: form.date, notes: form.notes, cleIdempotence: cle.current }) })
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "La perte n’a pas pu être enregistrée.")
+      toast({ title: "Perte enregistrée", description: `${lot.produit}, lot ${lot.numLot}` })
+      onFait()
+      onClose()
+    } catch (err) {
+      setErreur(err instanceof TypeError ? "Pas de connexion. Votre saisie est toujours là, réessayez." : err instanceof Error ? err.message : "La perte n’a pas pu être enregistrée.")
+    } finally {
+      setEnvoi(false)
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o && !envoi) onClose() }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Perte ou destruction</DialogTitle>
+          <DialogDescription>{lot.produit}, lot {lot.numLot} : {fmt(lot.stockDisponibleCommercial)} {uniteAccordee(lot.unite, lot.stockDisponibleCommercial)} en stock.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={enregistrer} noValidate className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label htmlFor="perte-quantite">Quantité ({lot.unite}) *</Label><Input id="perte-quantite" inputMode="decimal" required value={form.quantite} onChange={(e) => setForm((f) => ({ ...f, quantite: e.target.value }))} /></div>
+            <div><Label htmlFor="perte-date">Date</Label><Input id="perte-date" type="date" required min={jourCivilStocke(lot.date) ?? undefined} max={todayLocalISO()} value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} /></div>
+          </div>
+          <div><Label htmlFor="perte-notes">Motif</Label><Textarea id="perte-notes" rows={2} maxLength={2000} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} /></div>
+          {erreur && <p role="alert" className="text-sm text-destructive">{erreur}</p>}
+          <Button type="submit" className="w-full" disabled={envoi}>{envoi ? "Enregistrement…" : "Enregistrer la perte"}</Button>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function ProduitsTransformesSubTab() {
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
@@ -302,6 +354,7 @@ export function ProduitsTransformesSubTab() {
   const [dialogue, setDialogue] = React.useState(false)
   const [annulation, setAnnulation] = React.useState(false)
   const [echec, setEchec] = React.useState(false)
+  const [perte, setPerte] = React.useState<LotTransforme | null>(null)
 
   const charger = React.useCallback(async () => {
     setLoading(true)
@@ -328,6 +381,22 @@ export function ProduitsTransformesSubTab() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || `Erreur ${res.status}`)
       toast({ title: "Transformation annulée", description: "Les fruits sont revenus en stock." })
+      await charger()
+    } catch (err) {
+      toast({ variant: "destructive", title: "Annulation refusée", description: err instanceof Error ? err.message : "Erreur" })
+    } finally {
+      setAnnulation(false)
+    }
+  }
+
+  const annulerPerte = async (lot: LotTransforme, p: { id: string; quantite: number }) => {
+    if (annulation) return
+    if (!(await confirmDialog(`Annuler cette perte de ${fmt(p.quantite)} ${uniteAccordee(lot.unite, p.quantite)} ? La quantité revient en stock.`))) return
+    setAnnulation(true)
+    try {
+      const res = await fetch(`/api/arbres/transformations/${lot.id}/pertes?perte=${encodeURIComponent(p.id)}`, { method: "DELETE" })
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Erreur ${res.status}`)
+      toast({ title: "Perte annulée", description: "La quantité est revenue en stock." })
       await charger()
     } catch (err) {
       toast({ variant: "destructive", title: "Annulation refusée", description: err instanceof Error ? err.message : "Erreur" })
@@ -371,14 +440,21 @@ export function ProduitsTransformesSubTab() {
                 {lots.map(lot => (
                   <TableRow key={lot.id}>
                     <TableCell>{jourAffiche(lot.date)}</TableCell>
-                    <TableCell>
+                    <TableCell className="min-w-48">
                       <div className="font-medium">{lot.produit}</div>
                       {lot.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}
+                      <LienSuiviLot type="transforme" id={lot.id} nom={lot.numLot} />
                       <div className="text-xs text-muted-foreground">Lot {lot.numLot}{lot.statutBioSnapshot ? ` · ${lot.statutBioSnapshot}` : ""}{lot.prixUnitaire != null ? ` · ${formatNombre(lot.prixUnitaire, 2)} ${symbole} TTC / ${lot.unite}` : ""}</div>
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap">
-                      {fmt(lot.stockDisponibleCommercial)} / {fmt(lot.quantite)} {lot.unite}
+                      {fmt(lot.stockDisponibleCommercial)} / {fmt(lot.quantite)} {uniteAccordee(lot.unite, lot.quantite)}
                       {lot.stockDisponibleCommercial <= 0 && <Badge variant="outline" className="ml-2 text-xs">Écoulé</Badge>}
+                      {lot.pertes?.map((p) => (
+                        <div key={p.id} className="text-xs text-muted-foreground" title={p.notes ?? undefined}>
+                          Perte du {jourAffiche(p.date)} : {fmt(p.quantite)}
+                          <Button variant="ghost" size="sm" className="h-7 px-2" disabled={!peutEcrire || annulation} onClick={() => annulerPerte(lot, p)} aria-label={`Annuler la perte de ${fmt(p.quantite)} ${lot.unite}, ${lot.produit}`}><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /></Button>
+                        </div>
+                      ))}
                     </TableCell>
                     <TableCell className="text-sm">
                       {lot.sources.map(s => (
@@ -390,13 +466,14 @@ export function ProduitsTransformesSubTab() {
                       {lot.stockDisponibleCommercial > 0 && (
                         <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=transforme:${lot.id}`}>Préparer un BL</Link>
                       )}
+                      {lot.stockDisponibleCommercial > 0 && <Button disabled={!peutEcrire} variant="ghost" size="sm" onClick={() => setPerte(lot)}>Perte</Button>}
                       {lot.annulable ? (
                         <Button disabled={!peutEcrire || annulation} variant="ghost" size="sm" onClick={() => annuler(lot)} title="Annuler la transformation : les fruits reviennent en stock">
                           <RotateCcw className="h-4 w-4 mr-1" />
                           Annuler
                         </Button>
                       ) : (
-                        <span className="text-xs text-muted-foreground">Livré ou facturé</span>
+                        <span className="block text-xs text-muted-foreground">{lot.pertes?.length ? "Une perte est notée" : "Livré ou facturé"}</span>
                       )}
                     </TableCell>
                   </TableRow>
@@ -407,6 +484,7 @@ export function ProduitsTransformesSubTab() {
         </CardContent>
       </Card>
       <TransformationDialog open={dialogue} onOpenChange={setDialogue} onCree={charger} />
+      {perte && <PerteDialog key={perte.id} lot={perte} onClose={() => setPerte(null)} onFait={charger} />}
     </div>
   )
 }

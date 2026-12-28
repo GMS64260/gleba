@@ -5,6 +5,7 @@
  * n'est pas datée avant la fabrication et ne dépasse pas le stock du lot.
  */
 
+import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
@@ -79,6 +80,8 @@ async function creer(request: NextRequest) {
       // en retirer plus qu'il n'en reste (50 pièces sur 3 restantes laissaient un
       // solde de -47, le lot toujours « prêt »).
       const { lot, stock, poidsKg: poidsASortirKg } = await verrouillerEtVerifierStockFromage(tx, session.user.id, d.lotFromageId, d.nbPieces, poidsKg)
+      const blocage = d.type === 'sortie_don' ? await refusSortieBloquee(tx, session.user.id, 'fromage', lot.id, d.date) : null
+      if (blocage) throw new StockFromageError(blocage)
       const refusDate = refusSortieAvantFabrication(lot, d.date)
       if (refusDate) throw new StockFromageError(refusDate)
       // Lot sorti en partie au poids : ses pièces déjà vendues au kilo restent au

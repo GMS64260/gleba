@@ -3,6 +3,11 @@ export function accorderGraines(nbGraines: number | null | undefined): "graine" 
   return (nbGraines ?? 0) > 1 ? "graines" : "graine"
 }
 
+/** Règle du « stock bas » : strictement sous le seuil ; sans seuil ni comptage, pas d'alerte. */
+export function estSousSeuil(quantite: number | null | undefined, seuil: number | null | undefined): boolean {
+  return quantite != null && seuil != null && seuil > 0 && quantite < seuil
+}
+
 /**
  * Affichage en lecture seule du stock de graines d'une variété : nombre de
  * graines et/ou poids en g, selon ce qui est renseigné. Aucune conversion de

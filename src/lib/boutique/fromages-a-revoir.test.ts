@@ -14,7 +14,9 @@ function base(sorties: object[], lots: object[], ecartees: Array<{ lotFromageId:
   const db = {
     mouvementStockCommercial: { findMany: lire },
     lotFromage: { findMany: vi.fn(async () => lots) },
-    collecteLait: { findMany: vi.fn(async () => ecartees) },
+    // Sert le lait écarté ; aucune traite bloquée.
+    collecteLait: { findMany: vi.fn(async ({ where }: { where: object }) => ('blocages' in where ? [] : ecartees)) },
+    blocageLot: { findMany: vi.fn(async () => []) },
   }
   return { db: db as never, lire }
 }

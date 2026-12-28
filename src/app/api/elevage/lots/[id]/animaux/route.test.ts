@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
+  placerFiches: vi.fn(),
   ecarterTraitesApresChangementLot: vi.fn(async (): Promise<{ ecartees: string[]; reintegrees: string[] }> => ({ ecartees: [], reintegrees: [] })),
   requireAuthApi: vi.fn(),
   lotFindFirst: vi.fn(),
@@ -23,6 +24,10 @@ vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
 vi.mock('@/lib/elevage/animal-lot', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/elevage/animal-lot')>()),
   enregistrerChangementLot: mocks.enregistrerChangementLot,
+}))
+// Place d'une fiche dans l'effectif du lot : exercée sur PostgreSQL (effectif-au-jour).
+vi.mock('@/lib/elevage/effectif-au-jour.server', () => ({
+  placerFiches: mocks.placerFiches,
 }))
 // `composerLot` prend le verrou des règlements puis relit le lot et les
 // animaux DANS la transaction : toutes ses lectures passent par `tx`.
@@ -88,9 +93,13 @@ describe('POST /api/elevage/lots/[id]/animaux — composer un lot en une fois', 
     expect(mocks.enregistrerChangementLot).toHaveBeenCalledWith(
       expect.anything(), 'user-1', 1, 79, 81, expect.any(Date), 'Composition du lot',
     )
+    // Sans réponse, le serveur décide lui-même ; la réponse lui parvient telle quelle.
+    expect(mocks.placerFiches).toHaveBeenLastCalledWith(expect.anything(), 'user-1', 81, [1, 2], undefined)
+    await post({ ajouter: [1], enPlus: false })
+    expect(mocks.placerFiches).toHaveBeenLastCalledWith(expect.anything(), 'user-1', 81, [1], false)
     // Revue du 2026-12-19 : les traites déjà saisies sont relues une fois, après l'historique.
-    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledTimes(1)
-    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledWith(expect.anything(), 'user-1', [
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenCalledTimes(2)
+    expect(mocks.ecarterTraitesApresChangementLot).toHaveBeenNthCalledWith(1, expect.anything(), 'user-1', [
       { animalId: 1, ancienLotId: 79, nouveauLotId: 81 },
       { animalId: 2, ancienLotId: null, nouveauLotId: 81 },
       { animalId: 4, ancienLotId: 81, nouveauLotId: null },

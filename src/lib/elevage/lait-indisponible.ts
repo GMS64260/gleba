@@ -32,7 +32,12 @@ export const CODE_FROMAGE_PIECES_ENTIERES = 'FROMAGE_PIECES_ENTIERES'
  * Confirmable : l'éleveur décide qui servir.
  */
 export const CODE_STOCK_PROMIS_BOUTIQUE = 'STOCK_PROMIS_BOUTIQUE'
-/** Bon de livraison qui livre moins que la commande du client qu'il va clore (revue du 2026-12-27). */
-export const CODE_COMMANDE_PARTIELLE = 'COMMANDE_PARTIELLE'
 /** Bon établi avant un changement de TVA (régime de la ferme, exonération du client) : facturé aux montants recalculés. */
 export const CODE_FISCALITE_CHANGEE = 'FISCALITE_CHANGEE'
+/** Lot mis de côté pour la commande d'un autre client, que ce bon ou cette facture entame : `confirmerMisDeCote`. */
+export const CODE_STOCK_MIS_DE_COTE = 'STOCK_MIS_DE_COTE'
+/**
+ * Commande payée, servie sur un lot bloqué depuis : `confirmerLotRemplace`
+ * rend ce lot au stock et la sert sur un autre.
+ */
+export const CODE_LOT_BLOQUE_A_REMPLACER = 'LOT_BLOQUE_A_REMPLACER'

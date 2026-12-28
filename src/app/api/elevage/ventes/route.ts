@@ -1,3 +1,4 @@
+import { blocagesFromages } from '@/lib/blocage/blocage.server'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { controlerPromessesBoutique, corpsRefusStockPromis, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
@@ -344,6 +345,8 @@ async function creer(request: NextRequest) {
         // Même garde de date que le pré-contrôle, sur le lot relu sous verrou.
         const refusDate = refusVenteFromage(lotVerrouille, date || new Date())
         if (refusDate) throw new StockFromageError(refusDate)
+        const retrait = (await blocagesFromages(tx, session.user.id, [fromageSortie.lotFromageId], date || new Date())).get(fromageSortie.lotFromageId)
+        if (retrait) throw new StockFromageError(`Vente refusée. ${retrait}`)
         // Lait écarté dans ce lot : confirmation demandée, jamais de blocage.
         if (parsed.data.confirmerLaitEcarte !== true) {
           const ecarte = await laitEcarteDuLot(tx, session.user.id, fromageSortie.lotFromageId)

@@ -27,8 +27,9 @@ export class ErreurDarEnCours extends ErreurCommerciale {
   }
 }
 
-export function messageRefusDar(verdict: Pick<VerdictDarLot, 'blocages'>, refus: string = REFUS_MISE_EN_VENTE): string {
-  return `${refus} : délai avant récolte en cours. ${verdict.blocages.join(' ')}`
+export function messageRefusDar(verdict: Pick<VerdictDarLot, 'blocages'> & Partial<Pick<VerdictDarLot, 'traitements'>>, refus: string = REFUS_MISE_EN_VENTE): string {
+  // Aucun traitement en cause : le lot est bloqué à la main, son message suffit.
+  return `${refus} : ${verdict.traitements?.length === 0 ? '' : 'délai avant récolte en cours. '}${verdict.blocages.join(' ')}`
 }
 
 /** La seule garde des mises en vente : refuse sur `bloquant`, laisse passer les rappels. */

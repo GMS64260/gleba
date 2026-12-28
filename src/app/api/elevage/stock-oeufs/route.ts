@@ -1,3 +1,5 @@
+import { CODE_LOT_BLOQUE } from '@/lib/blocage/blocage'
+import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { NextRequest, NextResponse } from "next/server"
 import { creationRejouable } from "@/lib/api/creation-rejouable"
 import { z } from "zod"
@@ -60,6 +62,8 @@ async function creer(request: NextRequest) {
     include: { mouvementsStock: { select: { quantite: true } } },
   })
   if (!production) return NextResponse.json({ error: "Lot de ponte introuvable" }, { status: 404 })
+  const blocage = ['autoconsommation', 'don'].includes(input.type) ? await refusSortieBloquee(tx, session.user.id, 'oeufs', production.id, input.date ?? new Date()) : null
+  if (blocage) return NextResponse.json({ error: blocage, code: CODE_LOT_BLOQUE }, { status: 409 })
   const dateSortie = input.date ?? new Date()
   if (dateSortie.getTime() < production.date.getTime()) {
     return NextResponse.json(

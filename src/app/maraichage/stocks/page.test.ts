@@ -158,4 +158,33 @@ describe("Stocks du maraîchage", () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([, i]) => i?.method === "PATCH" && String(i.body) === JSON.stringify({ type: "seuilNbGraines", id: "v1", stock: 40 }))).toBe(true))
     expect(screen.queryByRole("button", { name: /Jamais comptée.*seuil/ })).toBeNull()
   })
+
+  it.each([
+    [29, 30, "Stock bas"],
+    [0, 30, "Épuisé"],
+    [30, 30, null],
+    [31, 30, null],
+    [0, null, null],
+    [0, 0, null],
+    [null, 30, null],
+  ])("%s graines avec un seuil à %s : repère %s", async (stockNbGraines, stockMinNbGraines, repere) => {
+    m.onglet = "graines"
+    graines = [variete("v1", "Nantaise 2", { stockNbGraines, stockMinNbGraines })]
+    render(createElement(StocksPage))
+    await screen.findByRole("button", { name: /nombre de graines/ })
+    expect(screen.queryByText(/^(Stock bas|Épuisé)$/)?.textContent ?? null).toBe(repere)
+  })
+
+  it("le repère suit le seuil dès qu'il est enregistré", async () => {
+    m.onglet = "graines"
+    graines = [variete("v1", "Nantaise 2", { stockNbGraines: 35 })]
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: /seuil d’alerte/ }))
+    expect(screen.queryByText("Stock bas")).toBeNull()
+    graines = [variete("v1", "Nantaise 2", { stockNbGraines: 35, stockMinNbGraines: 40 })]
+    const champ = screen.getByRole("textbox", { name: /seuil d’alerte/ })
+    fireEvent.change(champ, { target: { value: "40" } })
+    fireEvent.blur(champ)
+    expect(await screen.findByText("Stock bas")).toBeTruthy()
+  })
 })

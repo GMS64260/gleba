@@ -10,6 +10,7 @@ import path from "node:path"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { refusSiLectureSeule } from "@/lib/exploitation/garde-session"
 import { reconstituerEffectifsLots } from "@/lib/elevage/effectif"
+import { mouvementsEffectifRegistre } from "@/lib/elevage/effectif-au-jour.server"
 import { cleTypeSoin, TYPES_SOIN_MEDICAMENTEUX } from "@/lib/elevage/types-soin"
 import prisma from "@/lib/prisma"
 import {
@@ -422,6 +423,17 @@ export async function GET(request: NextRequest) {
       origine: "",
       destination: destinationAbattage(abattage),
       motif: abattage.destination,
+    })
+  }
+  for (const m of await mouvementsEffectifRegistre(userId, year)) {
+    mouvements.push({
+      date: m.date,
+      type: m.nature === "mort" ? "Mortalité" : m.quantite > 0 ? "Entrée" : "Sortie",
+      espece: m.espece,
+      cible: `${m.lot} ×${Math.abs(m.quantite)}`,
+      origine: "",
+      destination: "",
+      motif: m.motif,
     })
   }
   mouvements.sort((a, b) => a.date.getTime() - b.date.getTime())

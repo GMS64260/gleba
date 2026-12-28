@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
 import { contientTexte } from "@/lib/recherche/texte"
+import { PlaceDansLot } from "@/components/elevage/PlaceDansLot"
 import { especeBaseId } from "@/lib/elevage/espece-base"
 import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 
@@ -33,12 +34,15 @@ interface AnimalChoix {
   sexe: string | null
   especeAnimale: { id: string }
   lot: { id: number; nom: string | null } | null
+  lotsQuittes?: number[]
 }
 
 export interface LotAComposer {
   id: number
   nom: string | null
   especeAnimaleId: string
+  /** Têtes du lot sans fiche : les animaux ajoutés en font peut-être déjà partie. */
+  sansFiche?: number
 }
 
 const libelle = (a: AnimalChoix) => a.nom || a.identifiant || `Animal #${a.id}`
@@ -60,12 +64,14 @@ export function ComposerLotDialog({
   const [recherche, setRecherche] = React.useState("")
   const [isLoading, setIsLoading] = React.useState(false)
   const [isSaving, setIsSaving] = React.useState(false)
+  const [reponse, setEnPlus] = React.useState<boolean | null>(null)
 
   React.useEffect(() => {
     if (!open || !lot) return
     let annule = false
     setIsLoading(true)
     setRecherche("")
+    setEnPlus(null)
     fetch("/api/elevage/animaux?statut=actif")
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error("chargement"))))
       .then((payload: { data: AnimalChoix[] }) => {
@@ -117,14 +123,23 @@ export function ComposerLotDialog({
     })
   }
 
+  const demandePlace = ajouter.length > 0 && (lot?.sansFiche ?? 0) > 0
+  // Tous de retour dans ce lot : leur départ avait retiré leur tête, ils la rendent.
+  const deRetour = animaux.filter((a) => ajouter.includes(a.id)).every((a) => a.lotsQuittes?.includes(lot?.id ?? -1))
+  const enPlus = reponse ?? (deRetour ? true : null)
+
   const enregistrer = async () => {
     if (!lot || isSaving || ajouter.length + retirer.length === 0) return
+    if (demandePlace && enPlus === null) {
+      toast({ variant: "destructive", title: "Une précision manque", description: "Dites si les animaux ajoutés font déjà partie des têtes du lot." })
+      return
+    }
     setIsSaving(true)
     try {
       const res = await fetch(`/api/elevage/lots/${lot.id}/animaux`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ajouter, retirer }),
+        body: JSON.stringify({ ajouter, retirer, ...(demandePlace && { enPlus }) }),
       })
       const payload = await res.json().catch(() => null)
       if (!res.ok) {
@@ -194,15 +209,15 @@ export function ComposerLotDialog({
                 <li key={a.id}>
                   <label className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-muted/50">
                     <Checkbox checked={coches.has(a.id)} onCheckedChange={(v) => basculer(a.id, v === true)} />
-                    <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 [&>*]:min-w-0 [&>*]:break-words">
                       <span className="font-medium">{libelle(a)}</span>
                       {a.nom && a.identifiant && (
-                        <span className="ml-2 text-xs text-muted-foreground">{a.identifiant}</span>
+                        <span className="text-xs text-muted-foreground">{a.identifiant}</span>
+                      )}
+                      {a.lot && a.lot.id !== lot?.id && (
+                        <span className="text-xs text-amber-700 sm:ml-auto">dans « {a.lot.nom || `lot #${a.lot.id}`} »</span>
                       )}
                     </span>
-                    {a.lot && a.lot.id !== lot?.id && (
-                      <span className="text-xs text-amber-700">dans « {a.lot.nom || `lot #${a.lot.id}`} »</span>
-                    )}
                   </label>
                 </li>
               ))}
@@ -210,6 +225,7 @@ export function ComposerLotDialog({
           )}
         </div>
 
+        {demandePlace && <PlaceDansLot nombre={ajouter.length} sansFiche={lot?.sansFiche ?? 0} enPlus={enPlus} onChange={setEnPlus} />}
         <DialogFooter className="gap-2 sm:items-center">
           <span className="mr-auto text-sm text-muted-foreground">
             {ajouter.length + retirer.length === 0

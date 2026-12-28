@@ -184,6 +184,10 @@ model User {
   mouvementsCheptel     MouvementCheptel[]
   contratsElevage       ContratElevage[]
   echeancesElevage      EcheanceAdministrativeElevage[]
+  evenementsEcheances   EvenementEcheanceElevage[]
+  mouvementsEffectifLots MouvementEffectifLot[]
+  inventairesCheptel InventaireCheptel[]
+  blocagesLots BlocageLot[]
 
   // Relations module comptabilité
   ventesManuelles   VenteManuelle[]
@@ -1560,10 +1564,11 @@ model Recolte {
   @@index([statutBioSnapshot], map: "recoltes_statut_bio_idx")
   @@map("recoltes")
   temoignagesAvis TemoignageRecolte[]
+  affectationsCommandes AffectationCommande[]
 
   stockDisponibleCommercial Float? @map("stock_disponible_commercial")
   mouvementsCommerciaux MouvementStockCommercial[]
-
+  blocages BlocageLot[]
 }
 
 /// Irrigations planifiées
@@ -1907,7 +1912,7 @@ model RecolteArbre {
   @@map("recoltes_arbres")
   stockDisponibleCommercial Float? @map("stock_disponible_commercial")
   mouvementsCommerciaux MouvementStockCommercial[]
-
+  blocages BlocageLot[]
 }
 
 /// Production de bois (élagage, abattage, branchage)
@@ -1960,7 +1965,7 @@ model ProductionBois {
   @@map("production_bois")
   stockDisponibleCommercial Float? @map("stock_disponible_commercial")
   mouvementsCommerciaux MouvementStockCommercial[]
-
+  blocages BlocageLot[]
 }
 
 /// Opérations sur arbres (taille, greffe, traitement, fertilisation)
@@ -2775,6 +2780,7 @@ model LotAnimaux {
   collectesLait               CollecteLait[]
   // PROMPT 19A — mouvements de cheptel
   mouvements                  MouvementCheptel[]
+  mouvementsEffectif          MouvementEffectifLot[]
   // Naissances rattachées directement au lot (cmpm79lql)
   naissances                  NaissanceAnimale[]       @relation("LotNaissances")
   statutsSanitairesStructures StatutSanitaireElevage[]
@@ -2817,7 +2823,7 @@ model ProductionOeuf {
   @@index([date])
   @@map("production_oeufs")
   mouvementsCommerciaux MouvementStockCommercial[]
-
+  blocages BlocageLot[]
 }
 
 /// Sortie typée d'un lot de ponte. Une production quotidienne constitue le
@@ -2872,7 +2878,7 @@ model ProductionRuche {
   @@index([animalId])
   @@map("productions_ruche")
   mouvementsCommerciaux MouvementStockCommercial[]
-
+  blocages BlocageLot[]
 }
 
 /// Sortie physique d'une récolte de la ruche. Les ventes sont liées à leur
@@ -3706,6 +3712,7 @@ model CollecteLait {
   @@index([lotId])
   @@index([lotFromageId])
   @@map("collectes_lait")
+  blocages BlocageLot[]
 }
 
 /// Lot de fabrication fromage (paquet hygiène : traçabilité descendante).
@@ -3751,7 +3758,7 @@ model LotFromage {
   @@index([userId, dateFabrication])
   @@map("lots_fromage")
   mouvementsCommerciaux MouvementStockCommercial[]
-
+  blocages BlocageLot[]
 }
 
 // ============================================================
@@ -3830,15 +3837,56 @@ model EcheanceAdministrativeElevage {
   libelle      String   @map("libelle")
   categorie    String   @map("categorie")
   dateEcheance DateTime @map("date_echeance")
+  /// 'a_faire' | 'fait' | 'annule' (`src/lib/elevage/echeances-administratives.ts`).
   statut       String   @default("a_faire") @map("statut")
   montant      Float?   @map("montant")
   notes        String?  @map("notes")
+  /// Qui s'en charge, en texte libre : pas forcément un compte Gleba.
+  responsable  String?  @map("responsable")
+  annuelle     Boolean  @default(false) @map("annuelle")
+  /// Jour où la démarche a été faite ou annulée.
+  clotureLe    DateTime? @map("cloture_le")
+  /// Échéance de l'an passé dont celle-ci est la suite : une seule suite chacune.
+  precedenteId String?  @unique(map: "echeances_administratives_elevage_precedente_key") @map("precedente_id")
+  precedente   EcheanceAdministrativeElevage?  @relation("SuiteEcheance", fields: [precedenteId], references: [id], onDelete: SetNull, map: "echeances_administratives_elevage_precedente_fkey")
+  suivante     EcheanceAdministrativeElevage?  @relation("SuiteEcheance")
+  evenements   EvenementEcheanceElevage[]
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
+
+  /// Version de fiche (`src/lib/api/version-fiche.ts`).
+  version Int @default(0)
 
   @@index([userId, dateEcheance])
   @@index([userId, statut])
   @@map("echeances_administratives_elevage")
+}
+
+/// Ce qui est arrivé à une échéance : faite, reportée, annulée, rouverte. Jamais
+/// réécrit, la pièce jointe y reste avec son empreinte.
+model EvenementEcheanceElevage {
+  id              String    @id @default(cuid())
+  userId          String    @map("user_id")
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  echeanceId      String    @map("echeance_id")
+  echeance        EcheanceAdministrativeElevage @relation(fields: [echeanceId], references: [id], onDelete: Cascade, map: "evenements_echeances_elevage_echeance_fkey")
+  type            String    @map("type")
+  /// Date effective, saisie : la démarche a pu être faite la veille.
+  date            DateTime  @map("date")
+  motif           String?   @map("motif")
+  ancienneDate    DateTime? @map("ancienne_date")
+  nouvelleDate    DateTime? @map("nouvelle_date")
+  fichierUrl      String?   @map("fichier_url")
+  nomFichier      String?   @map("nom_fichier")
+  tailleOctets    Int?      @map("taille_octets")
+  empreinteSha256 String?   @map("empreinte_sha256")
+  /// Nom de la personne connectée ce jour-là.
+  auteur          String?   @map("auteur")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([echeanceId, createdAt])
+  @@map("evenements_echeances_elevage")
 }
 
 // ============================================================
@@ -3919,11 +3967,68 @@ model HistoriqueLotAnimal {
   dateDebut DateTime  @map("date_debut")
   dateFin   DateTime? @map("date_fin")
   motif     String?   @map("motif")
+  /// L'entrée ajoute une tête au lot (vrai) ou nomme une tête déjà comptée (faux).
+  /// Vide avant décembre 2026 : `estAjoutee` (`effectif-au-jour.ts`).
+  enPlus    Boolean?  @map("en_plus")
+  /// Jour d'un comptage du lot noté après la sortie de ce jour-là : il la comprend.
+  sortieComptee DateTime? @map("sortie_comptee") @db.Date
   createdAt DateTime  @default(now()) @map("created_at")
 
   @@index([userId, animalId, dateDebut])
   @@index([userId, lotId, dateDebut])
   @@map("historique_lots_animaux")
+}
+
+/// Entrée, sortie ou comptage d'un lot suivi en nombre, daté et motivé. Une
+/// ligne ne se réécrit pas : une erreur se corrige par un comptage.
+model MouvementEffectifLot {
+  id        String     @id @default(cuid())
+  userId    String     @map("user_id")
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lotId     Int        @map("lot_id")
+  lot       LotAnimaux @relation(fields: [lotId], references: [id], onDelete: Cascade)
+  date      DateTime   @db.Date
+  /// `src/lib/elevage/effectif-au-jour.ts` : achat, vente, mort, comptage…
+  nature    String
+  /// Têtes ajoutées (positif) ou retirées (négatif) ; toujours 0 pour un comptage,
+  /// dont l'écart se relit d'après ce qui le précède (`journalEffectif`).
+  quantite  Int
+  /// Sortie que le compteur du lot avait déjà perdue : elle la date, sans la retirer.
+  dejaRetiree Boolean  @default(false) @map("deja_retiree")
+  /// Comptage : le nombre compté fait foi, le journal repart de lui.
+  compte    Int?
+  /// Comptage : sorties sans date qui ont encore pu avoir lieu après lui.
+  sansDate  Int?       @map("sans_date")
+  /// Même jour qu'un comptage, mais déjà compris dedans.
+  avantComptage Boolean @default(false) @map("avant_comptage")
+  motif     String?
+  auteur    String?
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Annulé, il ne compte plus nulle part et reste lisible sur la fiche du lot.
+  annuleLe    DateTime? @map("annule_le") @db.Timestamptz(3)
+  annulePar   String?   @map("annule_par")
+  annuleMotif String?   @map("annule_motif")
+
+  @@index([userId, date])
+  @@index([lotId, date])
+  @@map("mouvements_effectif_lots")
+}
+
+/// Inventaire du cheptel figé à une date, avec le comptage physique et ses
+/// écarts. Jamais recalculé : une sortie saisie ensuite ne le change pas.
+model InventaireCheptel {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  contenu   Json
+  empreinte String
+  remarque  String?
+  auteur    String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, date])
+  @@map("inventaires_cheptel")
 }
 
 /// Pesée d'un animal (GAP P1 — historique de poids & GMQ, review 2026-07-22).
@@ -4150,8 +4255,10 @@ model DocumentCommercial {
   devisOrigineId     String?  @unique @map("devis_origine_id")
   devisOrigine       DocumentCommercial? @relation("DevisLivraison", fields: [devisOrigineId], references: [id], onDelete: Restrict)
   bonLivraison       DocumentCommercial? @relation("DevisLivraison")
-  /// Commande du client dont ce bon est né (#14).
-  commandeClient     CommandeClient?
+  /// Commande du client dont ce bon est né (#14) : elle peut en avoir plusieurs.
+  commandeId         String?  @map("commande_id")
+  commandeClient     CommandeClient? @relation("BonsDeCommande", fields: [commandeId], references: [id], onDelete: SetNull)
+  ancienneCommande   CommandeClient? @relation("AncienBonCommande")
   factureId          Int?     @map("facture_id")
   facture            Facture? @relation(fields: [factureId], references: [id], onDelete: Restrict)
   lignes             LigneDocumentCommercial[]
@@ -4167,6 +4274,7 @@ model DocumentCommercial {
   @@unique([userId, cleCreation])
   @@index([clientId])
   @@index([factureId])
+  @@index([commandeId])
   @@map("documents_commerciaux")
   mouvementsStock MouvementStockCommercial[]
 
@@ -4209,9 +4317,19 @@ model CommandeClient {
   /// a_confirmer | confirmee | livree | annulee
   statut        String   @default("a_confirmer")
   notes         String?
-  /// Bon de livraison préparé depuis la commande : livré, il la passe en livrée.
+  /// Tournée où elle part, au nom choisi par l'exploitant.
+  tournee       String?
+  /// a_preparer | en_cours | prete
+  preparation   String   @default("a_preparer")
+  responsable   String?
+  /// Pourquoi le reste ne sera pas livré ; NULL si tout l'a été, ou si rien n'est clos.
+  soldeMotif    String?  @map("solde_motif")
+  /// Dernier bon créé. `bons` seul fait foi ; la version d'avant les livraisons partielles lit encore ce lien.
   bonId         String?  @unique @map("bon_id")
-  bon           DocumentCommercial? @relation(fields: [bonId], references: [id], onDelete: SetNull)
+  ancienBon     DocumentCommercial? @relation("AncienBonCommande", fields: [bonId], references: [id], onDelete: SetNull)
+  /// Bons de livraison nés de la commande : le dernier livré la passe en livrée.
+  bons          DocumentCommercial[] @relation("BonsDeCommande")
+  affectations  AffectationCommande[]
   /// Version de fiche (`src/lib/api/version-fiche.ts`).
   version       Int      @default(0)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -4240,6 +4358,23 @@ model LigneCommandeClient {
   @@index([commandeId])
   @@index([especeId])
   @@map("lignes_commandes_clients")
+}
+
+/// Lot de légumes mis de côté pour une commande. Une intention : le stock ne sort qu'avec le bon livré.
+model AffectationCommande {
+  id         String         @id @default(cuid())
+  commandeId String         @map("commande_id")
+  commande   CommandeClient @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+  recolteId  Int            @map("recolte_id")
+  recolte    Recolte        @relation(fields: [recolteId], references: [id], onDelete: Cascade)
+  quantite   Float
+  /// Caisse où la marchandise est rangée, au nom choisi par l'exploitant.
+  caisse     String?
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([commandeId])
+  @@index([recolteId])
+  @@map("affectations_commandes")
 }
 
 /// Trace d'une tentative SMTP ; une tentative incertaine ne se rejoue jamais automatiquement.
@@ -5663,6 +5798,48 @@ model TemoignageRecolte {
 }
 
 /// Sorties commerciales et retours, liés au stock réel et à la pièce déclenchante.
+/// Lot suspect retiré de la vente : daté, motivé, puis levé. La ligne reste après
+/// la levée. Un seul lot désigné (contrainte `blocages_lots_cible_check`) et un seul
+/// blocage actif par lot (index partiels de la migration).
+model BlocageLot {
+  id     String @id @default(cuid())
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Nom et genre du lot au jour du blocage (`TYPES_LOT`) : ils restent si le lot est supprimé.
+  nom    String
+  type   String
+  date   DateTime @db.Date
+  motif  String
+  auteur String?
+  /// Bloque aussi ce qui a été fabriqué avec ce lot.
+  avecDerives Boolean @default(true) @map("avec_derives")
+
+  leveLe      DateTime? @map("leve_le") @db.Date
+  motifLevee  String?   @map("motif_levee")
+  auteurLevee String?   @map("auteur_levee")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  recolteId    Int?             @map("recolte_id")
+  recolte      Recolte?         @relation(fields: [recolteId], references: [id], onDelete: SetNull)
+  fruitId      Int?             @map("fruit_id")
+  fruit        RecolteArbre?    @relation(fields: [fruitId], references: [id], onDelete: SetNull)
+  boisId       Int?             @map("bois_id")
+  bois         ProductionBois?  @relation(fields: [boisId], references: [id], onDelete: SetNull)
+  transformeId Int?             @map("transforme_id")
+  transforme   LotTransforme?   @relation(fields: [transformeId], references: [id], onDelete: SetNull)
+  ponteId      Int?             @map("ponte_id")
+  ponte        ProductionOeuf?  @relation(fields: [ponteId], references: [id], onDelete: SetNull)
+  rucheId      Int?             @map("ruche_id")
+  ruche        ProductionRuche? @relation(fields: [rucheId], references: [id], onDelete: SetNull)
+  fromageId    String?          @map("fromage_id")
+  fromage      LotFromage?      @relation(fields: [fromageId], references: [id], onDelete: SetNull)
+  collecteId   String?          @map("collecte_id")
+  collecte     CollecteLait?    @relation(fields: [collecteId], references: [id], onDelete: SetNull)
+
+  @@index([userId, leveLe])
+  @@map("blocages_lots")
+}
+
 model MouvementStockCommercial {
   id String @id @default(cuid())
   userId String @map("user_id")
@@ -5771,6 +5948,7 @@ model LotTransforme {
   @@unique([userId, cleIdempotence])
   @@index([userId, date])
   @@map("lots_transformes")
+  blocages BlocageLot[]
 }
 
 // Journal de règlements : les cibles utilisent une identité stable, même si

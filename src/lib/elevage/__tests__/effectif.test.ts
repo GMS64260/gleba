@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   animalGroupBy: vi.fn(),
   animalFindMany: vi.fn(),
   historiqueFindMany: vi.fn(),
+  mouvementGroupBy: vi.fn(),
+  comptages: vi.fn(),
 }))
 
 vi.mock("@/lib/prisma", () => ({
@@ -15,6 +17,7 @@ vi.mock("@/lib/prisma", () => ({
     abattage: { groupBy: mocks.abattageGroupBy, findMany: mocks.abattageFindMany },
     animal: { groupBy: mocks.animalGroupBy, findMany: mocks.animalFindMany },
     historiqueLotAnimal: { findMany: mocks.historiqueFindMany },
+    mouvementEffectifLot: { groupBy: mocks.mouvementGroupBy, findMany: mocks.comptages },
   },
 }))
 
@@ -37,6 +40,9 @@ const mockAbattages = ({ lot = [] as unknown[], nominatifs = [] as unknown[] } =
   )
 }
 
+/** Passage terminé, écrit avant que Gleba demande si la fiche venait en plus. */
+const CLOS = { dateFin: new Date("2026-06-01"), enPlus: null }
+
 describe("reconstituerEffectifsLots", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -45,6 +51,16 @@ describe("reconstituerEffectifsLots", () => {
     mocks.historiqueFindMany.mockResolvedValue([])
     mocks.animalFindMany.mockResolvedValue([])
     mocks.abattageFindMany.mockResolvedValue([])
+    mocks.mouvementGroupBy.mockResolvedValue([])
+    mocks.comptages.mockResolvedValue([])
+  })
+
+  it("compte les entrées et sorties notées en nombre dans le plafond", async () => {
+    mocks.naissanceFindMany.mockResolvedValue([])
+    // Trois achetées après l'arrivée : le compteur et le plafond montent ensemble.
+    mocks.mouvementGroupBy.mockResolvedValue([{ lotId: 1, _sum: { quantite: 3 } }])
+    const result = await reconstituerEffectifsLots("u1", [{ id: 1, quantiteInitiale: 20, quantiteActuelle: 23 }])
+    expect(result.get(1)).toMatchObject({ effectifCalcule: 23, mouvementsEffectif: 3 })
   })
 
   // Signalement du 2026-12-11 : lot de 11 têtes, 9 fiches actives passées dans
@@ -54,15 +70,15 @@ describe("reconstituerEffectifsLots", () => {
     mocks.naissanceFindMany.mockResolvedValue([])
     mockAnimaux({ sorties: [{ lotId: 31, _count: { _all: 2 } }] })
     const parties = [1, 2, 3, 4, 5, 6, 7, 8, 9]
-    mocks.historiqueFindMany.mockResolvedValue(parties.map((animalId) => ({ lotId: 31, animalId })))
+    mocks.historiqueFindMany.mockResolvedValue(parties.map((animalId) => ({ lotId: 31, animalId, ...CLOS })))
     mocks.animalFindMany.mockResolvedValue(parties.map((id) => ({ id, lotId: id <= 3 ? 32 : null })))
     const result = await reconstituerEffectifsLots("u1", [{ id: 31, quantiteInitiale: 11, quantiteActuelle: 11 }])
     expect(result.get(31)?.effectifCalcule).toBe(0)
     expect(result.get(31)?.effectifCollectif).toBe(0)
     expect(mocks.historiqueFindMany).toHaveBeenCalledWith({
-      where: { userId: "u1", lotId: { in: [31] }, dateFin: { not: null } },
-      select: { lotId: true, animalId: true },
-      distinct: ["lotId", "animalId"],
+      where: { userId: "u1", lotId: { in: [31] } },
+      orderBy: { dateDebut: "asc" },
+      select: { lotId: true, animalId: true, dateFin: true, enPlus: true },
     })
   })
 
@@ -72,7 +88,7 @@ describe("reconstituerEffectifsLots", () => {
       lot: [{ lotId: 9, _sum: { quantite: 1 } }],
       nominatifs: [{ lotId: 9, _count: { _all: 1 } }],
     })
-    mocks.historiqueFindMany.mockResolvedValue([{ lotId: 9, animalId: 1 }])
+    mocks.historiqueFindMany.mockResolvedValue([{ lotId: 9, animalId: 1, ...CLOS }])
     mocks.animalFindMany.mockResolvedValue([{ id: 1, lotId: null }])
     mocks.abattageFindMany.mockResolvedValue([{ lotId: 9, animalId: 1 }])
     const result = await reconstituerEffectifsLots("u1", [{ id: 9, quantiteInitiale: 5, quantiteActuelle: 5 }])
@@ -84,13 +100,27 @@ describe("reconstituerEffectifsLots", () => {
     mockAnimaux({ actifs: [{ lotId: 5, _count: { _all: 1 } }] })
     // 1 : sortie puis revenue ; 2 : fiche supprimée ; 3 : partie ailleurs.
     mocks.historiqueFindMany.mockResolvedValue([
-      { lotId: 5, animalId: 1 },
-      { lotId: 5, animalId: 2 },
-      { lotId: 5, animalId: 3 },
+      { lotId: 5, animalId: 1, ...CLOS },
+      { lotId: 5, animalId: 1, dateFin: null, enPlus: null },
+      { lotId: 5, animalId: 2, ...CLOS },
+      { lotId: 5, animalId: 3, ...CLOS },
     ])
     mocks.animalFindMany.mockResolvedValue([{ id: 1, lotId: 5 }, { id: 3, lotId: 6 }])
     const result = await reconstituerEffectifsLots("u1", [{ id: 5, quantiteInitiale: 10, quantiteActuelle: 10 }])
     expect(result.get(5)?.effectifCalcule).toBe(9)
+  })
+
+  it("compte la fiche venue en plus, une fois par aller et retour", async () => {
+    mocks.naissanceFindMany.mockResolvedValue([])
+    mockAnimaux({ actifs: [{ lotId: 5, _count: { _all: 1 } }] })
+    mocks.historiqueFindMany.mockResolvedValue([
+      { lotId: 5, animalId: 1, dateFin: new Date("2026-06-01"), enPlus: true },
+      { lotId: 5, animalId: 1, dateFin: null, enPlus: true },
+      { lotId: 5, animalId: 3, dateFin: new Date("2026-06-01"), enPlus: true },
+    ])
+    mocks.animalFindMany.mockResolvedValue([{ id: 1, lotId: 5 }, { id: 3, lotId: 6 }])
+    const result = await reconstituerEffectifsLots("u1", [{ id: 5, quantiteInitiale: 10, quantiteActuelle: 10 }])
+    expect(result.get(5)).toMatchObject({ effectifCalcule: 11, effectifCollectif: 10, sansDate: 0 })
   })
 
   it("ne recherche que les naissances explicitement rattachées aux lots", async () => {

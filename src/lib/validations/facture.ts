@@ -93,6 +93,8 @@ export const schemaCreationFacture = (devise: string = "EUR") => z
     // Stock promis à des commandes de la boutique, sorti quand même (422
     // STOCK_PROMIS_BOUTIQUE, FB-YZENNB).
     confirmerStockPromis: z.boolean().optional(),
+    // Lot mis de côté pour la commande d'un client, sorti quand même (422 STOCK_MIS_DE_COTE).
+    confirmerMisDeCote: z.boolean().optional(),
   })
   .refine(
     (f) => {

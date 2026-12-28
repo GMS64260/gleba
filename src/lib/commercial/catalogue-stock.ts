@@ -4,8 +4,10 @@ import { chargerAvertissementsDarFruits, chargerVerdictsDarTransformes } from '@
 import { chargerAvertissementsDarLegumes } from '@/lib/recolte/dar'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { chargerPrixVentesMoyens, prixProposeDeVente, valoriserLot } from '@/lib/recolte/valorisation'
+import { messageBlocage } from '@/lib/blocage/blocage'
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
 import { calculerStocksRuche } from '@/lib/elevage/stock-ruche'
+import { chargerBlocages, marquerArticlesBloques } from '@/lib/blocage/blocage.server'
 import { PRODUITS_RUCHE_LABELS, tauxTvaProduitRucheParDefaut } from '@/lib/elevage/produits-ruche'
 import { messageLotEntame } from '@/lib/elevage/cave-fromage'
 import { stockDuLotFromage } from '@/lib/elevage/stock-fromage'
@@ -52,14 +54,14 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
     ...recoltes.map(r => ({ id: r.id, cultureId: r.cultureId, plancheId: r.culture?.plancheId ?? null, parcelleId: r.culture?.planche?.parcelleGeoId ?? null, date: r.date })),
     ...produits.flatMap(p => p.recolte ? [{ id: p.recolte.id, cultureId: p.recolte.cultureId, plancheId: p.recolte.culture?.plancheId ?? null, parcelleId: p.recolte.culture?.planche?.parcelleGeoId ?? null, date: p.recolte.date }] : []),
   ]
-  const avertissementsLegumes = await chargerAvertissementsDarLegumes(db, userId, lotsLegumes)
+  const avertissementsLegumes = await chargerAvertissementsDarLegumes(db, userId, lotsLegumes, { le: maintenant })
   for (const r of recoltes) {
     const dispo = disponibleCommercial(r)
     if (dispo <= 0 || !frais(r.datePeremption)) continue
     const prix = prixProposeDeVente(valoriserLot({ acteurId: userId, especeId: r.especeId, unite: r.unite, quantite: dispo, prixLot: r.prixKg, espece: r.espece }, prixRecoltes))
     articles.push({ type: 'recolte', id: String(r.id), nom: `${r.espece.nom || r.especeId}${r.culture?.variete?.nom ? ` · ${r.culture.variete.nom}` : ''}`, categorie: 'Récoltes maraîchères', disponible: dispo, unite: r.unite || 'kg', prixTTC: prix, tauxTVA: 5.5, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), href: '/maraichage/recoltes', avertissements: avertissementsLegumes.get(r.id) })
   }
-  const avertissementsFruits = await chargerAvertissementsDarFruits(db, userId, fruits)
+  const avertissementsFruits = await chargerAvertissementsDarFruits(db, userId, fruits, { le: maintenant })
   for (const r of fruits) {
     const dispo = disponibleCommercial(r)
     if (dispo <= 0 || indisponibiliteLotVerger(r, maintenant)) continue
@@ -75,20 +77,23 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
   // un bon de livraison ou une facture ne sort pas ce qu'un client a commandé
   // en ligne et n'a pas encore retiré (revue du 2026-11-11).
   const reservees = await quantitesReservees(db, userId, produits.filter((p) => p.stockDispo != null).map((p) => p.id))
+  const recoltesBloquees = await chargerBlocages(db, userId, 'recolte', produits.flatMap((p) => p.recolte?.id ?? []), { le: maintenant })
   for (const p of produits) {
     // Relié à un stock du verger ou de l'élevage : c'est ce stock qui se choisit
     // sur un bon de livraison, sinon la vente ne sortirait rien.
     if (p.stockLieType) continue
     const disponible = stockCommandable(p.stockDispo, reservees.get(p.id))
     if ((disponible != null && disponible <= 0) || !frais(p.recolte?.datePeremption ?? null)) continue
-    articles.push({ type: 'boutique', id: String(p.id), nom: p.nom, categorie: p.actif ? 'Catalogue de la boutique' : 'Catalogue hors ligne', disponible, unite: p.unite, prixTTC: p.prix, tauxTVA: p.categorie === 'autre' ? 20 : 5.5, statutBio: p.statutBio, href: '/boutique?tab=produits', avertissements: p.recolte ? avertissementsLegumes.get(p.recolte.id) : undefined })
+    articles.push({ type: 'boutique', id: String(p.id), nom: p.nom, categorie: p.actif ? 'Catalogue de la boutique' : 'Catalogue hors ligne', disponible, unite: p.unite, prixTTC: p.prix, tauxTVA: p.categorie === 'autre' ? 20 : 5.5, statutBio: p.statutBio, href: '/boutique?tab=produits', avertissements: p.recolte ? avertissementsLegumes.get(p.recolte.id) : undefined, ...(p.recolte && recoltesBloquees.has(p.recolte.id) ? { blocageDar: { blocages: [messageBlocage(recoltesBloquees.get(p.recolte.id)!)], traitements: [] } } : {}) })
   }
   const oeufsDisponibles = oeufs.data.filter((lot) => lot.statut === 'commercialisable' && lot.datePonte <= finJour).reduce((s, lot) => s + lot.restant, 0)
   if (oeufsDisponibles > 0) {
     const derniere = ventes.find((v) => v.type === 'oeufs' && ['unite', 'unité'].includes(v.unite))
     articles.push({ type: 'oeufs', id: 'stock', nom: 'Œufs commercialisables', categorie: 'Élevage', disponible: oeufsDisponibles, unite: 'pièce', prixTTC: derniere?.prixUnitaire ?? null, tauxTVA: 5.5, statutBio: null, href: '/elevage?tab=production&sub=oeufs' })
   }
-  for (const r of calculerStocksRuche(ruches)) {
+  // Miel et cire se vendent sans désigner de récolte : une récolte bloquée sort du disponible.
+  const ruchesBloquees = await chargerBlocages(db, userId, 'ruche', ruches.map((r) => r.id), { le: maintenant })
+  for (const r of calculerStocksRuche(ruches.filter((r) => !ruchesBloquees.has(r.id)))) {
     if (r.disponible <= 0) continue
     const prix = ventes.find((v) => v.type === (r.produit === 'autre' ? 'autre_ruche' : r.produit) && v.unite === r.unite)?.prixUnitaire ?? null
     articles.push({ type: 'ruche', id: r.produit, nom: PRODUITS_RUCHE_LABELS[r.produit], categorie: 'Produits de la ruche', disponible: r.disponible, unite: r.unite, prixTTC: prix, tauxTVA: tauxTvaProduitRucheParDefaut(r.produit), statutBio: null, href: '/elevage?tab=production&sub=ruche' })
@@ -100,10 +105,10 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
     articles.push({ type: 'fromage', id: f.id, nom: `${f.typeFromage} · ${f.numeroLot}`, categorie: 'Fromages prêts', disponible: stock.restantPieces, unite: 'pièce', prixTTC: prix, tauxTVA: 5.5, statutBio: f.statutBioSnapshot, href: '/elevage?tab=production&sub=cave', groupe: f.typeFromage.trim(),
       ...(stock.entame ? { piecesEntieres: stock.piecesEntieres, avertissements: [messageLotEntame(stock.piecesEntieres)] } : {}) })
   }
-  const verdictsTransformes = await chargerVerdictsDarTransformes(db, userId, transformes.map(t => t.id))
+  const verdictsTransformes = await chargerVerdictsDarTransformes(db, userId, transformes.map(t => t.id), { le: maintenant })
   for (const t of transformes) {
     if (!frais(t.datePeremption)) continue
     articles.push({ type: 'transforme', id: String(t.id), nom: `${t.produit} · ${t.numLot}`, categorie: 'Produits transformés', disponible: t.stockDisponibleCommercial, unite: t.unite, prixTTC: t.prixUnitaire, tauxTVA: t.tauxTVA, statutBio: t.statutBioSnapshot, dateLot: dateIsoFacture(t.date), href: '/verger?tab=productions&sub=transformes', avertissements: verdictsTransformes.get(t.id)?.avertissements })
   }
-  return articles
+  return marquerArticlesBloques(db, userId, articles, maintenant)
 }

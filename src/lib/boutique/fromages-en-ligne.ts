@@ -12,7 +12,7 @@ import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
  * Pièces servies en ligne par identifiant de lot, dans l'ordre du catalogue
  * (du plus ancien au plus récent). Un lot qui contient du lait écarté n'est
  * jamais servi : une commande en ligne ne peut pas confirmer ; l'éleveur garde
- * la vente directe. D'un lot sorti en partie au poids, seules les pièces encore
+ * la vente directe. Un lot bloqué non plus. D'un lot sorti en partie au poids, seules les pièces encore
  * entières sont servies : leur nombre est une estimation (`cave-fromage.ts`).
  * `auCompte` lit le compte de pièces à la place : à la livraison, où l'éleveur
  * a la pièce en main et confirme, et pour la part gardée aux commandes payées.
@@ -23,7 +23,7 @@ export async function piecesFromageEnLigne(
   catalogue: ReadonlyArray<ArticleStockCommercial>,
   auCompte = false,
 ): Promise<Map<string, number>> {
-  const lots = catalogue.filter((a) => a.type === 'fromage' && a.groupe && (a.disponible ?? 0) > 0)
+  const lots = catalogue.filter((a) => a.type === 'fromage' && a.groupe && !a.blocageDar && (a.disponible ?? 0) > 0)
   if (!lots.length) return new Map()
   const ecartes = new Set((await db.collecteLait.findMany({
     where: { userId, ecarteAttente: true, lotFromageId: { in: lots.map((a) => a.id) } },

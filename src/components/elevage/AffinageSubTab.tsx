@@ -6,6 +6,7 @@
  * sorties de cave (vente/perte/don) et cycle de vie (affinage → prêt → écoulé).
  */
 
+import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
 import * as React from "react"
 import { ChampsEncaissement } from "@/components/comptabilite/ChampsEncaissement"
 import { encaissementVenteInitial } from "@/lib/comptabilite/encaissement-vente"
@@ -253,6 +254,7 @@ export function AffinageSubTab() {
                   <tr key={l.id} className="border-b hover:bg-slate-50">
                     <td className="p-2 font-mono text-xs">
                       {l.numeroLot}
+                      <span className="block font-sans"><LienSuiviLot type="fromage" id={l.id} nom={l.numeroLot} /></span>
                       {l.avertissementLait && (
                         <span className="mt-0.5 block max-w-56 font-sans text-xs text-amber-700" data-testid="lait-ecarte">{l.avertissementLait}</span>
                       )}

@@ -1,7 +1,14 @@
 import { NextResponse } from 'next/server'
 import { ZodError } from 'zod'
-import { FicheModifieeAilleurs } from '@/lib/api/version-fiche'
+import { FicheModifieeAilleurs, lireVersionLue, type VersionLue } from '@/lib/api/version-fiche'
 import { ErreurCommande } from './service'
+
+/** Version de la commande que l'écran a lue. */
+export function versionDemandee(corps: unknown): VersionLue {
+  const lecture = lireVersionLue(corps)
+  if (!lecture.ok) throw new ErreurCommande(lecture.erreur, 400)
+  return lecture.version
+}
 
 export function erreurCommande(error: unknown): NextResponse {
   if (error instanceof FicheModifieeAilleurs) return error.reponse()

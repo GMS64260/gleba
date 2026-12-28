@@ -44,6 +44,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { labelStatutAnimal, labelStatutLot } from "@/lib/elevage/labels"
 import { sexeAffichable } from "@/lib/elevage/sexe"
 import { confirmDialog } from "@/lib/global-dialog"
+import { PlaceDansLot } from "@/components/elevage/PlaceDansLot"
 import { ComposerLotDialog, type LotAComposer } from "@/components/elevage/ComposerLotDialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
@@ -95,6 +96,7 @@ import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 interface Animal {
   id: number
+  lotsQuittes?: number[]
   /** Version de fiche, renvoyée à la modification. */
   version?: number
   identifiant: string | null
@@ -339,11 +341,12 @@ function AnimauxSubTab({ year }: { year: number }) {
     statutSanitaire: "",
     prixAchat: "", prixAchatInclusDansLot: false, poidsActuel: "", notes: "",
     mereId: "", pereId: "", pereIdentifiant: "", mereIdentifiant: "",
-    lotId: "", parcelleGeoId: "",
+    lotId: "", parcelleGeoId: "", enPlusDansLot: false,
   }
   const [formData, setFormData] = React.useState(EMPTY_ANIMAL_FORM)
   // Prix déjà compté dans l'achat d'un lot à l'ouverture : il le reste hors du lot, sauf décision contraire.
   const [achatDejaInclus, setAchatDejaInclus] = React.useState(false)
+  const [lotDOrigine, setLotDOrigine] = React.useState("")
 
   React.useEffect(() => {
     const action = new URLSearchParams(window.location.search).get("action")
@@ -362,6 +365,7 @@ function AnimauxSubTab({ year }: { year: number }) {
     const defautEspece =
       especesPourAtelier.length === 1 ? especesPourAtelier[0].id : ""
     setFormData({ ...EMPTY_ANIMAL_FORM, especeAnimaleId: defautEspece })
+    setLotDOrigine("")
   }
 
   const handleEditAnimal = (a: Animal) => {
@@ -404,7 +408,9 @@ function AnimauxSubTab({ year }: { year: number }) {
       mereIdentifiant: a.mereIdentifiant ?? "",
       lotId: a.lot?.id ? String(a.lot.id) : "",
       parcelleGeoId: a.parcelleGeoId ?? "",
+      enPlusDansLot: false,
     })
+    setLotDOrigine(a.lot?.id ? String(a.lot.id) : "")
     setIsDialogOpen(true)
   }
 
@@ -464,7 +470,9 @@ function AnimauxSubTab({ year }: { year: number }) {
   // Lots actifs, pour rattacher un animal à un lot depuis sa fiche. Feedback
   // éleveur 2026-07-21 : il n'existait aucune passerelle animal → lot
   // dans l'UI (ni sur la fiche animal, ni sur la page du lot).
-  const [lotsActifs, setLotsActifs] = React.useState<Array<{ id: number; nom: string | null; especeAnimaleId: string; prixAchatTotal: number | null }>>([])
+  const [lotsActifs, setLotsActifs] = React.useState<Array<{ id: number; nom: string | null; especeAnimaleId: string; prixAchatTotal: number | null; effectifCollectif?: number }>>([])
+  const lotChoisi = lotsActifs.find((l) => String(l.id) === formData.lotId)
+  const demandePlaceDansLot = !!lotChoisi && formData.lotId !== lotDOrigine && (lotChoisi.effectifCollectif ?? 0) > 0
   const [races, setRaces] = React.useState<RaceAnimaleOption[]>([])
   // Parcelles géoréférencées, pour situer un animal sur la carte (cartographie
   // élevage 2026-07-21 : rattachement direct animal → parcelle, hors lot).
@@ -653,6 +661,7 @@ function AnimauxSubTab({ year }: { year: number }) {
         dateNaissance: dateNaissanceSoumise || null,
         dateArrivee: dateArriveeSoumise,
         lotId: formData.lotId ? parseInt(formData.lotId) : null,
+        enPlusDansLot: demandePlaceDansLot ? formData.enPlusDansLot : undefined,
         parcelleGeoId: formData.parcelleGeoId || null,
         mereId: formData.mereId ? parseInt(formData.mereId) : null,
         pereId: formData.pereId ? parseInt(formData.pereId) : null,
@@ -1064,13 +1073,7 @@ function AnimauxSubTab({ year }: { year: number }) {
         <div className="text-sm text-muted-foreground ml-auto">
           {nonCharge ? "Cheptel non lu" : `${filteredAnimaux.length} animal(aux)`}
         </div>
-        <a
-          href={urlApercu("/api/elevage/inventaire-cheptel", "Inventaire du cheptel")}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <Button variant="outline" size="sm" title="Inventaire complet des animaux présents"><Archive className="h-4 w-4 mr-1" />Inventaire complet</Button>
-        </a>
+        <Button asChild variant="outline" size="sm"><Link href="/elevage/inventaire"><Archive className="h-4 w-4 mr-1" />Inventaire</Link></Button>
         <a
           href={urlApercu(
             `/api/elevage/registre-elevage?year=${year}`,
@@ -1333,6 +1336,9 @@ function AnimauxSubTab({ year }: { year: number }) {
                     setFormData(f => ({
                       ...f,
                       lotId,
+                      // Venu d'un autre lot, il s'ajoute ; sinon sa fiche nomme une tête déjà comptée.
+                      // Remis dans un lot qu'il a quitté, il rend la tête que son départ avait retirée.
+                      enPlusDansLot: lotId !== lotDOrigine && (lotDOrigine !== "" || !!animaux.find((a) => a.id === editingAnimalId)?.lotsQuittes?.includes(Number(lotId))),
                       prixAchatInclusDansLot:
                         Number(lot?.prixAchatTotal || 0) > 0 && Number(f.prixAchat || 0) > 0
                           ? true
@@ -1355,6 +1361,9 @@ function AnimauxSubTab({ year }: { year: number }) {
                       ))}
                   </SelectContent>
                 </Select>
+                {demandePlaceDansLot && (
+                  <PlaceDansLot nombre={1} sansFiche={lotChoisi?.effectifCollectif ?? 0} enPlus={formData.enPlusDansLot} onChange={(enPlusDansLot) => setFormData((f) => ({ ...f, enPlusDansLot }))} />
+                )}
               </div>
               {(formData.lotId || achatDejaInclus) && Number(formData.prixAchat || 0) > 0 && (
                 <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
@@ -2062,7 +2071,7 @@ function LotsSubTab() {
   // Composition groupée d'un lot (signalement 2026-09-25).
   const [lotAComposer, setLotAComposer] = React.useState<LotAComposer | null>(null)
   const ouvrirComposition = (lot: Lot) =>
-    setLotAComposer({ id: lot.id, nom: lot.nom, especeAnimaleId: lot.especeAnimale.id })
+    setLotAComposer({ id: lot.id, nom: lot.nom, especeAnimaleId: lot.especeAnimale.id, sansFiche: partCollectiveLot(lot) })
 
   const EMPTY_LOT_FORM = {
     especeAnimaleId: "", nom: "",
@@ -2208,6 +2217,12 @@ function LotsSubTab() {
   // Réactivation : annule une réforme/clôture (ex. lots créés par erreur puis
   // réformés « pour les cacher »). Repasse le statut à 'actif'. Feedback éleveur 2026-07-24.
   const handleReactiverLot = async (lot: Lot) => {
+    // Clos avec des têtes restantes : les inventaires d'entre-temps les recomptent.
+    const restantes = lot.effectifCalcule ?? lot.quantiteActuelle
+    if (lot.dateReforme && restantes > 0 && !(await confirmDialog(
+      `${restantes > 1 ? `Ses ${restantes} têtes seront comptées` : "Sa tête sera comptée"} de nouveau depuis le ${jourAffiche(lot.dateReforme)}, comme si le lot n’avait jamais été clos.`,
+      { title: `Réactiver le lot ${lot.nom || `#${lot.id}`} ?`, confirmLabel: "Réactiver" },
+    ))) return
     try {
       const res = await fetch('/api/elevage/lots', {
         method: 'PATCH',
@@ -2457,7 +2472,7 @@ function LotsSubTab() {
                     <ChampNombre entier min={0} value={formData.quantiteInitiale} onChange={(e) => setFormData(f => ({ ...f, quantiteInitiale: e.target.value }))} />
                     {editingLotId !== null && (
                       <p className="text-xs text-muted-foreground">
-                        Nombre de têtes entrées à la mise en place. Le corriger déplace l’effectif du même écart ; ce n’est pas l’endroit où noter une perte ou une vente.
+                        Nombre de têtes entrées à la mise en place. Le corriger déplace l’effectif du même écart, sauf si un comptage a été noté depuis : c’est lui qui fait foi. Une perte ou une vente se note sur la fiche du lot, « Entrée, sortie ou comptage ».
                       </p>
                     )}
                   </div>
@@ -2636,20 +2651,24 @@ function LotsSubTab() {
                         const l = lot as typeof lot & {
                           naissancesVivantes?: number
                           abattagesTotal?: number
+                          mouvementsEffectif?: number
                         }
                         const naissances = l.naissancesVivantes ?? 0
                         const abattages = l.abattagesTotal ?? 0
+                        const notes = l.mouvementsEffectif ?? 0
                         const effectif = tetesPresentes(lot)
                         const parts = [`${lot.quantiteInitiale} initial`]
                         if (naissances > 0) parts.push(`+${naissances} naissance(s)`)
                         if (abattages > 0) parts.push(`−${abattages} abattage(s)`)
+                        if (notes !== 0) parts.push(`${notes > 0 ? "+" : "−"}${Math.abs(notes)} noté(s) sur la fiche du lot`)
                         // QA cmsjhki8e — quand le compteur stocké est plus bas
                         // que initial + naissances − abattages (ventes/pertes
                         // saisies sans événement tracé), l'équation du détail
                         // ne bouclait pas : « 7 initial +32 naissances →
                         // effectif 19 ». On affiche l'écart comme sorties non
                         // détaillées pour que le total colle à l'effectif.
-                        const sortiesImplicites = lot.quantiteInitiale + naissances - abattages - effectif
+                        const sortiesImplicites = lot.quantiteInitiale + naissances - abattages + notes - effectif
+                        if (sortiesImplicites < 0) parts.push(`+${-sortiesImplicites} avec leur fiche`)
                         if (sortiesImplicites > 0) parts.push(`−${sortiesImplicites} sortie(s) non détaillée(s) (ventes, pertes…)`)
                         const title = parts.length > 1
                           ? `Mouvements : ${parts.join("  ")}  →  effectif ${effectif}`
@@ -2657,7 +2676,7 @@ function LotsSubTab() {
                         return (
                           <span title={title} className="inline-flex items-center gap-1 cursor-help">
                             {effectif}
-                            {(naissances > 0 || abattages > 0) && (
+                            {(naissances > 0 || abattages > 0 || notes !== 0) && (
                               <span className="text-muted-foreground text-[10px] font-normal">ⓘ</span>
                             )}
                           </span>

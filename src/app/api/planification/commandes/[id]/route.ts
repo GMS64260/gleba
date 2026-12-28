@@ -2,24 +2,16 @@
  * Une commande (#14).
  * GET   : la commande, pour préparer son bon de livraison.
  * PUT   : tout son contenu.
- * PATCH : { statut } seul (confirmer, livrer, annuler, rouvrir).
+ * PATCH : { statut, motif? } (confirmer, livrer ou solder, annuler, rouvrir), ou { dateLivraison } (reporter).
  */
 import { NextRequest, NextResponse } from 'next/server'
-import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { getUserId } from '@/lib/exploitation/garde-session'
-import { lireVersionLue } from '@/lib/api/version-fiche'
-import { erreurCommande } from '@/lib/commandes/http'
-import { STATUTS_COMMANDE, contenuCommandeSchema } from '@/lib/commandes/regles'
-import { ErreurCommande, changerStatutCommande, lireCommande, modifierCommande } from '@/lib/commandes/service'
+import { erreurCommande, versionDemandee } from '@/lib/commandes/http'
+import { contenuCommandeSchema, suiteCommandeSchema } from '@/lib/commandes/regles'
+import { changerStatutCommande, lireCommande, modifierCommande, reporterCommande } from '@/lib/commandes/service'
 
 type Contexte = { params: Promise<{ id: string }> }
-
-function versionLue(corps: unknown) {
-  const lecture = lireVersionLue(corps)
-  if (!lecture.ok) throw new ErreurCommande(lecture.erreur, 400)
-  return lecture.version
-}
 
 export async function GET(request: NextRequest, { params }: Contexte) {
   const { error, session } = await requireAuthApi(request)
@@ -36,7 +28,7 @@ export async function PUT(request: NextRequest, { params }: Contexte) {
   if (error) return error
   try {
     const corps = await request.json()
-    await modifierCommande(getUserId(session), (await params).id, contenuCommandeSchema.parse(corps), versionLue(corps))
+    await modifierCommande(getUserId(session), (await params).id, contenuCommandeSchema.parse(corps), versionDemandee(corps))
     return NextResponse.json({ ok: true })
   } catch (error) {
     return erreurCommande(error)
@@ -48,8 +40,9 @@ export async function PATCH(request: NextRequest, { params }: Contexte) {
   if (error) return error
   try {
     const corps = await request.json()
-    const { statut } = z.object({ statut: z.enum(STATUTS_COMMANDE) }).parse(corps)
-    await changerStatutCommande(getUserId(session), (await params).id, statut, versionLue(corps))
+    const suite = suiteCommandeSchema.parse(corps), userId = getUserId(session), { id } = await params
+    if ('statut' in suite) await changerStatutCommande(userId, id, suite.statut, versionDemandee(corps), suite.motif)
+    else await reporterCommande(userId, id, suite.dateLivraison, versionDemandee(corps))
     return NextResponse.json({ ok: true })
   } catch (error) {
     return erreurCommande(error)

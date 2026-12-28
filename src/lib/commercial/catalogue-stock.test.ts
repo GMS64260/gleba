@@ -37,6 +37,8 @@ function base(recoltes: Ligne[], boutique: { produits?: unknown[]; reservees?: A
     lotFromage: { findMany: jusqua('dateFabrication', []) },
     lotTransforme: { findMany: jusqua('date', []) },
     venteProduit: { findMany: async () => [] },
+    collecteLait: { findMany: async () => [] },
+    blocageLot: { findMany: async () => [] },
   } as unknown as DbStockCommercial
 }
 

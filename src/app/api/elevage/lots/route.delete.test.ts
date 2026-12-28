@@ -46,6 +46,7 @@ vi.mock('@/lib/prisma', () => {
       lotAnimaux: { findFirst: mocks.lotFindFirst },
       animal: { count: mocks.animalCount },
       mouvementCheptel: { count: mocks.mouvementCount },
+      mouvementEffectifLot: { count: async () => 0 },
     },
   }
 })

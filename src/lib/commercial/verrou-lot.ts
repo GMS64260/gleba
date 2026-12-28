@@ -13,7 +13,7 @@ export function raisonLotRetenu(
 ): string | null {
   if (reserve) return 'Cette récolte est réservée à un marché. Terminez son affectation avant de modifier le lot ou de le publier en boutique.'
   if (enBoutique) return 'Cette récolte est suivie dans votre boutique, même hors ligne : son stock se corrige dans Vente en ligne > Produits.'
-  if (lot.stockDisponibleCommercial != null) return 'Ce lot est lié à un document commercial ou à votre boutique, qui gardent son historique. Son reste se vend par un bon de livraison, et son stock se corrige par un comptage.'
+  if (lot.stockDisponibleCommercial != null) return 'Ce lot est lié à un document commercial ou à votre boutique, qui gardent son historique. Son reste se vend par un bon de livraison, une perte se note avec le bouton « Perte » de Récoltes > Stock, et son stock se corrige par un comptage.'
   return null
 }
 

@@ -1,5 +1,6 @@
 "use client"
 
+import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
 import { devisePieceAffichage, formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
 import { listeVide } from "@/lib/elevage/liste-non-chargee"
 import { useDevise } from "@/hooks/use-devise"
@@ -495,7 +496,7 @@ export default function RecoltesPage() {
 
   const ouvrirSortie = (recolte: RecolteWithRelations, motif: MotifSortie) => {
     setSortieRecolte(recolte)
-    setSortieData({ motif, quantite: recolte.quantite.toString(), date: jourLocalISO(new Date()), notes: "" })
+    setSortieData({ motif, quantite: (recolte.stockDisponibleCommercial ?? recolte.quantite).toString(), date: jourLocalISO(new Date()), notes: "" })
   }
 
   // Sortie en tout ou partie, à son jour : la partie sortie garde la ligne, le
@@ -509,7 +510,17 @@ export default function RecoltesPage() {
     }
     setSortieSubmitting(true)
     try {
-      const res = await fetch(`/api/recoltes/${sortieRecolte.id}`, {
+      // Déjà livré en partie, le lot garde sa fiche avec ses documents : la perte
+      // de son reste passe par Consommations, qui la montre et l'annule.
+      const [adresse, requete]: [string, RequestInit] = sortieRecolte.stockDisponibleCommercial != null ? ["/api/consommations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          especeId: sortieRecolte.especeId, recolteId: sortieRecolte.id, destinationId: "Pertes", quantite, unite: uniteRecolte(sortieRecolte.unite),
+          date: sortieData.date && sortieData.date !== jourLocalISO(new Date()) ? sortieData.date : undefined,
+          ...(sortieData.notes.trim() ? { notes: sortieData.notes.trim() } : {}),
+        }),
+      }] : [`/api/recoltes/${sortieRecolte.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -519,7 +530,8 @@ export default function RecoltesPage() {
           dateSortie: sortieData.date && sortieData.date !== jourLocalISO(new Date()) ? sortieData.date : undefined,
           ...(sortieData.notes.trim() ? { notes: sortieData.notes.trim() } : {}),
         }),
-      })
+      }]
+      const res = await fetch(adresse, requete)
       if (res.ok) {
         setSortieRecolte(null)
         toast({ title: MOTIFS_SORTIE[sortieData.motif].fait })
@@ -796,6 +808,7 @@ export default function RecoltesPage() {
                                 />
                                 <span className="font-medium">{nomEspece({ id: r.especeId, nom: r.espece?.nom })}</span>
                               </div>
+                              <LienSuiviLot type="recolte" id={r.id} nom={`${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`} />
                             </TableCell>
                             <TableCell>{r.culture?.variete?.nom ?? r.culture?.variete?.id ?? "-"}</TableCell>
                             <TableCell>
@@ -870,7 +883,7 @@ export default function RecoltesPage() {
                                 <Button variant="ghost" size="sm" disabled={r.stockDisponibleCommercial != null} onClick={() => ouvrirSortie(r, "don")}>
                                   Don
                                 </Button>
-                                <Button variant="ghost" size="sm" disabled={r.stockDisponibleCommercial != null} onClick={() => ouvrirSortie(r, "perte")}>
+                                <Button variant="ghost" size="sm" disabled={r.horsStock || r.stockDisponibleCommercial === 0} title={r.horsStock ? "Son stock est en boutique : corrigez-le sur le produit" : undefined} onClick={() => ouvrirSortie(r, "perte")}>
                                   Perte
                                 </Button>
                                 <Button variant="ghost" size="sm" aria-label={`Supprimer la récolte : ${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`} disabled={!peutEcrire || r.stockDisponibleCommercial != null || r.culture == null} title={r.culture == null ? "Lot né d'un comptage : corrigez le stock par un nouveau comptage" : undefined} onClick={() => handleDelete(r.id)}>
@@ -928,6 +941,7 @@ export default function RecoltesPage() {
                               />
                               <span>{nomEspece({ id: r.especeId, nom: r.espece?.nom })}</span>
                             </div>
+                            <LienSuiviLot type="recolte" id={r.id} nom={`${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`} />
                           </TableCell>
                           <TableCell className="text-right">
                             {formatQuantite(r.quantite, uniteRecolte(r.unite))}
@@ -1040,24 +1054,24 @@ export default function RecoltesPage() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Sortir du stock</DialogTitle>
-              <DialogDescription>Perte, consommation personnelle ou don : la vente se fait par le bouton Vendre.</DialogDescription>
+              <DialogDescription>{sortieRecolte?.stockDisponibleCommercial != null ? "Perte ou destruction de ce qu’il reste d’un lot déjà livré en partie." : "Perte, consommation personnelle ou don : la vente se fait par le bouton Vendre."}</DialogDescription>
             </DialogHeader>
             {sortieRecolte && (
               <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); handleSortir() }}>
                 <div className="p-3 bg-orange-50 rounded-lg">
                   <p className="text-sm text-orange-800">
-                    {nomEspece({ id: sortieRecolte.especeId, nom: sortieRecolte.espece?.nom })} - {formatQuantite(sortieRecolte.quantite, uniteRecolte(sortieRecolte.unite))} en stock
+                    {nomEspece({ id: sortieRecolte.especeId, nom: sortieRecolte.espece?.nom })} - {formatQuantite(sortieRecolte.stockDisponibleCommercial ?? sortieRecolte.quantite, uniteRecolte(sortieRecolte.unite))} en stock
                     {sortieRecolte.culture?.variete && ` (${sortieRecolte.culture.variete.nom ?? sortieRecolte.culture.variete.id})`}
                   </p>
                 </div>
-                <div>
+                {sortieRecolte.stockDisponibleCommercial == null && <div>
                   <Label htmlFor="sortie-motif">Motif</Label>
                   <SelectNatif id="sortie-motif" value={sortieData.motif} onChange={(e) => setSortieData({ ...sortieData, motif: e.target.value as MotifSortie })}>
                     {(Object.keys(MOTIFS_SORTIE) as MotifSortie[]).map((motif) => (
                       <option key={motif} value={motif}>{MOTIFS_SORTIE[motif].libelle}</option>
                     ))}
                   </SelectNatif>
-                </div>
+                </div>}
                 <div className="grid grid-cols-1 gap-4 min-[360px]:grid-cols-2">
                   <div>
                     <Label htmlFor="sortie-quantite">Quantité ({libelleUniteQuantite(uniteRecolte(sortieRecolte.unite), 2)})</Label>
@@ -1085,7 +1099,7 @@ export default function RecoltesPage() {
                   <Textarea id="sortie-notes" rows={2} maxLength={500} value={sortieData.notes} onChange={(e) => setSortieData({ ...sortieData, notes: e.target.value })} />
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Une sortie partielle laisse le reste du lot en stock. Elle s&apos;annule depuis l&apos;onglet Sorties.
+                  Une sortie partielle laisse le reste du lot en stock. Elle s&apos;annule depuis {sortieRecolte.stockDisponibleCommercial != null ? "Stocks, dans Consommations" : "l’onglet Sorties"}.
                 </p>
                 <Button type="submit" className="w-full" disabled={sortieSubmitting}>
                   {sortieSubmitting ? "Enregistrement…" : "Enregistrer la sortie"}
