@@ -111,7 +111,7 @@ describe("Nouvelle culture : graines manquantes", () => {
     const variete = [...document.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "v1"))!
     fireEvent.change(variete, { target: { value: "v1" } })
 
-    expect(await screen.findByText(/Stock insuffisant : il manque 8 g/)).toBeTruthy()
+    expect(await screen.findByText(/Stock insuffisant : il manque ≈ 800 graines \(8 g\)/)).toBeTruthy()
     expect((screen.getByRole("button", { name: /Enregistrer/ }) as HTMLButtonElement).disabled).toBe(false)
     window.history.replaceState(null, "", "/")
   })

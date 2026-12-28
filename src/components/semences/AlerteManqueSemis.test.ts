@@ -16,7 +16,7 @@ describe("alerte des graines manquantes", () => {
     const t = texte({ ...base, niveau: "rouge", manque: 20, stock: { graines: 80 } })
     expect(t).toContain("Stock insuffisant : il manque 20 graines")
     expect(t).toContain("Besoin : 100 graines (115 graines avec la marge de germination de 15 %)")
-    expect(t).toContain("Stock : 80 graines")
+    expect(t).toContain("Stock utilisable : 80 graines")
   })
   it("ambre : besoin couvert, pas la germination", () => {
     const t = texte({ ...base, niveau: "ambre", manque: 1, stock: { graines: 114 } })
@@ -26,10 +26,31 @@ describe("alerte des graines manquantes", () => {
   it("estimation signalée par ≈", () => {
     const t = texte({ ...base, niveau: "rouge", manque: 20, estime: true, stock: { grammes: 0.1 } })
     expect(t).toContain("il manque ≈ 20 graines")
-    expect(t).toContain("Stock : 0,1 g")
+    expect(t).toContain("Stock utilisable : 0,1 g")
+  })
+  describe("semis direct avec des graines par gramme : en nombre de graines", () => {
+    const direct = { ...base, niveau: "rouge" as const, unite: "g" as const, manque: 8, besoinBrut: 20, besoin: 23, grainesParGramme: 100 }
+    it("manque, besoin et stock pesé sont estimés, les grammes entre parenthèses", () => {
+      const t = texte({ ...direct, stock: { grammes: 12 } })
+      expect(t).toContain("il manque ≈ 800 graines (8 g)")
+      expect(t).toContain("Besoin : ≈ 2 000 graines (20 g) ; avec la marge de germination de 15 % : ≈ 2 300 graines (23 g).")
+      expect(t).toContain("Stock utilisable : ≈ 1 200 graines (12 g).")
+    })
+    it("un stock compté reste exact", () => {
+      const t = texte({ ...direct, manque: 10, estime: true, stock: { grammes: 10, graines: 1000 } })
+      expect(t).toContain("il manque ≈ 1 000 graines (10 g)")
+      expect(t).toContain("Stock utilisable : 1 000 graines (≈ 10 g).")
+      expect(t).not.toContain("≈ ≈")
+    })
+    it("n'annonce jamais un manque de 0 graine", () => {
+      expect(texte({ ...direct, grainesParGramme: 4, manque: 0.01, stock: { grammes: 19.99 } })).toContain("il manque ≈ 1 graine (< 0,1 g)")
+    })
+    it("sans stock : 0 graine, sans ≈", () => {
+      expect(texte({ ...direct, manque: 20, stock: { grammes: 0 } })).toContain("Stock utilisable : 0 graine (0 g).")
+    })
   })
   it("non vérifiable, et rien quand le stock couvre", () => {
-    expect(texte({ niveau: "non_verifiable", stock: { grammes: 2 } })).toContain("graines par gramme")
+    expect(texte({ niveau: "non_verifiable", stock: { grammes: 2 } })).toContain("Stock utilisable : 2 g. Le nombre de graines par gramme")
     cleanup()
     expect(texte({ niveau: "couvert" })).toBe("")
   })

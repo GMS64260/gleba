@@ -47,6 +47,8 @@ export type ManqueSemis =
       estime: boolean
       margePct: number
       tauxGermination: number | null
+      /** Semis direct : de quoi dire les grammes en graines à l'affichage. */
+      grainesParGramme?: number | null
     }
 
 /** `null` : le besoin ne se compte ni en graines ni en grammes de semences. */
@@ -84,8 +86,10 @@ export function manqueSemis(e: EntreeManqueSemis): ManqueSemis | null {
   const besoinBrut = repique ? brut.besoinGraines : brut.besoinGrammes
   if (!besoinBrut) return null
 
+  // Sans graines par gramme, un plant à repiquer se compare aux graines comptées.
+  const poidsCompare = effectif.source === "mesure" && (!repique || !!gpg || nb <= 0)
   const stock: StockSaisi =
-    effectif.source === "mesure" ? { grammes: effectif.grammes }
+    poidsCompare ? { grammes: effectif.grammes }
     : repique ? { graines: nb }
     : effectif.source === "estime" ? { grammes: effectif.grammes, graines: nb }
     : effectif.source === "non_convertible" ? { graines: nb }
@@ -108,5 +112,6 @@ export function manqueSemis(e: EntreeManqueSemis): ManqueSemis | null {
     estime: effectif.source === (repique ? "mesure" : "estime"),
     margePct: avecMarge.margeSecuritePct,
     tauxGermination: espece.tauxGermination ?? null,
+    grainesParGramme: repique ? null : gpg,
   }
 }
