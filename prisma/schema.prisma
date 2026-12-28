@@ -327,7 +327,6 @@ model User {
   occurrencesPrevision OccurrencePrevision[]
   datesAttendues DateAttendue[]
   inventairesStocks InventaireStock[]
-  cloturesExercices ClotureExercice[]
 }
 
 /// Adhésion d'un compte à l'exploitation d'un AUTRE compte (chantier P1
@@ -6539,29 +6538,3 @@ model InventaireStock {
   @@map("inventaires_stocks")
 }
 
-/// Clôture d'un exercice (évolution E63) : les comptes remis, figés, et le verrou de leur période (déclencheurs `gleba_exercice_clos`).
-model ClotureExercice {
-  id           Int       @id @default(autoincrement())
-  userId       String    @map("user_id")
-  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  annee        Int
-  edition      Int       @default(1)
-  /// close, ou rouverte : une réouverture garde cette édition et lève le verrou.
-  statut       String    @default("close")
-  /// Bilan, résultat, TVA et contrôles au jour de la clôture (`InstantaneCloture`).
-  instantane   Json
-  /// Solde de chaque compte du FEC, à-nouveaux compris, en centimes au débit : l'exercice suivant les reprend.
-  soldes       Json
-  fecNom       String    @map("fec_nom")
-  fec          String
-  empreinte    String
-  note         String?
-  auteur       String?
-  closLe       DateTime  @default(now()) @map("clos_le") @db.Timestamptz(3)
-  rouverteLe   DateTime? @map("rouverte_le") @db.Timestamptz(3)
-  rouvertePar  String?   @map("rouverte_par")
-  rouverteMotif String?  @map("rouverte_motif")
-
-  @@unique([userId, annee, edition])
-  @@map("clotures_exercices")
-}

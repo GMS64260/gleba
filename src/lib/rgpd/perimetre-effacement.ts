@@ -421,6 +421,7 @@ export const PERIMETRE_EFFACEMENT = {
   Immobilisation: { ...COMPTA, domaine: 'comptabilite', motif: 'Biens durables, leur amortissement et leur sortie.' },
   Emprunt: { ...COMPTA, domaine: 'comptabilite', motif: 'Prêts de l’exploitation.' },
   EcheanceEmprunt: { ...COMPTA, domaine: 'comptabilite', motif: 'Capital, intérêts et assurance de chaque échéance.' },
+  InventaireStock: { ...COMPTA, domaine: 'comptabilite', motif: 'Inventaires des stocks et leur coût, retenus au bilan.' },
   SoldeTresorerie: { ...COMPTA, domaine: 'comptabilite', motif: 'Soldes de départ des comptes et de la caisse.' },
   PrevisionTresorerie: effacer('comptabilite', 'Entrées et sorties d’argent prévues : une intention, pas une pièce comptable.'),
   OccurrencePrevision: effacer('comptabilite', 'Suivi de chaque échéance prévue.'),
