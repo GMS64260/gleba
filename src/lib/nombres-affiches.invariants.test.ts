@@ -19,6 +19,7 @@ const uniteVariable = (n?: ts.Expression) => /unite\b|unite[A-Z]\w*|\bunit\b|sym
 const MIS_EN_FORME = /formatNombre|formatNombrePdf|formatQuantite|formatSurface|formatNumber|formatMontant|formatPrix|quantiteFormatee|toLocaleString|\.format\(|^Math\.(?:round|floor|ceil)\(.*\)$|\.length|toFixed\(0\)|replace\((?:"\."|'\.'|\/\\\.\/), ?(?:","|',')\)|\b(?:fr|nf|fmt|mm|kg|litres|nombre|quantite)\(|^[A-Z][A-Z0-9_]+$/
 const ADMIS: Record<string, string> = {
   "app/api/comptabilite/export/fec/route.ts": "libellé d'une écriture déjà exportée : il ne change pas",
+  "lib/api/etat-vu.ts": "empreinte comparée par le serveur, jamais affichée",
 }
 /** Champs décimaux dont le nom désigne aussi autre chose : coordonnée, clé, texte, entier. */
 const NOMS_AMBIGUS = new Set(["n", "p", "k", "s", "b", "a", "total", "min", "max", "valeur", "prix", "montant", "scale", "lat", "lng", "gpsLat", "gpsLng", "centroidLat", "centroidLng", "rssi", "surface", "inventaire", "hauteur", "stock", "litres", "poids", "besoinN", "besoinEau"])

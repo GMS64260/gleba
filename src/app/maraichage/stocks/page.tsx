@@ -337,6 +337,7 @@ function StockInput({
 
 function StocksPageContent() {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const searchParams = useSearchParams()
   const especeType = searchParams.get('especeType') // 'arbres' | 'legumes' | null
   const isArbresMode = especeType === 'arbres'
@@ -601,7 +602,7 @@ function StocksPageContent() {
               {enEchec.map((a) => (
                 <li key={cleDe(a)} className="flex flex-wrap items-center gap-2">
                   <span className="min-w-0 flex-1 basis-56 break-words">{a.libelle} : {valeurEcrite(a, a.valeur)}</span>
-                  <Button size="sm" onClick={() => void enregistrer(a, a.valeur)}>Réessayer</Button>
+                  <Button size="sm" disabled={!peutEcrire} onClick={() => void enregistrer(a, a.valeur)}>Réessayer</Button>
                   <Button variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal" onClick={() => oublier(cleDe(a))}>
                     {a.confirmee === null ? "Annuler la saisie" : `Revenir à ${valeurEcrite(a, a.confirmee)}`}
                   </Button>

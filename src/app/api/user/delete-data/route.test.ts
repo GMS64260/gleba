@@ -69,6 +69,7 @@ function transactionComplete() {
     mouvementStockCommercial: compteur(),
     lotTransforme: compteur(),
     actionApplication: compteur(),
+    genericCache: compteur(),
   }
 }
 
