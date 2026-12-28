@@ -32,6 +32,7 @@ import { messageErreurCoordonnees } from '@/lib/geolocation'
 import { STATUTS_BIO } from '@/lib/statut-bio'
 import { statutRecolteEnum } from '@/lib/validations/recolte'
 import { achatsArbresImportes } from '@/lib/import/achats-arbres.server'
+import { ecarterValeursRefusees, lireOriginesArbres } from '@/lib/import/origine-arbre.server'
 import type { Prisma } from '@prisma/client'
 
 interface ImportData {
@@ -1219,10 +1220,12 @@ export async function POST(request: NextRequest) {
     // 16. Arbres
     if (data.arbres?.length) {
       const pretes = []
+      const origineDe = await lireOriginesArbres(tx, userId)
       for (const item of data.arbres) {
         const { champs, illisibles } = champsDuFichier('Arbre', item)
         const { nom, type } = champs
         if (typeof nom !== 'string' || typeof type !== 'string') continue
+        illisibles.push(...ecarterValeursRefusees(champs))
         // Même règle que les cultures : l'espèce de référence doit être visible
         // par le compte, sinon l'arbre est créé sans elle (le nom saisi reste).
         const especeArbreVisible = item.especeId
@@ -1234,10 +1237,11 @@ export async function POST(request: NextRequest) {
         const gpsRefuse = messageErreurCoordonnees((champs.gpsLat as number | null | undefined) ?? null, (champs.gpsLng as number | null | undefined) ?? null) !== null
         let parcelleGeoId = lieuDesigne(parcelles, item.parcelleGeoId, item.parcelleNom)
         const sansParcelle = Boolean(item.parcelleGeoId) && !parcelleGeoId
+        const { origine, sansOrigine } = origineDe(item)
         let suiviEnLot = false
         if (parcelleGeoId && espece && champs.etat !== 'mort') {
           try {
-            await verifierSuiviIndividuel(tx, userId, parcelleGeoId, [espece])
+            await verifierSuiviIndividuel(tx, userId, parcelleGeoId, [espece], origine.lotOrigineId)
           } catch (erreur) {
             if (!(erreur instanceof ErreurVerger)) throw erreur
             parcelleGeoId = null
@@ -1247,7 +1251,7 @@ export async function POST(request: NextRequest) {
         const zoneId = lieuDesigne(zones, item.zoneId, item.zoneNom)
         const porteGreffeId = typeof item.porteGreffeId === 'string' && porteGreffes.has(item.porteGreffeId) ? item.porteGreffeId : null
         pretes.push({
-          ancienId: item.id, illisibles, gpsRefuse, sansParcelle, suiviEnLot,
+          ancienId: item.id, illisibles, gpsRefuse, sansParcelle, suiviEnLot, sansOrigine,
           sansZone: item.zoneId != null && zoneId === null,
           sansPorteGreffe: Boolean(item.porteGreffeId) && !porteGreffeId,
           donnees: {
@@ -1260,14 +1264,14 @@ export async function POST(request: NextRequest) {
             productif: typeof champs.productif === 'boolean' ? champs.productif : productifParDefaut(espece, datePlantation),
             ...(gpsRefuse ? { gpsLat: null, gpsLng: null } : {}),
             especeId: especeArbreVisible?.id ?? null,
-            parcelleGeoId, zoneId, porteGreffeId,
+            parcelleGeoId, zoneId, porteGreffeId, ...origine,
           },
         })
       }
       const duCompte = await tx.arbre.findMany({ where: { userId } })
       const presentes = dejaPresentes('Arbre', duCompte, pretes.map((p) => p.donnees))
       const ecrireAchat = await achatsArbresImportes(tx, userId, new Set(duCompte.map((arbre) => arbre.id)))
-      for (const [rang, { ancienId, illisibles, gpsRefuse, sansParcelle, suiviEnLot, sansZone, sansPorteGreffe, donnees }] of pretes.entries()) {
+      for (const [rang, { ancienId, illisibles, gpsRefuse, sansParcelle, suiviEnLot, sansOrigine, sansZone, sansPorteGreffe, donnees }] of pretes.entries()) {
         if (presentes.has(rang)) { dejaPresents++; continue }
         const arbre = await tx.arbre.create({ data: { ...donnees, userId } })
         if (Number.isInteger(ancienId) && !duCompte.some((a) => a.id === ancienId)) revenues.arbres.push(ancienId)
@@ -1275,6 +1279,7 @@ export async function POST(request: NextRequest) {
         if (sansParcelle) ecarts.sansParcelle++
         if (suiviEnLot) ecarts.suivisEnLot++
         if (sansZone) ecarts.sansZone++
+        if (sansOrigine) ecarts.sansOrigine++
         if (sansPorteGreffe) ecarts.sansPorteGreffe++
         if (gpsRefuse) ecarts.gps++
         ecarts.illisibles += illisibles.length
