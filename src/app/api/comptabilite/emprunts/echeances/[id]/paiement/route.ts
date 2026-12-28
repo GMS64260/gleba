@@ -19,9 +19,8 @@ export async function POST(request: NextRequest, contexte: ContexteId) {
   if (!id) return INTROUVABLE('Échéance')
   const lu = paiementSchema.safeParse(await request.json().catch(() => null))
   if (!lu.success) return invalide(lu.error)
-  if (lu.data.modeReglement === 'À crédit') return NextResponse.json({ error: 'Choisissez un mode de paiement.' }, { status: 400 })
   try {
-    await payerEcheance(session.user.id, session.user.acteurId ?? session.user.id, id, { ...lu.data, modeReglement: lu.data.modeReglement })
+    await payerEcheance(session.user.id, session.user.acteurId ?? session.user.id, id, lu.data)
     return NextResponse.json({ data: { id } }, { status: 201 })
   } catch (e) { return refus(e, 'POST /api/comptabilite/emprunts/echeances/[id]/paiement') }
 }

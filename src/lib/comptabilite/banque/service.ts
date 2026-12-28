@@ -237,7 +237,6 @@ export async function rapprocherOperation(
     // Un seul prélèvement paie le capital, les intérêts et l'assurance.
     if (entree.cible.type === 'EcheanceEmprunt') {
       if (entree.remboursement || entree.partie === 'frais') throw new ErreurReglement('Une échéance de prêt se règle avec le montant prélevé.')
-      if (entree.modeReglement === 'À crédit') throw new ErreurReglement('Choisissez le mode de paiement du prélèvement.', 400)
       return payerEcheanceTx(db, userId, acteurId, entree.cible.id, { date: op.date, modeReglement: entree.modeReglement, reference: op.referenceExterne, cleIdempotence: entree.cleIdempotence, montant: lireMontant(entree.montant) / 100 }, lien)
     }
     return ajouterReglementTx(

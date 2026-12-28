@@ -171,6 +171,7 @@ interface DelegueDynamique {
   createMany: (args: { data: Row[]; skipDuplicates?: boolean }) => Promise<{ count: number }>
   upsert: (args: { where: Row; create: Row; update: Row }) => Promise<Row>
   update: (args: { where: Row; data: Row }) => Promise<Row>
+  delete: (args: { where: Row }) => Promise<Row>
 }
 
 /**
