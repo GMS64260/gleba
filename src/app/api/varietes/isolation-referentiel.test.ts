@@ -102,6 +102,16 @@ describe('GET /api/varietes : stock lu par l’alerte de semis', () => {
   })
 })
 
+describe('GET /api/varietes?id=', () => {
+  const lire = async (id: string) =>
+    (await (await GET(requete('GET', `/api/varietes?especeId=${especePartagee.id}&id=${id}`))).json()).data
+
+  it("ne sert que la variété demandée, et rien pour la privée d'un autre compte", async () => {
+    expect((await lire('v-cm-moi')).map((v: Ligne) => v.id)).toEqual(['v-cm-moi'])
+    expect(await lire('v-cm-privee')).toEqual([])
+  })
+})
+
 describe('PUT / DELETE /api/varietes/[id]', () => {
   it("PUT { partageCommunaute } sur la privée d'un autre : 404 comme une inexistante", async () => {
     const privee = await PUT(requete('PUT', '/api/varietes/v-cm-privee', { partageCommunaute: true }), params('v-cm-privee'))

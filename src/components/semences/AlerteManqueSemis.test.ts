@@ -66,6 +66,16 @@ describe("lecture du stock de la variété choisie", () => {
     render(React.createElement(ManqueSemisVariete, props))
     expect(await screen.findByText(/il manque 20 graines/)).toBeTruthy()
   })
+  it("au-delà de 500 variétés dans l'espèce, demande la sienne par identifiant", async () => {
+    const toutes = Array.from({ length: 600 }, (_, i) => ({ id: `v${i}`, userStockNbGraines: 80 }))
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const params = new URL(url, "http://localhost").searchParams
+      const id = params.get("id")
+      return Response.json({ data: toutes.filter((v) => !id || v.id === id).slice(0, Number(params.get("pageSize") ?? 50)) })
+    }))
+    render(React.createElement(ManqueSemisVariete, { ...props, varieteId: "v550" }))
+    expect(await screen.findByText(/il manque 20 graines/)).toBeTruthy()
+  })
   it("lecture en échec : le dit, sans chiffre inventé", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 503 })))
     render(React.createElement(ManqueSemisVariete, props))

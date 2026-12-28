@@ -66,19 +66,20 @@ type Props = Omit<EntreeManqueSemis, "variete" | "espece"> & {
 
 /** Lit le stock de la variété choisie, puis affiche ce qui manque. */
 export function ManqueSemisVariete({ varieteId, ...saisie }: Props) {
-  const especeId = saisie.espece.id
-  const [lu, setLu] = React.useState<{ especeId: string; varietes: (EntreeManqueSemis["variete"] & { id: string })[] | null }>()
+  // Par identifiant : une page de la liste de l'espèce ne contient pas forcément la variété.
+  const url = `/api/varietes?especeId=${encodeURIComponent(saisie.espece.id)}&id=${encodeURIComponent(varieteId)}`
+  const [lu, setLu] = React.useState<{ url: string; varietes: (EntreeManqueSemis["variete"] & { id: string })[] | null }>()
 
   React.useEffect(() => {
     let actif = true
-    fetch(`/api/varietes?especeId=${encodeURIComponent(especeId)}&pageSize=500`)
+    fetch(url)
       .then(async (res) => (res.ok ? (await res.json()).data : null))
       .catch(() => null)
-      .then((varietes) => { if (actif) setLu({ especeId, varietes }) })
+      .then((varietes) => { if (actif) setLu({ url, varietes }) })
     return () => { actif = false }
-  }, [especeId])
+  }, [url])
 
-  if (lu?.especeId !== especeId) return null
+  if (lu?.url !== url) return null
   if (!lu.varietes) {
     return <p role="status" className="text-xs text-muted-foreground">Stock de semences non lu : vous pouvez enregistrer quand même.</p>
   }

@@ -39,6 +39,7 @@ export async function GET(request: NextRequest) {
 
     // Filtres
     const search = searchParams.get('search') || ''
+    const id = searchParams.get('id')
     const especeId = searchParams.get('especeId')
     const fournisseurId = searchParams.get('fournisseurId')
     const bio = searchParams.get('bio')
@@ -57,6 +58,10 @@ export async function GET(request: NextRequest) {
         { description: { contains: search, mode: 'insensitive' } },
         { espece: { id: { contains: search, mode: 'insensitive' } } },
       ]
+    }
+
+    if (id) {
+      where.id = id
     }
 
     if (especeId) {
