@@ -28,11 +28,12 @@
 import prisma from '@/lib/prisma'
 import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
-import { collecteTvaFrancaise } from '@/lib/territoires'
+import { collecteTvaFrancaise, REGIMES_TVA_TOUS } from '@/lib/territoires'
 import { cleFacture, cleMiroirReglement, cleSourceReglement, venteAnnuleePar } from '@/lib/comptabilite/cle-reglement'
 import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecriture'
 import { REGIME_A_L_ENCAISSEMENT, tvaALEncaissement, tvaExigible, type LigneTaxe, type PieceATaxer } from '@/lib/comptabilite/tva-encaissement'
-import { chargerHistoriqueRegimeTva, collecteTvaAu, periodesEntre, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
+import { lireHistoriqueOption, optionDebitsAu } from '@/lib/comptabilite/option-debits'
+import { chargerHistoriqueRegimeTva, collecteTvaAu, jourParisIso, periodesEntre, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
 import { chargerVentesExonerees } from '@/lib/comptabilite/tva-vente'
 import { tauxDepensePresume } from '@/lib/comptabilite/ecriture-derivee'
 import { estMaterielImmobilise } from '@/lib/comptabilite/plan-comptable-agricole'
@@ -84,6 +85,10 @@ export interface TvaPeriode {
   facturee: number
   /** Réel simplifié agricole : ventes que les clients n'ont pas encore payées, dont la TVA reste à déclarer. */
   enAttente: { base: number; tva: number; nombre: number } | null
+  /** La période a des jours où la TVA des ventes se déclare quand le client paie. */
+  aLEncaissement: boolean
+  /** TVA comprise ici sur des ventes d'avant la période, que l'ancienne aide comptait à leur date. */
+  dejaDeclarables: { tva: number; ventes: Array<{ libelle: string; date: string; tva: number }> } | null
   details: {
     nbVentes: number
     nbFactures: number
@@ -103,6 +108,10 @@ export interface TvaPeriode {
   }
 }
 
+const LIBELLES_SOURCES: Partial<Record<keyof InferencesBreakdown, string>> = {
+  ventesElevage: 'Vente d’élevage', recoltesPotager: 'Vente de légumes', recoltesArbres: 'Vente de fruits', venteBois: 'Vente de bois', venteAbattage: 'Vente d’abattage',
+}
+
 export async function computeTvaPeriode(
   userId: string,
   startDate: Date,
@@ -112,12 +121,15 @@ export async function computeTvaPeriode(
   // collecte ni ne déduit aucune TVA — tout l'écran TVA/CA3 est sans objet.
   const exploitation = await prisma.exploitation.findUnique({
     where: { userId },
-    select: { regimeTva: true, optionTvaDebits: true },
+    select: { regimeTva: true, optionTvaDebits: true, optionTvaDebitsHistorique: true },
   })
   const regimeCourant = exploitation?.regimeTva ?? null
   const historiqueTva = await chargerHistoriqueRegimeTva(prisma, userId)
   // Régime de la fin de période : c'est lui qui explique une période hors champ.
   const regimeTva = regimeTvaAu(historiqueTva, endDate, regimeCourant)
+  // L'option pour les débits se lit elle aussi à la date de chaque vente.
+  const historiqueOption = lireHistoriqueOption(exploitation?.optionTvaDebitsHistorique)
+  const optionAu = (date: Date) => optionDebitsAu(historiqueOption, date, exploitation?.optionTvaDebits)
   const collecteAu = (date: Date) => collecteTvaAu(historiqueTva, date, regimeCourant)
   const regimesPeriode = new Set(periodesEntre(historiqueTva, startDate, endDate, regimeCourant).map((p) => p.regimeTva))
   // Hors champ CA3 : franchise 293 B, non-assujetti (DROM) et TGC (NC/Polynésie).
@@ -130,6 +142,7 @@ export async function computeTvaPeriode(
   const parEncaissement = periodesEntre(historiqueTva, '1900-01-01', endDate, regimeCourant).some((p) => p.regimeTva === REGIME_A_L_ENCAISSEMENT)
   const du = parEncaissement ? new Date(0) : startDate
   const au = parEncaissement ? new Date('9999-12-31T23:59:59Z') : endDate
+  const aLEncaissementSurLaPeriode = regimesPeriode.has(REGIME_A_L_ENCAISSEMENT) && !(optionAu(startDate) && optionAu(endDate))
   const dansLaPeriode = (date: Date) => date >= startDate && date <= endDate
 
   // ─── Sources collectées ─────────────────────────────────────────────
@@ -234,14 +247,18 @@ export async function computeTvaPeriode(
   }
   // Chaque vente suit le régime en vigueur à sa date ; l'avoir ou l'annulation, celui de la vente qu'il corrige.
   const aLEncaissement: PieceATaxer[] = []
-  const regimes = new Map<string, string | null>()
+  const fiscalites = new Map<string, { regime: string | null; debits: boolean }>()
   let factureeCentimes = 0
-  const collecter = (piece: PieceATaxer, optionDebits = exploitation?.optionTvaDebits) => {
-    const regime = (piece.corrige ? regimes.get(piece.cle) : undefined) ?? regimeTvaAu(historiqueTva, piece.date, regimeCourant)
-    if (!piece.corrige) regimes.set(piece.cle, regime)
+  const collecter = (piece: PieceATaxer, figee: { regime?: string; debits?: boolean } = {}) => {
+    const fiscalite = (piece.corrige ? fiscalites.get(piece.cle) : undefined) ?? {
+      regime: figee.regime ?? regimeTvaAu(historiqueTva, piece.date, regimeCourant),
+      debits: figee.debits ?? optionAu(piece.date),
+    }
+    if (!piece.corrige) fiscalites.set(piece.cle, fiscalite)
+    const { regime, debits } = fiscalite
     if (!collecteTvaFrancaise(regime)) return
     if (dansLaPeriode(piece.date)) factureeCentimes += piece.lignes.reduce((n, l) => n + l.tva, 0)
-    if (tvaALEncaissement(regime, optionDebits)) aLEncaissement.push(piece)
+    if (tvaALEncaissement(regime, debits)) aLEncaissement.push(piece)
     else if (dansLaPeriode(piece.date)) piece.lignes.forEach(addC)
   }
   const inferer = (source: keyof InferencesBreakdown, date: Date) => {
@@ -258,7 +275,7 @@ export async function computeTvaPeriode(
     const tva = v.montantTVA ?? (v.montant - ht)
     const ecrit = ventilationEcritureFec({ montant: v.montant, ht, tva }, 'vente')
     collecter({
-      cle: cleMiroirReglement('vente', v), date: v.date, corrige: annule(v), payeLe: v.paye ? v.date : null,
+      cle: cleMiroirReglement('vente', v), date: v.date, corrige: annule(v), payeLe: v.paye ? v.date : null, libelle: v.description,
       lignes: [{ taux, ht: ecrit.htCentimes, tva: ecrit.tvaCentimes }],
     })
     if (v.tvaInferee) inferer('ventesManuelles', v.date)
@@ -278,11 +295,19 @@ export async function computeTvaPeriode(
       return { taux, ht: sign * ecrit.htCentimes, tva: sign * ecrit.tvaCentimes }
     })
     const origine = f.type === 'avoir' && f.factureOrigineId != null ? parId.get(f.factureOrigineId) : undefined
+    // Ce que la facture a figé passe avant l'historique : elle a pu suivre le régime de sa livraison. Un
+    // instantané d'avant le 2026-10-13 ne dit rien de l'option : celle de sa date vaut.
+    const figee = ((origine ?? f).emetteurSnapshot ?? {}) as { regimeTva?: unknown; optionTvaDebits?: unknown }
+    const regimeFige = (REGIMES_TVA_TOUS as readonly unknown[]).includes(figee.regimeTva) ? String(figee.regimeTva) : undefined
     collecter({
-      cle: cleFacture((origine ?? f).id), date: f.date, corrige: !!origine, lignes,
+      cle: cleFacture((origine ?? f).id), date: f.date, corrige: !!origine, lignes, libelle: `Facture ${f.numero}`,
       // Un avoir sans facture connue se déclare à sa date.
       payeLe: f.type === 'avoir' ? f.date : f.statut === 'payee' ? f.datePaiement ?? f.date : null,
-    }, ((origine ?? f).emetteurSnapshot as { optionTvaDebits?: unknown } | null)?.optionTvaDebits === true)
+    }, {
+      // TVA facturée : elle est due, même si un changement de régime a été noté après coup.
+      regime: f.totalTVA !== 0 || !collecteTvaFrancaise(regimeFige) ? regimeFige : undefined,
+      debits: typeof figee.optionTvaDebits === 'boolean' ? figee.optionTvaDebits : undefined,
+    })
     if (!ventilee) inferer('facturesAnciennes', f.date)
   }
 
@@ -297,7 +322,7 @@ export async function computeTvaPeriode(
   const addBrute = (source: keyof InferencesBreakdown, sourceType: string, id: number, taux: number, ttc: number, date: Date, paye = suivi?.parSource.get(cleSource(sourceType, id))?.paye ?? true) => {
     const ecrit = ventilationEcritureFec({ montant: ttc, ...ventilationSourceBruteFec(ttc, taux) }, 'vente')
     collecter({
-      cle: cleSourceReglement('vente', sourceType, id), date, payeLe: paye ? date : null,
+      cle: cleSourceReglement('vente', sourceType, id), date, payeLe: paye ? date : null, libelle: LIBELLES_SOURCES[source] ?? 'Vente',
       lignes: [{ taux: String(taux), ht: ecrit.htCentimes, tva: ecrit.tvaCentimes }],
     })
     inferer(source, date)
@@ -390,6 +415,10 @@ export async function computeTvaPeriode(
     ? { base: encaissement.enAttente.ht / 100, tva: encaissement.enAttente.tva / 100, nombre: encaissement.enAttente.nombre }
     : null
 
+  const dejaDeclarables = encaissement?.dejaDeclarables.length
+    ? { tva: encaissement.dejaDeclarables.reduce((n, v) => n + v.tva, 0) / 100, ventes: encaissement.dejaDeclarables.map((v) => ({ libelle: v.libelle, date: jourParisIso(v.date), tva: v.tva / 100 })) }
+    : null
+
   // Franchise 293 B : tout est à zéro (rien à collecter ni déduire) — on
   // garde les compteurs de détails pour que l'UI puisse expliquer pourquoi.
   if (horsChamp) {
@@ -402,6 +431,8 @@ export async function computeTvaPeriode(
       solde: { tvaAPayer: 0, creditTVA: 0 },
       facturee: 0,
       enAttente,
+      aLEncaissement: aLEncaissementSurLaPeriode,
+      dejaDeclarables,
       details,
     }
   }
@@ -426,6 +457,8 @@ export async function computeTvaPeriode(
     },
     facturee: factureeCentimes / 100,
     enAttente,
+    aLEncaissement: aLEncaissementSurLaPeriode,
+    dejaDeclarables,
     details,
   }
 }

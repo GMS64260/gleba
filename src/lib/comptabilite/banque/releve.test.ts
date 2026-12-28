@@ -157,7 +157,7 @@ describe('sens écrit à côté du montant', () => {
     ['Montant;Débit;Crédit', '45,60;45,60;', -4560], ['Montant;Débit;Crédit', '45,60;;45,60', 4560], ['Montant;Débit;Crédit', '-45,60;45,60;', -4560],
     ['Montant;Débit euros;Crédit euros', '45,60;45,60;', -4560], ['Montant;Débit;Crédit', ';45,60;', -4560],
     // Une colonne Type qui nomme l'opération ne dit rien du sens : le signe reste seul juge.
-    ['Montant;Type', '-45,60;Virement', -4560], ['Montant;Type', '45,60;Virement reçu', 4560], ['Montant;Sens', '45,60;', 4560],
+    ['Montant;Type', '-45,60;Virement', -4560], ['Montant;Type', '45,60;Virement reçu', 4560],
   ])('%s : %s', (entete, ligne, attendu) => expect(lire(entete, ligne)).toBe(attendu))
   it.each([['Montant;Sens', '-45,60;Crédit'], ['Montant;Débit;Crédit', '45,60;12,00;'], ['Montant;Débit;Crédit', '-45,60;;45,60']])('refuse une ligne qui se contredit (%s : %s)', (entete, ligne) =>
     expect(() => lire(entete, ligne)).toThrow(/Ligne 2 : Le montant contredit/))
@@ -176,4 +176,22 @@ describe('devise explicite autrement écrite', () => {
     expect(() => verifierDeviseReleve(panier(entete, ligne), 'EUR')).toThrow(/Rien n’a été importé/))
   it.each([['Montant;Code devise', '45,60;EUR'], ['Montant;Code devise', '45,60;978'], ['Montant;Devise', '45,60;€'], ['Montant;Code devise', '45,60;NC'], ['Montant;Devise d’origine', '45,60;USD']])('importe %s : %s', (entete, ligne) =>
     expect(() => verifierDeviseReleve(panier(entete, ligne), 'EUR')).not.toThrow())
+})
+
+// Contre-revue du 2026-12-28 : une colonne « Type » lue comme un sens changeait des
+// dépenses en recettes, ou refusait le fichier entier.
+describe('colonnes Type et Sens', () => {
+  const cents = (csv: string) => lireReleveCsv(csv).map((l) => l.montantCentimes)
+  it('un « Type » qui nomme l’opération ne touche pas aux montants signés', () => {
+    expect(cents('Date;Libellé;Type;Montant\n02/10/2026;Coop fictive;Carte;-45,60\n05/10/2026;Marché fictif;Virement;320,00\n')).toEqual([-4560, 32000])
+    expect(cents('Date;Libellé;Type;Montant\n02/10/2026;Remboursement fictif;Crédit;-45,60\n05/10/2026;Marché fictif;Crédit;320,00\n')).toEqual([-4560, 32000])
+  })
+  it('un « Type » fait de débits et de crédits donne le sens de montants sans signe', () => {
+    expect(cents('Date;Libellé;Type;Montant\n02/10/2026;Coop fictive;Débit;45,60\n05/10/2026;Marché fictif;Crédit;320,00\n')).toEqual([-4560, 32000])
+  })
+  it('un sens illisible se refuse au lieu d’entrer en recette', () => {
+    expect(() => lireReleveCsv('Date;Libellé;Sens;Montant\n02/10/2026;Coop fictive;DBIT;45,60\n')).toThrow(/n’est pas reconnu/)
+    expect(() => lireReleveCsv('Date;Libellé;Sens;Montant\n02/10/2026;Coop fictive;;45,60\n')).toThrow(/Le sens manque/)
+    expect(cents('Date;Libellé;Sens;Montant\n02/10/2026;Coop fictive;D;45,60\n05/10/2026;Marché fictif;C;320,00\n')).toEqual([-4560, 32000])
+  })
 })

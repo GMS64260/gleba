@@ -9,6 +9,7 @@
  * Le pedigree complet reste accessible depuis la fiche de l'animal.
  */
 
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import type { ReponseConsanguinite } from "@/lib/reproduction"
 import * as React from "react"
 import { ouvrirApercu } from "@/lib/apercu-document"
@@ -240,7 +241,7 @@ export function SelectionSubTab() {
   }
 
   const savePed = async () => {
-    if (isSavingPed || !pedPour || pedPour !== testAnimalId) return
+    if (isSavingPed || !pedPour || pedPour !== testAnimalId || saisieInvalide()) return
     setIsSavingPed(true)
     try {
       const res = await fetch("/api/elevage/pedigree", {

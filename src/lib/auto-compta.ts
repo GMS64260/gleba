@@ -1,3 +1,4 @@
+import { prixDuJourAliment } from '@/lib/elevage/cout-consommation'
 import { chargerHistoriqueRegimeTva, collecteTvaAu, datePaieLait } from '@/lib/comptabilite/regime-tva-historique'
 import { clientExonereDeLaVente, tauxTvaVente } from '@/lib/comptabilite/tva-vente'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
@@ -880,7 +881,9 @@ export async function createDepenseFromCampagnePlantation(
 
 /**
  * Cree une DepenseManuelle quand une ConsommationAliment est enregistrée.
- * Valorisation : coutUnitaire per-user ?? prix per-user ?? prix global.
+ * Valorisation : prix de la ferme, sinon celui du catalogue (`prixDuJourAliment`).
+ * Une consommation corrigée garde le prix du jour où elle a été notée tant que
+ * l'aliment ne change pas : une faute de frappe dans la note revalorisait le mois.
  * TVA 10 % (aliments pour animaux), aligné sur l'inférence historique de tva.ts.
  */
 export async function createDepenseFromConsommationAliment(
@@ -892,6 +895,7 @@ export async function createDepenseFromConsommationAliment(
     date?: Date | string | null
   },
   tx?: AutoComptaTx,
+  avant?: { alimentId: string; quantite: number },
 ) {
   return inAutoComptaTransaction(tx, async (db) => {
     const aliment = await db.aliment.findUnique({
@@ -902,9 +906,15 @@ export async function createDepenseFromConsommationAliment(
         userStocks: { where: { userId }, select: { prix: true, coutUnitaire: true }, take: 1 },
       },
     })
-    const prixUnitaire =
-      aliment?.userStocks?.[0]?.coutUnitaire ?? aliment?.userStocks?.[0]?.prix ?? aliment?.prix ?? 0
-    const montantTTC = arrondiEuros(consommation.quantite * prixUnitaire)
+    const figee = avant && avant.alimentId === consommation.alimentId && avant.quantite > 0
+      ? await db.depenseManuelle.findFirst({
+          where: { userId, sourceType: 'consommation_aliment', sourceId: consommation.id, auto: true, montant: { gt: 0 } },
+          select: { montant: true },
+        })
+      : null
+    const montantTTC = figee
+      ? avant!.quantite === consommation.quantite ? figee.montant : arrondiEuros(consommation.quantite * figee.montant / avant!.quantite)
+      : arrondiEuros(consommation.quantite * prixDuJourAliment(aliment))
 
     const suivi = await suiviDuMiroirDepense(db, { userId, sourceType: 'consommation_aliment', sourceId: consommation.id, auto: true }, montantTTC)
     await db.depenseManuelle.deleteMany({
@@ -1087,15 +1097,6 @@ export async function upsertVenteFromReservationElevage(
     where: { userId, sourceType: 'reservation_elevage', sourceRef: `${reservation.id}:solde`, auto: true },
     select: { date: true },
   })
-  await tx.venteManuelle.deleteMany({
-    where: {
-      userId,
-      sourceType: 'reservation_elevage',
-      sourceRef: { in: refs },
-      auto: true,
-    },
-  })
-
   const rows: Array<{
     sourceRef: string
     montant: number
@@ -1121,6 +1122,29 @@ export async function upsertVenteFromReservationElevage(
       paye: false,
     })
   }
+  // Une recette d'une année passée ne se retire, ne se réduit ni ne change
+  // d'année en corrigeant la réservation : vider le prix d'une livraison de
+  // décembre faisait disparaître sa créance des comptes de l'an dernier.
+  const cetteAnnee = new Date().getFullYear()
+  const passees = await tx.venteManuelle.findMany({
+    where: { userId, sourceType: 'reservation_elevage', sourceRef: { in: refs }, auto: true, montant: { gt: 0 }, date: { lt: new Date(cetteAnnee, 0, 1) } },
+    select: { sourceRef: true, montant: true, date: true },
+  })
+  for (const ancienne of passees) {
+    const nouvelle = rows.find((r) => r.sourceRef === ancienne.sourceRef)
+    const annee = ancienne.date.getFullYear()
+    if (nouvelle && arrondiEuros(nouvelle.montant) >= arrondiEuros(ancienne.montant) && nouvelle.date.getFullYear() === annee) continue
+    throw new ErreurReglement(`Cette réservation est dans vos comptes de ${annee} : son prix, son acompte et sa date de remise n’y changent plus. Si la vente n’a pas eu lieu, annulez la réservation : l’annulation sera datée d’aujourd’hui.`)
+  }
+  await tx.venteManuelle.deleteMany({
+    where: {
+      userId,
+      sourceType: 'reservation_elevage',
+      sourceRef: { in: refs },
+      auto: true,
+    },
+  })
+
   if (rows.length === 0) return null
 
   const created = []

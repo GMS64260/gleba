@@ -13,7 +13,7 @@ async function creer(request: NextRequest) {
   if (error) return error
   try {
     const d = facturationDocumentsSchema.parse(await request.json())
-    const data = await facturerDocuments(session.user.id, d.ids, d.dateEcheance, { laitEcarte: d.confirmerLaitEcarte === true, stockPromis: d.confirmerStockPromis === true, fiscalite: d.confirmerFiscalite === true, tauxTVA: d.tauxTVA })
+    const data = await facturerDocuments(session.user.id, d.ids, d.dateEcheance, { laitEcarte: d.confirmerLaitEcarte === true, stockPromis: d.confirmerStockPromis === true, fiscalite: d.confirmerFiscalite === true, tauxTVA: d.tauxTVA, tauxParLigne: d.tauxParLigne })
     invalidateKpi(session.user.id)
     return NextResponse.json({ data }, { status: 201 })
   } catch (error) { return erreurCommerciale(error) }

@@ -579,24 +579,24 @@ export async function PATCH(request: NextRequest) {
         (jourCivilStocke(rappelDemande) ?? '') > (jourCivilStocke(dateSoinFinale) ?? ''),
       )
       if (rappelAMaterialiser) updateData.datePrevue = null
-      // Soin fait passé sur le bon animal : ses rappels encore à faire le suivent.
-      const animalVoulu = updateData.animalId !== undefined ? updateData.animalId : existing.animalId
-      const lotVoulu = updateData.lotId !== undefined ? updateData.lotId : existing.lotId
-      if (existing.fait && (animalVoulu !== existing.animalId || lotVoulu !== existing.lotId)) {
-        const aSuivre = await rappelsDuSoin(tx, session.user.id, existing)
-        if (aSuivre.length > 0) {
-          await tx.soinAnimal.updateMany({
-            where: { userId: session.user.id, fait: false, id: { in: aSuivre.map((r) => r.id) } },
-            data: { animalId: animalVoulu, lotId: lotVoulu, ...INCREMENT_VERSION },
-          })
-          rappelsSuivis = aSuivre.length
-        }
-      }
+      // Soin passé sur le bon animal, ou dont le produit est corrigé : ses rappels
+      // encore à faire le suivent, avec les délais d'attente de la bonne espèce.
+      const champsSuivis = ['animalId', 'lotId', 'type', 'produit', 'produitId'] as const
+      const aSuivre = champsSuivis.some((champ) => updateData[champ] !== undefined && updateData[champ] !== existing[champ])
+        ? await rappelsDuSoin(tx, session.user.id, existing) : []
       const updated = await tx.soinAnimal.update({
         where: { id },
         data: { ...updateData, ...INCREMENT_VERSION },
         include: { animal: true, lot: true, produitVeterinaire: true },
       })
+      if (aSuivre.length > 0) {
+        const { animalId, lotId, type, produit, produitId, tempsAttenteLaitJ, tempsAttenteViandeJ, tempsAttenteOeufsJ, delaiAttenteSource } = updated
+        await tx.soinAnimal.updateMany({
+          where: { userId: session.user.id, fait: false, id: { in: aSuivre.map((r) => r.id) } },
+          data: { animalId, lotId, type, produit, produitId, tempsAttenteLaitJ, tempsAttenteViandeJ, tempsAttenteOeufsJ, delaiAttenteSource, ...INCREMENT_VERSION },
+        })
+        rappelsSuivis = aSuivre.length
+      }
       if (rappelAMaterialiser && rappelDemande) rappelCree = await materialiserRappelSoinFait(tx, session.user.id, updated, rappelDemande)
       let finalSoin = updated
 

@@ -371,7 +371,7 @@ export async function PATCH(request: NextRequest) {
       if (saillie && mereChange && saillie.femelleId !== (parsed.data.mereId ?? null)) {
         const femelle = saillie.femelle?.nom || saillie.femelle?.identifiant || `n° ${saillie.femelleId}`
         return NextResponse.json({
-          error: `Cette mise bas clôt une saillie de ${femelle} : sa mère ne peut pas changer ici. Supprimez cette naissance (la saillie sera rouverte), puis enregistrez-la pour la bonne mère.`,
+          error: `Cette mise bas clôt une saillie de ${femelle} : sa mère ne peut pas changer ici. Tant que ses petits n’ont pas de fiche, supprimez cette naissance (la saillie sera rouverte) et enregistrez-la pour la bonne mère ; sinon, corrigez la mère sur la fiche de chaque petit.`,
           champ: 'mereId',
           code: 'MISE_BAS_LIEE_A_UNE_SAILLIE',
         }, { status: 409 })

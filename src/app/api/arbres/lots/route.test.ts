@@ -56,8 +56,16 @@ describe('mutations /api/arbres/lots sous le verrou partagé du suivi', () => {
     expect(mocks.verrou.mock.invocationCallOrder[0]).toBeLessThan(mocks.arbreFindMany.mock.invocationCallOrder[0])
   })
 
+  // Un lot corrigé sur place n'est pas recontrôlé : seul un changement de parcelle ou d'espèce l'est.
+  const deplace = (method: string) => method === 'PATCH' ? { ...lot, parcelleGeoId: 'p2' } : lot
+  it('PATCH corrige l’effectif malgré un double suivi déjà en place', async () => {
+    mocks.arbreFindMany.mockResolvedValue([{ nom: 'Olivier 1', espece: 'OLIVIER' }])
+    expect((await PATCH(request({ ...lot, effectif: 18 }, 'PATCH'))).status).toBe(200)
+    expect(mocks.lotUpdate).toHaveBeenCalled()
+  })
+
   it.each(['POST', 'PATCH'])('%s ne cherche le conflit que parmi les arbres vivants', async (method) => {
-    await (method === 'POST' ? POST : PATCH)(request(lot, method))
+    await (method === 'POST' ? POST : PATCH)(request(deplace(method), method))
     expect(mocks.arbreFindMany.mock.calls[0][0].where).toMatchObject({
       userId: 'user-1', dateSuppression: null, OR: [{ etat: null }, { etat: { not: 'mort' } }],
     })
@@ -65,7 +73,7 @@ describe('mutations /api/arbres/lots sous le verrou partagé du suivi', () => {
 
   it.each(['POST', 'PATCH'])('%s refuse un conflit individuel relu sous verrou', async (method) => {
     mocks.arbreFindMany.mockResolvedValue([{ espece: 'OLIVIER' }])
-    const response = await (method === 'POST' ? POST : PATCH)(request(lot, method))
+    const response = await (method === 'POST' ? POST : PATCH)(request(deplace(method), method))
     expect(response.status).toBe(409)
     expect(mocks.lotCreate).not.toHaveBeenCalled()
     expect(mocks.lotUpdate).not.toHaveBeenCalled()

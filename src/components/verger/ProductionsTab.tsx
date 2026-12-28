@@ -4,6 +4,7 @@
  * Onglet Productions - Récoltes fruits + Production bois
  */
 
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { arrondiCentimes, arrondiEuros } from "@/lib/comptabilite/arrondi"
 import * as React from "react"
 import { useSearchParams } from "next/navigation"
@@ -325,6 +326,7 @@ function RecoltesFruitsSubTab() {
     // Texte du champ Client : une fiche de la liste, ou un nom saisi librement.
     client: "",
     prixKg: "",
+    dateVente: todayLocalISO(),
     creerFacture: false, ...paiementVenteInitial(),
   })
   // DEV3 #4 — Champs traçabilité AB (audit Marc 2026-05-14)
@@ -696,6 +698,7 @@ function RecoltesFruitsSubTab() {
     setVenteData({
       client: "",
       prixKg: recolte.prixKg?.toString() || "",
+      dateVente: todayLocalISO(),
       creerFacture: false, ...paiementVenteInitial(),
     })
     setShowVenteDialog(true)
@@ -704,7 +707,7 @@ function RecoltesFruitsSubTab() {
   const [venteEnCours, setVenteEnCours] = React.useState(false)
 
   const handleVendre = async () => {
-    if (!selectedRecolte || venteEnCours) return
+    if (!selectedRecolte || venteEnCours || saisieInvalide()) return
     const prixKg = parseFloat(venteData.prixKg) || 0
     const prixTotal = arrondiEuros(prixKg * selectedRecolte.quantite)
     if (!Number.isFinite(prixKg) || prixKg <= 0) { toast({ title: "Saisissez un prix supérieur à zéro", variant: "destructive" }); return }
@@ -721,6 +724,7 @@ function RecoltesFruitsSubTab() {
           confirmerStockPromis: confirmations.stockPromis,
           // La vente porte le lot entier : le serveur refuse si ce poids a changé.
           quantiteLue: selectedRecolte.quantite,
+          dateVente: venteData.dateVente,
           prixKg,
           prixTotal,
           clientId: client?.id ?? null,
@@ -1390,6 +1394,11 @@ function RecoltesFruitsSubTab() {
                 )}
               </div>
               <div>
+                <Label htmlFor="production-date-vente">Date de vente</Label>
+                <Input id="production-date-vente" type="date" required max={todayLocalISO()} value={venteData.dateVente}
+                  onChange={(e) => setVenteData({ ...venteData, dateVente: e.target.value })} />
+              </div>
+              <div>
                 <Label htmlFor="production-prix-kg-2">Prix/kg</Label>
                 {/* D414 — « 24,60 » ne devient pas 2460 à la revente. */}
                 <ChampDecimal id="production-prix-kg-2"
@@ -1472,6 +1481,7 @@ function ProductionBoisSubTab() {
     clientId: "",
     clientNom: "",
     prixVente: "",
+    dateVente: todayLocalISO(),
     creerFacture: false, ...paiementVenteInitial(),
   })
 
@@ -1661,7 +1671,7 @@ function ProductionBoisSubTab() {
   const [venteEnCours, setVenteEnCours] = React.useState(false)
 
   const handleVendre = async () => {
-    if (!selectedProduction || venteEnCours) return
+    if (!selectedProduction || venteEnCours || saisieInvalide()) return
     if (!Number.isFinite(Number(venteData.prixVente)) || Number(venteData.prixVente) <= 0) { toast({ title: "Saisissez un prix supérieur à zéro", variant: "destructive" }); return }
     setVenteEnCours(true)
     try {
@@ -1671,7 +1681,7 @@ function ProductionBoisSubTab() {
         body: JSON.stringify({
           statut: "vendu",
           quantiteLue: quantiteBois(selectedProduction).quantite,
-          dateVente: new Date().toISOString(),
+          dateVente: venteData.dateVente,
           prixVente: venteData.prixVente ? parseFloat(venteData.prixVente) : null,
           clientId: venteData.clientId ? parseInt(venteData.clientId) : null,
           clientNom: venteData.clientNom || null,
@@ -1685,7 +1695,7 @@ function ProductionBoisSubTab() {
       if (res.ok) {
         setShowVenteDialog(false)
         setSelectedProduction(null)
-        setVenteData({ clientId: "", clientNom: "", prixVente: "", creerFacture: false, ...paiementVenteInitial() })
+        setVenteData({ clientId: "", clientNom: "", prixVente: "", dateVente: todayLocalISO(), creerFacture: false, ...paiementVenteInitial() })
         toast({ title: "Vente enregistrée" })
         fetchData()
       } else {
@@ -1796,7 +1806,7 @@ function ProductionBoisSubTab() {
 
   const openVenteDialog = (p: ProductionBois) => {
     setSelectedProduction(p)
-    setVenteData({ clientId: "", clientNom: "", prixVente: "", creerFacture: false, ...paiementVenteInitial() })
+    setVenteData({ clientId: "", clientNom: "", prixVente: "", dateVente: todayLocalISO(), creerFacture: false, ...paiementVenteInitial() })
     setShowVenteDialog(true)
   }
 
@@ -2200,6 +2210,11 @@ function ProductionBoisSubTab() {
                   onChange={(e) => setVenteData({ ...venteData, clientNom: e.target.value, clientId: "" })}
                   placeholder="Nom du client"
                 />
+              </div>
+              <div>
+                <Label htmlFor="production-bois-date-vente">Date de vente</Label>
+                <Input id="production-bois-date-vente" type="date" required max={todayLocalISO()} value={venteData.dateVente}
+                  onChange={(e) => setVenteData({ ...venteData, dateVente: e.target.value })} />
               </div>
               <div>
                 <Label htmlFor="production-prix-de-vente">Prix de vente (€) *</Label>

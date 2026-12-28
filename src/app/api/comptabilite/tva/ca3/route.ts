@@ -16,6 +16,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { notesEncaissement } from '@/lib/comptabilite/notes-tva'
 import { dispositionDocument } from "@/lib/http/disposition-fichier"
 import { requireAuthApi } from '@/lib/auth-utils'
 import { computeTvaPeriode } from '@/lib/kpi/tva'
@@ -51,9 +52,7 @@ export async function GET(request: NextRequest) {
   const baseSansTva = collectee['0']?.base || 0
   const notes = [
     ...(baseSansTva ? [`Ventes à 0 % : ${euros(baseSansTva)} hors taxes à qualifier avant de les reporter (exportation, livraison dans un autre pays de l’Union européenne, exonération…). Aucune TVA n’est due dessus ici.`] : []),
-    ...(tva.enAttente ? ['Au réel simplifié agricole, la TVA de vos ventes est due quand vos clients paient : les montants ci-dessous suivent les paiements reçus sur la période, acomptes compris. La TVA de vos achats reste à leur date.'] : []),
-    ...(tva.enAttente?.tva ? [`${tva.enAttente.nombre > 1 ? `${tva.enAttente.nombre} ventes restent` : 'Une vente reste'} à encaisser en fin de période : ${euros(tva.enAttente.tva)} de TVA à déclarer quand ces sommes arriveront.`] : []),
-    ...(tva.enAttente ? ['Une vente notée payée sans date de règlement est comptée au jour de la vente : enregistrez ses règlements si le paiement est venu plus tard.'] : []),
+    ...notesEncaissement(tva, euros),
   ]
   const TAUX_CONNUS = new Set(['0', '2.1', '5.5', '10', '20'])
   // Taux exotiques (ex. 8,5 % DOM) : inclus dans la TVA collectée totale — on les

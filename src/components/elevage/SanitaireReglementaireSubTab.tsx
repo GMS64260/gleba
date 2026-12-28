@@ -513,6 +513,8 @@ export function SanitaireReglementaireSubTab({ year }: { year?: number } = {}) {
       if (!res.ok) return toast({ variant: 'destructive', title: 'Échéance non enregistrée', description: (await res.json()).error })
       setProOpen(false); await reload()
       toast({ title: 'Prophylaxie ajoutée à l’agenda' })
+    } catch {
+      toast({ variant: 'destructive', title: 'Échéance non enregistrée', description: 'Vérifiez votre connexion, puis réessayez.' })
     } finally {
       setIsSavingPro(false)
     }

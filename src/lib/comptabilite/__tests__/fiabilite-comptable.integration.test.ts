@@ -13,6 +13,7 @@ import { POST as avoirRoute } from '@/app/api/comptabilite/factures/route'
 import { GET as bilanRoute } from '@/app/api/comptabilite/bilan/route'
 import { GET as sourcesRoute } from '@/app/api/comptabilite/depenses/route'
 import { PATCH as corrigerVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { PATCH as corrigerConsommation } from '@/app/api/elevage/consommations-aliments/route'
 import { PATCH as modifierAbattage, POST as creerAbattage } from '@/app/api/elevage/abattages/route'
 import { PATCH as modifierRecolte } from '@/app/api/recoltes/[id]/route'
 import { createDepenseFromConsommationAliment, createDepenseFromLotAnimaux, upsertVenteFromReservationElevage } from '@/lib/auto-compta'
@@ -172,6 +173,49 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
     expect((await calculerStatsExercice(userId, 2026)).stats.depensesParModule.elevage).toBe(40)
     const lignes = (await appeler(sourcesRoute, 'comptabilite/depenses?year=2026')).data as Array<{ source: string; montant: number; prixUnitaire: number }>
     expect(lignes.filter((l) => l.source === 'ConsommationAliment').map((l) => [l.montant, l.prixUnitaire])).toEqual([[40, 1]])
+  })
+
+  // Contre-revue du 2026-12-28 : corriger la note d'une distribution de juin la passait au prix de décembre.
+  it('une consommation corrigée garde le prix du jour où elle a été notée', async () => {
+    const userId = await creerFerme()
+    const [orge, ble] = await Promise.all(['Orge', 'Blé'].map((nom) => prisma.aliment.create({ data: { id: `${nom}-${userId}`, nom, ownerUserId: userId, origine: 'prive', userStocks: { create: { userId, stock: 100, prix: nom === 'Orge' ? 1 : 3 } } } })))
+    const c = await prisma.consommationAliment.create({ data: { userId, alimentId: orge.id, date: jour('2026-06-01'), quantite: 40 } })
+    await createDepenseFromConsommationAliment(userId, c)
+    await prisma.userStockAliment.updateMany({ where: { userId, alimentId: orge.id }, data: { prix: 2 } })
+    const montant = async () => (await prisma.depenseManuelle.findFirstOrThrow({ where: { userId, sourceId: c.id } })).montant
+    const corriger = (corps: object) => appeler(corrigerConsommation, 'elevage/consommations-aliments', 'PATCH', { id: c.id, alimentId: orge.id, quantite: 40, date: '2026-06-01', ...corps })
+    await corriger({ notes: 'Ration du matin' })
+    expect(await montant()).toBe(40)
+    await corriger({ quantite: 30 })
+    expect(await montant()).toBe(30)
+    await corriger({ alimentId: ble.id })
+    expect(await montant()).toBe(120)
+  })
+
+  it('un aliment vaut le prix affiché, et un stock négatif ne vaut rien', async () => {
+    const userId = await creerFerme()
+    const creer = (nom: string, stock: object) => prisma.aliment.create({ data: { id: `${nom}-${userId}`, nom, ownerUserId: userId, origine: 'prive', userStocks: { create: { userId, ...stock } } } })
+    // Coût unitaire rempli une fois par une migration, prix corrigé depuis à l'écran.
+    await creer('Orge', { stock: 100, prix: 0.39, coutUnitaire: 390 })
+    await creer('Foin', { stock: -5, stockMin: 10, prix: 2 })
+    const { data } = await computeStocksUnifies(userId)
+    expect(Object.fromEntries(data.filter((s) => s.categorie === 'Aliments').map((s) => [s.nom, s.valeur]))).toEqual({ Orge: 39, Foin: 0 })
+  })
+
+  // Livrée en décembre dernier : ce que la réservation a écrit dans ces comptes n'en sort plus par un formulaire.
+  it.each([
+    ['prix vidé', { montant: null }], ['acompte ramené à zéro', { acompte: 0 }], ['remise déplacée', { dateLivraison: jour('2026-01-04') }],
+  ] as const)('réservation d’une année passée : %s, refusé', async (_cas, correction) => {
+    const userId = await creerFerme()
+    const reservation = { id: randomUUID(), statut: 'livree', acompte: 30, montant: 120, dateReservation: jour('2025-11-20'), dateLivraison: jour('2025-12-15') }
+    const enregistrer = (r: object) => prisma.$transaction((tx) => upsertVenteFromReservationElevage(tx, userId, r as typeof reservation))
+    const ecritures = async () => (await prisma.venteManuelle.findMany({ where: { userId }, orderBy: { montant: 'asc' }, select: { montant: true, date: true } })).map((v) => [v.montant, v.date.toISOString().slice(0, 10)])
+    vi.setSystemTime(new Date('2025-12-15T10:00:00.000Z'))
+    await enregistrer(reservation)
+    vi.setSystemTime(new Date('2026-12-24T10:00:00.000Z'))
+    await expect(enregistrer({ ...reservation, ...correction })).rejects.toThrow('dans vos comptes de 2025')
+    await enregistrer({ ...reservation, acquereurNom: 'Ferme voisine' })
+    expect(await ecritures()).toEqual([[30, '2025-11-20'], [90, '2025-12-15']])
   })
 
   it('C15 : un lot sans date d’arrivée garde son achat dans l’atelier Élevage', async () => {

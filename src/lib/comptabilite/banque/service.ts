@@ -77,9 +77,27 @@ export async function importerReleve(userId: string, compteId: string, texte: st
       })
       const parRef = new Map(existantes.map((o) => [o.referenceExterne, o]))
       const nouvelles: Prisma.OperationBancaireCreateManyInput[] = []
+      // Relevé « Montant ; Sens » importé avant le 2026-12-28 : ses achats étaient
+      // entrés en recettes. La même ligne, au montant opposé, est redressée ici
+      // si elle est libre ; ajoutée à côté, l'erreur serait restée.
+      const refsDuFichier = new Set(lignes.map((l) => l.reference))
+      const inversees = await db.operationBancaire.findMany({
+        where: { compteId, userId, famille: 'releve', date: { in: lignes.map((l) => l.date) }, montantCentimes: { in: lignes.map((l) => BigInt(-l.montantCentimes)) } },
+        include: { reglements: { where: { userId, annuleLe: null }, select: { id: true } }, virementsSortants: { select: { id: true } }, virementsEntrants: { select: { id: true } } },
+      })
+      const dejaRedressees = new Set<string>()
+      let corrigees = 0
       for (const l of lignes) {
         const ancienne = parRef.get(l.reference)
-        if (ancienne) {
+        const inversee = inversees.find((o) => !dejaRedressees.has(o.id) && o.montantCentimes === BigInt(-l.montantCentimes) && o.libelle === l.libelle
+          && o.date.getTime() === l.date.getTime() && (o.referenceExterne === l.reference || (!ancienne && !refsDuFichier.has(o.referenceExterne))))
+        if (inversee) {
+          if (inversee.reglements.length || inversee.virementsSortants.length || inversee.virementsEntrants.length)
+            throw new ErreurReglement(`La ligne « ${l.libelle.slice(0, 80)} » du ${formatJourPiece(l.date)} avait été importée dans l’autre sens et elle est rapprochée. Défaites d’abord ce rapprochement, puis relancez l’import : elle sera redressée.`)
+          await db.operationBancaire.update({ where: { id: inversee.id, userId }, data: { montantCentimes: BigInt(l.montantCentimes), brutCentimes: BigInt(l.montantCentimes), referenceExterne: l.reference } })
+          dejaRedressees.add(inversee.id)
+          corrigees++
+        } else if (ancienne) {
           if (
             ancienne.montantCentimes !== BigInt(l.montantCentimes) ||
             ancienne.libelle !== l.libelle ||
@@ -102,7 +120,7 @@ export async function importerReleve(userId: string, compteId: string, texte: st
       const resultat = nouvelles.length
         ? await db.operationBancaire.createMany({ data: nouvelles })
         : { count: 0 }
-      return { importees: resultat.count, dejaPresentes: lignes.length - resultat.count }
+      return { importees: resultat.count, dejaPresentes: lignes.length - resultat.count - corrigees, corrigees }
     },
     { timeout: 30000 },
   )
@@ -163,9 +181,11 @@ export async function defaireRapprochement(userId: string, reglementId: string, 
     if (!r?.operationBancaire)
       throw new ErreurReglement('Ce rapprochement a déjà changé. Actualisez les mouvements.', 404)
     const trace = `Rapprochement défait le ${formatJourPiece(new Date())} : ligne bancaire « ${r.operationBancaire.libelle.slice(0, 120)} » du ${formatJourPiece(r.operationBancaire.date)}.`
+    // La note du règlement passe avant la trace : c'est elle qui se raccourcit.
+    const place = 2000 - (r.notes ? r.notes.length + 1 : 0)
     return db.reglement.update({
       where: { id: r.id, userId },
-      data: { operationBancaireId: null, partieBancaire: 'principal', notes: [r.notes, trace].filter(Boolean).join('\n').slice(-2000) },
+      data: { operationBancaireId: null, partieBancaire: 'principal', notes: [r.notes, place > 0 ? trace.slice(0, place) : null].filter(Boolean).join('\n') },
     })
   })
   invalidateKpi(userId)

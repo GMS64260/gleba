@@ -20,11 +20,11 @@ function signalerMiseAJour(source: string) {
   window.dispatchEvent(new CustomEvent("gleba:irrigation-updated", { detail: { source } }))
 }
 
-async function patch(corps: Record<string, unknown>, erreurParDefaut: string) {
+async function envoyer(corps: Record<string, unknown>, erreurParDefaut: string, methode: "PATCH" | "POST" = "PATCH") {
   // Coupure réseau : « Failed to fetch » du navigateur, en anglais, devient
   // un message lisible.
   const res = await fetch("/api/cultures/irriguer", {
-    method: "PATCH",
+    method: methode,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(corps),
   }).catch(() => {
@@ -46,9 +46,12 @@ export async function noterArrosage(
   source = "noter-arrosage",
 ): Promise<Resultat<{ annulation: AnnulationArrosage }>> {
   try {
-    const r = await patch(
+    const r = await envoyer(
       { cultureIds, marquerArrosage: true, notes: notes?.trim() || null, ...(litres ? { litres } : {}) },
       "Impossible de noter l'arrosage",
+      // Avec ses litres, une intervention est créée : seul un POST porte la clé
+      // qui empêche un second essai de compter deux fois les mêmes litres.
+      litres ? "POST" : "PATCH",
     )
     signalerMiseAJour(source)
     if (litres) return { ok: true, annulation: { interventionId: r.interventionId } }
@@ -61,7 +64,7 @@ export async function noterArrosage(
 /** Inverse exact de `noterArrosage` (bouton « Annuler » du toast). */
 export async function annulerArrosage(annulation: AnnulationArrosage): Promise<Resultat<object>> {
   try {
-    await patch({ annulerArrosage: true, ...annulation }, "Impossible d'annuler l'arrosage")
+    await envoyer({ annulerArrosage: true, ...annulation }, "Impossible d'annuler l'arrosage")
     signalerMiseAJour("annuler-arrosage")
     return { ok: true }
   } catch (e) {

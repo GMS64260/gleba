@@ -47,7 +47,8 @@ import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { LigneArrosage, LigneTache } from "@/components/potager/LigneTache"
 import { SaisieArrosage } from "@/components/potager/SaisieArrosage"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { formatNombre } from "@/lib/format-utils"
+import { formatNombre, todayLocalISO } from "@/lib/format-utils"
+import { jourLocalISO } from "@/lib/jour-civil"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 interface TacheItem {
@@ -127,9 +128,10 @@ function TachesContent() {
     }
   }, [weekOffset, anneeChoisie])
 
-  // Créer les strings ISO une seule fois pour éviter les re-renders
-  const startIso = React.useMemo(() => weekStart.toISOString(), [weekStart])
-  const endIso = React.useMemo(() => weekEnd.toISOString(), [weekEnd])
+  // Jours civils de la ferme : l'instant du lundi minuit, à l'ouest de Paris,
+  // laissait dehors les semis du lundi (contre-revue du 2026-12-28).
+  const startIso = React.useMemo(() => jourLocalISO(weekStart), [weekStart])
+  const endIso = React.useMemo(() => jourLocalISO(weekEnd), [weekEnd])
 
   // `silencieux` : recharger sans remplacer la page par le squelette (arrosage
   // noté avec sa quantité : on reste à sa place dans la liste).
@@ -206,8 +208,9 @@ function TachesContent() {
           body: JSON.stringify({
             cultureId,
             especeId,
-            date: new Date().toISOString(),
+            date: todayLocalISO(),
             quantite,
+            uniteAttendue: pendingAction?.unite,
           }),
         })
         if (!recolteRes.ok) {

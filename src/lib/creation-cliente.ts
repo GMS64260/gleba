@@ -9,20 +9,27 @@
  * réponse au lieu de créer. Une fois répondue, la clé est oubliée : deux
  * saisies voulues, même identiques, restent deux saisies.
  *
+ * Une clé restée sans réponse peut servir longtemps après : la seconde cagette
+ * de 12 kg reprenait celle de la première, et l'écran l'annonçait enregistrée
+ * alors que rien n'était ajouté (contre-revue du 2026-12-28). Quand le serveur
+ * rend une réponse déjà donnée, `encoreUne` demande donc si c'est la même.
+ *
  * `SessionProvider` l'installe une fois pour tous les écrans.
  */
 export const ENTETE_CLE_CREATION = 'x-cle-creation'
 /** Posé par le serveur quand la clé attend encore son résultat : l'écran la garde. */
 export const ENTETE_CREATION_EN_COURS = 'x-creation-en-cours'
+/** Posé par le serveur quand il rend la réponse d'un envoi précédent : l'instant de cet envoi. */
+export const ENTETE_DEJA_CREE = 'x-creation-deja-faite'
 /** Le premier envoi est enregistré, et celui-ci dit autre chose. */
 export const DEJA_ENREGISTRE = 'DEJA_ENREGISTRE'
 
 type Envoi = { cle: string; corps: unknown; enVol: boolean }
 
-export function avecCleDeCreation(brut: typeof fetch): typeof fetch {
+export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date) => Promise<boolean> = async () => false): typeof fetch {
   /** Envois sans réponse, par adresse. */
   const sansReponse = new Map<string, Envoi[]>()
-  return async (entree, init) => {
+  const envoyer: typeof fetch = async (entree, init) => {
     if (typeof entree !== 'string' || !entree.startsWith('/api/') || entree.startsWith('/api/auth/') || init?.method?.toUpperCase() !== 'POST') return brut(entree, init)
     const chemin = entree.split('?')[0]
     const envois = sansReponse.get(chemin) ?? []
@@ -35,15 +42,19 @@ export function avecCleDeCreation(brut: typeof fetch): typeof fetch {
     Object.assign(envoi, { corps: init.body, enVol: true })
     const headers = new Headers(init.headers)
     headers.set(ENTETE_CLE_CREATION, envoi.cle)
+    let reponse: Response
     let repondu = false
     try {
-      const reponse = await brut(entree, { ...init, headers })
+      reponse = await brut(entree, { ...init, headers })
       // 502, 504 : la passerelle a lâché, la création a pu aboutir derrière elle.
       repondu = reponse.status < 500 && !reponse.headers.has(ENTETE_CREATION_EN_COURS)
-      return reponse
     } finally {
       envoi.enVol = false
       if (repondu) envois.splice(envois.indexOf(envoi), 1)
     }
+    const premier = reponse.headers.get(ENTETE_DEJA_CREE)
+    // La clé est oubliée : le nouvel envoi en porte une autre.
+    return premier && (await encoreUne(new Date(premier))) ? envoyer(entree, init) : reponse
   }
+  return envoyer
 }

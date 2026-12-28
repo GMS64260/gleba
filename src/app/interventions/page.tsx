@@ -41,6 +41,8 @@ import { AppHeader } from "@/components/shell/AppHeader"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
 import { libelleCulture } from "@/lib/cultures/label"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { CHAMPS_SEMENCES_VIDES, ErreurChampIntervention, UtilisationPhytoFields, type ErreurSaisieIntervention } from "@/components/phyto/UtilisationPhytoFields"
 import { refusUtilisation, UTILISATION_SEMIS_TRAITE, UTILISATION_TRAITEMENT_SEMENCES } from "@/lib/tracabilite/utilisation-semences"
 import { ZntFieldset } from "@/components/phyto/ZntFieldset"
@@ -514,30 +516,16 @@ export default function InterventionsPage() {
   // Data fetching
   // ============================================================
 
-  const fetchReferenceData = React.useCallback(async () => {
-    try {
-      const [cultRes, plRes] = await Promise.all([
-        fetch("/api/cultures?pageSize=500"),
-        fetch("/api/planches?pageSize=500"),
-      ])
-      if (cultRes.ok) {
-        const data = await cultRes.json()
-        setCultures(data.data || data || [])
-      }
-      if (plRes.ok) {
-        const data = await plRes.json()
-        setPlanches(data.data || data || [])
-      }
-    } catch {
-      // Non-blocking - reference data is optional
-    }
-  }, [])
+  // Planche absente de la liste (non lue, ou au-delà de 500) : son nom enregistré, jamais son identifiant.
+  const nomPlancheOuverte = (ref: string) => (editingIntervention?.plancheId && valeurOptionPlancheRef(editingIntervention.plancheId, planches) === ref ? editingIntervention.plancheNom : null) ?? "Planche enregistrée"
 
-  React.useEffect(() => {
-    if (session?.user) {
-      fetchReferenceData()
-    }
-  }, [session?.user, fetchReferenceData])
+  const connecte = !!session?.user
+  const listes = useListesDeChoix(React.useCallback(async () => connecte
+    ? lireListesDeChoix({
+        "cultures": { url: "/api/cultures?pageSize=500", recevoir: (json) => setCultures(lignesDe<Culture>(json)) },
+        "planches": { url: "/api/planches?pageSize=500", recevoir: (json) => setPlanches(lignesDe<Planche>(json)) },
+      })
+    : [], [connecte]))
 
   // ============================================================
   // Actions
@@ -730,7 +718,7 @@ export default function InterventionsPage() {
         body: JSON.stringify({
           id: intervention.id,
           fait: true,
-          date: new Date().toISOString(),
+          date: todayLocalISO(),
         }),
       })
       if (res.ok) {
@@ -1075,6 +1063,8 @@ export default function InterventionsPage() {
                     </div>
                   </div>
 
+                  <ListesNonLues listes={listes} />
+
                   {/* Row 2: Culture, Planche */}
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
@@ -1088,6 +1078,10 @@ export default function InterventionsPage() {
                         className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                       >
                         <option value="">-- Aucune --</option>
+                        {/* Liste non lue, ou de plus de 500 cultures : la valeur enregistrée reste affichée. */}
+                        {form.cultureId && !cultures.some((c) => String(c.id) === form.cultureId) && (
+                          <option value={form.cultureId}>Culture n° {form.cultureId}</option>
+                        )}
                         {cultures.map((c) => (
                           <option key={c.id} value={c.id}>
                             {libelleCultureUnique(c)}
@@ -1107,6 +1101,9 @@ export default function InterventionsPage() {
                         className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                       >
                         <option value="">-- Aucune --</option>
+                        {form.plancheId && !planches.some((p) => p.id === form.plancheId) && (
+                          <option value={form.plancheId}>{nomPlancheOuverte(form.plancheId)}</option>
+                        )}
                         {planches.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.nom || p.id}

@@ -107,7 +107,8 @@ export default function EditITPPage() {
 
   const [isLoading, setIsLoading] = React.useState(true)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
-  const [especes, setEspeces] = React.useState<Espece[]>([])
+  /** `null` : la liste n'a pas pu être lue. */
+  const [especes, setEspeces] = React.useState<Espece[] | null>([])
   // Zone de l'exploitation : sert à dire, sous les semaines de la source, ce
   // que la planification appliquera réellement (une seule vérité, énoncée).
   const [zoneUser, setZoneUser] = React.useState<ZoneClimat | null>(null)
@@ -137,10 +138,9 @@ export default function EditITPPage() {
           setZoneUser((climat?.zone ?? null) as ZoneClimat | null)
         }
 
-        if (especesRes.ok) {
-          const especesData = await especesRes.json()
-          setEspeces(especesData.data)
-        }
+        // Sans la liste, l'espèce enregistrée reste choisie : « Aucune » s'affichait à sa place.
+        const especesLues = especesRes.ok ? await especesRes.json().catch(() => null) : null
+        setEspeces(Array.isArray(especesLues?.data) ? especesLues.data : null)
 
         if (!itpRes.ok) {
           throw new Error("ITP non trouve")
@@ -488,13 +488,17 @@ export default function EditITPPage() {
                           onChange={(e) => field.onChange(e.target.value || null)}
                         >
                           <option value="">Aucune</option>
-                          {especes.map((espece) => (
+                          {field.value && !(especes ?? []).some((e) => e.id === field.value) && (
+                            <option value={field.value}>{field.value}</option>
+                          )}
+                          {(especes ?? []).map((espece) => (
                             <option key={espece.id} value={espece.id}>
                               {espece.nom ?? espece.id} {espece.famille ? `(${espece.famille.id})` : ""}
                             </option>
                           ))}
                         </SelectNatif>
                       </FormControl>
+                      {especes === null && <p role="alert" className="text-sm text-amber-800">La liste des espèces n’a pas pu être chargée. L’espèce enregistrée reste choisie ; rechargez la page pour en changer.</p>}
                       <FormMessage />
                     </FormItem>
                   )}

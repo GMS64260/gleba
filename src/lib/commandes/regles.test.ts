@@ -18,14 +18,26 @@ describe('quantité commandée', () => {
 })
 
 describe('reste à servir après un bon', () => {
-  const commande = [{ quantite: 30, unite: 'kg' }, { quantite: 12, unite: 'piece' }]
-  it('nomme ce que le bon ne livre pas, unité par unité', () => {
-    expect(resteAServir(commande, [{ quantite: 3, unite: 'kg' }, { quantite: 12, unite: 'pièces' }])).toEqual([{ unite: 'kg', quantite: 27 }])
-    expect(resteAServir(commande, [{ quantite: 20, unite: 'kg' }, { quantite: 10, unite: 'kg' }])).toEqual([{ unite: 'piece', quantite: 12 }])
+  const ligne = (produit: string, quantite: number, unite: string) => ({ produit, quantite, unite })
+  const commande = [ligne('Carotte', 30, 'kg'), ligne('Laitue', 12, 'piece')]
+  const rien = { reste: [], nonComparees: [] }
+  it('nomme ce que le bon ne livre pas, produit par produit', () => {
+    expect(resteAServir(commande, [ligne('Carotte', 3, 'kg'), ligne('Laitue', 12, 'pièces')])).toEqual({ reste: [ligne('Carotte', 27, 'kg')], nonComparees: [] })
+    expect(resteAServir(commande, [ligne('Carotte', 20, 'kg'), ligne('Carotte', 10, 'kg')])).toEqual({ reste: [ligne('Laitue', 12, 'piece')], nonComparees: [] })
   })
-  it('un bon complet, plus généreux ou d’une unité inconnue ne laisse rien', () => {
-    expect(resteAServir(commande, [{ quantite: 30.5, unite: 'kg' }, { quantite: 12, unite: 'pièce' }])).toEqual([])
-    expect(resteAServir(commande, [{ quantite: 2, unite: 'cagette' }])).toEqual([])
-    expect(resteAServir([{ quantite: 0.3, unite: 'kg' }], [{ quantite: 0.1, unite: 'kg' }, { quantite: 0.2, unite: 'kg' }])).toEqual([])
+  it('ne laisse rien après un bon complet ou plus généreux', () => {
+    expect(resteAServir(commande, [ligne('Carotte', 30.5, 'kg'), ligne('Laitue', 12, 'pièce')])).toEqual(rien)
+    expect(resteAServir([ligne('Carotte', 0.3, 'kg')], [ligne('Carotte', 0.1, 'kg'), ligne('Carotte', 0.2, 'kg')])).toEqual(rien)
+  })
+  // Revue du 2026-12-28 : 30 kg de carottes et 12 kg de tomates commandés, 42 kg de
+  // carottes livrés, la commande se soldait sans un mot.
+  it('un produit livré en trop n’en remplace pas un autre dans la même unité', () => {
+    const deux = [ligne('Carotte', 30, 'kg'), ligne('Tomate', 12, 'kg')]
+    expect(resteAServir(deux, [ligne('Carotte', 42, 'kg')]).reste).toEqual([ligne('Tomate', 12, 'kg')])
+    // Libellé que Gleba ne rapproche d'aucun produit : il sert ce qui manque dans son unité.
+    expect(resteAServir(deux, [ligne('Carotte', 30, 'kg'), ligne('Panier de saison', 12, 'kg')]).reste).toEqual([])
+  })
+  it('une unité inconnue se dit, au lieu de tout déclarer servi', () => {
+    expect(resteAServir(commande, [ligne('Carotte', 2, 'cagette')])).toEqual({ reste: commande, nonComparees: [ligne('Carotte', 2, 'cagette')] })
   })
 })

@@ -43,6 +43,12 @@ import { alerteSaisonCulture } from "@/lib/cultures/saison-culture"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { formatNombre } from "@/lib/format-utils"
 
+/**
+ * Le catalogue va de 2 cm (phacélie, roquette) à 3 m (ricin) : une borne plus
+ * étroite refusait la valeur que l'assistant venait de reprendre (revue du 2026-12-28).
+ */
+export const BORNES_ESPACEMENT_CM = { min: 1, max: 1000 }
+
 type DateMode = "calculated" | "manual"
 
 const ANNEE_MIN = 2020
@@ -754,8 +760,7 @@ export function AssistantStepDates({
           </div>
           <ChampNombre entier
             id="espacement"
-            min={5}
-            max={200}
+            {...BORNES_ESPACEMENT_CM}
             value={culture.espacement || ''}
             onChange={(e) => {
               setEspacementModifie(true)

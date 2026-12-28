@@ -111,6 +111,8 @@ interface Colonnes {
   credit: number
   ref: number
   sens: number
+  /** « Type » ou « Nature » : ne dit débit ou crédit que dans certains fichiers. */
+  type: number
   devises: number[]
 }
 function reperer(noms: string[]): Colonnes | null {
@@ -162,12 +164,13 @@ function reperer(noms: string[]): Colonnes | null {
     if (debit < 0) debit = noms.findIndex(avecDevise('debit'))
     if (credit < 0) credit = noms.findIndex(avecDevise('credit'))
   }
-  const sens = exact('sens', 'sensoperation', 'sensdeloperation', 'sensdumouvement', 'debitcredit', 'debitoucredit', 'dc', 'type', 'typeoperation', 'typedoperation', 'nature')
+  const sens = exact('sens', 'sensoperation', 'sensdeloperation', 'sensdumouvement', 'debitcredit', 'debitoucredit', 'dc')
+  const type = exact('type', 'typeoperation', 'typedoperation', 'nature')
   const ref = exact('reference', 'id', 'identifiant', 'referenceoperation')
   if (date < 0 || libelle < 0 || (montant < 0 && (debit < 0 || credit < 0))) return null
   const devises = noms.flatMap((v, i) =>
     /^(?:devise|monnaie|currency|currencycode|(?:code|sigle)(?:de(?:la)?)?(?:devise|monnaie)|devise(?:du|de)?(?:compte|montant)|codeiso)$/.test(v) ? [i] : [])
-  return { date, libelle, montant, debit, credit, ref, sens, devises }
+  return { date, libelle, montant, debit, credit, ref, sens, type, devises }
 }
 /** « Débit », « D », « - » : sortie ; « Crédit », « C », « + » : entrée ; toute autre valeur ne dit rien du sens. */
 function lireSens(cellule: string): -1 | 1 | 0 {
@@ -176,6 +179,9 @@ function lireSens(cellule: string): -1 | 1 | 0 {
   if (/^[-−–]$/.test(brut) || /^(?:d|db|dr|debit|debiteur|sortie|depense|paiementemis|retrait)$/.test(mot)) return -1
   if (brut === '+' || /^(?:c|cr|credit|crediteur|entree|recette|depot)$/.test(mot)) return 1
   return 0
+}
+const estMontant = (cellule: string) => {
+  try { lireMontantReleve(cellule); return true } catch { return false }
 }
 function trouverEntete(texte: string) {
   const premiere = texte.split(/\r?\n/, 1)[0] ?? ''
@@ -218,7 +224,8 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
     throw new ErreurReglement('Le relevé doit faire moins de 1 Mo.', 413)
   texte = texte.replace(/^﻿/, '')
   const { rows, entete, colonnes } = trouverEntete(texte)
-  const { date, libelle, montant, debit, credit, ref, sens, devises: colonnesDevise } = colonnes
+  const { date, libelle, montant, ref, devises: colonnesDevise } = colonnes
+  let { debit, credit } = colonnes
   const largeur = rows[entete].length
   const montants = montant >= 0 ? [montant] : [debit, credit]
   const vide = (row: string[], i: number) => !(row[i] ?? '').trim()
@@ -232,6 +239,18 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
     .filter(({ row }) => !(vide(row, date) && montants.every((i) => vide(row, i))))
   if (!operations.length || operations.length > 5000)
     throw new ErreurReglement('Le relevé doit contenir de 1 à 5 000 opérations.', 400)
+  // « Débiteur ; Créditeur » s'écrit comme « Débit EUR ; Crédit EUR » : des noms
+  // de personnes n'y sont pas des montants.
+  const nommeUnePersonne = (i: number) => montant >= 0 && i >= 0 && /^(?:debit|credit)eurs?$/.test(normaliser(rows[entete][i]))
+    && operations.some(({ row }) => !vide(row, i) && !estMontant(row[i]))
+  if (nommeUnePersonne(debit) || nommeUnePersonne(credit)) debit = credit = -1
+  // Des montants déjà signés font foi. « Carte », « Retrait » ou « Crédit » (un
+  // prêt) dans une colonne Type retournaient sinon leur signe : elle n'est lue
+  // que si toutes ses cellules disent débit ou crédit, et qu'aucun montant n'est négatif.
+  const montantsSignes = montant >= 0 && operations.some(({ row }) => /^\s*[-−]/.test(row[montant] ?? ''))
+  const typeDitLeSens = colonnes.sens < 0 && colonnes.type >= 0 && montant >= 0 && !montantsSignes
+    && operations.every(({ row }) => /^(?:d|db|dr|debit|c|cr|credit)$/.test(normaliser(row[colonnes.type] ?? '')))
+  const sens = colonnes.sens >= 0 ? colonnes.sens : typeDitLeSens ? colonnes.type : -1
   const repetitions = new Map<string, number>()
   const references = new Map<string, string>()
   return operations.map(({ row: brute, numero }) => {
@@ -254,6 +273,9 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
       if (montant >= 0 && row[montant].trim()) {
         const lu = lireMontantReleve(row[montant])
         const signe = Math.sign(cents) || (sens >= 0 ? lireSens(row[sens]) : 0)
+        // « 45,60 ; DBIT » entrait en recette : un sens illisible ne se devine pas.
+        if (!signe && sens >= 0 && !montantsSignes)
+          throw new ErreurReglement(vide(row, sens) ? 'Le sens manque : Débit ou Crédit est attendu.' : 'Le sens « ' + row[sens].trim().slice(0, 40) + ' » n’est pas reconnu : Débit ou Crédit est attendu.', 400)
         // Un montant signé dans l'autre sens, ou différent du débit ou du crédit
         // de sa ligne, ne se devine pas : rien n'est importé.
         if ((cents && Math.abs(cents) !== Math.abs(lu)) || (signe > 0 && lu < 0))

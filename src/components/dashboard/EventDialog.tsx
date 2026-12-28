@@ -162,7 +162,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
       }
 
       setLoading(true)
-      const resultat = await noterRecolte({ cultureId: event.id, especeId: event.especeId }, parsedQuantite, new Date(dateRecolte))
+      const resultat = await noterRecolte({ cultureId: event.id, especeId: event.especeId }, parsedQuantite, dateRecolte)
       setLoading(false)
       if (!resultat.ok) {
         // Le refus du serveur dit quoi corriger (récolte avant la plantation, cmv2r19al).
@@ -195,7 +195,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             fait: !event.fait,
-            dateEffective: !event.fait ? new Date().toISOString() : null,
+            dateEffective: !event.fait ? jourLocalISO(new Date()) : null,
             notes: !event.fait ? notes.trim() || null : null,
           }),
         })

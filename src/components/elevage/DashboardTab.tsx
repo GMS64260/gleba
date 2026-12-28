@@ -5,7 +5,7 @@
  * Stats, alertes, graphiques, et soins à planifier
  */
 
-import { jourAffiche } from "@/lib/jour-civil"
+import { jourAffiche, jourLocalISO } from "@/lib/jour-civil"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
 import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
@@ -345,7 +345,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
       // QA 2026-09-28 — deux traitements en retard de 35 et 40 jours avaient
       // disparu des priorités : la fenêtre de 30 jours les excluait. `retards=1`
       // ramène tout soin planifié non fait antérieur à la fenêtre.
-      const res = await fetch(`/api/elevage/taches?start=${debut.toISOString()}&end=${fin.toISOString()}&retards=1`)
+      const res = await fetch(`/api/elevage/taches?start=${jourLocalISO(debut)}&end=${jourLocalISO(fin)}&retards=1`)
       if (res.ok) {
         const result = await res.json()
         // Une injection annulée n'est pas à faire (même périmètre que les
@@ -414,7 +414,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
           soin.injectionId
             ? validerSoin(`/api/elevage/soins/${soin.id}/injections`,
                 { injectionId: soin.injectionId, statut: 'realisee', dateRealisee: new Date().toISOString() }, libelleSoin(soin), garder)
-            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: new Date().toISOString() }, libelleSoin(soin), garder)
+            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: jourLocalISO(new Date()) }, libelleSoin(soin), garder)
         )
       )
       const res = resultats.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
@@ -468,7 +468,13 @@ export function DashboardTab({ year }: DashboardTabProps) {
       toast({ title: `${json.updated ?? ids.length} soin(s) reporté(s) ${libelle}`, description: noteInjections })
       fetchSoins()
     } catch (e) {
-      toast({ variant: 'destructive', title: 'Report impossible', description: e instanceof Error ? e.message : undefined })
+      const coupee = e instanceof TypeError
+      toast({
+        variant: 'destructive',
+        title: coupee ? 'Réponse non reçue' : 'Report impossible',
+        description: coupee ? 'Le report a pu être enregistré : vérifiez les dates de la liste avant de recommencer.' : e instanceof Error ? e.message : undefined,
+      })
+      if (coupee) fetchSoins()
     }
   }
   const bulkSoinsReport = (days: number) => reporterSoins({ days }, `de ${days} jour(s)`)

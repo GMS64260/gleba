@@ -5,6 +5,7 @@
  * Bilan, Analyse, Export
  */
 
+import { notesEncaissement } from '@/lib/comptabilite/notes-tva'
 import { formatJourPiece } from "@/lib/facture-regles"
 import { celluleCsv } from "@/lib/csv-cellule"
 import { MODULE_COMPTA_LABELS, type ModuleCompta } from "@/lib/comptabilite/modules"
@@ -185,6 +186,9 @@ interface TVAData {
   regimeTva?: string | null
   /** Réel simplifié agricole : ventes pas encore payées, TVA à déclarer plus tard. */
   enAttente?: { base: number; tva: number; nombre: number } | null
+  /** La période a des jours où la TVA se déclare quand le client paie. */
+  aLEncaissement?: boolean
+  dejaDeclarables?: { tva: number; ventes: Array<{ libelle: string; date: string; tva: number }> } | null
   details: {
     nbVentes: number
     nbFactures: number
@@ -292,6 +296,7 @@ export default function RapportsPage() {
   const [tvaData, setTvaData] = React.useState<TVAData | null>(null)
   // Au réel simplifié agricole, la déclaration n'est pas la CA3 : le bouton ne la nomme pas.
   const aideTva = declarationTva(tvaData?.regimeTva).court
+  const notesTva = tvaData ? notesEncaissement({ aLEncaissement: tvaData.aLEncaissement === true, enAttente: tvaData.enAttente ?? null, dejaDeclarables: tvaData.dejaDeclarables ?? null }, formatMontant) : []
   const [erreurTva, setErreurTva] = React.useState('')
   const [selectedTrimestre, setSelectedTrimestre] = React.useState<string>("all")
 
@@ -1202,7 +1207,7 @@ export default function RapportsPage() {
                     <Card className="border-green-200 bg-green-50">
                       <CardHeader className="pb-2">
                         <CardTitle className="text-sm text-green-700">TVA Collectée</CardTitle>
-                        <CardDescription className="text-xs text-green-600">{tvaData.enAttente ? 'Sur les ventes encaissées' : 'Sur les ventes'}</CardDescription>
+                        <CardDescription className="text-xs text-green-600">{tvaData.aLEncaissement ? 'Sur les ventes encaissées' : 'Sur les ventes'}</CardDescription>
                       </CardHeader>
                       <CardContent>
                         <p className="text-2xl font-bold text-green-700">{formatMontant(tvaData.collectee.total)}</p>
@@ -1235,15 +1240,9 @@ export default function RapportsPage() {
                     </Card>
                   </div>
 
-                  {tvaData.enAttente && (
-                    <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-                      <p>
-                        Au réel simplifié agricole, la TVA de vos ventes est due quand vos clients paient.
-                        {tvaData.enAttente.tva > 0
-                          ? ` ${formatMontant(tvaData.enAttente.tva)} restent à déclarer sur ${tvaData.enAttente.nombre > 1 ? `${tvaData.enAttente.nombre} ventes à encaisser` : 'une vente à encaisser'} en fin de période.`
-                          : ' Toutes les ventes de la période sont encaissées.'}
-                      </p>
-                      <p className="mt-1 text-xs">Une vente notée payée sans date de règlement compte au jour de la vente.</p>
+                  {notesTva.length > 0 && (
+                    <div className="space-y-1 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+                      {notesTva.map((note) => <p key={note}>{note}</p>)}
                     </div>
                   )}
 

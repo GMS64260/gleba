@@ -9,6 +9,7 @@
  * comme les espèces/variétés.
  */
 
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { NextRequest, NextResponse } from "next/server"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
@@ -41,7 +42,7 @@ export async function GET() {
 }
 
 // POST — création (admin → Gleba officiel ; user → perso proposé/privé).
-export async function POST(request: NextRequest) {
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   const isAdmin = session!.user.role === "ADMIN"
@@ -91,3 +92,6 @@ export async function POST(request: NextRequest) {
     )
   }
 }
+
+// Réponse perdue puis renvoi : la première fiche est rendue, sans doublon (`creation-rejouable`).
+export const POST = creationRejouable(creer)

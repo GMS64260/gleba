@@ -11,6 +11,7 @@ import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { formatNombre } from '@/lib/format-utils'
 import { anneeCivile } from '@/lib/jour-civil'
+import { Label } from '@/components/ui/label'
 
 interface PlancheHistoryProps {
   plancheId: string
@@ -97,7 +98,7 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
     <div className="space-y-6">
       {/* Filtre par annee */}
       <div className="flex items-center gap-2">
-        <label className="text-sm font-medium text-slate-700">Année :</label>
+        <Label className="text-sm font-medium text-slate-700">Année :</Label>
         <select
           value={selectedYear}
           onChange={(e) => setSelectedYear(e.target.value === 'all' ? 'all' : Number(e.target.value))}

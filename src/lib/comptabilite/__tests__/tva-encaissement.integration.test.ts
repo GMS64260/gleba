@@ -89,14 +89,61 @@ describe.skipIf(!active)('TVA à l’encaissement du réel simplifié agricole',
     expect((await f.annee(2026)).collectee).toMatchObject({ total: -5.5, baseTotal: -100 })
   })
 
-  it('un règlement annulé l’année suivante retire sa TVA à ce moment-là, pas avant', async () => {
+  it('un paiement rejeté l’année suivante retire sa TVA à ce moment-là, pas avant', async () => {
     const f = await ferme()
     const facture = await f.facturer('2025-06-15')
     const r = await f.regler(facture.id, 105.5, '2025-06-20')
-    await annulerReglement(f.userId, f.userId, r.id, 'Chèque sans provision')
+    await annulerReglement(f.userId, f.userId, r.id, 'Chèque sans provision', 'rejet')
     const annuleLe = (await prisma.reglement.findUniqueOrThrow({ where: { id: r.id } })).annuleLe!
     expect((await f.annee(2025)).collectee.total).toBe(5.5)
     expect((await f.annee(annuleLe.getFullYear())).collectee.total).toBe(-5.5)
+  })
+
+  // 1 055 € saisis pour 105,50 € : corrigée en janvier, la saisie laissait sa TVA dans l'année d'avant.
+  it('une erreur de saisie corrigée ne compte à aucune date', async () => {
+    const f = await ferme()
+    const facture = await f.facturer('2025-06-15')
+    const r = await f.regler(facture.id, 105.5, '2025-06-20')
+    await annulerReglement(f.userId, f.userId, r.id, 'Payé en fait en janvier')
+    await f.regler(facture.id, 105.5, '2026-01-10')
+    const annuleLe = (await prisma.reglement.findUniqueOrThrow({ where: { id: r.id } })).annuleLe!
+    expect((await f.annee(2025)).collectee.total).toBe(0)
+    expect((await f.annee(2026)).collectee.total).toBe(5.5)
+    if (annuleLe.getFullYear() !== 2026) expect((await f.annee(annuleLe.getFullYear())).collectee.total).toBe(0)
+  })
+
+  it('l’option pour les débits ne déplace pas la TVA des ventes d’avant', async () => {
+    const f = await ferme('reel-simplifie', true)
+    await prisma.exploitation.update({ where: { userId: f.userId }, data: { optionTvaDebitsHistorique: [{ du: '2026-01-01', option: true }] } })
+    const vente = (date: string) => prisma.venteManuelle.create({ data: { userId: f.userId, categorie: 'legumes', description: 'Panier', date: jour(date), montant: 105.5, montantHT: 100, montantTVA: 5.5, tauxTVA: 5.5, paye: false } })
+    const avant = await vente('2025-12-15')
+    await vente('2026-02-01')
+    // Décembre reste dû au paiement ; février se déclare à sa date.
+    expect((await f.annee(2025)).collectee.total).toBe(0)
+    expect(await f.annee(2026)).toMatchObject({ collectee: { total: 5.5 }, aLEncaissement: false })
+    await f.regler(avant.id, 105.5, '2026-03-01', 'VenteManuelle')
+    expect((await f.annee(2026)).collectee.total).toBe(11)
+    // Arrêtée ensuite : ce qui a été déclaré à sa date n'est pas déclaré deux fois.
+    await prisma.exploitation.update({ where: { userId: f.userId }, data: { optionTvaDebits: false, optionTvaDebitsHistorique: [{ du: '2026-01-01', option: true }, { du: '2026-12-01', option: false }] } })
+    expect((await f.annee(2026)).collectee.total).toBe(11)
+  })
+
+  it('nomme les ventes d’avant la période que l’ancienne aide comptait déjà', async () => {
+    const f = await ferme()
+    const facture = await f.facturer('2025-12-15')
+    await f.regler(facture.id, 105.5, '2026-01-10')
+    const t = await f.annee(2026)
+    expect(t.dejaDeclarables).toEqual({ tva: 5.5, ventes: [{ libelle: `Facture ${facture.numero}`, date: '2025-12-15', tva: 5.5 }] })
+    expect((await f.annee(2025)).dejaDeclarables).toBeNull()
+    const csv = await (await aideTva(new NextRequest('http://localhost/api/comptabilite/tva/ca3?year=2026&format=csv'))).text()
+    expect(csv).toContain('si vous l’aviez déjà déclarée ainsi, retirez-la')
+  })
+
+  it('une vente faite et payée depuis la nouvelle règle n’est pas signalée', async () => {
+    const f = await ferme()
+    const facture = await f.facturer('2027-01-05')
+    await prisma.facture.update({ where: { id: facture.id }, data: { statut: 'payee', datePaiement: jour('2028-01-10') } })
+    expect(await f.annee(2028)).toMatchObject({ collectee: { total: 5.5 }, dejaDeclarables: null })
   })
 
   it('suit les ventes au détail comme les factures', async () => {

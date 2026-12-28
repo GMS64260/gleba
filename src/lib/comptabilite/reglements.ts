@@ -266,6 +266,8 @@ export async function annulerReglement(
   acteurId: string,
   id: string,
   motif: string,
+  /** Une erreur de saisie ne compte à aucune date pour la TVA ; un paiement rejeté en sort au jour du rejet (revue du 2026-12-28). */
+  nature: 'erreur' | 'rejet' = 'erreur',
 ) {
   await prisma.$transaction(async (db) => {
     await verrouillerReglements(db, userId)
@@ -323,7 +325,7 @@ export async function annulerReglement(
       throw new ErreurReglement('Un remboursement de cette pièce a été fait avec cet argent. Annulez d’abord ce remboursement.')
     await db.reglement.update({
       where: { id, userId },
-      data: { annuleLe: new Date(), annulePar: acteurId, motifAnnulation: motif },
+      data: { annuleLe: new Date(), annulePar: acteurId, motifAnnulation: motif, natureAnnulation: nature },
     })
     // Le dossier ne servait qu'à détailler un paiement déjà déclaré payé : sans
     // saisie active, la pièce retrouve son état d'avant (« payée sans détail »,

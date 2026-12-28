@@ -5,7 +5,7 @@ import { ErreurVerger } from "@/lib/verger/erreur"
 import { recalerReprise } from "@/lib/verger/chronologie-reprise"
 import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueCampagne } from "@/lib/api/etat-vu"
 import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
-import { lireNombresCampagne } from "@/lib/verger/saisie-campagne"
+import { lireNombresCampagne, valeursSuivantLesPlants } from "@/lib/verger/saisie-campagne"
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -86,7 +86,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
     }
 
     const body = await request.json()
-    const nombres = lireNombresCampagne(body, existing)
+    const lus = lireNombresCampagne(body, existing)
+    const nombres = { ...lus, ...valeursSuivantLesPlants(existing, lus) }
 
     await verifierReferencesCampagne(prisma, session!.user.id, body)
 

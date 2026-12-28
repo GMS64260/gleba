@@ -21,6 +21,8 @@
  * Module pur : importable côté écran comme côté route.
  */
 
+import { anneeCivile } from "@/lib/jour-civil"
+
 export interface OperationArbreDatee {
   fait: boolean
   date: Date | string | null
@@ -40,9 +42,10 @@ export function dateReferenceOperationArbre(op: OperationArbreDatee): Date | nul
     : versDate(op.datePrevue) ?? versDate(op.date)
 }
 
-/** Année civile (locale) de l'opération, ou null sans date exploitable. */
+/** Année civile de l'opération, ou null sans date exploitable. Un jour enregistré se lit tel quel : à l'ouest de Paris, le 1er janvier passait sous l'année d'avant. */
 export function anneeOperationArbre(op: OperationArbreDatee): number | null {
-  return dateReferenceOperationArbre(op)?.getFullYear() ?? null
+  const reference = dateReferenceOperationArbre(op)
+  return reference ? anneeCivile(reference) : null
 }
 
 export function operationArbreDansAnnee(op: OperationArbreDatee, annee: number): boolean {

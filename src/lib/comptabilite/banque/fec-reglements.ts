@@ -235,7 +235,8 @@ export async function chargerFecReglements(userId: string, debut: Date, fin: Dat
       tiers: f
         ? { num: auxiliaireClient(f.clientId, f.clientNom), lib: f.clientNom }
         : undefined,
-      compteTresorerie: r.operationBancaire
+      // Des espèces restent en caisse, même rapprochées d'une ligne de banque avant que ce lien soit refusé.
+      compteTresorerie: r.operationBancaire && r.modeReglement !== 'Espèces'
         ? tresorerieCompte(r.operationBancaire.compte)
         : undefined,
     }

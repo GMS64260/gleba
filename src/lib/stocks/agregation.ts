@@ -12,6 +12,8 @@
  *    depuis les dernières ventes.
  */
 
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+
 export interface StockItem {
   id: string
   module: string
@@ -43,8 +45,9 @@ export function computeStocksTotaux(stocks: StockItem[]): StocksTotaux {
     const cle = s.module in items ? s.module : 'autre'
     items[cle]++
     if (s.valeur != null && Number.isFinite(s.valeur)) {
-      total += s.valeur
-      parModule[cle] += s.valeur
+      // La ligne au centime d'abord : trois fois 1,005 € affichent 1,01 € et font 3,03 €.
+      total += arrondiEuros(s.valeur)
+      parModule[cle] += arrondiEuros(s.valeur)
     }
   }
   return {
@@ -78,9 +81,7 @@ export function moyennePrix(prix: (number | null | undefined)[]): number | null 
   return valides.reduce((s, p) => s + p, 0) / valides.length
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100
-}
+const round2 = arrondiEuros
 
 /**
  * Arrondi d'affichage d'une quantité de stock.

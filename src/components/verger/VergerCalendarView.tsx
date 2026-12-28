@@ -5,6 +5,10 @@
  * Affiche les operations planifiees et realisees sur une grille mensuelle
  */
 
+import { jourCivilStocke } from "@/lib/jour-civil"
+import { EchecChargement } from "@/components/verger/EchecChargement"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
+import { todayLocalISO } from "@/lib/format-utils"
 import * as React from "react"
 import {
   format,
@@ -107,6 +111,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
   })
   const [operations, setOperations] = React.useState<OperationEvent[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
+  const [nonCharge, setNonCharge] = React.useState(false)
   const [openPopoverDay, setOpenPopoverDay] = React.useState<string | null>(null)
   const [selectedDayForMobile, setSelectedDayForMobile] = React.useState<{
     date: Date
@@ -124,22 +129,27 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
   // naviguer vers déc. N-1 / janv. N+1, qui restaient vides faute de
   // refetch.
   const displayedYear = currentMonth.getFullYear()
-  React.useEffect(() => {
-    async function fetchOps() {
-      setIsLoading(true)
-      try {
-        const res = await fetch(`/api/arbres/operations?annee=${displayedYear}`)
-        if (res.ok) {
-          setOperations(await res.json())
-        }
-      } catch {
-        console.error("Erreur chargement operations calendrier")
-      } finally {
-        setIsLoading(false)
-      }
+  const derniereDemande = useDerniereDemande()
+  const fetchOps = React.useCallback(async () => {
+    const actuelle = derniereDemande()
+    setIsLoading(true)
+    try {
+      const res = await fetch(`/api/arbres/operations?annee=${displayedYear}`)
+      if (!res.ok) throw new Error("mois non chargé")
+      const lues = await res.json()
+      if (!actuelle()) return
+      setOperations(lues)
+      setNonCharge(false)
+    } catch {
+      if (!actuelle()) return
+      // Un mois non lu n'est pas un mois sans travaux.
+      setOperations([])
+      setNonCharge(true)
+    } finally {
+      if (actuelle()) setIsLoading(false)
     }
-    fetchOps()
-  }, [displayedYear, rafraichir])
+  }, [displayedYear, derniereDemande])
+  React.useEffect(() => { void fetchOps() }, [fetchOps, rafraichir])
 
   const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1))
   const nextMonth = () => setCurrentMonth(addMonths(currentMonth, 1))
@@ -155,7 +165,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fait: !op.fait,
-          ...(op.fait ? {} : { date: new Date().toISOString() }),
+          ...(op.fait ? {} : { date: todayLocalISO() }),
         }),
       })
       if (res.ok) {
@@ -208,8 +218,9 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
       // reste à sa date prévue. Même règle que le filtre d'année de la route
       // et de l'onglet Opérations (src/lib/verger/annee-operation.ts).
       const opDate = dateReferenceOperationArbre(op)
-      if (!opDate) return
-      const dateKey = format(opDate, "yyyy-MM-dd")
+      // Le jour enregistré, pas celui du navigateur : aux Antilles, un travail prévu le 1er tombait le 31.
+      const dateKey = jourCivilStocke(opDate)
+      if (!dateKey) return
       if (!map.has(dateKey)) {
         map.set(dateKey, [])
       }
@@ -281,6 +292,8 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait }: Verge
       <CardContent>
         {isLoading ? (
           <Skeleton className="h-[350px] w-full" />
+        ) : nonCharge ? (
+          <EchecChargement message="Les opérations de cette année n’ont pas pu être lues." onReessayer={() => void fetchOps()} />
         ) : (
           <>
             <div className="grid grid-cols-7 gap-px bg-muted rounded-lg overflow-hidden">

@@ -91,15 +91,16 @@ async function chargerStocks(userId: string, aujourdhui: string): Promise<Quanti
 }
 
 /** Récoltes attendues des cultures CRÉÉES : une suggestion de rotation n'est pas une promesse. */
-async function chargerApports(userId: string, annees: number[]): Promise<{ apports: Apport[]; inconnus: Map<string, string> }> {
+async function chargerApports(userId: string, annees: number[], enCours: string): Promise<{ apports: Apport[]; inconnus: Map<string, string> }> {
   const apports: Apport[] = []
-  /** Par espèce sans rendement, la première semaine où elle se récolte. */
+  /** Par espèce sans rendement, la première semaine où elle se récolte ; une récolte finie ne promet plus rien. */
   const inconnus = new Map<string, string>()
   for (const annee of annees) {
     const { recoltesCreees } = await getRecoltesPrevuesDetail(userId, annee, 'semaine')
     for (const { especeId, unite, quantite, rendementInconnu, periodeNum, fin } of recoltesCreees) {
       const lundi = lundiDeSemaineIso(annee, periodeNum)
-      if (rendementInconnu && lundi < (inconnus.get(especeId) ?? '9999')) inconnus.set(especeId, lundi)
+      const finie = (fin && lundiDe(fin) > lundi ? lundiDe(fin) : lundi) < enCours
+      if (rendementInconnu && !finie && lundi < (inconnus.get(especeId) ?? '9999')) inconnus.set(especeId, lundi)
       apports.push(...etalerRecolte({ especeId, unite, quantite, lundi }, fin))
     }
   }
@@ -139,7 +140,7 @@ export async function chargerTableauCommandes(userId: string, maintenant: Date =
   const premiere = anneeIso(enCours)
   const derniere = Math.min(premiere + 2, Math.max(premiere + 1, ...commandes.map((c) => anneeIso(lundiDe(c.dateLivraison)))))
   const annees = Array.from({ length: derniere - premiere + 2 }, (_, i) => premiere - 1 + i)
-  const [stocks, { apports, inconnus }] = await Promise.all([chargerStocks(userId, aujourdhui), chargerApports(userId, annees)])
+  const [stocks, { apports, inconnus }] = await Promise.all([chargerStocks(userId, aujourdhui), chargerApports(userId, annees, enCours)])
 
   const besoins = besoinsParSemaine(
     commandes.flatMap((c) =>

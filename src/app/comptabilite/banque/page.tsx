@@ -347,7 +347,8 @@ export default function BanquePage() {
         nomFichier: file.name,
       })
       setMessage(
-        d.importees + ' opérations importées, ' + d.dejaPresentes + ' déjà présentes.',
+        d.importees + ' opérations importées, ' + d.dejaPresentes + ' déjà présentes.'
+          + (d.corrigees ? ' ' + d.corrigees + (d.corrigees > 1 ? ' lignes importées' : ' ligne importée') + ' auparavant dans le mauvais sens : ' + (d.corrigees > 1 ? 'elles sont redressées.' : 'elle est redressée.') : ''),
       )
     })
   return (

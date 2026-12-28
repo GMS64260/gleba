@@ -23,6 +23,8 @@ export const nouveauReglementSchema = cibleReglementSchema.extend({
 export const annulerReglementSchema = z.object({
   id: z.string().min(1).max(100),
   motif: z.string().trim().min(3).max(500),
+  /** `erreur` : la saisie était fausse ; `rejet` : l'argent est venu puis reparti. */
+  nature: z.enum(['erreur', 'rejet']).default('erreur'),
 })
 /**
  * Correction en place d'un règlement : référence et note seulement. Tout autre

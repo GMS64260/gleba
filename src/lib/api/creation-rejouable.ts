@@ -16,7 +16,7 @@ import { NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 
 import { requireAuthApi } from '@/lib/auth-utils'
-import { DEJA_ENREGISTRE, ENTETE_CLE_CREATION, ENTETE_CREATION_EN_COURS } from '@/lib/creation-cliente'
+import { DEJA_ENREGISTRE, ENTETE_CLE_CREATION, ENTETE_CREATION_EN_COURS, ENTETE_DEJA_CREE } from '@/lib/creation-cliente'
 import prisma from '@/lib/prisma'
 
 import { prefixeCreations } from './creation-traces'
@@ -28,7 +28,8 @@ const ATTENTE_MS = 8_000
 /** Au-delà, un envoi sans réponse n'aboutira plus : le serveur s'est arrêté en route. */
 const ABANDON_MS = 2 * 60 * 1000
 
-type Trace = { empreinte: string; reponse?: { statut: number; corps: Prisma.JsonValue } }
+/** `interrompue` : le serveur a échoué en route, peut-être après avoir écrit. */
+type Trace = { empreinte: string; reponse?: { statut: number; corps: Prisma.JsonValue }; interrompue?: true }
 
 const pause = (ms: number) => new Promise((suite) => setTimeout(suite, ms))
 
@@ -59,6 +60,8 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
     const envoye = await request.clone().text()
     const empreinte = empreinteSaisie(separateur ? envoye.replaceAll(separateur, '') : envoye)
     const oublier = () => prisma.genericCache.deleteMany({ where: { key } }).catch((e) => console.error('Clé de création non libérée :', e))
+    const garder = (suite: Omit<Trace, 'empreinte'>) =>
+      prisma.genericCache.update({ where: { key }, data: { data: { empreinte, ...suite } as Prisma.InputJsonObject } }).catch((e) => console.error('Réponse de création non gardée :', e))
 
     for (const limite = Date.now() + ATTENTE_MS; ; await pause(250)) {
       const { count } = await prisma.genericCache.createMany({
@@ -68,15 +71,15 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
       if (count) break
       const ligne = await prisma.genericCache.findUnique({ where: { key } })
       if (!ligne) continue // refusée entre-temps : la place est libre
-      const { empreinte: premiere, reponse } = ligne.data as Trace
+      const { empreinte: premiere, reponse, interrompue } = ligne.data as Trace
       if (reponse) {
-        if (premiere === empreinte) return NextResponse.json(reponse.corps, { status: reponse.statut })
+        if (premiere === empreinte) return NextResponse.json(reponse.corps, { status: reponse.statut, headers: { [ENTETE_DEJA_CREE]: ligne.createdAt.toISOString() } })
         return NextResponse.json({
           error: 'Votre envoi précédent avait bien été enregistré, même si sa réponse n’est pas arrivée. Celui-ci ne l’est pas : vérifiez ce qui est déjà noté, puis enregistrez de nouveau si besoin.',
           code: DEJA_ENREGISTRE,
         }, { status: 409 })
       }
-      if (Date.now() - ligne.createdAt.getTime() > ABANDON_MS) {
+      if (interrompue || Date.now() - ligne.createdAt.getTime() > ABANDON_MS) {
         await oublier()
         return enAttente('Votre envoi précédent a été interrompu : nous ne savons pas s’il est enregistré. Vérifiez ce qui est déjà noté avant de recommencer.')
       }
@@ -87,18 +90,17 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
     try {
       reponse = await creer(request, ...reste)
     } catch (e) {
-      await oublier()
+      await garder({ interrompue: true })
       throw e
     }
-    // Refusée, la saisie n'a rien créé : la même clé peut resservir.
+    // Refusée, la saisie n'a rien créé : la même clé peut resservir. Une erreur
+    // du serveur, elle, peut suivre l'écriture (relecture qui échoue) : libérée,
+    // la clé laissait le second essai créer un doublon (contre-revue du 2026-12-28).
     if (!reponse.ok) {
-      await oublier()
+      await (reponse.status < 500 ? oublier() : garder({ interrompue: true }))
       return reponse
     }
-    const corps = (await reponse.clone().json().catch(() => null)) as Prisma.JsonValue
-    await prisma.genericCache
-      .update({ where: { key }, data: { data: { empreinte, reponse: { statut: reponse.status, corps } } satisfies Trace as Prisma.InputJsonObject } })
-      .catch((e) => console.error('Réponse de création non gardée :', e))
+    await garder({ reponse: { statut: reponse.status, corps: (await reponse.clone().json().catch(() => null)) as Prisma.JsonValue } })
     return reponse
   }
 }

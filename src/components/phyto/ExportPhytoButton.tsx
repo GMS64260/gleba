@@ -12,6 +12,7 @@
  * L'export consomme la route /api/registre-phyto/export.
  */
 
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import * as React from "react"
 import { ouvrirApercu } from "@/lib/apercu-document"
 import { Button } from "@/components/ui/button"
@@ -38,18 +39,22 @@ export function ExportPhytoButton({ format }: ExportPhytoButtonProps) {
   const [parcelles, setParcelles] = React.useState<{ id: string; nom: string }[]>([])
   const [downloading, setDownloading] = React.useState(false)
 
-  React.useEffect(() => {
-    if (!open) return
+  const [parcellesNonLues, setParcellesNonLues] = React.useState(false)
+  const lireParcelles = React.useCallback(() => {
     fetch("/api/parcelles")
-      .then((r) => (r.ok ? r.json() : []))
+      .then((r) => { if (!r.ok) throw new Error("parcelles non lues"); return r.json() })
       .then((data) => {
         const arr = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : []
         setParcelles(arr.map((p: { id: string; nom: string }) => ({ id: p.id, nom: p.nom })))
+        setParcellesNonLues(false)
       })
-      .catch(() => {})
-  }, [open])
+      .catch(() => setParcellesNonLues(true))
+  }, [])
+  React.useEffect(() => { if (open) lireParcelles() }, [open, lireParcelles])
 
   const handleExport = async () => {
+    // Une date vidée exportait l'année en cours, une date à moitié écrite aussi.
+    if (saisieInvalide()) return
     setDownloading(true)
     try {
       const params = new URLSearchParams({
@@ -140,11 +145,11 @@ export function ExportPhytoButton({ format }: ExportPhytoButtonProps) {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label htmlFor="export-phyto-du" className="text-xs">Du</Label>
-              <Input id="export-phyto-du" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+              <Input id="export-phyto-du" type="date" required value={from} onChange={(e) => setFrom(e.target.value)} />
             </div>
             <div>
               <Label htmlFor="export-phyto-au" className="text-xs">Au</Label>
-              <Input id="export-phyto-au" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+              <Input id="export-phyto-au" type="date" required value={to} onChange={(e) => setTo(e.target.value)} />
             </div>
           </div>
           <div>
@@ -158,6 +163,11 @@ export function ExportPhytoButton({ format }: ExportPhytoButtonProps) {
                 ))}
               </SelectContent>
             </Select>
+            {parcellesNonLues && (
+              <p role="alert" className="mt-1 text-sm text-amber-800">
+                Vos parcelles n’ont pas pu être lues. <button type="button" className="underline" onClick={lireParcelles}>Réessayer</button>
+              </p>
+            )}
           </div>
           <div>
             <Label htmlFor="export-phyto-methode-classification" className="text-xs">Méthode / Classification</Label>

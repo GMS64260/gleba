@@ -58,7 +58,8 @@ export async function GET(request: NextRequest) {
   // annuel (revue du 2026-11-04).
   const from = fromStr ? debutJourCivil(fromStr) : new Date(new Date().getFullYear(), 0, 1)
   const to = toStr ? finJourCivil(toStr) : new Date(new Date().getFullYear(), 11, 31, 23, 59, 59, 999)
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+  // Une borne envoyée vide (« from= ») n'est pas une période : l'export prenait l'année en cours sans le dire.
+  if (fromStr === "" || toStr === "" || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
     return NextResponse.json({ error: "Paramètres from/to invalides" }, { status: 400 })
   }
   if (format !== "pdf" && format !== "csv") {

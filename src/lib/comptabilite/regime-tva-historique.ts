@@ -71,7 +71,7 @@ export async function chargerHistoriqueRegimeTva(db: DbHistorique, userId: strin
 }
 
 export class ErreurRegimeTva extends Error {
-  constructor(message: string, readonly status: 400 | 409 = 400) { super(message); this.name = 'ErreurRegimeTva' }
+  constructor(message: string, readonly status: 400 | 409 = 400, readonly champ: 'regimeTvaDateEffet' | 'optionTvaDebitsDateEffet' = 'regimeTvaDateEffet') { super(message); this.name = 'ErreurRegimeTva' }
 }
 const dateSql = (jour: string) => new Date(`${jour}T00:00:00Z`)
 const jourFr = (jour: string) => `${jour.slice(8, 10)}/${jour.slice(5, 7)}/${jour.slice(0, 4)}`

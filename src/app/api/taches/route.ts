@@ -12,6 +12,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, getUserId } from '@/lib/auth-utils'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { getTachesPotager } from '@/lib/taches-potager'
 
 export async function GET(request: NextRequest) {
@@ -32,8 +33,10 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const start = new Date(startStr)
-    const end = new Date(endStr)
+    const { gte: start, lte: end } = bornesPeriode(startStr, endStr)
+    if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return NextResponse.json({ error: 'Dates start et end illisibles' }, { status: 400 })
+    }
     // QA Camille 2026-05-15 — Bug #2 : la query hardcodait l'année
     // courante, donc passer 2026 → 2024 dans le sélecteur n'avait
     // aucun effet sur les tâches. On lit désormais `?year=` ; fallback

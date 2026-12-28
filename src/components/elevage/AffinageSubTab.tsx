@@ -133,7 +133,9 @@ export function AffinageSubTab() {
     if (!sortie) return
     // D386 — « 2,50 » se lit comme « 2.50 » (le champ numérique avalait la virgule).
     const nbPieces = Number(form.nbPieces) || 0
-    const poidsKg = lireNombreSaisi(form.poidsKg) || 0
+    const poidsLu = lireNombreSaisi(form.poidsKg)
+    if (Number.isNaN(poidsLu)) { toast({ variant: "destructive", title: "Poids à vérifier", description: "Ce poids est illisible. Exemple de saisie : 1,6. Rien n’est sorti de la cave." }); return }
+    const poidsKg = poidsLu ?? 0
 
     // Une VENTE passe par l'endpoint ventes (type 'fromage') : il décrémente la
     // cave, enregistre la recette en compta ET trace le lot — une seule action.

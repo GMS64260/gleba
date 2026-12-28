@@ -26,24 +26,33 @@ export interface LieuTraitement {
 }
 
 /**
- * Le traitement a-t-il eu lieu sur cette parcelle ? La parcelle choisie sur le
+ * Parcelles où le traitement a pu avoir lieu. La parcelle choisie sur le
  * traitement prime, puis celle de la localisation figée. Quand son nom ne désigne
  * plus une seule parcelle (renommée, supprimée, homonymes), la fiche actuelle
- * départage ; à défaut, la ligne reste visible sous chaque homonyme.
+ * départage ; à défaut, la ligne vaut pour chaque homonyme.
  */
-export function traitementSurParcelle(
-  ligne: LieuTraitement,
-  demandee: string,
-  parcelles: ReadonlyArray<{ id: string; nom: string }>,
-): boolean {
-  if (ligne.parcelleId) return ligne.parcelleId === demandee
+function parcellesPossibles(ligne: LieuTraitement, parcelles: ReadonlyArray<{ id: string; nom: string }>): string[] {
+  if (ligne.parcelleId) return [ligne.parcelleId]
+  const actuelle = ligne.parcelleActuelleId ? [ligne.parcelleActuelleId] : []
   const nom = ligne.contexteFige ? parcelleDeLaLocalisation(ligne.localisation) : null
-  if (!nom) return ligne.parcelleActuelleId === demandee
+  if (!nom) return actuelle
   const cle = normalizeReferentielKey(nom)
   const homonymes = parcelles.filter((p) => normalizeReferentielKey(p.nom) === cle).map((p) => p.id)
-  if (homonymes.length === 0) return ligne.parcelleActuelleId === demandee
-  if (ligne.parcelleActuelleId && homonymes.includes(ligne.parcelleActuelleId)) return ligne.parcelleActuelleId === demandee
-  return homonymes.includes(demandee)
+  return homonymes.length === 0 || homonymes.includes(actuelle[0]) ? actuelle : homonymes
+}
+
+/** Le traitement a-t-il eu lieu sur cette parcelle ? */
+export const traitementSurParcelle = (ligne: LieuTraitement, demandee: string, parcelles: ReadonlyArray<{ id: string; nom: string }>): boolean =>
+  parcellesPossibles(ligne, parcelles).includes(demandee)
+
+/**
+ * Parcelle du traitement, pour un cumul : une seule, sinon `null`. Le cuivre
+ * apporté reste au sol qui l'a reçu, même quand l'arbre ou la planche change
+ * de parcelle ensuite (contre-revue du 2026-12-28).
+ */
+export function parcelleDuTraitement(ligne: LieuTraitement, parcelles: ReadonlyArray<{ id: string; nom: string }>): string | null {
+  const possibles = parcellesPossibles(ligne, parcelles)
+  return possibles.length === 1 ? possibles[0] : null
 }
 
 /** « pommier golden — haie nord » commence par l'espèce « pommier », pas par « pomme ». */

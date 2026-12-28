@@ -37,6 +37,7 @@ import { nomAffichableItp } from "@/lib/itp-label"
 import { avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { confirmDialog } from "@/lib/global-dialog"
 import { formatNombre } from "@/lib/format-utils"
+import { DEJA_ENREGISTRE, ENTETE_CREATION_EN_COURS } from "@/lib/creation-cliente"
 
 interface AssistantStepRecapProps {
   state: AssistantState
@@ -100,6 +101,9 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
 
   // Charger les associations recommandees
   React.useEffect(() => {
+    // Les associations d'une espèce quittée ne restent pas sous la nouvelle.
+    let perimee = false
+    setAssociations([])
     async function fetchAssociations() {
       const especeId = espece?.id || culture.especeId
       if (!especeId) return
@@ -109,13 +113,14 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
         if (res.ok) {
           const data = await res.json()
           const associationsList = Array.isArray(data) ? data : (data.data || [])
-          setAssociations(associationsList.slice(0, 3))
+          if (!perimee) setAssociations(associationsList.slice(0, 3))
         }
       } catch (e) {
         console.error('Error fetching associations:', e)
       }
     }
     fetchAssociations()
+    return () => { perimee = true }
   }, [espece?.id, culture.especeId])
 
   // Creer la planche et/ou la culture
@@ -161,6 +166,9 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
             description: `La planche "${plancheName}" a été créée`,
           })
         } else if (plancheRes.status === 409) {
+          const refus = await plancheRes.json().catch(() => null)
+          // Un premier envoi déjà enregistré, ou encore en cours : son message, pas « nom déjà pris ».
+          if (refus?.code === DEJA_ENREGISTRE || plancheRes.headers?.has(ENTETE_CREATION_EN_COURS)) throw new Error(refus?.error)
           // « Nouvelle planche » ne se rattache jamais en silence à une planche
           // existante du même nom (nom repris d'un choix précédent) : la culture
           // partait sur l'ancienne planche (équipe debug, D285).

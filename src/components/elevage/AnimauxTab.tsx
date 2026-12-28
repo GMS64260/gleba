@@ -4,6 +4,7 @@
  * Onglet Animaux - Animaux individuels + Lots en sous-onglets
  */
 
+import { estAbattable } from "@/lib/elevage/abattage-regles"
 import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { versChampNombre } from "@/lib/saisie/nombre"
 import * as React from "react"
@@ -478,6 +479,7 @@ function AnimauxSubTab({ year }: { year: number }) {
 
       if (animauxRes.ok) {
         const liste: Animal[] = (await animauxRes.json()).data
+        if (!actuelle()) return
         setAnimaux(liste)
         if (!cheptelRes) setCheptelComplet(liste)
       }
@@ -1558,7 +1560,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                             }}>
                               Vendre
                             </DropdownMenuItem>
-                            {capacites(coerceFiliere(animal.especeAnimale.filiere)).abattage && (
+                            {capacites(coerceFiliere(animal.especeAnimale.filiere)).abattage && estAbattable(animal) && (
                               <DropdownMenuItem onClick={() => {
                                 setAbattageForm(nouvelAbattage(animal))
                                 setAbattageDialog(animal)
@@ -1765,7 +1767,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                             {/* Abattage réservé aux filières de rente (viande) :
                                 sans objet — et illégal — pour un chien/chat de
                                 compagnie (feedback Guillaume 2026-07-25). */}
-                            {capacites(coerceFiliere(animal.especeAnimale.filiere)).abattage && (
+                            {capacites(coerceFiliere(animal.especeAnimale.filiere)).abattage && estAbattable(animal) && (
                               <Tooltip>
                                 <TooltipTrigger asChild>
                                   <button
@@ -2069,10 +2071,13 @@ function LotsSubTab() {
   // touché ne part pas, la route le laisse intact (un prix de 0 € ne peut plus
   // être effacé par la correction d'un autre champ, équipe debug D58).
   const prixLotLuRef = React.useRef<string | null>(null)
+  // Un lot daté le reste : sa date d'arrivée l'inscrit au registre d'élevage.
+  const [lotDate, setLotDate] = React.useState(false)
 
   const handleEditLot = (lot: Lot) => {
     prixLotLuRef.current = versChampNombre(lot.prixAchatTotal)
     setEditingLotId(lot.id)
+    setLotDate(lot.dateArrivee != null)
     versionLot.retenir(lot)
     setStatutLotEdite(lot.statut)
     setFormData({
@@ -2167,7 +2172,7 @@ function LotsSubTab() {
           `Le lot ${lot.nom || `#${lot.id}`} compte encore ${n} tête${n > 1 ? 's' : ''} sans sortie enregistrée (perte, vente…). Si vous continuez, ${n > 1 ? 'elles sortent' : 'elle sort'} du registre avec le lot, à la date d’aujourd’hui.`,
           { title: "Il reste des animaux dans ce lot", confirmLabel: textes.bouton, variant: "warning" },
         )
-        if (accord) await fermerLot(lot, { ...corps, dateReforme: new Date().toISOString(), forcerCloture: true }, textes)
+        if (accord) await fermerLot(lot, { ...corps, dateReforme: todayLocalISO(), forcerCloture: true }, textes)
         return
       }
       toast({ variant: "destructive", title: "Erreur", description: p?.error || textes.echec })
@@ -2179,7 +2184,7 @@ function LotsSubTab() {
   // Réforme : sortie du cycle productif (ex. pondeuses en fin de ponte conservées).
   const handleReformerLot = async (lot: Lot) => {
     if (!(await confirmDialog(`Réformer le lot ${lot.nom || `#${lot.id}`} ? Il sortira du cycle productif.`))) return
-    await fermerLot(lot, { statut: 'reforme', dateReforme: new Date().toISOString() }, {
+    await fermerLot(lot, { statut: 'reforme', dateReforme: todayLocalISO() }, {
       fait: "Lot réformé", echec: "Impossible de réformer le lot", bouton: "Réformer quand même",
     })
   }
@@ -2314,6 +2319,7 @@ function LotsSubTab() {
         especeAnimaleId: formData.especeAnimaleId,
         nom: formData.nom || null,
         // En modification, une date vidée est un effacement voulu : omise, l'ancienne revenait.
+        // Le serveur la refuse si le lot en avait une : sans elle, l'entrée sort des registres.
         dateArrivee: formData.dateArrivee || (isEdit ? null : undefined),
         quantiteInitiale: formData.quantiteInitiale ? parseInt(formData.quantiteInitiale, 10) : undefined,
         provenance: formData.provenance || null,
@@ -2443,7 +2449,7 @@ function LotsSubTab() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="lot-date-arrivee">Date d&apos;arrivée</Label>
-                    <Input id="lot-date-arrivee" type="date" required={editingLotId === null} max={editingLotId === null ? todayLocalISO() : undefined} value={formData.dateArrivee} onChange={(e) => setFormData(f => ({ ...f, dateArrivee: e.target.value }))} />
+                    <Input id="lot-date-arrivee" type="date" required={editingLotId === null || lotDate} max={editingLotId === null ? todayLocalISO() : undefined} value={formData.dateArrivee} onChange={(e) => setFormData(f => ({ ...f, dateArrivee: e.target.value }))} />
                   </div>
                   <div className="space-y-2">
                     <Label>Prix total</Label>
@@ -2686,7 +2692,7 @@ function LotsSubTab() {
                               <TooltipContent>Ajouter / retirer des animaux</TooltipContent>
                             </Tooltip>
                           )}
-                          {lot.statut === 'actif' && partCollectiveLot(lot) > 0 && capacites(coerceFiliere(lot.especeAnimale.filiere)).abattage && (
+                          {lot.statut === 'actif' && partCollectiveLot(lot) > 0 && capacites(coerceFiliere(lot.especeAnimale.filiere)).abattage && estAbattable(lot) && (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <button

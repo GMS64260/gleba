@@ -94,19 +94,19 @@ export function montantsInverses(vente: object, date: Date): Record<string, unkn
 
 /**
  * Régime et ventilation d'une vente qui ne les a pas figés (réservation
- * d'élevage), quand le régime a changé depuis : l'annulation les porte. Lue au
+ * d'élevage) : l'annulation les porte toujours, un changement de régime se
+ * notant souvent après coup, avec une date d'effet passée. Lue au
  * régime de sa propre date, celle d'une vente au réel annulée en franchise
  * laissait la TVA au crédit du compte et la prenait sur les produits (revue du
  * 2026-12-27). La base exige les deux ensemble. Une ancienne commande de
  * boutique attend, elle, que ses taux soient précisés.
  */
-async function fiscaliteDeLaVente(db: Db, vente: VenteManuelle, dateAnnulation: Date): Promise<object> {
+async function fiscaliteDeLaVente(db: Db, vente: VenteManuelle): Promise<object> {
   if (!CONTEXTE_FISCAL_VENTE_DISPONIBLE || vente.sourceType === 'commande_boutique' || (vente as { contexteFiscal?: unknown }).contexteFiscal) return {}
   const ferme = await db.exploitation.findUnique({ where: { userId: vente.userId }, select: { regimeTva: true, territoire: true, devise: true } })
   if (!ferme) return {}
   const historique = await chargerHistoriqueRegimeTva(db, vente.userId)
   const regimeTva = regimeTvaAu(historique, vente.date, ferme.regimeTva)
-  if (regimeTva === regimeTvaAu(historique, dateAnnulation, ferme.regimeTva)) return {}
   const [versee] = await avecDeviseVersee(vente.userId, [vente], deviseCouranteExploitation(ferme), db)
   const contexteFiscal = schemaContexteFiscal.safeParse({
     version: 1, territoire: ferme.territoire, date: vente.date.toISOString(), regimeTva,
@@ -127,7 +127,7 @@ async function fiscaliteDeLaVente(db: Db, vente: VenteManuelle, dateAnnulation: 
 }
 
 async function ecritureInverse(db: Db, source: SourceVendue, vente: VenteManuelle, date: Date) {
-  const vendue = { ...vente, ...(await fiscaliteDeLaVente(db, vente, date)) }
+  const vendue = { ...vente, ...(await fiscaliteDeLaVente(db, vente)) }
   const reprise = Object.fromEntries(Object.entries(vendue).filter(([champ, valeur]) => valeur !== null && !NON_REPRIS.has(champ)))
   return {
     ...reprise, ...montantsInverses(vendue, date), date,

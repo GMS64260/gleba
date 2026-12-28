@@ -866,7 +866,7 @@ export async function PATCH(request: NextRequest) {
           type: 'facture', neeDUneVente: true,
           clientId: body.clientId || null,
           clientNom: (updateData.client !== undefined ? updateData.client : existing.client) || undefined,
-          date: dateF,
+          date: dateF, jourVente: dateF,
           // Libellé du produit, pas sa clé technique : la facture imprimait
           // « Vente de animal_vivant - … » ou « gelee_royale - … ».
           objet: descF ? `Vente — ${libelleTypeVente(typeF)} — ${descF}` : `Vente — ${libelleTypeVente(typeF)}`,

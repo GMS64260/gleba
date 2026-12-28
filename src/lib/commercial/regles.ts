@@ -116,6 +116,8 @@ export const facturationDocumentsSchema = z.object({
   confirmerFiscalite: z.literal(true).optional(),
   /** Taux des lignes établies sans TVA, quand la vente y est désormais soumise. */
   tauxTVA: z.union([z.literal(2.1), z.literal(5.5), z.literal(10), z.literal(20)]).optional(),
+  /** Le même, ligne par ligne : miel à 5,5 % et bougies à 20 % sur un même bon. */
+  tauxParLigne: z.record(z.string().max(80), z.union([z.literal(2.1), z.literal(5.5), z.literal(10), z.literal(20)])).optional(),
 }).strict()
 
 export type ContenuDocument = z.infer<typeof contenuDocumentSchema>
@@ -161,10 +163,11 @@ export class ErreurCommerciale extends Error {
   constructor(message: string, public status = 409) { super(message) }
 }
 
-/** Pièce établie avec une autre TVA que celle d'aujourd'hui : refus confirmable (422). `tauxRequis` : ses lignes n'en portent aucun. */
+/** Pièce établie avec une autre TVA que celle de la vente : refus confirmable (422). `lignesSansTaux` : celles dont le taux reste à choisir. */
 export class ErreurFiscaliteChangee extends ErreurCommerciale {
   readonly code = CODE_FISCALITE_CHANGEE
-  constructor(message: string, readonly tauxRequis: boolean) { super(message, 422) }
+  get tauxRequis() { return this.lignesSansTaux.length > 0 }
+  constructor(message: string, readonly lignesSansTaux: Array<{ id: string; description: string }> = []) { super(message, 422) }
 }
 
 export function transitionDocument(d: { type: string; statut: string; dateValidite: Date | null; factureId: number | null; bonLivraison?: { id: string } | null }, action: string, maintenant = new Date()) {

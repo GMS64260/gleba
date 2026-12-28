@@ -18,7 +18,7 @@ import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
 import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { Prisma } from '@prisma/client'
-import { createVenteManuelleSchema, updateVenteManuelleSchema } from '@/lib/validations/vente-manuelle'
+import { createVenteManuelleSchema, refusTotal, updateVenteManuelleSchema } from '@/lib/validations/vente-manuelle'
 import { invalidateKpi } from '@/lib/kpi'
 import { accorderCredit, REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
 import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
@@ -31,7 +31,6 @@ import {
   exigerClientDuCompte,
 } from '@/lib/comptabilite/ensure-client'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
-import { formatNombre } from '@/lib/format-utils'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 
 export async function GET(request: NextRequest) {
@@ -104,7 +103,7 @@ async function creer(request: NextRequest) {
     const parsed = createVenteManuelleSchema.safeParse(body)
     if (!parsed.success) {
       return NextResponse.json(
-        { error: 'Données invalides', details: parsed.error.flatten() },
+        { error: refusTotal(body?.quantite, body?.prixUnitaire, Number(body?.montant)) ?? 'Données invalides', details: parsed.error.flatten() },
         { status: 400 }
       )
     }
@@ -203,9 +202,9 @@ function mesureSousVerrou(
   const montant = envoyes.has('montant') ? demande.montant! : courante.montant
   if (['quantite', 'prixUnitaire', 'montant'].some((c) => envoyes.has(c)) && quantite && prixUnitaire != null && arrondiEuros(quantite * prixUnitaire) !== arrondiEuros(montant)) {
     if (envoyes.has('prixUnitaire')) {
-      throw new ErreurReglement(`Le total ne correspond pas : ${formatNombre(quantite)} × ${formatNombre(prixUnitaire)} font ${formatNombre(arrondiEuros(quantite * prixUnitaire))}, pas ${formatNombre(montant)}. Corrigez la quantité, le prix unitaire ou le total.`, 400)
-    }
-    prixUnitaire = montant / quantite
+      const refus = refusTotal(quantite, prixUnitaire, montant)
+      if (refus) throw new ErreurReglement(refus, 400)
+    } else prixUnitaire = montant / quantite
   }
   return {
     ...(envoyes.has('quantite') ? { quantite } : {}),
