@@ -12,7 +12,7 @@
  * 2026-11-16).
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest"
 
 vi.mock("@/lib/prisma", async () => (await import("@/lib/__tests__/fixtures/table-utilisateurs-mot-de-passe")).modulePrismaFactice)
 vi.mock("@/lib/auth-utils", async () => (await import("@/lib/__tests__/fixtures/table-utilisateurs-mot-de-passe")).moduleAuthUtilsFactice)
@@ -80,7 +80,7 @@ describe("SEC-01 : jeton de réinitialisation et changement de mot de passe", ()
   it("une réinitialisation entre la vérification du mot de passe actuel et l'écriture fait échouer le changement", async () => {
     // Le changement a lu l'ancien hash ; la réinitialisation le remplace
     // avant l'écriture : le changement ne doit pas écraser ce nouveau mot de passe.
-    const findUnique = prisma.user.findUnique as unknown as ReturnType<typeof vi.fn>
+    const findUnique = prisma.user.findUnique as unknown as Mock<(args: { where: Record<string, unknown> }) => Promise<unknown>>
     const precedente = findUnique.getMockImplementation()!
     let fait = false
     findUnique.mockImplementation(async (args: { where: Record<string, unknown> }) => {
