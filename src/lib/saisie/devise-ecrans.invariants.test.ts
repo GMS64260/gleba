@@ -16,7 +16,8 @@ const fichiers = (dossier: string): string[] => readdirSync(dossier, { withFileT
     : e.name.endsWith(".tsx") && !e.name.includes(".test.") ? [join(dossier, e.name)] : [])
 
 const sansCommentaires = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " ")).replace(/(^|\s)\/\/[^\n]*/g, "$1")
-const EURO = /€|&euro;|\\u20ac/gi
+// Le signe, ou « EUR » écrit dans une phrase (« 12 000 EUR vendus »), jamais le code comparé.
+const EURO = /€|&euro;|\\u20ac|\}\s*EUR\b|\bEUR(?=\s+[a-zà-ÿ]|\s*<)/g
 
 /** Le prix de Gleba et les pages publiques, écrits en euros pour tout le monde. */
 const HORS_FERME = /^(app\/(\(marketing\)|tarifs|conditions-service|\(auth\))|components\/(seo|abonnement|vitrine))\//
@@ -29,6 +30,7 @@ const ADMIS: Record<string, string> = {
   ...(existsSync(COMPLEMENT) ? JSON.parse(readFileSync(COMPLEMENT, "utf8")) as Record<string, string> : {}),
   "app/comptabilite/rapports/page.tsx": "choisi selon la monnaie de chaque groupe de montants",
   "app/parametres/exploitation/page.tsx": "nomme la monnaie du territoire, et cite les 40 € du code de commerce",
+  "app/parametres/page.tsx": "nomme les monnaies possibles",
   "components/etiquettes/EtiquettesCaisses.tsx": "choisi selon la monnaie du lot",
   "components/tours/tour-comptabilite.tsx": "cite les 40 € du code de commerce",
 }

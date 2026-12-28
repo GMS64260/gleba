@@ -54,6 +54,16 @@ export function plantsEnInventaire({ arbres, lots }: Omit<LigneInventoriee, 'nom
   return arbres + lots.reduce((s, lot) => s + lot.effectif + lot.mouvements.reduce((t, m) => t + (m.type === 'perte' || m.type === 'individualisation' ? m.quantite : 0), 0), 0)
 }
 
+/**
+ * Ceux qui viennent à coup sûr du rang ou de la réserve : un plant ajouté
+ * ensuite au lot (« Ajout de plants ») a pu être acheté pour remplacer un mort.
+ * C'est ce compte-là qui fonde un refus.
+ */
+export const plantsDeDepart = (l: Omit<LigneInventoriee, 'nombrePlants'>): number =>
+  plantsEnInventaire(l) - ajoutsAuxLots(l.lots)
+
+const ajoutsAuxLots = (lots: LigneInventoriee['lots']) => lots.reduce((s, lot) => s + lot.mouvements.reduce((t, m) => t + (m.type === 'ajout' ? m.quantite : 0), 0), 0)
+
 export const resteAInventorier = (l: LigneInventoriee) => Math.max(0, l.nombrePlants - plantsEnInventaire(l))
 
 /**

@@ -87,6 +87,9 @@ interface OperationEvent extends LigneCiblee {
   cout: number | null
 }
 
+/** Une proposition n'est pas un travail prévu : elle se décide dans « À décider ». */
+const dansLaGrille = (op: OperationEvent) => op.fait || !op.aConfirmer
+
 interface VergerCalendarViewProps {
   year: number
   /** Appelé quand le serveur a validé ou annulé une opération : les listes voisines se relisent. */
@@ -144,8 +147,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
       if (!res.ok) throw new Error("mois non chargé")
       const lues: OperationEvent[] = await res.json()
       if (!actuelle()) return
-      // Une proposition n'est pas un travail prévu : elle se décide dans « À décider ».
-      setOperations(lues.filter((op) => op.fait || !op.aConfirmer))
+      setOperations(lues.filter(dansLaGrille))
       setNonCharge(false)
     } catch {
       if (!actuelle()) return
@@ -179,11 +181,11 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
       if (res.ok) {
         // L'écran reprend la date enregistrée : une opération faite se range au
         // jour de sa réalisation, pas à sa date prévue (équipe debug, D110).
-        const maj = (await res.json().catch(() => null)) as (OperationDelai & { fait?: boolean; date?: string; datePrevue?: string | null }) | null
+        const maj = (await res.json().catch(() => null)) as (OperationDelai & { fait?: boolean; aConfirmer?: boolean; date?: string; datePrevue?: string | null }) | null
         setOperations((prev) =>
           prev.map((o) => (o.id === op.id
-            ? { ...o, fait: maj?.fait ?? !op.fait, date: maj?.date ?? o.date, datePrevue: maj?.datePrevue !== undefined ? maj.datePrevue : o.datePrevue }
-            : o))
+            ? { ...o, fait: maj?.fait ?? !op.fait, aConfirmer: maj?.aConfirmer ?? o.aConfirmer, date: maj?.date ?? o.date, datePrevue: maj?.datePrevue !== undefined ? maj.datePrevue : o.datePrevue }
+            : o)).filter(dansLaGrille)
         )
         onToggleFait?.()
         toast({ title: op.fait ? "Remis en attente" : "Fait !" })

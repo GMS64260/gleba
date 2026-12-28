@@ -15,7 +15,7 @@ import { ErreurVerger } from './erreur'
 import { especeEtTypeNaissants } from './espece-arbre'
 import { MAX_INDIVIDUALISATION } from './individualiser-lot'
 import { parcelleCompatibleVerger } from './lot-arbres'
-import { horsDeCesLots, plantsEnInventaire } from './lignes-campagne'
+import { horsDeCesLots, plantsDeDepart } from './lignes-campagne'
 import { bilanMateriel, estNatureMateriel, jourDeSoldeNegatif, LIBELLES_MOUVEMENT_MATERIEL, MOTIF_PORTE_GREFFES, MOUVEMENTS_PAR_NATURE, phraseSolde, sortieJumelle, type MouvementMateriel, type NatureMateriel, type TypeMouvementMateriel } from './materiel-vegetal'
 import { nomsIndividuels } from './mouvements-lot'
 import { porteGreffeAccessible } from './porte-greffe-accessible'
@@ -198,7 +198,7 @@ async function plantsAuVerger(tx: Tx, userId: string, materielOrigineId: number)
     tx.lotArbres.findMany({ where: { userId, materielOrigineId }, select: { id: true, nom: true, effectif: true, mouvements: { select: { type: true, quantite: true } } }, orderBy: { id: 'asc' } }),
   ])
   const seuls = horsDeCesLots(arbres, lots)
-  return { nombre: plantsEnInventaire({ arbres: seuls.length, lots }), noms: [...lots, ...seuls].map((x) => `« ${x.nom} »`) }
+  return { nombre: plantsDeDepart({ arbres: seuls.length, lots }), noms: [...lots, ...seuls].map((x) => `« ${x.nom} »`) }
 }
 
 /**

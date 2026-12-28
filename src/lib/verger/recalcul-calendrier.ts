@@ -65,11 +65,25 @@ export interface TravailFait { type: string; description: string | null; date: D
 /**
  * Gestes que l'arbre a déjà reçus dans le lot dont il sort : le rang taillé en
  * janvier n'est plus à tailler une fois ses arbres passés en fiches. Deux
- * traitements d'une même fenêtre ne se remplacent pas, sauf au même nom.
+ * traitements d'une même fenêtre ne se remplacent pas, sauf au même nom. Un
+ * travail règle un seul geste : celui de son nom, sinon celui dont la saison a
+ * commencé le plus tard (la taille en vert notée laisse la taille après récolte).
  */
 export function sansTravauxFaits<N extends GesteNouveau>(gestes: readonly N[], faits: readonly TravailFait[]): N[] {
-  return gestes.filter((geste) => !faits.some((fait) =>
-    fait.type === geste.type
-    && (libelleGeste(fait.description) === libelleGeste(geste.description) || !['traitement', 'autre'].includes(fait.type))
-    && startOfDay(fait.date) >= startOfDay(geste.fenetreDebut) && startOfDay(fait.date) <= startOfDay(geste.dateLimite)))
+  const memeNom = (fait: TravailFait, geste: N) => libelleGeste(fait.description) === libelleGeste(geste.description)
+  const regles = new Set<N>()
+  const regler = (candidats: N[]) => {
+    const [regle] = candidats.filter((geste) => !regles.has(geste)).sort((a, b) => b.fenetreDebut.getTime() - a.fenetreDebut.getTime())
+    if (regle) regles.add(regle)
+  }
+  const enSaison = (fait: TravailFait) => gestes.filter((geste) => fait.type === geste.type
+    && startOfDay(fait.date) >= startOfDay(geste.fenetreDebut) && startOfDay(fait.date) <= startOfDay(geste.dateLimite))
+  // Les noms exacts d'abord ; un second passage du même nom ne règle pas le geste d'à côté.
+  const sansNom = faits.filter((fait) => {
+    const nommes = enSaison(fait).filter((geste) => memeNom(fait, geste))
+    if (nommes.length) regler(nommes)
+    return !nommes.length
+  })
+  for (const fait of sansNom) if (!['traitement', 'autre'].includes(fait.type)) regler(enSaison(fait))
+  return gestes.filter((geste) => !regles.has(geste))
 }

@@ -17,12 +17,15 @@ export function lignesDe<T>(json: unknown): T[] {
   return lignes as T[]
 }
 
+/** Panne à signaler. Un refus (403, module fermé à ce membre) est définitif : le réessayer n'y changerait rien. */
+export const lectureRatee = (reponse: Response) => !reponse.ok && reponse.status !== 403
+
 /** Lit chaque liste ; rend le nom de celles qui n'ont pas pu l'être. */
 export async function lireListesDeChoix(listes: Record<string, ListeDeChoix>, encoreUtile: () => boolean = () => true): Promise<string[]> {
   const echecs = await Promise.all(Object.entries(listes).map(async ([nom, { url, recevoir }]) => {
     try {
       const reponse = await fetch(url)
-      if (!reponse.ok) return nom
+      if (!reponse.ok) return lectureRatee(reponse) ? nom : null
       const json: unknown = await reponse.json()
       if (encoreUtile()) recevoir(json)
       return null

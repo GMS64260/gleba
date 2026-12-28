@@ -102,8 +102,9 @@ function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onP
     try {
       const res = await fetch(avecEtatVu(`/api/arbres/operations/${operation.id}`, vueTravail(operation)), { method: "DELETE" })
       if (!res.ok) {
-        const lu = await res.json().catch(() => null)
-        setErreur(lu?.error || "Suppression impossible. Réessayez dans un instant.")
+        // Déjà supprimée ailleurs : la relecture ferme ce dossier, le mot reste à l'écran.
+        if (res.status === 404) toast({ title: "Cette opération était déjà supprimée" })
+        else setErreur((await res.json().catch(() => null))?.error || "Suppression impossible. Réessayez dans un instant.")
         // Faite, corrigée ou supprimée entre-temps : la liste montre l'état du moment.
         if (res.status === 409 || res.status === 404) onPerimee()
         return

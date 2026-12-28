@@ -91,7 +91,9 @@ function Passer({ campagneId, ligne, inventaire, onAnnuler, onFait, onRelire }: 
   const [mode, setMode] = React.useState<Mode>("arbres")
   const [nombre, setNombre] = React.useState(String(ligne.reste))
   const [base, setBase] = React.useState([ligne.variete ?? ligne.espece, ligne.rang && `rang ${ligne.rang}`].filter(Boolean).join(" "))
-  const [coches, setCoches] = React.useState<number[]>([])
+  const [cochees, setCoches] = React.useState<number[]>([])
+  // Rattachée ailleurs entre-temps, une fiche n'est plus proposée : elle ne part pas non plus.
+  const coches = cochees.filter((c) => disponibles.some((a) => a.id === c))
   const [lotId, setLotId] = React.useState("")
   const [envoi, setEnvoi] = React.useState(false)
   const [erreur, setErreur] = React.useState<string | null>(null)

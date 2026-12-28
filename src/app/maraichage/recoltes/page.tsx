@@ -3,6 +3,7 @@
 import { devisePieceAffichage, formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
 import { listeVide } from "@/lib/elevage/liste-non-chargee"
 import { useDevise } from "@/hooks/use-devise"
+import { lectureRatee } from "@/hooks/use-listes-de-choix"
 
 /**
  * Page Récoltes - Suivi de la production avec gestion stock/vente
@@ -247,7 +248,7 @@ export default function RecoltesPage() {
       }
       const clientsLus = clientsRes.ok ? await clientsRes.json().catch(() => null) : null
       if (demande !== demandeRef.current) return
-      setClientsNonLus(clientsLus === null)
+      setClientsNonLus(clientsRes.ok ? clientsLus === null : lectureRatee(clientsRes))
       if (clientsLus) setClients(clientsLus.data || [])
     } catch {
       if (demande !== demandeRef.current) return

@@ -266,11 +266,13 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
   const sources = useListe<ArbreSource>("arbres du verger", nature === "porte_greffe" ? null : "/api/arbres")
   const arbres = sources.lignes ?? []
   const references = useListe<{ id: string; nom: string }>("porte-greffes de cette espèce", nature === "porte_greffe" && saisie.espece.trim() ? `/api/verger/porte-greffes?especeId=${encodeURIComponent(saisie.espece.trim())}` : null)
+  // Choisi puis non relu (espèce retouchée, lecture ratée), il reste à l'écran et part tel quel.
+  const [choisi, setChoisi] = React.useState<{ id: string; nom: string } | null>(null)
   // Un porte-greffe d'une autre espèce n'est plus proposé : il ne part pas non plus.
   const memeEspece = lot !== null && normalizeReferentielKey(saisie.espece) === normalizeReferentielKey(lot.espece)
   const porteGreffes = [
     ...(memeEspece && lot.porteGreffeId && !references.lignes?.some((r) => r.id === lot.porteGreffeId) ? [{ id: lot.porteGreffeId, nom: lot.porteGreffeRef?.nom ?? "Porte-greffe enregistré" }] : []),
-    ...(references.lignes ?? []),
+    ...(references.lignes ?? (choisi && choisi.id !== lot?.porteGreffeId ? [choisi] : [])),
   ]
   const porteGreffeId = porteGreffes.some((r) => r.id === saisie.porteGreffeId) ? saisie.porteGreffeId : ""
   // Mort ou retiré, le pied donneur enregistré n'est plus dans la liste.
@@ -321,7 +323,7 @@ function FicheLot({ nature, lot, onClose, onFait }: { nature: NatureMateriel; lo
           {nature === "porte_greffe" ? (
             <div>
               <Label htmlFor={`${id}-pg`}>Porte-greffe</Label>
-              <SelectNatif id={`${id}-pg`} className="h-11" value={porteGreffeId} onChange={(e) => noter({ porteGreffeId: e.target.value })}>
+              <SelectNatif id={`${id}-pg`} className="h-11" value={porteGreffeId} onChange={(e) => { setChoisi(porteGreffes.find((r) => r.id === e.target.value) ?? null); noter({ porteGreffeId: e.target.value }) }}>
                 <option value="">Non précisé</option>
                 {porteGreffes.map((r) => <option key={r.id} value={r.id}>{r.nom}</option>)}
               </SelectNatif>

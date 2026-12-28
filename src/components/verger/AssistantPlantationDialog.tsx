@@ -491,6 +491,7 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
   // PROMPT 09 — Quand essence fruitière sélectionnée, charger ses porte-greffes.
   const essenceItemSelectionnee = essencesDispo.find((e) => e.id === state.essenceId)
   React.useEffect(() => {
+    setPortesGreffeNonLus(false)
     if (!essenceItemSelectionnee || essenceItemSelectionnee.source !== "fruitier") {
       setPortesGreffe([])
       if (state.porteGreffeId) update({ porteGreffeId: "" })
@@ -500,7 +501,6 @@ export function AssistantPlantationDialog({ open, onOpenChange, onSuccess, prefi
     // La dernière essence choisie gagne.
     let actif = true
     setPortesGreffe([])
-    setPortesGreffeNonLus(false)
     lireJson<{ data?: typeof portesGreffe }>(`/api/verger/porte-greffes?especeId=${encodeURIComponent(especeId)}`)
       .then((d) => { if (actif) setPortesGreffe(d.data || []) })
       .catch(() => { if (actif) setPortesGreffeNonLus(true) })

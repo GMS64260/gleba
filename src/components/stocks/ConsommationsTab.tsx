@@ -38,6 +38,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -117,6 +118,8 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
     date: jourLocalISO(new Date()),
   })
   const [formData, setFormData] = React.useState(formulaireVide)
+  // Listes du formulaire : sans elles, l'historique reste lisible.
+  const [nonLues, setNonLues] = React.useState<string[]>([])
 
   // QA cmvgef6ou — l'unité de la sortie est celle du stock de l'espèce,
   // servie par la route (`calculerStocksNet`) : 19 tiges de dahlia étaient
@@ -137,7 +140,8 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
         fetch('/api/destinations'),
       ])
 
-      setEchec(!consosRes.ok || !especesRes.ok || !destsRes.ok)
+      setEchec(!consosRes.ok)
+      setNonLues([...(especesRes.ok ? [] : ["espèces"]), ...(destsRes.ok ? [] : ["destinations"])])
       if (consosRes.ok) {
         const data = await consosRes.json()
         setConsommations(data.consommations || [])
@@ -323,6 +327,7 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
               </DialogHeader>
 
               <div className="space-y-4 py-4">
+                <ListesNonLues listes={{ nonLues, enCours: isLoading, reessayer: () => void fetchData() }} suite="Votre saisie reste en place." />
                 <div className="space-y-2">
                   <Label htmlFor="espece">Espèce *</Label>
                   {/* QA 2026-09-28 — <select> natif : voir SelectNatif. */}

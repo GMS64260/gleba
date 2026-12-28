@@ -580,10 +580,19 @@ interface PendingPatch {
   oldValue: unknown
 }
 
+/**
+ * Pièces citées sans clé étrangère par une table en ajout seul : leur nouveau
+ * numéro s'écrit à la création, aucun second passage ne le corrigerait. Une
+ * pièce supprimée avant la sauvegarde garde son ancien numéro, comme repère.
+ */
+const PIECES_CITEES_A_LA_CREATION: Readonly<Record<string, { type: string; champ: string; cibles: Readonly<Record<string, string>> }>> = {
+  RegistrePhytoHistorique: { type: "source", champ: "sourceId", cibles: { intervention: "Intervention", observation_sante: "ObservationSante", operation_arbre: "OperationArbre" } },
+}
+
 /** Modèles owned/child dans l'ordre où leurs lignes se créent (`ordreDeCreation`). */
 function topoOrder(manifest: Map<string, ModelMeta>, models: ModelMeta[]): ModelMeta[] {
   const cibles = (m: ModelMeta, nullable: boolean) => m.rels.filter((r) => r.nullable === nullable).map((r) => r.targetModel)
-  return ordreDeCreation(models.map((m) => ({ nom: m.name, requis: cibles(m, false), facultatifs: cibles(m, true) }))).map((nom) => manifest.get(nom)!)
+  return ordreDeCreation(models.map((m) => ({ nom: m.name, requis: [...cibles(m, false), ...Object.values(PIECES_CITEES_A_LA_CREATION[m.name]?.cibles ?? {})], facultatifs: cibles(m, true) }))).map((nom) => manifest.get(nom)!)
 }
 
 /**
@@ -1047,6 +1056,11 @@ export async function importAccount(
         if (['LigneFacture', 'LigneDocumentCommercial', 'MouvementStockCommercial'].includes(meta.name) && MODELES_STOCK_COMMERCIAL[String(row.articleStockType)]) {
           createData.articleStockId = meta.name === 'MouvementStockCommercial' ? `archive:${row.articleStockId}` : null
           if (meta.name !== 'MouvementStockCommercial') createData.articleStockType = null
+        }
+        const citee = PIECES_CITEES_A_LA_CREATION[meta.name]
+        if (citee) {
+          const nouveau = idMap.get(citee.cibles[String(row[citee.type])])?.get(row[citee.champ])
+          if (nouveau !== undefined) createData[citee.champ] = nouveau
         }
         // Résolution des FK. Les FK différées (référence en avant / cycle /
         // auto-référence) sont mises à null puis reconnectées en 2e passage.

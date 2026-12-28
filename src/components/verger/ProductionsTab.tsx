@@ -61,6 +61,7 @@ import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/h
 import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
 import { todayLocalISO, formatNombre, symboleDevise } from '@/lib/format-utils'
 import { useDevise } from "@/hooks/use-devise"
+import { lectureRatee } from "@/hooks/use-listes-de-choix"
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { estSortieDeCloture, labelStatutRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
 import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
@@ -373,7 +374,7 @@ function RecoltesFruitsSubTab() {
       if (lotsLus) setLots(lotsLus)
       setNonLues([
         ...(arbresRes.ok ? [] : ["arbres"]), ...(lotsLus ? [] : ["lots d’arbres"]),
-        ...(parcellesRes.ok ? [] : ["parcelles"]), ...(clientsRes.ok ? [] : ["clients"]),
+        ...(parcellesRes.ok ? [] : ["parcelles"]), ...(lectureRatee(clientsRes) ? ["clients"] : []),
       ])
       if (parcellesRes.ok) {
         const brut = await parcellesRes.json()
@@ -1579,7 +1580,7 @@ function ProductionBoisSubTab() {
       ])
       const lotsLus = await lireLotsArbres(lotsRes)
       if (lotsLus) setLots(lotsLus)
-      setNonLues([...(arbresRes.ok ? [] : ["arbres"]), ...(lotsLus ? [] : ["lots d’arbres"]), ...(clientsRes.ok ? [] : ["clients"])])
+      setNonLues([...(arbresRes.ok ? [] : ["arbres"]), ...(lotsLus ? [] : ["lots d’arbres"]), ...(lectureRatee(clientsRes) ? ["clients"] : [])])
       setEchec(!boisRes.ok)
       if (boisRes.ok) setProductions(await boisRes.json())
       if (arbresRes.ok) {

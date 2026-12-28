@@ -195,6 +195,8 @@ function Greffer({ arbre, precedente, onClose }: { arbre: ArbreAGreffer; precede
   })
   // Le contrôle conseillé suit la date de la greffe tant que la personne ne l'a pas fixé.
   const controleChoisi = React.useRef(false)
+  // Travail choisi ou écarté à la main : une relecture n'y revient pas.
+  const gesteChoisi = React.useRef(false)
   const [lots, setLots] = React.useState<LotGreffons[]>([])
   const [prevus, setPrevus] = React.useState<GestePrevu[]>([])
   const id = React.useId()
@@ -214,7 +216,7 @@ function Greffer({ arbre, precedente, onClose }: { arbre: ArbreAGreffer; precede
         setPrevus(ouverts)
         // Déjà décidé dans le calendrier : c'est ce travail que l'on réalise.
         const decide = ouverts.find((g) => !g.aConfirmer)
-        if (decide) setSaisie((s) => (s.operationArbreId ? s : { ...s, operationArbreId: String(decide.id) }))
+        if (decide && !gesteChoisi.current) setSaisie((s) => (s.operationArbreId ? s : { ...s, operationArbreId: String(decide.id) }))
       },
     },
   }, encoreUtile), [arbre.id]))
@@ -278,7 +280,7 @@ function Greffer({ arbre, precedente, onClose }: { arbre: ArbreAGreffer; precede
         {prevus.length > 0 && (
           <div>
             <Label htmlFor={`${id}-prevu`}>Travail du calendrier</Label>
-            <SelectNatif id={`${id}-prevu`} className="h-11" value={saisie.operationArbreId} onChange={(e) => noter({ operationArbreId: e.target.value })}>
+            <SelectNatif id={`${id}-prevu`} className="h-11" value={saisie.operationArbreId} onChange={(e) => { gesteChoisi.current = true; noter({ operationArbreId: e.target.value }) }}>
               <option value="">Aucun, greffe non prévue</option>
               {prevus.map((g) => <option key={g.id} value={g.id}>{[libelleCourtOperation(g.description), g.datePrevue && jourAffiche(g.datePrevue)].filter(Boolean).join(", ")}</option>)}
             </SelectNatif>

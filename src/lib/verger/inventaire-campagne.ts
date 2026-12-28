@@ -13,7 +13,7 @@ import { especeEtTypeNaissants } from './espece-arbre'
 import { filtreArbresVivants } from './arbres-vivants'
 import { MAX_INDIVIDUALISATION } from './individualiser-lot'
 import { parcelleCompatibleVerger } from './lot-arbres'
-import { horsDeCesLots, plantsEnInventaire, resteAInventorier } from './lignes-campagne'
+import { horsDeCesLots, plantsDeDepart, plantsEnInventaire, resteAInventorier } from './lignes-campagne'
 import { nomsIndividuels } from './mouvements-lot'
 import { suiviIndividuelExiste, verifierSuiviIndividuel } from './suivi-individuel'
 
@@ -67,7 +67,7 @@ export interface InventaireLu {
   surLaParcelle: boolean
   disponibles: { id: number; nom: string; variete: string | null; datePlantation: Date | null }[]
   disponiblesTronques: boolean
-  /** `plants` : tous ceux qu'il a comptés, pertes et passages en fiches compris. */
+  /** `plants` : ceux du départ, pertes et passages en fiches compris, sans les ajouts notés ensuite. */
   lotsDisponibles: { id: number; nom: string; variete: string | null; datePlantation: Date | null; plants: number }[]
 }
 
@@ -96,7 +96,7 @@ export async function lireInventaire(tx: Tx, userId: string, campagneId: number)
   return {
     plantee: campagne.datePlantationReelle !== null, lignes: vues, surLaParcelle: campagne.parcelleGeoId !== null,
     disponibles: disponibles.slice(0, MAX_FICHES_PROPOSEES), disponiblesTronques: disponibles.length > MAX_FICHES_PROPOSEES,
-    lotsDisponibles: lots.map((l) => ({ id: l.id, nom: l.nom, variete: l.variete, datePlantation: l.datePlantation, plants: plantsEnInventaire({ arbres: 0, lots: [l] }) })),
+    lotsDisponibles: lots.map((l) => ({ id: l.id, nom: l.nom, variete: l.variete, datePlantation: l.datePlantation, plants: plantsDeDepart({ arbres: 0, lots: [l] }) })),
   }
 }
 
@@ -137,12 +137,15 @@ export async function passerEnInventaire(tx: Tx, userId: string, campagneId: num
     // Les arbres qui en sont sortis comptent avec lui : rattachés à un autre rang, ils compteraient deux fois.
     const ailleurs = await tx.arbre.findFirst({ where: { userId, lotOrigineId: lot.id, ligneCampagneId: { not: null }, NOT: { ligneCampagneId: ligne.id } }, select: { nom: true } })
     if (ailleurs) throw new ErreurVerger(`« ${ailleurs.nom} », sorti de ce lot, est déjà rattaché à un autre rang : ce lot ne peut pas l’être ici.`, 409, 'lotId')
-    if (plantsEnInventaire(compter({ ...ligne, lotsArbres: [...ligne.lotsArbres, lot] })) > ligne.nombrePlants) {
-      throw new ErreurVerger(`Ce lot compte ${plantsEnInventaire({ arbres: 0, lots: [lot] })} plants, et il n’en reste que ${reste} à passer à l’inventaire sur ce rang.`, 409, 'lotId')
+    const deDepart = plantsDeDepart({ arbres: 0, lots: [lot] })
+    // Ses arbres déjà rattachés à ce rang comptent avec lui, une seule fois.
+    const autres = plantsEnInventaire(compter({ ...ligne, arbres: ligne.arbres.filter((a) => a.lotOrigineId !== lot.id) }))
+    if (autres + deDepart > ligne.nombrePlants) {
+      throw new ErreurVerger(`Ce lot compte ${deDepart} plants, et il n’en reste que ${reste} à passer à l’inventaire sur ce rang.`, 409, 'lotId')
     }
     await tx.lotArbres.update({ where: { id: lot.id, userId }, data: { ligneCampagneId: ligne.id } })
     await tx.arbre.updateMany({ where: { userId, lotOrigineId: lot.id }, data: { ligneCampagneId: ligne.id } })
-    return { mode: 'rattacher_lot' as const, nombre: plantsEnInventaire({ arbres: 0, lots: [lot] }), lot: { id: lot.id, nom: lot.nom } }
+    return { mode: 'rattacher_lot' as const, nombre: deDepart, lot: { id: lot.id, nom: lot.nom } }
   }
 
   if (!nomEspece) throw new ErreurVerger('Indiquez d’abord l’essence de cette campagne.', 409, 'espece')
@@ -199,7 +202,7 @@ export async function corrigerPlantsDesRangs(tx: Tx, userId: string, campagneId:
   const lignes = await tx.ligneCampagne.findMany({ where: { userId, campagneId, id: { in: [...voulus.keys()] } }, select: SELECT_LIGNE })
   if (lignes.length !== voulus.size) throw new ErreurVerger('Un rang de cette campagne n’existe plus. Relisez-la.', 409, 'nombrePlants')
   for (const ligne of lignes) {
-    const nombrePlants = voulus.get(ligne.id)!, places = plantsEnInventaire(compter(ligne))
+    const nombrePlants = voulus.get(ligne.id)!, places = plantsDeDepart(compter(ligne))
     if (nombrePlants === ligne.nombrePlants) continue
     if (nombrePlants < places) {
       throw new ErreurVerger(`${ligne.rang ? `Rang ${ligne.rang} : ` : ''}${places} plant${places > 1 ? 's sont' : ' est'} déjà à l’inventaire. Indiquez au moins ce nombre.`, 409, 'nombrePlants')

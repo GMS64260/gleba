@@ -186,6 +186,13 @@ interface PlaceVacante {
   gpsLng: number | null
 }
 
+/** Ce qu'une place vacante donne au formulaire. */
+const lieuDeLaPlace = (place: PlaceVacante) => ({
+  parcelleGeoId: place.parcelleGeoId ?? SANS_PARCELLE,
+  rang: place.rang ?? "", place: String(place.place),
+  gpsLat: place.gpsLat == null ? "" : String(place.gpsLat), gpsLng: place.gpsLng == null ? "" : String(place.gpsLng),
+})
+
 interface EspeceRef {
   id: string
   /** Libellé d'une espèce perso (son id est un cuid) ; null pour le catalogue. */
@@ -751,6 +758,7 @@ export function ArbresTab() {
   // PROMPT 10 — Charger les porte-greffes adaptés à l'espèce courante du formulaire.
   // La route résout aussi la saisie (filet pour un référentiel pas encore chargé).
   React.useEffect(() => {
+    setPortesGreffeNonLus(false)
     if (!especeCle) {
       setPortesGreffeOptions([])
       return
@@ -759,7 +767,6 @@ export function ArbresTab() {
     let actif = true
     // Les porte-greffes de l'espèce précédente ne restent pas proposés pendant la lecture.
     setPortesGreffeOptions([])
-    setPortesGreffeNonLus(false)
     lireJson<{ data?: typeof portesGreffeOptions }>(`/api/verger/porte-greffes?especeId=${encodeURIComponent(especeCle)}`)
       .then((d) => { if (actif) setPortesGreffeOptions(d.data || []) })
       .catch(() => { if (actif) setPortesGreffeNonLus(true) })
@@ -1060,34 +1067,41 @@ export function ArbresTab() {
     }
   }
 
+  // Le formulaire au moment du geste : « Replanter ici » y écrit après une lecture, pendant laquelle la saisie a pu commencer.
+  const formulaire = React.useRef(newArbre)
+  formulaire.current = newArbre
   // L'espèce de l'arbre remplacé se propose ; choisie à la main, elle reste.
-  const especeProposee = !newArbre.espece || (placeReprise !== null && avantReprise.current?.espece === "" && newArbre.espece === placeReprise.espece)
+  const especeProposee = (saisie: typeof newArbre) => !saisie.espece || (placeReprise !== null && avantReprise.current?.espece === "" && saisie.espece === placeReprise.espece)
   const reprendrePlace = (place: PlaceVacante) => {
-    const { type, espece, parcelleGeoId, rang, place: numero, gpsLat, gpsLng } = newArbre
+    const saisie = formulaire.current
+    const { type, espece, parcelleGeoId, rang, place: numero, gpsLat, gpsLng } = saisie
     avantReprise.current ??= { type, espece, parcelleGeoId, rang, place: numero, gpsLat, gpsLng }
     setPlaceReprise(place)
-    setNewArbre({
-      ...newArbre,
-      ...(especeProposee ? { type: place.type, espece: place.espece ?? "" } : {}),
-      parcelleGeoId: place.parcelleGeoId ?? SANS_PARCELLE,
-      rang: place.rang ?? "", place: String(place.place),
-      gpsLat: place.gpsLat == null ? "" : String(place.gpsLat), gpsLng: place.gpsLng == null ? "" : String(place.gpsLng),
-    })
+    setNewArbre({ ...saisie, ...(especeProposee(saisie) ? { type: place.type, espece: place.espece ?? "" } : {}), ...lieuDeLaPlace(place) })
   }
   const renoncerAlaPlace = () => {
     const avant = avantReprise.current
+    const especeDonnee = especeProposee(newArbre)
     avantReprise.current = null
     setPlaceReprise(null)
-    if (!avant) return
-    const { type, espece, ...lieu } = avant
-    setNewArbre({ ...newArbre, ...lieu, ...(especeProposee ? { type, espece } : {}) })
+    if (!avant || !placeReprise) return
+    // Corrigé depuis la reprise (parcelle, repère, position relevée), un lieu reste celui de la personne.
+    const donne = lieuDeLaPlace(placeReprise)
+    const rendus = ([["parcelleGeoId"], ["rang", "place"], ["gpsLat", "gpsLng"]] as const)
+      .flatMap((lieu) => (lieu.every((champ) => newArbre[champ] === donne[champ]) ? lieu.map((champ) => [champ, avant[champ]]) : []))
+    setNewArbre({ ...newArbre, ...Object.fromEntries(rendus), ...(especeDonnee ? { type: avant.type, espece: avant.espece } : {}) })
   }
 
   // Places à replanter : relues à chaque ouverture du formulaire.
-  const lecturePlaces = useListesDeChoix(React.useCallback((encoreUtile) => (showDialog
-    ? lireListesDeChoix({ "places vacantes": { url: "/api/arbres/places-vacantes", recevoir: (json) => setPlacesVacantes(lignesDe<PlaceVacante>(json)) } }, encoreUtile)
-    : Promise.resolve([])), [showDialog]))
+  const lecturePlaces = useListesDeChoix(React.useCallback((encoreUtile) => {
+    if (!showDialog) return Promise.resolve([])
+    // Celles de l'ouverture d'avant ont pu être replantées depuis.
+    setPlacesVacantes([])
+    return lireListesDeChoix({ "places vacantes": { url: "/api/arbres/places-vacantes", recevoir: (json) => setPlacesVacantes(lignesDe<PlaceVacante>(json)) } }, encoreUtile)
+  }, [showDialog]))
 
+  const droitActuel = React.useRef(peutEcrire)
+  droitActuel.current = peutEcrire
   // « Replanter ici » depuis la fiche d'un arbre mort : sa place est reprise d'office.
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -1095,10 +1109,10 @@ export function ArbresTab() {
     if (demande === null) return
     params.delete("replanter")
     updateDashboardSearchParams(params, "replace")
-    if (!peutEcrire) return
     fetch("/api/arbres/places-vacantes")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((lues: PlaceVacante[]) => {
+        if (!droitActuel.current) return
         const place = lues.find((p) => p.anciens.includes(Number(demande)))
         if (place) {
           reprendrePlace(place)

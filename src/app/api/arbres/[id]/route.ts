@@ -2,7 +2,7 @@ import { verifierSuiviIndividuel } from '@/lib/verger/suivi-individuel'
 import { ErreurVerger } from '@/lib/verger/erreur'
 import { lireMesures, MESURES_ARBRE } from '@/lib/verger/mesures'
 import { lireRepere } from '@/lib/verger/repere'
-import { autresALaPlace, avertissementPlace } from '@/lib/verger/repere.server'
+import { autresALaPlace, avertissementPlace, lotDuRemplace } from '@/lib/verger/repere.server'
 import { lireObtention } from '@/lib/verger/porte-greffe-situation'
 import { normalizeReferentielKey } from '@/lib/normalize'
 import { exigerPlantationAvantRecoltes } from '@/lib/verger/date-recolte-arbre'
@@ -256,7 +256,11 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // qu'il le reste, tout à recontrôler quand il redevient vivant.
       const mortApres = (body.etat !== undefined ? body.etat : avant.etat) === "mort"
       const redevientVivant = avant.etat === "mort" && !mortApres
-      if (!mortApres && (rattachementChange || redevientVivant) && espece) await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [espece], avant.lotOrigineId)
+      if (!mortApres && (rattachementChange || redevientVivant) && espece) {
+        // Replanté à côté du lot de son prédécesseur, il y revient comme à sa création.
+        const lotVoisin = avant.lotOrigineId ?? await lotDuRemplace(tx, session!.user.id, { rang: avant.rang, place: avant.place, parcelleGeoId })
+        await verifierSuiviIndividuel(tx, session!.user.id, parcelleGeoId, [espece], lotVoisin, rattachementChange ? undefined : avant.createdAt)
+      }
       const arbre = await tx.arbre.update({
       where: { id: arbreId },
       data: {

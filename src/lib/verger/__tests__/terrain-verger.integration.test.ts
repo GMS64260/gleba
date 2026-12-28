@@ -489,7 +489,65 @@ describe.skipIf(!active)('verger : demandes de terrain', () => {
     await lire(await DUPLIQUER(req(`/api/arbres/${arbre.id}/dupliquer`, 'POST', {}), params(arbre.id)), 201)
     await planter({ nom: 'Étranger au lot', espece: 'Poirier' }, 409)
     await db.arbre.update({ where: { id: arbre.id }, data: { etat: 'mort' } })
-    await planter({ nom: 'Remplaçant', espece: 'Poirier', rang: 'B', place: 4 })
+    const remplacant = await planter({ nom: 'Remplaçant', espece: 'Poirier', rang: 'B', place: 4 })
+    const etat = (valeur: string) => MODIFIER_ARBRE(req(`/api/arbres/${remplacant.id}`, 'PUT', { etat: valeur }), params(remplacant.id)).then((r) => lire(r, 200))
+    // Classé mort par erreur, il redevient vivant.
+    await etat('mort')
+    await etat('bon')
+    // Le lot vidé par erreur se rouvre aussi : le remplaçant était déjà à côté de lui.
+    const { mouvement } = await mouvoir(lot.id, { type: 'perte', quantite: 19, date: jour() })
+    await lire(await ANNULER_MOUVEMENT(req(`/api/arbres/lots/${lot.id}/mouvements?mouvementId=${mouvement.id}`, 'DELETE'), params(lot.id)), 200)
+    await mouvoir(lot.id, { type: 'perte', quantite: 19, date: jour() })
+    await lire(await MODIFIER_LOT(req('/api/arbres/lots', 'PATCH', { id: lot.id, closLe: null, effectif: 19, effectifVu: 0 })), 200)
+    expect(await db.lotArbres.findUnique({ where: { id: lot.id } })).toMatchObject({ effectif: 19, closLe: null })
+  })
+
+  it('les plants ajoutés ensuite à un lot ne viennent ni du rang ni de la pépinière', async () => {
+    const lot = await CREER_LOT(req('/api/arbres/lots', 'POST', { nom: 'Rang A', espece: 'Poirier', variete: 'Williams', effectif: 7, parcelleGeoId: parcelleId, datePlantation: jour(-20) })).then((r) => lire(r, 201))
+    await mouvoir(lot.id, { type: 'perte', quantite: 3 })
+    await mouvoir(lot.id, { type: 'ajout', quantite: 3 })
+    const { id } = await campagne()
+    await planterCampagne(id)
+    const { lignes: [a], lotsDisponibles } = await inventaire(id)
+    expect(lotsDisponibles).toMatchObject([{ id: lot.id, plants: 7 }])
+    await inventorier(id, { ligneId: a.id, mode: 'rattacher_lot', lotId: lot.id })
+
+    const pieds = await reserver({ nature: 'porte_greffe', nom: 'Boutures', espece: 'Figuier', quantiteInitiale: 15 })
+    const { creation } = await geste(pieds.id, { type: 'repiquage', quantite: 12, creation: { genre: 'lot', base: 'Figuiers', parcelleGeoId: parcelleId } })
+    await mouvoir(creation.lot?.id ?? (await db.lotArbres.findFirstOrThrow({ where: { userId: auth.id, materielOrigineId: pieds.id } })).id, { type: 'ajout', quantite: 5 })
+    await geste(pieds.id, { type: 'repiquage', quantite: 3 })
+    await annulerGeste(pieds.id, (await reserve(pieds.id)).mouvements[0].id, 200)
+    await annulerGeste(pieds.id, (await reserve(pieds.id)).mouvements[0].id, 409)
+  })
+
+  it('plantation retardée : le recalcul retire les gestes d’avant ; un jour ramené dans la saison en retrouve la fin', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 1, 10) })
+    try {
+      const arbre = await planter({ datePlantation: '2026-11-15' })
+      const gestes = () => db.operationArbre.findMany({ where: { userId: auth.id, arbreId: arbre.id }, orderBy: { id: 'asc' } })
+      const recalculer = async () => lire(await GENERER(req(`/api/arbres/${arbre.id}/generer-calendrier`, 'POST', { year: 2027 }), params(arbre.id)), 200)
+      await recalculer()
+      const taille = (await gestes()).find((o) => o.type === 'taille' && o.fenetreDebut!.getFullYear() === 2027)!
+      const dater = (jourVoulu: string) => MODIFIER_TRAVAIL(req(`/api/arbres/operations/${taille.id}`, 'PUT', { datePrevue: jourVoulu }), params(taille.id)).then((r) => lire(r, 200))
+      const enSaison = new Date(taille.fenetreDebut!.getTime() + 10 * 86_400_000).toLocaleDateString('sv-SE')
+      await dater(new Date(taille.dateLimite!.getTime() + 40 * 86_400_000).toLocaleDateString('sv-SE'))
+      await dater(enSaison)
+      expect((await gestes()).find((o) => o.id === taille.id)!.dateLimite).toBeNull()
+      await recalculer()
+      const rendue = (await gestes()).find((o) => o.id === taille.id)!
+      expect(rendue.dateLimite).toEqual(taille.dateLimite)
+      expect(rendue.datePrevue!.toLocaleDateString('sv-SE')).toBe(enSaison)
+
+      // Planté fin mars, en réalité : ce qui le précède n'a jamais eu lieu d'être, saison close ou non.
+      await db.operationArbre.deleteMany({ where: { userId: auth.id } })
+      await recalculer()
+      vi.setSystemTime(new Date(2027, 3, 10, 10))
+      await lire(await MODIFIER_ARBRE(req(`/api/arbres/${arbre.id}`, 'PUT', { datePlantation: '2027-03-20' }), params(arbre.id)), 200)
+      const avant = (await gestes()).filter((o) => o.datePrevue! < new Date(2027, 2, 20))
+      expect(avant.some((o) => o.dateLimite! < new Date(2027, 3, 10))).toBe(true)
+      await recalculer()
+      expect((await gestes()).filter((o) => o.datePrevue! < new Date(2027, 2, 20)).map((o) => o.description)).toEqual([])
+    } finally { vi.useRealTimers() }
   })
 
   it('« Effacer toutes mes données » emporte la pépinière, et la sauvegarde rend tout le suivi', async () => {
@@ -515,5 +573,19 @@ describe.skipIf(!active)('verger : demandes de terrain', () => {
     expect(lotCible).toMatchObject({ effectif: 17, mouvements: [{ type: 'perte', quantite: 3 }] })
     // La campagne n'est pas effacée par cette route : ses rangs ne doublent pas au retour.
     expect(lignes).toHaveLength(2)
+  })
+
+  it('restauré dans un autre compte, l’historique du registre phytosanitaire suit le nouveau numéro du traitement', async () => {
+    const arbre = await planter()
+    const traitement = await db.operationArbre.create({ data: { userId: auth.id, arbreId: arbre.id, type: 'traitement', description: 'Bouillie', fait: true, date: new Date() } })
+    const tracer = (sourceId: number, motif: string) => db.registrePhytoHistorique.create({ data: { userId: auth.id, source: 'operation_arbre', sourceId, action: 'modification', avant: {}, motif } })
+    await tracer(traitement.id, 'dose corrigée')
+    await tracer(2_000_000_000, 'supprimé avant la sauvegarde')
+    const paquet = JSON.parse(JSON.stringify(await exportAccount(auth.id)))
+    const cible = await compte()
+    await importAccount(cible, paquet)
+    const repris = await db.operationArbre.findFirstOrThrow({ where: { userId: cible, description: 'Bouillie' } })
+    expect(repris.id).not.toBe(traitement.id)
+    expect((await db.registrePhytoHistorique.findMany({ where: { userId: cible }, orderBy: { id: 'asc' } })).map((h) => h.sourceId)).toEqual([repris.id, 2_000_000_000])
   })
 })

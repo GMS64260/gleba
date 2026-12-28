@@ -153,12 +153,18 @@ export async function recalculerCalendrierArbre(
     orderBy: { id: 'asc' },
   })
   const closes = new Set<Operation>(refermees)
-  const { reconduits, retires, aCreer: absentes } = rapprocherGestes(anciennes, [...restantes, ...refermees])
+  const rapproches = rapprocherGestes(anciennes, [...restantes, ...refermees])
+  const absentes = rapproches.aCreer
+  // Un geste refermé, daté d'avant la mise en terre, n'a jamais eu lieu d'être.
+  const avantPlantation = (op: (typeof anciennes)[number]) => plantation !== null && op.datePrevue !== null && op.datePrevue < plantation
+  const caduc = (r: (typeof rapproches.reconduits)[number]) => closes.has(r.nouveau) && avantPlantation(r.ancien)
+  const reconduits = rapproches.reconduits.filter((r) => !caduc(r))
+  const retires = [...rapproches.retires, ...rapproches.reconduits.filter(caduc).map((r) => r.ancien)]
   const aCreer = absentes.filter((op) => !closes.has(op))
   const suivis = reconduits.filter((r) => !closes.has(r.nouveau))
   // Le même geste déjà refermé en double : le doute ne supprime rien.
   const enPlace = [...reconduits.filter((r) => closes.has(r.nouveau)).map((r) => r.ancien),
-    ...retires.filter((op) => op.dateLimite !== null && op.dateLimite < aujourdhui && refermees.some((r) => r.type === op.type && libelleGeste(r.description) === libelleGeste(op.description)))]
+    ...retires.filter((op) => !avantPlantation(op) && op.dateLimite !== null && op.dateLimite < aujourdhui && refermees.some((r) => r.type === op.type && libelleGeste(r.description) === libelleGeste(op.description)))]
   const dites = retires.filter((op) => !enPlace.includes(op) && saisieParLaPersonne(op, arbreId))
   const garder = saisiesPerdues === 'garder' ? dites : []
   const gardes = new Set([...reconduits.map((r) => r.ancien), ...enPlace, ...garder].map((op) => op.id))
@@ -183,7 +189,8 @@ export async function recalculerCalendrierArbre(
   // Un geste reconduit garde sa ligne et tout ce qui y a été saisi ; seul le calendrier change.
   for (const { ancien, nouveau } of suivis) {
     // Sans fin de fenêtre, la personne lui a choisi un jour après elle : il est à faire ce jour-là.
-    if (jourChoisiApresLaFenetre(ancien)) continue
+    // Revenu depuis dans la saison, il en retrouve la fin.
+    if (jourChoisiApresLaFenetre(ancien) && (ancien.datePrevue === null || ancien.datePrevue > endOfDay(nouveau.dateLimite))) continue
     await tx.operationArbre.update({
       where: { id: ancien.id, userId },
       data: {

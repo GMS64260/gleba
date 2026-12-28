@@ -45,6 +45,16 @@ describe("travaux déjà faits dans le lot d'origine", () => {
     expect(sansTravauxFaits(gestes, [fait("Taille du rang", new Date(2027, 2, 1))])).toHaveLength(2)
   })
 
+  it("un travail règle un seul geste : celui de son nom, sinon le dernier commencé", () => {
+    const enVert = { ...nouveau("Taille en vert", 5), dateLimite: new Date(2027, 7, 31) }, apres = { ...nouveau("Taille après récolte", 6), dateLimite: new Date(2027, 7, 31) }
+    const restent = (...faits: ReturnType<typeof fait>[]) => sansTravauxFaits([enVert, apres], faits).map((g) => g.description)
+    expect(restent(fait("Taille en vert", new Date(2027, 6, 5)))).toEqual([apres.description])
+    // Un second passage du même nom ne règle pas le geste d'à côté.
+    expect(restent(fait("Taille en vert", new Date(2027, 6, 5)), fait("Taille en vert", new Date(2027, 7, 5)))).toEqual([apres.description])
+    expect(restent(fait("Taille du rang", new Date(2027, 6, 5)))).toEqual([enVert.description])
+    expect(restent(fait("Taille du rang", new Date(2027, 6, 5)), fait("Taille en vert", new Date(2027, 6, 8)))).toEqual([])
+  })
+
   it("deux traitements d'une même fenêtre ne se remplacent pas, sauf au même nom", () => {
     const gestes = [{ ...nouveau("Bouillie bordelaise", 1), type: "traitement" }, { ...nouveau("Huile blanche", 1), type: "traitement" }]
     expect(sansTravauxFaits(gestes, [fait("Huile blanche — deuxième passage", new Date(2027, 1, 12), "traitement")])).toEqual([gestes[0]])

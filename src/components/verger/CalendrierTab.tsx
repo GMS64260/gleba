@@ -47,6 +47,7 @@ import {
   ChevronRight,
 } from "lucide-react"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
+import { useDevise } from "@/hooks/use-devise"
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { EchecChargement } from "./EchecChargement"
@@ -63,7 +64,7 @@ import { LotADecider } from "@/components/verger/LotADecider"
 import { PreparerSaisonDialog } from "@/components/verger/PreparerSaisonDialog"
 import { cleDecision, useDecisionsReportees } from "@/hooks/use-decisions-reportees"
 import { libellePoidsBois, libelleVolumeBois } from "@/lib/verger/production-bois"
-import { formatNombre } from "@/lib/format-utils"
+import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
 import { cleLotOperation, effectifLot, libelleParcelles, lotsParSaison, regrouperOperations, type LotOperations } from "@/lib/verger/lots-operations"
 import {
@@ -288,6 +289,7 @@ function LotCard({
 
 export function CalendrierTab({ year }: CalendrierTabProps) {
   const peutEcrire = usePeutEcrire()
+  const devise = useDevise()
   const { toast } = useToast()
   const [data, setData] = React.useState<DashboardArbresData | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -709,7 +711,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           <CardContent className="pb-3 px-4">
             <p className={`text-xs ${kpiSubtleClass("revenu")}`}>
               {data?.stats.productionBoisAnnee && data.stats.productionBoisKg ? `+ ${libellePoidsBois(data.stats.productionBoisKg)} sans volume · ` : ""}
-              {data?.stats.venteBoisAnnee ? `${formatNombre(data.stats.venteBoisAnnee, 2)} EUR vendus` : "Aucune vente"}
+              {data?.stats.venteBoisAnnee ? `${devise === null ? "—" : formatMontantDevise(data.stats.venteBoisAnnee, devise)} vendus` : "Aucune vente"}
             </p>
           </CardContent>
         </Card>
@@ -1141,8 +1143,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 {compteurs.depassees > 1 ? "opérations sont hors saison" : "opération est hors saison"}{" "}
                 et ne {compteurs.depassees > 1 ? "sont" : "est"} plus réalisable
                 {compteurs.depassees > 1 ? "s" : ""} cette année. Masquée
-                {compteurs.depassees > 1 ? "s" : ""} des tâches ; elle
-                {compteurs.depassees > 1 ? "s reviendront" : " reviendra"} à la prochaine fenêtre.
+                {compteurs.depassees > 1 ? "s" : ""} des tâches ; « Préparer la saison »
+                proposera celle{compteurs.depassees > 1 ? "s" : ""} de l’an prochain.
               </p>
               <div className="flex flex-wrap items-center gap-1">
                 <Button

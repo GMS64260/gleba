@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { saisonAPreparer } from '../annee-calendrier'
 import { detailArbre, libelleArbreChoix } from '../choix-arbre'
 import { chronologieGreffes, controleConseille, peutRegreffer } from '../greffes'
-import { horsDeCesLots, lireLignesCampagne, plantsCorriges, plantsEnInventaire, resteAInventorier, totalLignes } from '../lignes-campagne'
+import { horsDeCesLots, lireLignesCampagne, plantsCorriges, plantsDeDepart, plantsEnInventaire, resteAInventorier, totalLignes } from '../lignes-campagne'
 import { bilanMateriel, jourDeSoldeNegatif, MOTIF_PORTE_GREFFES, phraseSolde, prochainControleApres, sortieJumelle } from '../materiel-vegetal'
 import { bilanLot, nomsIndividuels, phraseBilanLot } from '../mouvements-lot'
 import { arbresDeLaPortee, aUnePosition, libellePortee, planches } from '../portee-action'
@@ -147,6 +147,9 @@ describe('rangs d’une campagne', () => {
     const inventorie = { arbres: 2, lots: [{ effectif: 1, mouvements: [{ type: 'perte', quantite: 1 }, { type: 'individualisation', quantite: 1 }] }] }
     expect(plantsEnInventaire(inventorie)).toBe(5)
     expect(resteAInventorier({ nombrePlants: 7, ...inventorie })).toBe(2)
+    // Trois morts remplacés : dix plants viennent du rang, treize sont passés par le lot.
+    const remplaces = { arbres: 0, lots: [{ effectif: 10, mouvements: [{ type: 'perte', quantite: 3 }, { type: 'ajout', quantite: 3 }] }] }
+    expect([plantsEnInventaire(remplaces), plantsDeDepart(remplaces)]).toEqual([13, 10])
   })
 })
 
