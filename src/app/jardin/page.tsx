@@ -104,6 +104,7 @@ import {
 // Garde-fou de la duplication en lot, planches et objets : borne de la route.
 import { MAX_COPIES_PLANCHE } from "@/lib/planches/copie"
 import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 // Palier 4 (perf) : dialogs lourds chargés à la demande, hors du bundle
 // initial de l'éditeur (le plus gros écran client de l'app).
@@ -1543,6 +1544,8 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   // Sauvegarder les positions. `depart` : on quitte le plan, rien ne rejouera
   // cet envoi ; à la fermeture de l'onglet, il doit en plus lui survivre.
   const handleSave = async (depart?: "ecran" | "fermeture") => {
+    // Hors d'un formulaire, rien n'arrêtait une cote illisible ou hors bornes.
+    if (saisieInvalide()) return
     // Témoin d'ordre : incrémenté à chaque changement d'état du plan (effet
     // ci-dessous). Si un déplacement survient pendant l'écriture, le compteur
     // aura bougé et `hasChanges` doit rester armé (ticket cmsx6ak15).
@@ -1818,6 +1821,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   }
 
   const handleCreatePlanche = async () => {
+    if (saisieInvalide()) return
     if (!newPlanche.nom.trim()) {
       toast({ variant: "destructive", title: "Nom requis" })
       return
@@ -2057,6 +2061,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
     setShowNewObjetDialog(true)
   }
   const handleCreateObjet = async () => {
+    if (saisieInvalide()) return
     // Audit #35 : refuser les dimensions nulles (un champ vidé donnait 0 via
     // `parseFloat("")||0`) → objet créé mais invisible sur le plan.
     if (!newObjet.largeur || newObjet.largeur <= 0 || !newObjet.longueur || newObjet.longueur <= 0) {
@@ -2218,6 +2223,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
 
   // Créer un nouvel arbre
   const handleCreateArbre = async () => {
+    if (saisieInvalide()) return
     if (!newArbre.nom.trim()) {
       toast({ variant: "destructive", title: "Nom requis" })
       return
@@ -3876,7 +3882,9 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                             min="0.5"
                             value={selectedArbreData.envergure}
                             onChange={(e) => {
-                              const val = parseFloat(e.target.value) || 1
+                              // « 0,5 » passe par « 0 » : un repli sur 1 en cours de frappe donnait 1,5 m.
+                              const val = parseFloat(e.target.value)
+                              if (!Number.isFinite(val)) return
                               setArbres(prev => prev.map(a =>
                                 a.id === selectedArbre ? { ...a, envergure: val } : a
                               ))
@@ -4514,7 +4522,10 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                   step="any"
                   min="0.5"
                   value={newArbre.envergure}
-                  onChange={e => setNewArbre(a => ({ ...a, envergure: parseFloat(e.target.value) || 2 }))}
+                  onChange={e => {
+                    const lue = parseFloat(e.target.value)
+                    if (Number.isFinite(lue)) setNewArbre(a => ({ ...a, envergure: lue }))
+                  }}
                 />
                 <p className="text-xs text-muted-foreground mt-1">Diamètre actuel de la couronne</p>
               </div>
@@ -4583,7 +4594,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                   <div className="flex items-center gap-1">
                     <span className="text-xs text-muted-foreground">X</span>
                     <ChampNombre
-                      inputMode="decimal"
+                      negatif
                       step="any"
                       className="h-8 w-24 px-2 text-sm"
                       value={Math.round(fond.offsetX * 100) / 100}
@@ -4601,7 +4612,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
                   <div className="flex items-center gap-1">
                     <span className="text-xs text-muted-foreground">Y</span>
                     <ChampNombre
-                      inputMode="decimal"
+                      negatif
                       step="0.1"
                       className="h-8 w-24 px-2 text-sm"
                       value={Math.round(fond.offsetY * 100) / 100}

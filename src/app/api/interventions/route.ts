@@ -11,8 +11,10 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueVersion } from '@/lib/api/etat-vu'
 import { invalidateKpi } from '@/lib/kpi'
 import { whereArrosageNote } from '@/lib/irrigation/arrosages-notes'
 import { apresDemain, MESSAGE_REALISEE_FUTURE } from '@/lib/interventions/date-realisee'
@@ -564,7 +566,9 @@ export async function GET(request: NextRequest) {
 /** L'arrosage noté à remplacer n'existe plus : un autre envoi l'a déjà complété. */
 class ArrosageDejaComplete extends Error {}
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -1059,6 +1063,7 @@ export async function DELETE(request: NextRequest) {
       // changer ce qui doit être conservé (contre-revue ADV248-1).
       const courante = await tx.intervention.findFirst({ where: { id: existing.id, userId } })
       if (!courante) return false
+      if (etatVuPerime(request, vueVersion(courante))) return 'changee' as const
       // Un traitement réalisé ne disparaît plus sans trace : son état complet
       // est déposé dans l'historique du registre avant la suppression
       // (arrêté du 24 décembre 2025, art. 3 ; revue de conformité, C3).
@@ -1079,6 +1084,9 @@ export async function DELETE(request: NextRequest) {
     })
     if (!supprimee) {
       return NextResponse.json({ error: 'Intervention non trouvée' }, { status: 404 })
+    }
+    if (supprimee === 'changee') {
+      return NextResponse.json({ error: messageFicheChangee('Cette intervention'), code: CODE_FICHE_CHANGEE }, { status: 409 })
     }
     invalidateKpi(userId)
     irrigationCache.invalidateUser(userId)

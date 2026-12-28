@@ -1,5 +1,6 @@
 import { lireModeStockLie, lireStockLie, type ChampsStockLie } from './stock-lie'
 import { commandableProduitLie, type EtatStockLie } from './stock-lie-disponible'
+import { quantiteVendableBoutique } from './unites'
 
 export interface ProduitPourAlerteStock extends ChampsStockLie {
   id: number
@@ -11,14 +12,15 @@ export interface ProduitPourAlerteStock extends ChampsStockLie {
   stockLieMode: string | null
 }
 
-/** Même commandable que le catalogue pour un stock lié ; compteur habituel
- * pour un produit indépendant. `null` interdit la lecture des stocks liés. */
+/** Même commandable que le catalogue pour un stock lié ; pour un produit
+ * indépendant, ce que son compteur permet de vendre (un demi-bocal n'en fait
+ * aucun). `null` interdit la lecture des stocks liés. */
 export function classerAlertesStock(produits: readonly ProduitPourAlerteStock[], stocksLies: Map<string, EtatStockLie> | null) {
   const stockBas: Array<{ id: number; nom: string; stockDispo: number; unite: string; categorie: string | null }> = []
   const ruptures: Array<{ id: number; nom: string; categorie: string | null }> = []
   for (const p of produits) {
     if (!p.actif) continue
-    let quantite = p.stockDispo
+    let quantite = p.stockDispo === null ? null : quantiteVendableBoutique(p.stockDispo, p.unite)
     if (p.stockLieType) {
       const lie = lireStockLie(p)
       if (!lie || !stocksLies || lireModeStockLie(p.stockLieMode) === 'a_produire') continue

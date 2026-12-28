@@ -73,7 +73,7 @@ import { observationAuRegistre } from "@/lib/tracabilite/historique-phyto"
 import { DarField } from "@/components/phyto/DarField"
 import { MotifRectificationField } from "@/components/phyto/MotifRectificationField"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { jourCivilStocke, libelleJourCivil } from "@/lib/jour-civil"
+import { jourCivilStocke, libelleJourCivil, jourAffiche } from "@/lib/jour-civil"
 
 interface Arbre {
   id: number
@@ -231,7 +231,7 @@ const nomObservation = (obs: Observation) =>
   [
     TYPES_OBS.find((t) => t.value === obs.type)?.label ?? obs.type,
     cibleDe(obs).nom,
-    new Date(obs.date).toLocaleDateString("fr-FR"),
+    jourAffiche(obs.date),
   ].join(", ")
 
 /** Arbres portant l'une de ces observations : un lot compte pour ceux de ses arbres qui sont concernés. */
@@ -674,7 +674,7 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
                   const graviteConfig = GRAVITES.find((g) => g.value === obs.gravite)
                   return (
                     <TableRow key={obs.id} className={obs.gravite === "critique" && !obs.resolu ? "bg-red-50" : ""}>
-                      <TableCell className="text-sm">{new Date(obs.date).toLocaleDateString("fr-FR")}</TableCell>
+                      <TableCell className="text-sm">{jourAffiche(obs.date)}</TableCell>
                       <TableCell className="font-medium"><NomCible ligne={obs} /></TableCell>
                       <TableCell>
                         <Badge className={typeConfig?.color || ""}>{typeConfig?.label || obs.type}</Badge>
@@ -741,7 +741,8 @@ function ObservationsSubTab({ onTraiterLot }: { onTraiterLot: (o: OuvertureTrait
                 enregistree={editingObs && { valeur: valeurCible(editingObs), ligne: editingObs }} />
               <div>
                 <Label htmlFor="sante-date">Date</Label>
-                <Input id="sante-date" type="date" max={dateMax} value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                <Input id="sante-date" type="date"
+                  required max={dateMax} value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                   aria-invalid={dateAVenir || undefined} aria-describedby={dateAVenir ? "sante-date-erreur" : undefined} />
                 {dateAVenir && (
                   <DateAVenir id="sante-date-erreur" surLot={lot !== undefined} traitement={accepteTraitement(formData.type) && Boolean(formData.methodeTraitement || formData.traitement.trim())}
@@ -1462,7 +1463,7 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
           </DialogHeader>
           {editingObs && (
             <div className="mb-2 text-sm text-muted-foreground">
-              <span className="font-medium">{cibleDe(editingObs).libelle}</span> — {editingObs.diagnostic || editingObs.symptome || "Traitement"} — {new Date(editingObs.date).toLocaleDateString("fr-FR")}
+              <span className="font-medium">{cibleDe(editingObs).libelle}</span> — {editingObs.diagnostic || editingObs.symptome || "Traitement"} — {jourAffiche(editingObs.date)}
             </div>
           )}
           <form onSubmit={handleEditSubmit} className="space-y-4">
@@ -1558,7 +1559,8 @@ function RegistrePhytoSubTab({ ouverture, onOuverte }: { ouverture: OuvertureTra
                 onChange={(cible) => setAddForm((courant) => ({ ...courant, cible, effectifConcerne: null }))} />
               <div>
                 <Label htmlFor="sante-date-2">Date</Label>
-                <Input id="sante-date-2" type="date" max={todayLocalISO()} value={addForm.date} onChange={(e) => setAddForm({ ...addForm, date: e.target.value })}
+                <Input id="sante-date-2" type="date"
+                  required max={todayLocalISO()} value={addForm.date} onChange={(e) => setAddForm({ ...addForm, date: e.target.value })}
                   aria-invalid={dateAVenir || undefined} aria-describedby={dateAVenir ? "sante-date-2-erreur" : undefined} />
               </div>
               <div>
@@ -2289,7 +2291,7 @@ function PollinisationSubTab() {
             </div>
             <div>
               <Label htmlFor="sante-notes-3">Notes</Label>
-              <Input id="sante-notes-3" value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} />
+              <Textarea id="sante-notes-3" rows={2} value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} />
             </div>
             <Button type="submit" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? "Enregistrement..." : "Créer l'association"}

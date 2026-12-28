@@ -139,6 +139,26 @@ export function quantiteStockLie(quantiteVendue: number, conditionnement: number
   return Math.round(quantiteVendue * conditionnement * MILLI) / MILLI
 }
 
+/** Pas de vente proposés, en millièmes d'unité vendue, du plus fin au plus gros. */
+const PAS_DE_VENTE = [1, 5, 10, 50, 100, 250, 500, 1000]
+
+/**
+ * Plus petit pas de quantité vendue que le stock sait sortir : il en faut au
+ * moins un millième d'unité de stock, ou une pièce entière. En dessous, la
+ * sortie s'arrondissait à zéro : la commande était acceptée, puis impossible à
+ * préparer (signalement du 2026-12-27).
+ */
+export function pasStockLie(conditionnement: number, stockDenombrable: boolean): number {
+  const contenu = Math.round(conditionnement * MILLI)
+  const pas = PAS_DE_VENTE.find((p) => (stockDenombrable ? (p * contenu) % (MILLI * MILLI) === 0 : p * contenu >= MILLI))
+  return (pas ?? MILLI) / MILLI
+}
+
+/** La quantité vendue est un multiple du pas que le stock sait sortir. */
+export function respectePasStockLie(quantite: number, pas: number): boolean {
+  return Math.round(quantite * MILLI) % Math.round(pas * MILLI) === 0
+}
+
 /**
  * Nombre d'unités de vente encore commandables : stock disponible moins ce que
  * les commandes en cours retiennent, divisé par le conditionnement. Une unité

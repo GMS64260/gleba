@@ -88,7 +88,7 @@ describe.skipIf(!active)('commandes des clients', () => {
     await prisma.culture.create({ data: { userId, especeId, plancheId: planche.id, longueur: 4, annee: debut.getUTCFullYear(), datePlantation: new Date(`${jourDans(-30)}T12:00:00Z`), dateRecolte: debut, finRecolte: fin } })
     const lot = await prisma.recolte.create({ data: { userId, especeId, date: new Date(`${jourDans(-1)}T12:00:00Z`), unite: 'kg', statut: 'en_stock', quantite: 30 } })
     const boutique = await prisma.boutique.create({ data: { userId, slug: randomUUID(), nom: 'Boutique fictive' } })
-    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Navet en ligne', prix: 3, recolteId: lot.id } })
+    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Navet en ligne', prix: 3, unite: 'kg', recolteId: lot.id } })
     await commander()
     // 8 kg sur quatre semaines, et rien des 30 kg déjà proposés en ligne.
     expect((await tableau()).semaines[0].besoins[0]).toMatchObject({ prevu: 2, garde: 0, manque: 10, verdict: 'manque' })

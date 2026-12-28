@@ -60,6 +60,8 @@ vi.mock('@/lib/prisma', () => ({
       update: mocks.animalUpdate,
     },
     lotAnimaux: { findFirst: mocks.lotAnimauxFindFirst },
+    // Événements que la nouvelle date de naissance pourrait contredire : aucun ici.
+    naissanceAnimale: { findFirst: async () => null }, saillie: { findFirst: async () => null }, pesee: { findFirst: async () => null },
   },
 }))
 

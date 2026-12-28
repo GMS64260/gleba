@@ -1,10 +1,11 @@
 import type { Prisma } from "@prisma/client"
 import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import { parcelleCompatibleVerger, validerLotArbres } from "@/lib/verger/lot-arbres"
-import { filtreArbresVivants } from "@/lib/verger/arbres-vivants"
+import { suiviIndividuelExiste } from "@/lib/verger/suivi-individuel"
 import { exigerPlantationAvantRecoltes } from "@/lib/verger/date-recolte-arbre"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { exigerClotureCoherente, lireClotureLot } from "@/lib/verger/cloture-lot"
@@ -25,14 +26,6 @@ async function parcelleVerger(tx: Prisma.TransactionClient, userId: string, id: 
   return parcelle && parcelleCompatibleVerger({ ...parcelle, couches: parcelle.couches.map(String) }) ? parcelle : null
 }
 
-/** Un arbre archivé comme mort garde sa fiche, mais ne gêne plus une replantation en lot. */
-async function conflitIndividuel(tx: Prisma.TransactionClient, userId: string, parcelleGeoId: string, espece: string) {
-  return tx.arbre.findFirst({
-    where: { ...filtreArbresVivants(userId), parcelleGeoId, espece: { equals: espece, mode: "insensitive" } },
-    select: { id: true },
-  })
-}
-
 export async function GET() {
   const { error, session } = await requireAuthApi()
   if (error) return error
@@ -44,7 +37,9 @@ export async function GET() {
   return NextResponse.json(lots.map((lot) => ({ ...lot, periodeRecolteVariete: periodes.get(lot) ?? null })))
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
   const body = await request.json()
@@ -61,7 +56,7 @@ export async function POST(request: NextRequest) {
     if (!await parcelleVerger(tx, userId, body.parcelleGeoId)) {
       return NextResponse.json({ error: "La parcelle doit vous appartenir et être catégorisée verger" }, { status: 400 })
     }
-    if (await conflitIndividuel(tx, userId, body.parcelleGeoId, espece)) {
+    if (await suiviIndividuelExiste(tx, userId, body.parcelleGeoId, espece)) {
       return NextResponse.json({ error: "Des arbres individuels de cette espèce existent déjà sur la parcelle ; choisissez un seul mode de suivi" }, { status: 409 })
     }
     const lot = await tx.lotArbres.create({ data: {
@@ -97,7 +92,7 @@ export async function PATCH(request: NextRequest) {
     const cloture = lireClotureLot(body.closLe)
     const closLe = cloture === undefined ? existing.closLe : cloture
     // Clos, il ne suit plus rien : la parcelle peut avoir été replantée arbre par arbre.
-    if (!closLe && await conflitIndividuel(tx, userId, parcelleGeoId, espece)) {
+    if (!closLe && await suiviIndividuelExiste(tx, userId, parcelleGeoId, espece)) {
       return NextResponse.json({ error: existing.closLe
         ? "Depuis la clôture de ce lot, des arbres de cette espèce sont suivis un par un sur la parcelle : il ne peut pas être rouvert"
         : "Conflit avec des arbres suivis individuellement" }, { status: 409 })

@@ -33,9 +33,10 @@ import { varieteAConfirmer, varietesAProposer } from "@/lib/verger/variete-arbre
 import { VarieteAConfirmer } from "@/components/verger/VarieteAConfirmer"
 import { lienOperationsArbre } from "@/lib/verger/lien-operations-arbre"
 import { ChampPorteGreffe } from "@/components/verger/ChampPorteGreffe"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 interface Arbre {
   id: number
@@ -59,7 +60,7 @@ interface Arbre {
   age: number | null
   posX: number
   posY: number
-  envergure: number
+  envergure: number | null
   hauteur: number | null
   etat: string | null
   pollinisateur: string | null
@@ -297,8 +298,12 @@ export default function DetailArbrePage() {
   // Fiche telle que le serveur l'a rendue en dernier, pour n'envoyer que les champs changés.
   const arbreLu = React.useRef<unknown>(null)
 
+  const [porteGreffeIncertain, setPorteGreffeIncertain] = React.useState(false)
+
   const handleSave = async () => {
     if (!arbre) return
+    // Hors d'un formulaire, rien n'arrêtait une valeur signalée en rouge.
+    if (saisieInvalide()) return
     // Seuls les champs changés depuis le chargement partent (la route garde un
     // champ absent). Envoyée entière, la fiche d'un onglet resté ouvert
     // réécrivait la date de plantation enregistrée ailleurs (équipe debug, D241).
@@ -313,6 +318,10 @@ export default function DetailArbrePage() {
     }
     if (varieteIncertaine) {
       toast({ title: "Variété à confirmer", description: `Gardez ou retirez « ${arbre.variete} » : elle a été choisie pour ${varieteChoisiePour}.`, variant: "destructive" })
+      return
+    }
+    if (porteGreffeIncertain) {
+      toast({ title: "Porte-greffe à confirmer", description: `L’espèce a changé : gardez ou retirez le porte-greffe avant de sauvegarder.`, variant: "destructive" })
       return
     }
     setSaving(true)
@@ -525,6 +534,7 @@ export default function DetailArbrePage() {
                       portGreffe={arbre.portGreffe}
                       porteGreffeNom={arbre.porteGreffeRef?.nom ?? null}
                       suggestions={suggestions.portGreffes}
+                      onAConfirmer={setPorteGreffeIncertain}
                       onChange={(v) =>
                         setArbre({
                           ...arbre,
@@ -733,9 +743,11 @@ export default function DetailArbrePage() {
                     <ChampNombre id="arbre-envergure"
                       step="any"
                       min="0"
-                      value={arbre.envergure}
+                      placeholder="2"
+                      value={arbre.envergure ?? ""}
+                      // « 0,5 » passe par « 0 » : un repli sur 2 en cours de frappe donnait 2,5 m.
                       onChange={(e) =>
-                        setArbre({ ...arbre, envergure: parseFloat(e.target.value) || 2 })
+                        setArbre({ ...arbre, envergure: e.target.value ? parseFloat(e.target.value) : null })
                       }
                     />
                   </div>
@@ -899,7 +911,7 @@ export default function DetailArbrePage() {
                           return (
                           <tr key={r.id} className="border-b hover:bg-slate-50">
                             <td className="p-2 whitespace-nowrap">
-                              {new Date(r.date).toLocaleDateString("fr-FR")}
+                              {jourAffiche(r.date)}
                             </td>
                             <td className="p-2 text-right whitespace-nowrap">{formatNombre(r.quantite, 3)} kg</td>
                             <td className="p-2 text-right font-medium whitespace-nowrap">{formatNombre(etat.reste, 3)} kg</td>

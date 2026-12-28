@@ -1,5 +1,6 @@
 "use client"
 
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { formatJourPiece } from "@/lib/facture-regles"
 import { anneeAMemoriser, lireAnneeMemorisee } from "@/lib/annee-memorisee"
 import { rangeeAilleurs } from "@/lib/rangement-annee"
@@ -495,7 +496,7 @@ function TransactionsPageInner() {
   })
 
   const saveEdit = async () => {
-    if (!editing || isSavingEdit) return
+    if (!editing || isSavingEdit || saisieInvalide()) return
     const change = (champ: keyof typeof editFormVide) => editForm[champ].trim() !== editInitial.current[champ].trim()
     // Même lecture qu'à la saisie : « 1 250,00 » s'enregistrait 1 €.
     const montant = lireNombreSaisi(editForm.montant) ?? NaN
@@ -925,7 +926,7 @@ function TransactionsPageInner() {
       description: formData.description,
       quantite: quantiteLue,
       unite: formData.unite || null,
-      prixUnitaire: formData.prixUnitaire ? parseFloat(formData.prixUnitaire) : null,
+      prixUnitaire: lireNombreSaisi(formData.prixUnitaire),
       montant: montantLu,
       clientNom: formData.client || null,
       module: formData.module,
@@ -1677,7 +1678,7 @@ function TransactionsPageInner() {
           <div className="space-y-3">
             <div>
               <Label htmlFor="edit-date">Date</Label>
-              <Input id="edit-date" type="date" min={bornesDates.min} max={bornesDates.max} value={editForm.date} onChange={(e) => setEditForm({ ...editForm, date: e.target.value })} />
+              <Input id="edit-date" type="date" required min={bornesDates.min} max={bornesDates.max} value={editForm.date} onChange={(e) => setEditForm({ ...editForm, date: e.target.value })} />
             </div>
             <div>
               <Label htmlFor="edit-description">Description</Label>

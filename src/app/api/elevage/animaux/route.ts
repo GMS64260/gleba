@@ -1,4 +1,5 @@
 import { jourChange, motifArriveeAvantNaissance, motifSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
 import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -10,6 +11,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import type { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -137,7 +139,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -655,6 +659,12 @@ export async function PATCH(request: NextRequest) {
         dateArrivee: 'dateArrivee' in updateData ? (updateData.dateArrivee as Date | null) : existing.dateArrivee,
       }, { evenement: 'Sortie', sujet: "de l'animal" }) : null
       if (refusSortie) return NextResponse.json({ error: refusSortie, champ: 'dateArrivee' }, { status: 400 })
+    }
+    // Ses petits, ses mises bas, ses saillies et ses pesées gardent leurs dates.
+    const naissanceCorrigee = 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : null
+    if (naissanceCorrigee && jourChange(naissanceCorrigee, existing.dateNaissance)) {
+      const contredite = await motifNaissanceContredite(prisma, session.user.id, existing.id, naissanceCorrigee)
+      if (contredite) return NextResponse.json({ error: contredite, champ: 'dateNaissance' }, { status: 422 })
     }
     if (pereIdentifiant !== undefined) updateData.pereIdentifiant = pereIdentifiant ?? null
     if (mereIdentifiant !== undefined) updateData.mereIdentifiant = mereIdentifiant ?? null

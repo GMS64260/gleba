@@ -1,5 +1,6 @@
 "use client"
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
@@ -77,7 +78,7 @@ function Proposition({ item, onDecision, onConflict }: { item: ContributionModer
         <h2 className="font-display text-2xl text-foret">{item.espece.nom} · {item.correction?.titre ?? TITRES_SECTIONS[item.section]}</h2>
         <Link href={lienFiche} className="inline-flex min-h-11 items-center text-sm text-foret hover:underline">Consulter la fiche →</Link>
       </div>
-      <p className="mt-2 text-xs text-ardoise">Proposé par {item.signature} · {new Date(item.createdAt).toLocaleDateString("fr-FR")} · {item.licence}</p>
+      <p className="mt-2 text-xs text-ardoise">Proposé par {item.signature} · {jourAffiche(item.createdAt)} · {item.licence}</p>
       <p className="mt-3 whitespace-pre-wrap text-sm text-encre"><strong>Motif : </strong>{item.motif}</p>
       {obsolete && <p role="alert" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">Cet élément a changé depuis cette proposition. Demandez une reprise pour que le contributeur travaille à partir de la dernière version.</p>}
       {item.correction ? <div className="mt-5 space-y-3"><ComparaisonCorrection detail={item.correction} actuelles={obsolete ? item.cibleActuelle?.valeurs : undefined} /><p className="text-xs leading-5 text-ardoise">La correction relue sera affichée auprès de cet élément, avec sa source et son historique.</p></div> : <div className="mt-5 grid gap-4 md:grid-cols-2">

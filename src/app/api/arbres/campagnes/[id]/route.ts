@@ -2,6 +2,8 @@ import { accepteChampsFruitiers, champsFruitiers } from "@/lib/verger/champs-fru
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { verifierReferencesCampagne, masquerReferencesCampagnes } from "@/lib/verger/references-campagne"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { recalerReprise } from "@/lib/verger/chronologie-reprise"
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueCampagne } from "@/lib/api/etat-vu"
 import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { lireNombresCampagne } from "@/lib/verger/saisie-campagne"
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -95,9 +97,13 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
     const campagne = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      const reprise = nombres.nombrePlants !== undefined && nombres.nombrePlants !== existing.nombrePlants
+        ? await recalerReprise(tx, session!.user.id, campagneId, nombres.nombrePlants)
+        : {}
       const campagne = await tx.campagnePlantation.update({
       where: { id: campagneId },
       data: {
+        ...reprise,
         nom: body.nom !== undefined ? body.nom : undefined,
         typeFormation: body.typeFormation !== undefined ? body.typeFormation : undefined,
         nature: body.nature !== undefined ? body.nature : undefined,
@@ -169,7 +175,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
 }
 
 // DELETE /api/arbres/campagnes/[id]
-export async function DELETE(_request: NextRequest, { params }: Params) {
+export async function DELETE(request: NextRequest, { params }: Params) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
@@ -189,6 +195,14 @@ export async function DELETE(_request: NextRequest, { params }: Params) {
 
     await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      // La question annonce les étapes et observations perdues : elles se
+      // recomptent sous le verrou, une observation ajoutée depuis n'est pas emportée.
+      const courante = await tx.campagnePlantation.findFirst({
+        where: { id: campagneId, userId: session!.user.id },
+        select: { updatedAt: true, _count: { select: { etapes: true, observations: true } } },
+      })
+      if (!courante) throw new ErreurVerger("Campagne non trouvée", 404)
+      if (etatVuPerime(request, vueCampagne(courante))) throw new ErreurVerger(messageFicheChangee('Cette campagne'), 409, undefined, CODE_FICHE_CHANGEE)
       await deleteAutoEntry('campagne_plantation', campagneId, 'depense', session!.user.id, tx)
       await tx.campagnePlantation.delete({ where: { id: campagneId, userId: session!.user.id } })
     })
@@ -196,7 +210,7 @@ export async function DELETE(_request: NextRequest, { params }: Params) {
     invalidateKpi(session!.user.id)
     return NextResponse.json({ success: true })
   } catch (err) {
-    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, code: err.code }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("DELETE /api/arbres/campagnes/[id] error:", err)
     return NextResponse.json(

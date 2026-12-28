@@ -110,15 +110,16 @@ export function atelierPrincipal(parts: readonly PartAtelier[]): ModuleCompta | 
  * somme exactement égale à la pièce (FB-T6US3I). Vide quand toutes les lignes
  * viennent du même atelier. Un avoir rend à chacun sa part des lignes de la
  * facture corrigée, au même taux (`repartition-avoir.ts`) : `lignes` sont alors
- * celles de cette facture.
+ * celles de cette facture, `precedents` les avoirs émis avant lui sur elle.
  */
 export function partsFacture(
   piece: { type: string; totalTTC: number; lignes: ReadonlyArray<MontantAuTaux> },
   lignes: ReadonlyArray<MontantAuTaux & { atelier: ModuleCompta }>,
+  precedents: Parameters<typeof repartirAvoirSurOrigine>[2] = [],
 ): PartAtelier[] {
   if (new Set(lignes.map((l) => l.atelier)).size < 2) return []
   const avoir = piece.type === 'avoir'
-  const montants = avoir ? repartirAvoirSurOrigine(piece, lignes) : lignes.map((l) => Number(l.montantTTC) || 0)
+  const montants = avoir ? repartirAvoirSurOrigine(piece, lignes, precedents) : lignes.map((l) => Number(l.montantTTC) || 0)
   const parModule = ventilationVide()
   lignes.forEach((l, i) => { parModule[l.atelier] += montants[i] })
   // Lignes sans aucun montant (pièce offerte) : rien à partager.

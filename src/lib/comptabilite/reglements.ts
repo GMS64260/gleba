@@ -19,6 +19,9 @@ import { entierCentimes, ErreurReglement, lireMontant, soldeReglement } from './
 type EntreeReglement = z.infer<typeof nouveauReglementSchema>
 export type LienBancaire = { operationId: string; partie: 'principal' | 'frais' }
 import { verrouillerReglements } from './verrou-reglements'
+import { jourDecouvert } from './couverture-remboursement'
+import { lireVersementsActifs } from './versement-qui-solde'
+import { formatJourPiece } from '@/lib/facture-regles'
 export { verrouillerReglements } from './verrou-reglements'
 
 function metadataDossier(cible: CibleResolue) {
@@ -221,6 +224,11 @@ export async function ajouterReglementTx(
     throw new ErreurReglement('Le règlement dépasse le reste à payer. Actualisez la pièce.')
   if (montant < 0 && dejaRegle + montant < 0)
     throw new ErreurReglement('Le remboursement dépasse les règlements enregistrés.')
+  if (montant < 0) {
+    const actifs = await lireVersementsActifs(db, userId, dossier.id)
+    const jour = jourDecouvert([...actifs, { date: entree.date, montantCentimes: montant }], entree.date)
+    if (jour) throw new ErreurReglement(`Au ${formatJourPiece(new Date(jour))}, cette pièce n'avait pas encore reçu l'argent à rendre. Datez le remboursement après le paiement, ou corrigez d'abord la date du paiement.`)
+  }
   if (lien) await verifierAllocationBancaire(db, userId, lien, cible.sens, montant, cible.devise)
   const cree = await db.reglement.create({
     data: {
@@ -307,6 +315,12 @@ export async function annulerReglement(
       (await montantRegleDossier(db, userId, r.dossierId)) - entierCentimes(r.montantCentimes)
     if (apres < 0)
       throw new ErreurReglement('Annulez d’abord le remboursement associé à ce règlement.')
+    // Sans ce remboursement, la pièce serait réglée au-delà de son montant : un versement l'a suivi (C19).
+    if (r.montantCentimes < BigInt(0) && apres > cible.brut)
+      throw new ErreurReglement('Cette pièce a été réglée de nouveau après ce remboursement : l’annuler la ferait payer deux fois. Annulez d’abord le dernier versement.')
+    const restants = (await db.reglement.findMany({ where: { userId, dossierId: r.dossierId, annuleLe: null, id: { not: r.id } }, select: { date: true, montantCentimes: true } }))
+    if (r.montantCentimes > BigInt(0) && jourDecouvert(restants, r.date))
+      throw new ErreurReglement('Un remboursement de cette pièce a été fait avec cet argent. Annulez d’abord ce remboursement.')
     await db.reglement.update({
       where: { id, userId },
       data: { annuleLe: new Date(), annulePar: acteurId, motifAnnulation: motif },

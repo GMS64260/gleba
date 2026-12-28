@@ -21,6 +21,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { Prisma, type SoinAnimal } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -39,6 +40,7 @@ import { lotMedicamentPerime, refusUnitePrelevement } from '@/lib/elevage/stock-
 // POST/PATCH/DELETE. Cf. src/lib/elevage/attente-lait.ts.
 import { ciblesLaitAffectees, resyncEcartementLait } from '@/lib/elevage/attente-lait'
 import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/elevage/fromages-lait-ecarte'
+import { rappelsDuSoin } from '@/lib/elevage/rappels-soin.server'
 import { fenetreSoin, restituerPrelevement, supprimerSoin } from '@/lib/elevage/suppression-soin'
 import { controlerAnnulation, journaliserAnnulationSoin, MESSAGE_ANNULATION_REQUISE } from '@/lib/elevage/annulation-soin'
 import { whereSoinAnimalPresent } from '@/lib/elevage/soins-a-faire'
@@ -177,7 +179,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   try {
@@ -439,6 +443,7 @@ export async function PATCH(request: NextRequest) {
 
     let delaisModifies = taChange
     let rappelCree: number | null = null
+    let rappelsSuivis = 0
     let fromagesEcartes: SignalementFromages | null = null
     const soin = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
@@ -574,6 +579,19 @@ export async function PATCH(request: NextRequest) {
         (jourCivilStocke(rappelDemande) ?? '') > (jourCivilStocke(dateSoinFinale) ?? ''),
       )
       if (rappelAMaterialiser) updateData.datePrevue = null
+      // Soin fait passé sur le bon animal : ses rappels encore à faire le suivent.
+      const animalVoulu = updateData.animalId !== undefined ? updateData.animalId : existing.animalId
+      const lotVoulu = updateData.lotId !== undefined ? updateData.lotId : existing.lotId
+      if (existing.fait && (animalVoulu !== existing.animalId || lotVoulu !== existing.lotId)) {
+        const aSuivre = await rappelsDuSoin(tx, session.user.id, existing)
+        if (aSuivre.length > 0) {
+          await tx.soinAnimal.updateMany({
+            where: { userId: session.user.id, fait: false, id: { in: aSuivre.map((r) => r.id) } },
+            data: { animalId: animalVoulu, lotId: lotVoulu, ...INCREMENT_VERSION },
+          })
+          rappelsSuivis = aSuivre.length
+        }
+      }
       const updated = await tx.soinAnimal.update({
         where: { id },
         data: { ...updateData, ...INCREMENT_VERSION },
@@ -646,7 +664,7 @@ export async function PATCH(request: NextRequest) {
     invalidateKpi(session.user.id)
 
     // `rappel` : même champ que la création, l'écran annonce le rappel planifié.
-    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}), ...champFromagesEcartes(fromagesEcartes) })
+    return NextResponse.json({ data: soin, ...(rappelCree != null ? { rappel: { id: rappelCree } } : {}), ...(rappelsSuivis > 0 ? { info: rappelsSuivis > 1 ? `Ses ${rappelsSuivis} rappels prévus suivent.` : 'Son rappel prévu suit.' } : {}), ...champFromagesEcartes(fromagesEcartes) })
   } catch (error) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusDelaisSousVerrou) {
@@ -696,19 +714,20 @@ export async function DELETE(request: NextRequest) {
     if (Number.isNaN(soinId)) return NextResponse.json({ error: 'ID invalide' }, { status: 400 })
     // C9 : un soin administré ne s'efface que pour une erreur de saisie
     // motivée, transmise dans le corps ({ annulation: { nature, motif } }).
-    const corps = await request.json().catch(() => null) as { annulation?: unknown } | null
+    const corps = await request.json().catch(() => null) as { annulation?: unknown; rappels?: unknown } | null
     const resultat = await supprimerSoin(session.user.id, soinId, {
       annulation: corps?.annulation,
+      rappels: corps?.rappels,
       acteurId: session.user.acteurId ?? session.user.id,
     })
     if (!resultat.ok) {
       return NextResponse.json(
-        { error: resultat.error, ...('code' in resultat ? { code: resultat.code } : {}) },
+        { error: resultat.error, ...('code' in resultat ? { code: resultat.code } : {}), ...('rappels' in resultat ? { rappels: resultat.rappels } : {}) },
         { status: resultat.status },
       )
     }
 
-    return NextResponse.json({ success: true, ...champFromagesEcartes(resultat.fromagesEcartes) })
+    return NextResponse.json({ success: true, rappelsAnnules: resultat.rappelsAnnules.length, ...champFromagesEcartes(resultat.fromagesEcartes) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/soins error:', error)

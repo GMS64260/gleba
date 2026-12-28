@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ouvrirApercu } from "@/lib/apercu-document"
-import { lireReglages, MAX_NOM_PRODUIT, repartirEnCaisses, texteQuantite, type LotEtiquette } from "@/lib/etiquettes/caisse"
+import { lireReglages, MAX_NOM_PRODUIT, repartirEnCaisses, texteQuantite, type LotEtiquette, quantiteDeLaCaisse } from "@/lib/etiquettes/caisse"
 import { prixUnitaireAvecDevise } from "@/lib/etiquettes/prix"
 import { formatQuantite } from "@/lib/recolte/quantites"
 import { libelleUniteQuantite } from "@/lib/recolte/projection"
@@ -156,7 +156,7 @@ function Reglages({ api, quantiteLot }: { api: string; quantiteLot: number }) {
         </p>
       ))}
 
-      <Modele lot={lot} produit={produit} quantite={lecture.ok ? lecture.reglages.quantite : null} prix={lecture.ok ? lecture.reglages.prix : null} />
+      <Modele lot={lot} produit={produit} quantite={lecture.ok ? quantiteDeLaCaisse(lecture.reglages, 0) : null} prix={lecture.ok ? lecture.reglages.prix : null} />
 
       <Button type="submit" className="w-full">
         <Printer className="mr-2 h-4 w-4" aria-hidden="true" />

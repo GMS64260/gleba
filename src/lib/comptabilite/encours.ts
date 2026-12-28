@@ -12,6 +12,8 @@ import {
   enrichirMiroirsReglements,
   enrichirVentesElevageReglements,
 } from './projection-reglements'
+/** Somme due à un fournisseur ou par lui, avec sa devise figée quand elle est demandée. */
+export type DetteCompta = { id: number; montant: number; monnaie?: Devise | null }
 /** Pour réclamer son dû : une créance se montre quel que soit son exercice, même datée de demain (à Nouméa, demain a déjà commencé). */
 export const FIN_DES_TEMPS = new Date('9999-12-31T23:59:59Z')
 
@@ -119,6 +121,13 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
     montant: d.resteAPayer ?? d.montant,
     ...(monnaiesDettes ? { monnaie: monnaiesDettes.get(d.id) ?? null } : {}),
   }))
+  // Payé au-delà de l'achat : une somme à récupérer, comme le compte 401 débiteur du FEC (C19).
+  const tropVerses = ds.filter((d) => d.montantRegle != null && arrondiEuros(d.montantRegle - d.montant) > 0)
+  const monnaiesTropVerses = deviseCourante !== undefined && tropVerses.length ? await chargerMonnaiesDepenses(userId, tropVerses, deviseCourante) : null
+  const aRecuperer = tropVerses.map((d) => ({
+    id: d.id, montant: arrondiEuros(d.montantRegle! - d.montant),
+    ...(monnaiesTropVerses ? { monnaie: monnaiesTropVerses.get(d.id) ?? null } : {}),
+  }))
   return {
     creances: {
       ...creances,
@@ -128,11 +137,52 @@ export async function chargerEncoursCompta(userId: string, debut: Date | null, f
       }),
     },
     aRendre: { total: arrondiEuros(aRendre.reduce((n, i) => n + i.montant, 0)), items: aRendre },
+    aRecuperer: { total: arrondiEuros(aRecuperer.reduce((n, i) => n + i.montant, 0)), items: aRecuperer as DetteCompta[] },
     dettes: {
       total: Math.round(dettes.reduce((n, d) => n + d.montant, 0) * 100) / 100,
       nombre: dettes.length,
       /** Dettes une à une ; `monnaie` seulement quand `deviseCourante` est fournie. */
-      items: dettes as Array<{ id: number; montant: number; monnaie?: Devise | null }>,
+      items: dettes as DetteCompta[],
     },
   }
+}
+
+/**
+ * Argent reçu ou versé au plus tard à `fin` pour une pièce datée d'après. Les
+ * encours lisent les pièces de la période : un virement reçu en décembre pour
+ * une facture de janvier était au FEC de décembre et nulle part au bilan
+ * (revue du 2026-12-27). La pièce venue, il s'impute sur elle et n'est plus ici.
+ */
+export async function chargerAvancesCompta(userId: string, fin: Date, deviseCourante?: Devise | null) {
+  const date = { gt: fin }
+  const [factures, ventesBrutes, manuelles, depenses] = await Promise.all([
+    prisma.facture.findMany({ where: { userId, date, type: { not: 'avoir' }, statut: { in: ['emise', 'payee'] } } }),
+    prisma.venteProduit.findMany({ where: { userId, date, annule: false, factureId: null } }),
+    prisma.venteManuelle.findMany({ where: { userId, date } }),
+    prisma.depenseManuelle.findMany({ where: { userId, date, comptable: true } }),
+  ])
+  const lues = deviseCourante !== undefined ? await avecDeviseVersee(userId, manuelles, deviseCourante) : manuelles
+  const [fs, vs, ms, ds] = await Promise.all([
+    enrichirFacturesReglements(userId, factures, fin),
+    enrichirVentesElevageReglements(userId, ventesBrutes, fin),
+    enrichirMiroirsReglements(userId, 'vente', lues, fin),
+    enrichirMiroirsReglements(userId, 'depense', depenses, fin),
+  ])
+  const ferme = <T,>(valeur: T) => (deviseCourante !== undefined ? { monnaie: valeur } : {})
+  const monnaiesElevage = deviseCourante !== undefined
+    ? await chargerMonnaiesVentesBrutes(userId, vs.map((v) => ({ sourceType: 'vente_produit' as const, id: v.id, factureId: null })), deviseCourante)
+    : null
+  const clients = projeterDevisesImpayees([
+    // Déclarée payée d'avance sans versement détaillé : reçue en entier ce jour-là, comme au FEC.
+    ...fs.map((f) => ({ id: f.id, source: 'Facture', date: f.date.toISOString(), montant: f.montantRegle ?? (f.statut === 'payee' && f.datePaiement && f.datePaiement <= fin ? f.totalTTC : 0) })),
+    ...vs.map((v) => ({ id: v.id, source: 'VenteProduit', montant: v.montantRegle ?? 0, ...(monnaiesElevage ? ferme(monnaieVenteBrute(monnaiesElevage, { sourceType: 'vente_produit', id: v.id }, deviseCourante ?? null)) : {}) })),
+    ...ms.filter((m) => !(m.auto && m.sourceType === 'vente_produit')).map((m) => ({ id: m.id, source: 'VenteManuelle', montant: m.montantRegle ?? 0 })),
+  ].filter((i) => i.montant > 0), {
+    factures: fs, ventesManuelles: ms.map((m) => ({ id: m.id, ...ferme(monnaieVente(m, deviseCourante ?? null)) })),
+  })
+  const versees = ds.filter((d) => (d.montantRegle ?? 0) > 0)
+  const monnaies = deviseCourante !== undefined && versees.length ? await chargerMonnaiesDepenses(userId, versees, deviseCourante) : null
+  const fournisseurs: DetteCompta[] = versees.map((d) => ({ id: d.id, montant: d.montantRegle!, ...(monnaies ? { monnaie: monnaies.get(d.id) ?? null } : {}) }))
+  const total = (items: ReadonlyArray<{ montant: number }>) => arrondiEuros(items.reduce((n, i) => n + i.montant, 0))
+  return { clients: { total: total(clients), items: clients }, fournisseurs: { total: total(fournisseurs), items: fournisseurs } }
 }

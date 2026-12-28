@@ -35,6 +35,7 @@ import {
 } from "@/lib/elevage/ration"
 import { symboleDevise, formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 type Aliment = {
   id: string
@@ -169,6 +170,7 @@ export function RationSubTab() {
   }
 
   const enregistrerRation = async () => {
+    if (saisieInvalide()) return
     if (!nom.trim()) { toast({ variant: "destructive", title: "Nom requis", description: "Donnez un nom au plan (ex. « Laitières en production »)." }); return }
     if (!(poids !== null && poids > 0)) {
       toast({ variant: "destructive", title: "Poids vif requis", description: "Indiquez le poids vif d'un animal : les besoins en dépendent." })

@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   parcelleFindFirst: vi.fn(),
   arbresFindMany: vi.fn(),
   arbresUpdateMany: vi.fn(),
-  lotFindFirst: vi.fn(),
+  lotFindMany: vi.fn(),
   executeRaw: vi.fn(),
 }))
 
@@ -14,7 +14,7 @@ vi.mock("@/lib/prisma", () => {
   const tx = {
     $executeRaw: mocks.executeRaw,
     arbre: { findMany: mocks.arbresFindMany, updateMany: mocks.arbresUpdateMany },
-    lotArbres: { findFirst: mocks.lotFindFirst },
+    lotArbres: { findMany: mocks.lotFindMany },
   }
   return {
     default: {
@@ -43,21 +43,19 @@ beforeEach(() => {
   mocks.parcelleFindFirst.mockResolvedValue({ id: "cible", nom: "Pré", usage: null, couches: ["VERGER"] })
   mocks.arbresFindMany.mockResolvedValue([pommier, poirier])
   mocks.arbresUpdateMany.mockResolvedValue({ count: 2 })
-  mocks.lotFindFirst.mockResolvedValue(null)
+  mocks.lotFindMany.mockResolvedValue([])
 })
 
 describe("POST /api/arbres/bulk-parcelle", () => {
   it("un arbre mort se déplace sans gêner le lot de la parcelle", async () => {
     mocks.arbresFindMany.mockResolvedValue([{ ...pommier, etat: "mort" }])
-    mocks.lotFindFirst.mockResolvedValue({ id: "lot-pommiers" })
+    mocks.lotFindMany.mockResolvedValue([{ espece: "Pommier" }])
     expect(await (await POST(request([1]))).json()).toMatchObject({ conflits: [] })
     expect(mocks.arbresUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [1] }, userId: "ferme-1" } }))
   })
 
   it("refuse l'arbre en conflit et déplace l'autre avec le détail par arbre", async () => {
-    mocks.lotFindFirst.mockImplementation(async ({ where }) =>
-      where.espece.in.includes("Pommier") ? { id: "lot-pommiers" } : null,
-    )
+    mocks.lotFindMany.mockResolvedValue([{ espece: "pommier" }])
     mocks.arbresUpdateMany.mockResolvedValue({ count: 1 })
 
     const res = await POST(request([1, 2, 99]))
@@ -78,9 +76,9 @@ describe("POST /api/arbres/bulk-parcelle", () => {
       where: { id: { in: [1, 2, 99] }, userId: "ferme-1" },
       select: { id: true, nom: true, espece: true, parcelleGeoId: true, etat: true },
     })
-    expect(mocks.lotFindFirst).toHaveBeenCalledWith({
-      where: { userId: "ferme-1", closLe: null, parcelleGeoId: "cible", espece: { in: ["Pommier"], mode: "insensitive" } },
-      select: { id: true },
+    expect(mocks.lotFindMany).toHaveBeenCalledWith({
+      where: { userId: "ferme-1", closLe: null, parcelleGeoId: "cible" },
+      select: { espece: true },
     })
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.arbresFindMany.mock.invocationCallOrder[0])
   })
@@ -88,24 +86,24 @@ describe("POST /api/arbres/bulk-parcelle", () => {
   it("conserve les arbres déjà rattachés à la cible malgré un conflit historique", async () => {
     mocks.arbresFindMany.mockResolvedValue([{ ...pommier, parcelleGeoId: "cible" }])
     mocks.arbresUpdateMany.mockResolvedValue({ count: 1 })
-    mocks.lotFindFirst.mockResolvedValue({ id: "lot-pommiers" })
+    mocks.lotFindMany.mockResolvedValue([{ espece: "Pommier" }])
 
     const res = await POST(request([1]))
 
     expect(await res.json()).toMatchObject({ updated: 1, conflits: [] })
-    expect(mocks.lotFindFirst).not.toHaveBeenCalled()
+    expect(mocks.lotFindMany).not.toHaveBeenCalled()
   })
 
   it("permet le détachement sans rechercher de lot agrégé", async () => {
     const res = await POST(request([1, 2], null))
 
     expect(await res.json()).toMatchObject({ updated: 2, conflits: [] })
-    expect(mocks.lotFindFirst).not.toHaveBeenCalled()
+    expect(mocks.lotFindMany).not.toHaveBeenCalled()
     expect(mocks.arbresUpdateMany.mock.calls[0][0].data).toEqual({ parcelleGeoId: null })
   })
 
   it("n'écrit rien lorsque tous les arbres sont en conflit", async () => {
-    mocks.lotFindFirst.mockResolvedValue({ id: "lot" })
+    mocks.lotFindMany.mockResolvedValue([{ espece: "Pommier" }, { espece: "Poirier" }])
 
     const res = await POST(request())
 
@@ -117,7 +115,7 @@ describe("POST /api/arbres/bulk-parcelle", () => {
   })
 
   it("ne masque pas une erreur de base comme un conflit par arbre", async () => {
-    mocks.lotFindFirst.mockRejectedValue(new Error("Base indisponible"))
+    mocks.lotFindMany.mockRejectedValue(new Error("Base indisponible"))
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
       const res = await POST(request())

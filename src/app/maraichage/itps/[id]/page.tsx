@@ -4,6 +4,7 @@
  * Page edition d'un ITP
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import { useExploitation } from "@/hooks/use-exploitation"
 import Link from "next/link"
@@ -401,7 +402,7 @@ export default function EditITPPage() {
                     {itpData.derniereRevision && (
                       <p>
                         Intégration révisée le{" "}
-                        {new Date(itpData.derniereRevision).toLocaleDateString("fr-FR")}
+                        {jourAffiche(itpData.derniereRevision)}
                       </p>
                     )}
                   </div>

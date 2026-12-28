@@ -302,11 +302,11 @@ export const VERDICT_DAR_LOT_RIEN: VerdictDarLot = { niveau: 'rien', avertisseme
 
 export function agregerVerdictsDar(verdicts: VerdictDar[]): VerdictDarLot {
   const blocages: string[] = [], rappels: string[] = [], traitements: TraitementDarEnCours[] = []
-  for (const v of verdicts) {
-    if (v.niveau === 'bloquant') {
-      if (!blocages.includes(v.message)) { blocages.push(v.message); traitements.push(v.traitement) }
-    } else if (v.niveau === 'informatif' && !rappels.includes(v.message)) rappels.push(v.message)
-  }
+  // Le délai qui finit le plus tard d'abord : c'est lui qui fixe la remise en vente.
+  const bloquants = verdicts.flatMap((v) => (v.niveau === 'bloquant' ? [v] : []))
+    .sort((a, b) => b.traitement.finDelai.localeCompare(a.traitement.finDelai))
+  for (const v of bloquants) if (!blocages.includes(v.message)) { blocages.push(v.message); traitements.push(v.traitement) }
+  for (const v of verdicts) if (v.niveau === 'informatif' && !rappels.includes(v.message)) rappels.push(v.message)
   return { niveau: blocages.length ? 'bloquant' : rappels.length ? 'informatif' : 'rien', avertissements: [...blocages, ...rappels], blocages, rappels, traitements }
 }
 

@@ -8,6 +8,7 @@ import { contientLitteral } from '@/lib/recherche/like'
 import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 import { normalizeReferentielKey } from '@/lib/normalize'
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { createCultureSchema, normaliserDatesCreationCulture, validateCultureDates } from '@/lib/validations'
 import { dateJourSeul } from '@/lib/jour-civil'
@@ -237,7 +238,9 @@ export async function GET(request: NextRequest) {
 /** La place lue avant le verrou a été prise par une création concurrente. */
 class OccupationPriseEntreTemps extends Error {}
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 

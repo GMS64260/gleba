@@ -165,6 +165,10 @@ function ElevageDashboardInner() {
       const params = parametresOnglet(canonical)
       if (rawTab === "lots") params.set("sub", "lots")
       else if (rawTab === "sanitaire") params.set("sub", "registre")
+      // Œufs, Lait et Ventes sont des sous-onglets de Production : sans eux, le lien
+      // rouvrait le dernier écran utilisé.
+      else if (["oeufs", "lait", "ventes"].includes(rawTab)) params.set("sub", rawTab)
+      else if (rawTab === "aliment" || rawTab === "aliments") params.set("sub", "stocks")
       updateDashboardSearchParams(params, "replace")
     }
   }, [rawTab])

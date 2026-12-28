@@ -16,6 +16,7 @@ import { useToast } from "@/hooks/use-toast"
 import { LIBELLES_NATURE_PRODUIT, NATURES_PRODUIT_DECLAREES } from "@/lib/phyto/delai-avant-recolte"
 import { corpsDelaiModifie, type OperationDelai } from "@/lib/verger/delai-traitement"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 interface Props {
   /** Traitement à compléter ; `null` ferme la fenêtre. */
@@ -38,7 +39,7 @@ export function DelaiTraitementDialog({ operation, onClose, onSaved }: Props) {
   }, [operation])
 
   const enregistrer = async () => {
-    if (!operation) return
+    if (!operation || saisieInvalide()) return
     setEnvoi(true)
     setErreur(null)
     try {

@@ -7,12 +7,14 @@ import { useDevise } from "@/hooks/use-devise"
  */
 
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import Link from "next/link"
 import { format } from "date-fns"
 import { ColumnDef } from "@tanstack/react-table"
 import { Wrench, ListTodo, Check, CheckCircle, AlertTriangle, ChevronRight, X } from "lucide-react"
 import { checkOperationSaison } from "@/lib/tree-care-calendar"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { SelectNatif } from "@/components/ui/select-natif"
 import {
@@ -69,7 +71,8 @@ import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { delaiTraitementASaisir, type OperationDelai } from "@/lib/verger/delai-traitement"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
+import { avecEtatVu, vueTravail } from "@/lib/api/etat-vu"
 
 const FILTER_STATES = [
   { value: "all", label: "Toutes", icon: Wrench },
@@ -176,7 +179,7 @@ function createColumns(
         // année (src/lib/verger/annee-operation.ts).
         const op = row.original
         const effective = dateReferenceOperationArbre(op)
-        const label = effective ? effective.toLocaleDateString("fr-FR") : "-"
+        const label = effective ? jourAffiche(effective) : "-"
         const statut = statutOperationArbre(op)
         return (
           <span className={!op.fait ? "text-slate-600" : ""}>
@@ -350,7 +353,9 @@ export function OperationsTab({ annee }: OperationsTabProps) {
   const [opMateriel, setOpMateriel] = React.useState<string[]>([])
 
   const lotsCharges = React.useRef(false)
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setIsLoading(true)
     try {
       // QA 2026-10-19 — la liste et le coût suivent l'année du sélecteur du
@@ -363,22 +368,30 @@ export function OperationsTab({ annee }: OperationsTabProps) {
       // QA cmsnnybbg — un GET en échec laissait la table sur « Aucune
       // opération trouvée », indiscernable d'un verger vide.
       if (opsRes.ok) {
-        setData(await opsRes.json())
+        const lu = await opsRes.json()
+        if (!actuelle()) return
+        setData(lu)
       } else {
         toast({ variant: "destructive", title: "Impossible de charger les opérations", description: `Erreur ${opsRes.status}` })
       }
-      if (arbresRes.ok) setArbres(await arbresRes.json())
+      if (arbresRes.ok) {
+        const lu = await arbresRes.json()
+        if (!actuelle()) return
+        setArbres(lu)
+      }
       else toast({ variant: "destructive", title: "Impossible de charger les arbres", description: `Erreur ${arbresRes.status}` })
       const lotsLus = await lireLotsArbres(lotsRes)
+      if (!actuelle()) return
       lotsCharges.current = lotsLus !== null
       if (lotsLus) setLots(lotsLus)
       else toast({ variant: "destructive", title: "Impossible de charger les lots d’arbres", description: `Erreur ${lotsRes.status}` })
     } catch {
+      if (!actuelle()) return
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les opérations" })
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [toast, annee])
+  }, [toast, annee, derniereDemande])
 
   React.useEffect(() => {
     fetchData()
@@ -773,10 +786,12 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         onRowDelete={async (row) => {
           if (!(await confirmDialog("Supprimer cette opération ?"))) return
           try {
-            const res = await fetch(`/api/arbres/operations/${row.id}`, { method: "DELETE" })
+            const res = await fetch(avecEtatVu(`/api/arbres/operations/${row.id}`, vueTravail(row)), { method: "DELETE" })
             if (!res.ok) {
               const p = await res.json().catch(() => null)
-              toast({ variant: "destructive", title: "Erreur", description: p?.error || "Suppression impossible" })
+              toast({ variant: "destructive", title: "Suppression impossible", description: p?.error || "Réessayez dans un instant." })
+              // Faite ou chiffrée entre-temps : la liste montre l'état du moment.
+              if (res.status === 409 || res.status === 404) void fetchData()
               return
             }
             toast({ title: "Opération supprimée" })
@@ -1051,7 +1066,9 @@ export function OperationsTab({ annee }: OperationsTabProps) {
                 )}
                 <div>
                   <Label htmlFor="operation-notes">Notes</Label>
-                  <Input id="operation-notes"
+                  {/* Plusieurs lignes : sur une seule, le navigateur collait les mentions
+                      du traitement, que le registre ne retrouvait plus. */}
+                  <Textarea id="operation-notes" rows={3}
                     value={saisie.notes}
                     onChange={(e) => noter({ notes: e.target.value })}
                   />

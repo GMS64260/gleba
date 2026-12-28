@@ -6,6 +6,7 @@
 import { typeFournisseurCanonique } from '@/lib/comptabilite/type-fournisseur'
 import { champsReellementEnvoyes } from '@/lib/validations/champs-envoyes'
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi, requireAdminApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
@@ -77,7 +78,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error } = await requireAdminApi()
   if (error) return error
 

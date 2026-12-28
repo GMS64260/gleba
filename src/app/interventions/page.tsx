@@ -5,6 +5,7 @@
  * Semis, plantation, traitements, recoltes, etc.
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { useAffichageProgressif } from "@/hooks/use-affichage-progressif"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { BORNES_FILTRE, jourDeFiltre } from "@/lib/saisie/jour-de-filtre"
@@ -74,6 +75,7 @@ import {
   X,
 } from "lucide-react"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 
 // ============================================================
 // Types
@@ -263,7 +265,7 @@ function jourSaisi(iso: string): string {
 }
 
 function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString("fr-FR")
+  return jourAffiche(dateStr)
 }
 
 function formatDuration(minutes: number | null) {
@@ -756,7 +758,7 @@ export default function InterventionsPage() {
     setArrosageAComplete(intervention.irrigationId)
     setForm({
       ...emptyForm,
-      date: intervention.date ? new Date(intervention.date).toLocaleDateString("sv-SE") : todayLocalISO(),
+      date: intervention.date ? jourSaisi(intervention.date) : todayLocalISO(),
       type: "arrosage",
       cultureId: intervention.cultureId?.toString() || "",
       plancheId: valeurOptionPlancheRef(intervention.plancheId, planches),
@@ -789,16 +791,19 @@ export default function InterventionsPage() {
     }
   }
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (fiche: Pick<Intervention, "id" | "version">) => {
+    // La version affichée part avec la réponse : corrigée ou réalisée depuis, l'intervention n'est pas emportée.
+    const url = `/api/interventions?id=${fiche.id}`
     if (!(await confirmDialog("Supprimer cette intervention ?"))) return
 
     try {
-      const res = await fetch(`/api/interventions?id=${id}`, { method: "DELETE" })
+      const res = await fetch(typeof fiche.version === "number" ? avecEtatVu(url, vueVersion(fiche)) : url, { method: "DELETE" })
       if (res.ok) {
         toast({ title: "Supprimé", description: "Intervention supprimée" })
         fetchInterventions()
       } else {
         const corps = await res.json().catch(() => null)
+        if (res.status === 409 || res.status === 404) fetchInterventions()
         throw new Error(corps?.error || "Impossible de supprimer l'intervention.")
       }
     } catch (e) {
@@ -1980,7 +1985,7 @@ export default function InterventionsPage() {
                                       variant="ghost"
                                       size="sm"
                                       className="h-7 px-2 text-red-700 hover:text-red-800 hover:bg-red-50"
-                                      onClick={() => handleDelete(intervention.id)}
+                                      onClick={() => handleDelete(intervention)}
                                       title="Supprimer"
                                       aria-label={`Supprimer : ${nomLigne}`}
                                     >

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { nommerCibles } from '@/lib/elevage/cible.server'
@@ -51,7 +52,7 @@ async function save(request: NextRequest, update: boolean) {
   const data = await prisma.tacheTerrainElevage.create({ data: { userId: session.user.id, ...d } })
   return NextResponse.json({ data }, { status: 201 })
 }
-export const POST = (request: NextRequest) => save(request, false)
+export const POST = creationRejouable((request: NextRequest) => save(request, false))
 export const PATCH = (request: NextRequest) => save(request, true)
 
 export async function DELETE(request: NextRequest) {

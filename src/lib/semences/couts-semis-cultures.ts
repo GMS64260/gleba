@@ -7,6 +7,7 @@ import prisma from '@/lib/prisma'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
 import { chargerRangsDeRepli, mesurerCulture } from '@/lib/planification'
 import { chargerOccupantsPlanches, surfacePrevisionCulture, type OccupantPlanche } from '@/lib/recolte/prevision-culture'
+import { modeDeSemisRetenu } from './calcul'
 import { coutSemis, type CoutSemis, type PrixGraines } from './cout-semis'
 
 type CultureASemer = OccupantPlanche & {
@@ -37,6 +38,6 @@ export async function chargerCoutsSemis(userId: string, cultures: readonly Cultu
       itpFallback, densiteFallback: new Map<string, number>(c.espece.densite ? [[c.especeId, c.espece.densite]] : []),
     })
     // Espèce officielle : son identifiant est son nom.
-    return [c.id, coutSemis({ espece: { ...c.espece, nom: c.espece.nom ?? c.especeId }, itp: c.itp, variete: c.variete, mesure })]
+    return [c.id, coutSemis({ espece: { ...c.espece, nom: c.espece.nom ?? c.especeId, modeSemis: modeDeSemisRetenu(c.espece.modeSemis, !!c.datePlantation).mode }, itp: c.itp, variete: c.variete, mesure })]
   }))
 }

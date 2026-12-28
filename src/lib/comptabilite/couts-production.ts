@@ -28,6 +28,7 @@ import {
 } from '@/lib/recolte/quantites'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
+import { chargerOccupantsPlanches, surfacePrevisionCulture } from '@/lib/recolte/prevision-culture'
 import type { SemencesAPreciser } from '@/lib/semences/cout-semis'
 import { chargerCoutsSemis } from '@/lib/semences/couts-semis-cultures'
 import { arrondiEuros, lignesAuCentime } from './arrondi'
@@ -46,6 +47,8 @@ export interface CultureCost {
   plancheNom: string | null
   surface: number
   production: number
+  /** Tout ce qui a été récolté, unité par unité. */
+  productionParUnite: QuantiteParUnite
   revenus: number
   quantiteVendue: number
   /** Ventes unité par unité : `revenus` en est la somme (FB-YBJ1JF). */
@@ -87,6 +90,8 @@ export interface EspeceAgg {
   nbCultures: number
   surface: number
   production: number
+  /** Tout ce qui a été récolté, unité par unité. */
+  productionParUnite: QuantiteParUnite
   revenus: number
   quantiteVendue: number
   ventesParUnite: VentesUnite[]
@@ -109,6 +114,9 @@ export interface EspeceAgg {
 }
 
 function round2(n: number) { return Math.round(n * 100) / 100 }
+
+/** Une récolte se pèse au gramme : deux cultures de 0,125 kg font 0,250 kg, pas 0,26 (revue du 2026-12-27). */
+const auGramme = (n: number) => Math.round(n * 1000) / 1000
 
 const somme = <T>(liste: readonly T[], valeur: (element: T) => number) => liste.reduce((total, element) => total + valeur(element), 0)
 
@@ -200,6 +208,13 @@ export async function computeCoutsProduction(userId: string, year: number) {
     orderBy: { id: 'asc' },
   })
 
+  const semeeDansLExercice = (c: (typeof cultures)[number]) => {
+    const semis = c.dateSemis ?? c.datePlantation
+    return semis ? semis >= startOfYear && semis <= endOfYear : c.annee === year
+  }
+  const occupants = await chargerOccupantsPlanches(prisma, userId, cultures.flatMap((c) => (c.plancheId ? [c.plancheId] : [])))
+  const surfaces = cultures.map((c) => surfacePrevisionCulture(c, occupants.get(c.plancheId ?? '') ?? []))
+
   // Rendement déclaré par la ferme : il fixe l'unité dans laquelle se lisent
   // production, quantité vendue, coût unitaire et prix moyen.
   const surchargesRendement = await chargerSurchargesRendement(
@@ -235,7 +250,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
     }
     // Semences et plants des cultures : du maraîchage ou sans atelier. Ceux du
     // verger et de l'élevage sont comptés chez eux (FB-4YUF17).
-    const desCultures = cultures.length > 0 && ['potager', 'autre'].includes(atelier)
+    const desCultures = cultures.some(semeeDansLExercice) && ['potager', 'autre'].includes(atelier)
       && CATEGORIES_SEMENCES.includes(d.categorie) && !PLANTS_DU_VERGER.includes(d.sourceType ?? '')
     ;(desCultures ? achatsSemences : charges[atelier]).push({ montant: d.montant, nature })
   }
@@ -290,12 +305,13 @@ export async function computeCoutsProduction(userId: string, year: number) {
 
   // Semences : les achats enregistrés, répartis selon la surface. Sans achat, le
   // coût de semis se calcule au prix de chaque variété, l'année où elle est semée.
-  const semeeDansLExercice = (c: (typeof cultures)[number]) => {
-    const semis = c.dateSemis ?? c.datePlantation
-    return semis ? semis >= startOfYear && semis <= endOfYear : c.annee === year
-  }
   const totalSemences = somme(achatsSemences, (d) => d.montant)
-  const partsSemences = totalSemences > 0 ? partager(totalSemences, cultures.map((c) => surfaceCultureM2(c) || 1)) : []
+  // Seules les cultures semées dans l'exercice prennent une part : vendre le
+  // reliquat d'une ancienne ne lui impute pas les graines de l'année. Chacune
+  // pour la surface qu'elle occupe vraiment sur sa planche, comme l'écran
+  // Semences ; sans planche mesurée, un mètre carré (revue du 2026-12-27).
+  const poidsSemences = cultures.map((c, i) => !semeeDansLExercice(c) ? 0 : surfaceCultureM2(c) > 0 ? surfaces[i] : 1)
+  const partsSemences = totalSemences <= 0 ? [] : partager(totalSemences, poidsSemences.some((p) => p > 0) ? poidsSemences : cultures.map((c) => (semeeDansLExercice(c) ? 1 : 0)))
   const coutsSemis = totalSemences > 0 ? null : await chargerCoutsSemis(userId, cultures.filter(semeeDansLExercice))
 
   // Calcul coûts par culture
@@ -313,11 +329,13 @@ export async function computeCoutsProduction(userId: string, year: number) {
     const estUniteCourante = (r: { unite: string | null }) =>
       ((r.unite ?? 'kg') as UniteQuantite) === uniteCulture
     const production = culture.recoltes.filter(estUniteCourante).reduce((sum, r) => sum + r.quantite, 0)
+    // Toutes les unités récoltées, chacune à part : 50 pièces puis 10 kg.
+    const productionParUnite = culture.recoltes.reduce<QuantiteParUnite>((acc, r) => ajouterQuantite(acc, (r.unite ?? 'kg') as UniteQuantite, r.quantite), {})
     const ventes = ventesParUnite(ventesParCulture.get(culture.id) ?? [])
     const ventesUniteCourante = ventes.find((v) => v.unite === uniteCulture)
     const revenus = somme(ventes, (v) => v.revenus)
 
-    const surface = surfaceCultureM2(culture)
+    const surface = surfaces[rang]
 
     const semis = coutsSemis?.get(culture.id)
     const coutSemences = partsSemences[rang] ?? arrondir(semis?.cout ?? 0)
@@ -342,9 +360,10 @@ export async function computeCoutsProduction(userId: string, year: number) {
       variete: culture.varieteId || null,
       plancheNom: culture.planche?.nom || null,
       surface: round2(surface),
-      production: round2(production),
+      production: auGramme(production),
+      productionParUnite,
       revenus: round2(revenus),
-      quantiteVendue: round2(ventesUniteCourante?.quantite ?? 0),
+      quantiteVendue: auGramme(ventesUniteCourante?.quantite ?? 0),
       ventesParUnite: ventes,
       coutSemences: round2(coutSemences),
       semencesAPreciser: semis?.aPreciser ?? null,
@@ -445,9 +464,10 @@ export async function computeCoutsProduction(userId: string, year: number) {
       especeNom: costs[0]?.especeNom ?? especeId,
       nbCultures: costs.length,
       surface: round2(surface),
-      production: round2(production),
+      production: auGramme(production),
+      productionParUnite: fusionnerQuantites(...costs.map((c) => c.productionParUnite)),
       revenus: round2(revenus),
-      quantiteVendue: round2(ventesUniteCourante?.quantite ?? 0),
+      quantiteVendue: auGramme(ventesUniteCourante?.quantite ?? 0),
       ventesParUnite: ventes,
       coutSemences: round2(coutSemences),
       coutIntrants: round2(coutIntrants),
@@ -515,12 +535,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
   const especesRevenus = potagerRevenusRecoltes
   const especesCouts = coutsDesEspeces
   const especesMarge = especesRevenus - especesCouts
-  const productionEspecesParUnite = arrondirQuantites(
-    parEspece.reduce<QuantiteParUnite>(
-      (acc, e) => ajouterQuantite(acc, e.unite, e.production),
-      {},
-    ),
-  )
+  const productionEspecesParUnite = arrondirQuantites(fusionnerQuantites(...parEspece.map((e) => e.productionParUnite)))
   const totauxEspeces = {
     revenus: round2(especesRevenus),
     coutTotal: round2(especesCouts),

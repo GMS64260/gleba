@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { facturationDocumentsSchema } from '@/lib/commercial/regles'
 import { facturerDocuments } from '@/lib/commercial/service'
 import { erreurCommerciale } from '@/lib/commercial/http'
 import { invalidateKpi } from '@/lib/kpi'
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi(request)
   if (error) return error
   try {

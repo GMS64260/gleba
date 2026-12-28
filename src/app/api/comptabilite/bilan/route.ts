@@ -38,7 +38,8 @@ import { bornesExerciceKpi, chargerLignesDepensesDevise } from "@/lib/kpi/compta
 import { jourLocalISO } from "@/lib/jour-civil"
 import { estMaterielImmobilise } from "@/lib/comptabilite/plan-comptable-agricole"
 import { computeTvaPeriode } from "@/lib/kpi/tva"
-import { chargerEncoursCompta } from '@/lib/comptabilite/encours'
+import { chargerAvancesCompta, chargerEncoursCompta } from '@/lib/comptabilite/encours'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -60,7 +61,10 @@ export async function GET(request: NextRequest) {
   // (cf. lib/kpi/compta.ts). Les statuts "envoyee"/"partielle" n'existent pas
   // dans la machine à états des factures : on s'aligne sur "emise".
   const kpi = await getKpiCompta(userId, year, maintenant)
-  const encours = await chargerEncoursCompta(userId, null, fin)
+  const [encours, avances] = await Promise.all([
+    chargerEncoursCompta(userId, null, fin),
+    chargerAvancesCompta(userId, fin),
+  ])
   const creances = encours.creances.total
 
   // ─── PASSIF ─────────────────────────────────────────────────────────
@@ -102,6 +106,8 @@ export async function GET(request: NextRequest) {
     stocks: 0, // placeholder MVP
     creances: Math.round(creances * 100) / 100,
     creditTVA: Math.round(solde.creditTVA * 100) / 100,
+    // Trop versé, ou versé avant la date de l'achat : comme le 401 débiteur du FEC.
+    avancesFournisseurs: arrondiEuros(encours.aRecuperer.total + avances.fournisseurs.total),
     disponibilites: 0, // placeholder MVP (nécessite réconciliation bancaire)
   }
   const totalActif = Object.values(actif).reduce((s, v) => s + v, 0)
@@ -111,6 +117,8 @@ export async function GET(request: NextRequest) {
     resultatExercice: Math.round(resultatExercice * 100) / 100,
     dettesFournisseurs: Math.round((dettesFournisseurs._sum.montant ?? 0) * 100) / 100,
     clientsARembourser: encours.aRendre.total,
+    // Reçu avant la date de la vente : elle s'imputera dessus.
+    avancesClients: avances.clients.total,
     tvaAPayer: Math.round(solde.tvaAPayer * 100) / 100,
     // Comprise dans les créances : elle se déclarera quand les clients paieront.
     tvaEnAttente: enAttente?.tva ?? 0,

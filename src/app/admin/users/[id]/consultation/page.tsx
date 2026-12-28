@@ -9,6 +9,7 @@
  * d'ensemble + un détail Élevage riche.
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { WHERE_RECOLTE_SAISIE } from "@/lib/recolte/lignee"
 import { requireAdmin } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
@@ -44,7 +45,7 @@ interface PageProps {
 
 const fmt = (n: number) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 }).format(n)
 const fmtDate = (d: Date | string | null) =>
-  d ? new Date(d).toLocaleDateString("fr-FR") : "—"
+  d ? jourAffiche(d) : "—"
 
 export default async function ConsultationUserPage({ params }: PageProps) {
   await requireAdmin()

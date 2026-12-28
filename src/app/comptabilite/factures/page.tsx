@@ -6,6 +6,7 @@
  */
 
 import * as React from "react"
+import { DEJA_ENREGISTRE } from '@/lib/creation-cliente'
 import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { useDevise } from "@/hooks/use-devise"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
@@ -51,6 +52,7 @@ import { mentionPrixUnitaireTTC, prixDansUnChamp } from '@/lib/comptabilite/prix
 import { ChampDecimal, ChampDecimalNombre } from '@/components/ui/champ-decimal'
 import { lireNombreSaisi, motifRefusNombre } from '@/lib/saisie/nombre'
 import { jourLocalISO } from '@/lib/jour-civil'
+import { saisieInvalide } from '@/lib/saisie/saisies-invalides'
 
 interface LigneFacture {
   articleStockType?: string | null
@@ -617,7 +619,7 @@ export default function FacturesPage() {
   }
 
   const enregistrerFacture = async () => {
-    if (savingFacture) return
+    if (savingFacture || saisieInvalide()) return
     if (!factureData.client.trim()) {
       toast({
         variant: "destructive",
@@ -686,10 +688,12 @@ export default function FacturesPage() {
       }), { libelleConfirmerLaitEcarte: 'Facturer quand même', libelleConfirmerStockPromis: 'Facturer quand même' })
       if (!envoi) return
       const { res } = envoi
-      const json = envoi.json as { error?: string; details?: { fieldErrors?: Record<string, string[] | undefined> }; data: { id: number; numero?: string | null; client?: { nom?: string | null } | null } }
+      const json = envoi.json as { error?: string; code?: string; details?: { fieldErrors?: Record<string, string[] | undefined> }; data: { id: number; numero?: string | null; client?: { nom?: string | null } | null } }
       if (!res.ok) {
         const precision = Object.values(json.details?.fieldErrors ?? {}).flat().find(Boolean)
         toast({ variant: 'destructive', title: 'Facture non enregistrée', description: precision || json.error || 'Échec de la création' })
+        // La première est partie : une facture voulue ensuite est une autre facture.
+        if (json.code === DEJA_ENREGISTRE) { cleStockFacture.current = null; void fetchFacturesEmises() }
         return
       }
       toast({
@@ -723,6 +727,7 @@ export default function FacturesPage() {
   // vers la facture mère. Numéro AV-AAAA-XXXX généré côté serveur.
   // Le PDF est ensuite ouvert via la route /api/comptabilite/factures/[id]/pdf.
   const createAvoir = async () => {
+    if (saisieInvalide()) return
     if (!avoirData.factureOrigineId) {
       toast({ variant: "destructive", title: "Facture d'origine requise" })
       return
@@ -1178,6 +1183,7 @@ export default function FacturesPage() {
                     <Label>Date</Label>
                     <Input
                       type="date"
+                      required
                       value={factureData.date}
                       onChange={(e) => setFactureData({ ...factureData, date: e.target.value })}
                     />
@@ -1589,6 +1595,7 @@ export default function FacturesPage() {
                     <Input
                       id="avoir-date"
                       type="date"
+                      required
                       min={origineAvoir ? dateIsoFacture(origineAvoir.date) : undefined}
                       value={avoirData.date}
                       onChange={(e) => setAvoirData({ ...avoirData, date: e.target.value })}

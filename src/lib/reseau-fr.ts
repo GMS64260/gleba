@@ -1,3 +1,5 @@
+import { avecCleDeCreation } from "@/lib/creation-cliente"
+
 /**
  * Coupure de réseau dite en français, dans tous les écrans.
  *
@@ -27,5 +29,5 @@ let installe = false
 export function installerReseauFr() {
   if (installe || typeof window === "undefined" || typeof window.fetch !== "function") return
   installe = true
-  window.fetch = fetchEnFrancais(window.fetch.bind(window))
+  window.fetch = fetchEnFrancais(avecCleDeCreation(window.fetch.bind(window)))
 }

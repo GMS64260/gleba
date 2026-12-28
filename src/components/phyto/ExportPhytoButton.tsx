@@ -21,7 +21,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Download, FileText } from "lucide-react"
 import { METHODES_TRAITEMENT, PRODUIT_CLASSIFICATIONS } from "@/lib/phyto/methodes"
-import { alertDialog } from "@/lib/global-dialog"
+import { alertDialog, confirmDialog } from "@/lib/global-dialog"
 
 interface ExportPhytoButtonProps {
   format: "pdf" | "csv"
@@ -57,8 +57,8 @@ export function ExportPhytoButton({ format }: ExportPhytoButtonProps) {
         from,
         to,
         ...(parcelleId && parcelleId !== "all" ? { parcelleId } : {}),
-        ...(especeId ? { especeId } : {}),
-        ...(produit ? { produit } : {}),
+        ...(especeId.trim() ? { especeId: especeId.trim() } : {}),
+        ...(produit.trim() ? { produit: produit.trim() } : {}),
         ...(methode && methode !== "all" ? { methode } : {}),
       })
       // 2026-08-19 — le PDF s'AFFICHE (écran d'aperçu, téléchargement à un clic) ;
@@ -78,6 +78,17 @@ export function ExportPhytoButton({ format }: ExportPhytoButtonProps) {
         return
       }
       const blob = await res.blob()
+      // Un fichier sans ligne passait pour un registre vide : le dire avant de l'enregistrer.
+      if (res.headers.get("x-registre-lignes") === "0") {
+        const filtre = params.has("parcelleId") || params.has("especeId") || params.has("produit") || params.has("methode")
+        const garder = await confirmDialog(
+          filtre
+            ? "Aucun traitement de la période ne correspond à ces filtres. Vérifiez la parcelle, l’espèce, le produit et la méthode choisis."
+            : "Aucun traitement n’est enregistré sur cette période.",
+          { title: "Registre sans traitement", confirmLabel: "Télécharger quand même", cancelLabel: filtre ? "Revoir les filtres" : "Annuler" },
+        )
+        if (!garder) return
+      }
       const url = URL.createObjectURL(blob)
       const link = document.createElement("a")
       link.href = url

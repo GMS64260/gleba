@@ -5,6 +5,7 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
@@ -29,6 +30,9 @@ import {
   ensureClientForUser,
   exigerClientDuCompte,
 } from '@/lib/comptabilite/ensure-client'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
+import { formatNombre } from '@/lib/format-utils'
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -48,11 +52,7 @@ export async function GET(request: NextRequest) {
 
     if (categorie) where.categorie = categorie
     if (paye !== null && paye !== '') where.paye = paye === 'true'
-    if (dateDebut || dateFin) {
-      where.date = {}
-      if (dateDebut) where.date.gte = new Date(dateDebut)
-      if (dateFin) where.date.lte = new Date(dateFin)
-    }
+    if (dateDebut || dateFin) where.date = bornesPeriode(dateDebut, dateFin)
 
     const [ventes, ventesStats, exploitation] = await Promise.all([
       prisma.venteManuelle.findMany({
@@ -93,7 +93,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -183,6 +185,32 @@ export async function POST(request: NextRequest) {
       { error: 'Erreur lors de la création', details: "Erreur interne du serveur" },
       { status: 500 }
     )
+  }
+}
+
+/**
+ * Quantité, unité et prix unitaire suivent le total (revue du 2026-12-27) : le
+ * total changeait seul et 10 kg à 10,55 € faisaient 220 €. Un prix unitaire
+ * envoyé doit donner le total ; sans lui, il se déduit du nouveau total.
+ */
+function mesureSousVerrou(
+  courante: { quantite: number | null; prixUnitaire: number | null; montant: number },
+  envoyes: ReadonlySet<string>,
+  demande: { quantite?: number | null; unite?: string | null; prixUnitaire?: number | null; montant?: number },
+) {
+  const quantite = envoyes.has('quantite') ? demande.quantite ?? null : courante.quantite
+  let prixUnitaire = envoyes.has('prixUnitaire') ? demande.prixUnitaire ?? null : courante.prixUnitaire
+  const montant = envoyes.has('montant') ? demande.montant! : courante.montant
+  if (['quantite', 'prixUnitaire', 'montant'].some((c) => envoyes.has(c)) && quantite && prixUnitaire != null && arrondiEuros(quantite * prixUnitaire) !== arrondiEuros(montant)) {
+    if (envoyes.has('prixUnitaire')) {
+      throw new ErreurReglement(`Le total ne correspond pas : ${formatNombre(quantite)} × ${formatNombre(prixUnitaire)} font ${formatNombre(arrondiEuros(quantite * prixUnitaire))}, pas ${formatNombre(montant)}. Corrigez la quantité, le prix unitaire ou le total.`, 400)
+    }
+    prixUnitaire = montant / quantite
+  }
+  return {
+    ...(envoyes.has('quantite') ? { quantite } : {}),
+    ...(envoyes.has('unite') ? { unite: demande.unite ?? null } : {}),
+    ...(prixUnitaire !== courante.prixUnitaire ? { prixUnitaire } : {}),
   }
 }
 
@@ -283,6 +311,7 @@ export async function PATCH(request: NextRequest) {
     // ventilation fausse. Ventilation fournie contrôlée au même endroit (COM-02).
     const vente = await enregistrerReglementVente(session.user.id, existing, (courante) => accorderCredit({
       ...updateData,
+      ...mesureSousVerrou(courante, envoyes, updates),
       ...ventilationSousVerrou(courante, envoyes, updateData, updates, 5.5),
     }, courante))
 

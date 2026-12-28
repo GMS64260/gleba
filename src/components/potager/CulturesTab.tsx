@@ -4,12 +4,12 @@
  * Onglet Cultures - Liste des cultures avec actions rapides
  */
 
+import { libelleJourCivil } from "@/lib/jour-civil"
 import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { ColumnDef } from "@tanstack/react-table"
 import { format } from "date-fns"
-import { fr } from "date-fns/locale"
 import { CloudRain, Droplets, Leaf, ListTodo, Sprout, TreeDeciduous, Apple, CheckCircle, CalendarClock, RefreshCw } from "lucide-react"
 
 import { DataTable } from "@/components/tables/DataTable"
@@ -291,7 +291,7 @@ function createColumns(
       header: "Semis",
       cell: ({ getValue }) => {
         const date = getValue() as string | null
-        return date ? format(new Date(date), "dd/MM", { locale: fr }) : "-"
+        return libelleJourCivil(date, { day: "2-digit", month: "2-digit" }) ?? "-"
       },
     },
     {
@@ -299,7 +299,7 @@ function createColumns(
       header: "Plantation",
       cell: ({ getValue }) => {
         const date = getValue() as string | null
-        return date ? format(new Date(date), "dd/MM", { locale: fr }) : "-"
+        return libelleJourCivil(date, { day: "2-digit", month: "2-digit" }) ?? "-"
       },
     },
     {
@@ -307,7 +307,7 @@ function createColumns(
       header: "Récolte",
       cell: ({ getValue }) => {
         const date = getValue() as string | null
-        return date ? format(new Date(date), "dd/MM", { locale: fr }) : "-"
+        return libelleJourCivil(date, { day: "2-digit", month: "2-digit" }) ?? "-"
       },
     },
     {
@@ -538,7 +538,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
       }
       const payload = await res.json().catch(() => null)
       const fmt = (d: string | Date) =>
-        new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })
+        (libelleJourCivil(d, { day: "2-digit", month: "2-digit" }) ?? "")
       const suite = (payload?.decalages ?? [])
         .slice(1)
         .map((d: { etape: string; a: string }) => `${d.etape} au ${fmt(d.a)}`)

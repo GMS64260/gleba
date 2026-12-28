@@ -442,6 +442,7 @@ export default function SaisieRecoltePage() {
                     ref={champDate}
                     id="saisie-recolte-date"
                     type="date"
+                    required
                     name="date"
                     value={date}
                     max={jourNavigateur ?? undefined}

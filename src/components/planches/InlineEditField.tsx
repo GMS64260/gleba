@@ -9,6 +9,7 @@ import * as React from "react"
 import { Check, X } from "lucide-react"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 interface InlineEditFieldProps {
   value: string | number | null
@@ -61,6 +62,7 @@ export function InlineEditField({
   }
 
   const handleSave = async () => {
+    if (saisieInvalide(inputRef.current?.parentElement)) return
     setIsSaving(true)
     try {
       const finalValue = editValue.trim() === '' ? null : editValue

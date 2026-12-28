@@ -67,6 +67,16 @@ const requestPatch = (body: object) => new NextRequest(
 )
 
 describe("API déclarations réglementaires", () => {
+  // Signalement du 2026-12-27 : une entrée du 20 juillet « envoyée » le 10.
+  it("refuse un envoi daté avant l'événement déclaré, et l'accepte le jour même", async () => {
+    const envoyer = (transmisAt: string) => PATCH(requestPatch({ year: 2026, key: declaration.key, statut: "TRANSMISE", canalTransmission: "EDE_BOVINS", referenceTransmission: "REF-1", transmisAt }))
+    const refus = await envoyer("2026-07-10")
+    expect(refus.status).toBe(422)
+    expect((await refus.json()).champ).toBe("transmisAt")
+    expect(mocks.upsert).not.toHaveBeenCalled()
+    expect((await envoyer("2026-07-20")).status).toBe(200)
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.requireAuthApi.mockResolvedValue({

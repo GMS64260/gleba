@@ -66,14 +66,16 @@ export function computeStocksTotaux(stocks: StockItem[]): StocksTotaux {
 
 /**
  * Moyenne des prix d'une série de ventes (filtre les nuls / négatifs /
- * non finis). Retourne null si aucun prix exploitable.
+ * non finis). Retourne null si aucun prix exploitable. Non arrondie : 5 € la
+ * douzaine font 0,41666… € l'œuf, et 1 200 œufs 500 €, pas 504 (revue du
+ * 2026-12-27). C'est la valeur du stock qui s'arrondit.
  */
 export function moyennePrix(prix: (number | null | undefined)[]): number | null {
   const valides = prix.filter(
     (p): p is number => typeof p === 'number' && p > 0 && Number.isFinite(p)
   )
   if (valides.length === 0) return null
-  return round2(valides.reduce((s, p) => s + p, 0) / valides.length)
+  return valides.reduce((s, p) => s + p, 0) / valides.length
 }
 
 function round2(n: number): number {

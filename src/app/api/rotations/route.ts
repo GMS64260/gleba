@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { createRotationSchema } from '@/lib/validations'
 import { Prisma } from '@prisma/client'
@@ -121,7 +122,9 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/rotations
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAdminApi()
   if (error) return error
 

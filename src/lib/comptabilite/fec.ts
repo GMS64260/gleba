@@ -167,7 +167,9 @@ function ecritureBase(
     EcritureLib: libelle.slice(0, 200),
     EcritureLet: '',
     DateLet: '',
-    ValidDate: ymd(new Date()),
+    // Gleba n'enregistre pas la validation des écritures : la date de l'écriture, la même à chaque
+    // téléchargement, et l'écran dit que le fichier reste à valider (`AVERTISSEMENT_FEC_A_VALIDER`).
+    ValidDate: ymd(date),
     Montantdevise: '',
     Idevise: '',
   }

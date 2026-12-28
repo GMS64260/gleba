@@ -7,6 +7,7 @@
 import { FOURNISSEUR_TYPES } from "@/lib/iban"
 import { LIBELLES_TYPE_FOURNISSEUR, typeFournisseurCanonique } from "@/lib/comptabilite/type-fournisseur"
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import Link from "next/link"
 import { ArrowLeft, Truck, RefreshCw, Plus, Search, Edit, Trash2, ExternalLink } from "lucide-react"
 
@@ -86,7 +87,9 @@ export default function FournisseursPage() {
     notes: "",
   })
 
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setIsLoading(true)
     try {
       const params = new URLSearchParams()
@@ -96,15 +99,17 @@ export default function FournisseursPage() {
       const response = await fetch(`/api/comptabilite/fournisseurs?${params}`)
       if (response.ok) {
         const result = await response.json()
+        if (!actuelle()) return
         setFournisseurs(result.data)
         setStats(result.stats)
       }
     } catch {
+      if (!actuelle()) return
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les fournisseurs" })
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [search, showInactifs, toast])
+  }, [search, showInactifs, toast, derniereDemande])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 

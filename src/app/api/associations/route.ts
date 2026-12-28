@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { Prisma } from "@prisma/client"
 import { ZodError } from "zod"
@@ -79,7 +80,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   // Référentiel GLOBAL (pas de `userId`) : une association créée ici s'affiche
   // dans la planification et les alertes d'adjacence de toutes les
   // exploitations. Comme PUT et DELETE (1effeac), la création est réservée à

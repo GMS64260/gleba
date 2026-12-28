@@ -21,6 +21,7 @@ import { fromagesTouchesParEcartement, type SignalementFromages } from '@/lib/el
 import { invalidateKpi } from '@/lib/kpi'
 import { controlerAnnulation, journaliserAnnulationSoin, RefusSousVerrou, soinAdministre } from '@/lib/elevage/annulation-soin'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
+import { phraseRappels, rappelsDuSoin } from '@/lib/elevage/rappels-soin.server'
 
 // Fenêtre couverte par un soin (pour cibler le resync) : de sa date à la plus
 // lointaine de ses fins d'attente. Bornes filtrées des nulls.
@@ -55,6 +56,8 @@ export async function restituerPrelevement(
 export interface OptionsSuppressionSoin {
   /** Nature et motif, exigés pour un soin administré (`controlerAnnulation`). */
   annulation?: unknown
+  /** Ses rappels encore à faire : les annuler avec lui, ou les garder. Demandé s'il en a. */
+  rappels?: unknown
   /** Personne connectée qui supprime ; le titulaire du compte par défaut. */
   acteurId?: string
 }
@@ -66,7 +69,7 @@ export async function supprimerSoin(userId: string, soinId: number, options: Opt
   // puis supprimé sans nature, sans motif ni journal. Tout se lit et se décide
   // désormais sous `verrouillerReglements`, le même verrou que ces écritures.
   try {
-    const { existing, fromagesEcartes } = await prisma.$transaction(async (tx) => {
+    const { existing, fromagesEcartes, rappelsAnnules } = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, userId)
       const existing = await tx.soinAnimal.findFirst({ where: { id: soinId, userId } })
       if (!existing) throw new RefusSousVerrou({ ok: false, status: 404, error: 'Soin non trouvé' })
@@ -77,6 +80,20 @@ export async function supprimerSoin(userId: string, soinId: number, options: Opt
       })
       const demande = soinAdministre(existing, injections) ? controlerAnnulation(options.annulation) : null
       if (demande && !demande.ok) throw new RefusSousVerrou(demande)
+      // Un rappel oublié sur le mauvais animal restait à faire (tableau de bord,
+      // calendrier, registre) : son sort se décide avec celui du soin.
+      const rappels = existing.fait ? await rappelsDuSoin(tx, userId, existing) : []
+      if (rappels.length > 0 && options.rappels !== 'annuler' && options.rappels !== 'garder') {
+        const plusieurs = rappels.length > 1
+        throw new RefusSousVerrou({
+          ok: false, status: 409, code: 'RAPPELS_A_DECIDER', rappels,
+          error: `Ce soin a ${plusieurs ? `${rappels.length} rappels encore prévus` : 'un rappel encore prévu'} (${phraseRappels(rappels)}). ${plusieurs ? 'Faut-il les annuler ou les garder' : 'Faut-il l’annuler ou le garder'} ?`,
+        })
+      }
+      const rappelsAnnules = options.rappels === 'annuler' ? rappels : []
+      if (rappelsAnnules.length > 0) {
+        await tx.soinAnimal.deleteMany({ where: { userId, fait: false, id: { in: rappelsAnnules.map((r) => r.id) } } })
+      }
 
       // Réintégration recompute-from-truth : on supprime d'abord le soin, puis
       // on recalcule l'écartement sur sa fenêtre et ses cibles. Juste parce
@@ -104,10 +121,10 @@ export async function supprimerSoin(userId: string, soinId: number, options: Opt
         // Le recalcul peut aussi écarter une traite qu'un autre soin couvre.
         if (f) fromagesEcartes = await fromagesTouchesParEcartement(tx, userId, (await resyncEcartementLait(tx, userId, cibles, f.min, f.max)).ecartees)
       }
-      return { existing, fromagesEcartes }
+      return { existing, fromagesEcartes, rappelsAnnules }
     })
     invalidateKpi(userId)
-    return { ok: true as const, soin: existing, fromagesEcartes }
+    return { ok: true as const, soin: existing, fromagesEcartes, rappelsAnnules }
   } catch (error) {
     if (error instanceof RefusSousVerrou) return error.resultat
     throw error

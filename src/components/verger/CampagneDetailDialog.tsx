@@ -7,6 +7,7 @@ import { useDevise } from "@/hooks/use-devise"
  */
 
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { ouvrirApercu } from "@/lib/apercu-document"
 import {
   Dialog,
@@ -43,7 +44,7 @@ import { cibleDe, type ArbreCible, type LotCible } from "@/lib/verger/cible"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { jourLocalISO } from "@/lib/jour-civil"
+import { jourLocalISO, jourAffiche } from "@/lib/jour-civil"
 import { NATURE_LIBELLES, labelStatut, labelTypeFormation } from "@/lib/verger/libelles-campagne"
 import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
@@ -186,12 +187,15 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
     notes: "",
   })
 
+  const derniereDemande = useDerniereDemande()
   const load = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setLoading(true)
     try {
       const res = await fetch(`/api/arbres/campagnes/${campagneId}`)
       if (res.ok) {
         const data = await res.json()
+        if (!actuelle()) return
         setCampagne(data)
       } else {
         // Sur échec, fermer la modale : sinon campagne reste null, le
@@ -201,12 +205,13 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
         onOpenChange(false)
       }
     } catch {
+      if (!actuelle()) return
       toast({ title: "Erreur", description: "Impossible de charger la campagne", variant: "destructive" })
       onOpenChange(false)
     } finally {
-      setLoading(false)
+      if (actuelle()) setLoading(false)
     }
-  }, [campagneId, toast, onOpenChange])
+  }, [campagneId, toast, onOpenChange, derniereDemande])
 
   React.useEffect(() => {
     if (open) load()
@@ -408,7 +413,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     )}
                   </div>
                   <Info label="Surface" value={campagne.surfaceHa != null ? `${formatNombre(campagne.surfaceHa, 4)} ha` : "—"} />
-                  <Info label="Plants prévus" value={campagne.nombrePlants != null ? campagne.nombrePlants.toLocaleString("fr-FR") : "—"} />
+                  <NombrePlants key={campagne.nombrePlants ?? "inconnu"} campagne={campagne} modifiable={peutEcrire} onFait={() => { void load(); onUpdate?.() }} />
                   <Info label="Densité" value={campagne.densitePlantsParHa != null ? `${Math.round(campagne.densitePlantsParHa)}/ha` : "—"} />
                   <Info label="Essence" value={nomEssenceCampagne(campagne) || "—"} />
                   <Info label="Variété/Provenance" value={campagne.varieteOuProvenance || "—"} />
@@ -425,8 +430,8 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     </>
                   )}
                   <Info label="Pépinière" value={campagne.pepiniere || "—"} />
-                  <Info label="Date plantation prévue" value={campagne.datePlantationPrevue ? new Date(campagne.datePlantationPrevue).toLocaleDateString("fr-FR") : "—"} />
-                  <Info label="Date plantation réelle" value={campagne.datePlantationReelle ? new Date(campagne.datePlantationReelle).toLocaleDateString("fr-FR") : "—"} />
+                  <Info label="Date plantation prévue" value={campagne.datePlantationPrevue ? jourAffiche(campagne.datePlantationPrevue) : "—"} />
+                  <Info label="Date plantation réelle" value={campagne.datePlantationReelle ? jourAffiche(campagne.datePlantationReelle) : "—"} />
                   <Info label="Taux de reprise" value={campagne.tauxReprise !== null ? `${formatNombre(campagne.tauxReprise, 1)} %` : "—"} />
                   <Info label="Localisation" value={campagne.parcelleGeo?.nom || campagne.zoneVerger?.nom || "—"} />
                   <Info label="Protection" value={campagne.protectionType || "—"} />
@@ -450,7 +455,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                         <div className="col-span-2 md:col-span-3">
                           <p className="text-xs text-muted-foreground">Coupe d&apos;origine</p>
                           <p className="font-medium text-sm">
-                            {new Date(campagne.productionBois.date).toLocaleDateString("fr-FR")}
+                            {jourAffiche(campagne.productionBois.date)}
                             {campagne.productionBois.arbre || campagne.productionBois.lotArbres ? ` — ${cibleDe(campagne.productionBois).libelle}` : ""}
                             {campagne.productionBois.volumeM3 ? ` (${libelleVolumeBois(campagne.productionBois.volumeM3)})` : ""}
                           </p>
@@ -524,10 +529,10 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                           </div>
                           <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
                             {etape.datePrevue && (
-                              <span><CalendarClock className="h-3 w-3 inline mr-1" />Prévue : {new Date(etape.datePrevue).toLocaleDateString("fr-FR")}</span>
+                              <span><CalendarClock className="h-3 w-3 inline mr-1" />Prévue : {jourAffiche(etape.datePrevue)}</span>
                             )}
                             {etape.dateRealisation && (
-                              <span>✓ Réalisée : {new Date(etape.dateRealisation).toLocaleDateString("fr-FR")}</span>
+                              <span>✓ Réalisée : {jourAffiche(etape.dateRealisation)}</span>
                             )}
                             {etape.cout != null && <span>{formatMontant(etape.cout)}</span>}
                           </div>
@@ -625,6 +630,11 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       <Plus className="h-4 w-4" />
                       Nouvelle observation
                     </p>
+                    {campagne.nombrePlants === 0 && (
+                      <p className="text-sm text-amber-800">
+                        Cette campagne compte 0 plant : corrigez « Plants prévus » dans l&apos;aperçu avant de noter un comptage.
+                      </p>
+                    )}
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <div>
                         <Label htmlFor="campagne-plants-vivants" className="text-xs">Plants vivants</Label>
@@ -632,11 +642,11 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                       </div>
                       <div>
                         <Label htmlFor="campagne-morts" className="text-xs">Morts</Label>
-                        <ChampNombre id="campagne-morts" entier value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
+                        <ChampNombre id="campagne-morts" entier min={0} max={campagne.nombrePlants ?? undefined} value={obsForm.nbMorts} onChange={(e) => setObsForm({ ...obsForm, nbMorts: e.target.value })} className="h-8" />
                       </div>
                       <div>
                         <Label htmlFor="campagne-manquants" className="text-xs">Manquants</Label>
-                        <ChampNombre id="campagne-manquants" entier value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
+                        <ChampNombre id="campagne-manquants" entier min={0} max={campagne.nombrePlants ?? undefined} value={obsForm.nbManquants} onChange={(e) => setObsForm({ ...obsForm, nbManquants: e.target.value })} className="h-8" />
                       </div>
                       <div>
                         <Label htmlFor="campagne-hauteur-moy" className="text-xs">Hauteur moy. (cm)</Label>
@@ -691,7 +701,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                     <Card key={obs.id}>
                       <CardContent className="p-3 text-sm">
                         <div className="flex items-center justify-between mb-1">
-                          <span className="font-medium">{new Date(obs.date).toLocaleDateString("fr-FR")}</span>
+                          <span className="font-medium">{jourAffiche(obs.date)}</span>
                           {obs.tauxReprise !== null && (
                             <Badge variant={obs.tauxReprise >= 80 ? "default" : obs.tauxReprise >= 60 ? "secondary" : "destructive"}>
                               Reprise : {formatNombre(obs.tauxReprise, 1)} %
@@ -747,6 +757,53 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
         ) : null}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Le nombre de plants se corrige ici : tous les taux de reprise en dépendent. */
+function NombrePlants({ campagne, modifiable, onFait }: { campagne: { id: number; nombrePlants: number | null }; modifiable: boolean; onFait: () => void }) {
+  const { toast } = useToast()
+  const [ouvert, setOuvert] = React.useState(false)
+  const [saisie, setSaisie] = React.useState(campagne.nombrePlants === null ? "" : String(campagne.nombrePlants))
+  const [envoi, setEnvoi] = React.useState(false)
+  if (!ouvert) {
+    return (
+      <div className="flex items-end gap-1">
+        <Info label="Plants prévus" value={campagne.nombrePlants != null ? campagne.nombrePlants.toLocaleString("fr-FR") : "—"} />
+        {modifiable && <Button variant="ghost" size="sm" onClick={() => setOuvert(true)} aria-label="Corriger le nombre de plants"><Edit2 className="h-3 w-3" /></Button>}
+      </div>
+    )
+  }
+  const enregistrer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (envoi) return
+    setEnvoi(true)
+    try {
+      const res = await fetch(`/api/arbres/campagnes/${campagne.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nombrePlants: saisie === "" ? null : Number(saisie) }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.error || "Le nombre de plants n’a pas pu être corrigé.")
+      toast({ title: "Nombre de plants corrigé" })
+      setOuvert(false)
+      onFait()
+    } catch (e) {
+      toast({ title: "Correction impossible", description: e instanceof TypeError || !(e instanceof Error) ? "Vérifiez votre connexion, puis réessayez." : e.message, variant: "destructive" })
+    } finally {
+      setEnvoi(false)
+    }
+  }
+  return (
+    <form onSubmit={enregistrer} className="space-y-1">
+      <Label htmlFor="campagne-nombre-plants" className="text-xs text-muted-foreground">Plants prévus</Label>
+      <div className="flex items-center gap-1">
+        <ChampNombre id="campagne-nombre-plants" entier min={0} value={saisie} onChange={(e) => setSaisie(e.target.value)} className="h-9 w-24" />
+        <Button type="submit" size="sm" disabled={envoi}>OK</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setOuvert(false)} aria-label="Garder le nombre actuel"><X className="h-3 w-3" /></Button>
+      </div>
+    </form>
   )
 }
 

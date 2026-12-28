@@ -2,6 +2,7 @@
 
 import { BesoinsBoutique } from "@/components/elevage/BesoinsBoutique"
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { ArrowDownToLine, Package, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -46,7 +47,7 @@ import { todayLocalISO } from "@/lib/format-utils"
 import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { confirmDialog } from "@/lib/global-dialog"
 import { ChampNombre } from "@/components/ui/champ-decimal"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 interface ProductionRuche {
   /** Version de fiche, renvoyée à la modification. */
@@ -173,11 +174,14 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
   const [formData, setFormData] = React.useState(formInitial)
   const [sortieData, setSortieData] = React.useState(sortieInitiale)
 
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setIsLoading(true)
     try {
       const response = await fetch(`/api/elevage/production-ruche?annee=${effectiveYear}${toutAfficher ? "&limit=tout" : ""}`)
       const result = await response.json().catch(() => ({}))
+      if (!actuelle()) return
       if (!response.ok) throw new Error(result?.error || "Impossible de charger les récoltes")
       setProductions(result.data ?? [])
       setStats(result.stats ?? [])
@@ -189,6 +193,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
       setRuches(result.ruches ?? [])
       setNbRecoltesAnnee(typeof result.meta?.total === "number" ? result.meta.total : null)
     } catch (cause) {
+      if (!actuelle()) return
       setNonLu(true)
       toast({
         variant: "destructive",
@@ -196,9 +201,9 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
         description: cause instanceof Error ? cause.message : "Impossible de charger les récoltes",
       })
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [effectiveYear, toutAfficher, toast])
+  }, [effectiveYear, toutAfficher, toast, derniereDemande])
 
   React.useEffect(() => {
     fetchData()
@@ -753,7 +758,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                     {actions(production)}
                   </div>
                   <div className="space-y-1 text-sm text-muted-foreground">
-                    <p>{new Date(production.date).toLocaleDateString("fr-FR")}</p>
+                    <p>{jourAffiche(production.date)}</p>
                     <p>{production.lot?.nom || production.lot?.especeAnimale.nom || (production.animal && libelleRuche(production.animal)) || "Sans ruche rattachée"}</p>
                     {production.numeroLot && <p>Lot : {production.numeroLot}</p>}
                     {production.notes && <p className="whitespace-pre-wrap text-foreground">{production.notes}</p>}
@@ -779,7 +784,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                 <TableBody>
                   {productions.map((production) => (
                     <TableRow key={production.id}>
-                      <TableCell>{new Date(production.date).toLocaleDateString("fr-FR")}</TableCell>
+                      <TableCell>{jourAffiche(production.date)}</TableCell>
                       <TableCell>
                         <Badge variant="outline">{PRODUITS_RUCHE_LABELS[production.produit]}</Badge>
                       </TableCell>
@@ -830,7 +835,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                     {LIBELLES_SORTIE[mouvement.type]} · {PRODUITS_RUCHE_LABELS[mouvement.produit]}
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    {new Date(mouvement.date).toLocaleDateString("fr-FR")} ·{" "}
+                    {jourAffiche(mouvement.date)} ·{" "}
                     {formatQuantite(mouvement.quantite)} {mouvement.unite}
                     {mouvement.notes ? ` · ${mouvement.notes}` : ""}
                   </p>

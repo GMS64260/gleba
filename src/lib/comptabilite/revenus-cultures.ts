@@ -4,6 +4,7 @@ import { UNITES_QUANTITE } from '@/lib/recolte/projection'
 import { arrondiEuros } from './arrondi'
 import { chargerIdsRecoltesAvecMiroir } from './recoltes-vendues'
 import { repartirAvoirSurOrigine } from './repartition-avoir'
+import { chargerAvoirsPrecedents } from './avoirs-precedents.server'
 import { normaliserUniteFacture } from './unites-facture'
 import { chargerPartsVentesEnLigne, SELECT_VENTE_EN_LIGNE } from './ventes-en-ligne'
 
@@ -110,6 +111,7 @@ export async function chargerVentesCultures(userId: string, debut: Date, fin: Da
   const parLot = new Map(lots.map(l => [String(l.id), l]))
   const lotDeLaLigne = (l: { articleStockType: string | null; articleStockId: string | null }) =>
     parLot.get(l.articleStockType === 'recolte' ? l.articleStockId ?? '' : l.articleStockType === 'boutique' ? String(recolteDuProduit.get(l.articleStockId ?? '') ?? '') : '')
+  const avoirsPrecedents = await chargerAvoirsPrecedents(prisma, userId, factures)
   const legacyParFacture = new Map<number, typeof lots>()
   for (const lot of lots) {
     if (lot.factureId == null) continue
@@ -142,7 +144,7 @@ export async function chargerVentesCultures(userId: string, debut: Date, fin: Da
     // de repli sur `Recolte.factureId`, que ces factures ne posent pas.
     const origine = f.type === 'avoir' && f.factureOrigineId != null ? lignesOrigine.get(f.factureOrigineId) : undefined
     if (origine?.some(l => l.articleStockType)) {
-      const parts = repartirAvoirSurOrigine(f, origine)
+      const parts = repartirAvoirSurOrigine(f, origine, avoirsPrecedents(f.id))
       origine.forEach((l, i) => {
         const lot = parts[i] > 0 ? lotDeLaLigne(l) : undefined
         if (lot) ajouter(lot.cultureId, -parts[i], 0, l.unite)

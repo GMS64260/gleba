@@ -66,11 +66,14 @@ export function coutSemis({ espece, itp, variete, mesure }: {
 
   const mode = (espece.modeSemis ?? 'graine_directe') as ModeSemis
   const { dose, uniteDose } = doseDeSemis(espece, itp)
-  // Graines comptées une à une et vendues par 1 000 : aucun détour par les grammes.
-  const aLaPiece = mode === 'plant_repique' && uniteDose === 'graines_plant' && variete.unitePrixGraine === 'mille_graines'
+  // Graines vendues par 1 000 pour des plants : comptées une à une, dose précisée
+  // ou non, sans détour par les grammes (revue du 2026-12-27 : 41 graines à
+  // 100 € le mille font 4,10 €, pas les 4,02 € de leur poids).
+  const aLaPiece = mode === 'plant_repique' && variete.unitePrixGraine === 'mille_graines'
+  const parPlant = uniteDose === 'graines_plant' ? dose : 1
   const grainesParGramme = aLaPiece ? null : variete.nbGrainesG ?? defaultGrainesParGramme(espece.nom)
   const besoin = calculerBesoin({
-    mode, uniteDose, doseGParM2: dose, surfaceM2: mesure.surfaceM2, nbPlants: mesure.nbPlants,
+    mode, uniteDose: aLaPiece ? 'graines_plant' : uniteDose, doseGParM2: aLaPiece ? parPlant : dose, surfaceM2: mesure.surfaceM2, nbPlants: mesure.nbPlants,
     tauxGerminationPct: espece.tauxGermination, margeSecuritePct: espece.margeSecuritePct, grainesParGramme,
   })
 
@@ -82,7 +85,7 @@ export function coutSemis({ espece, itp, variete, mesure }: {
   if (besoin.besoinGrammes <= 0) {
     if (mode === 'graine_directe') return inconnu(dose ? 'surface' : 'dose')
     if (mesure.nbPlants <= 0) return inconnu(mode === 'bulbe_caieu' && mesure.surfaceM2 > 0 ? 'dose' : 'surface')
-    if (!grainesParGramme) return inconnu('graines_par_gramme')
+    if (!grainesParGramme && !aLaPiece) return inconnu('graines_par_gramme')
   }
   const { valeur, aPreciser } = valeurGraines(besoin.besoinGrammes, variete)
   return { cout: arrondiEuros(valeur ?? 0), aPreciser }

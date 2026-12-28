@@ -70,7 +70,9 @@ interface LigneLue { getValue: (colonne: string) => unknown }
 
 /** Recherche de la barre d'outils : ni accents ni casse, sur les textes et les nombres. */
 const rechercheSansAccent = (ligne: LigneLue, colonne: string, saisie: unknown): boolean => {
-  const valeur = ligne.getValue(colonne)
+  const lue = ligne.getValue(colonne)
+  // Une colonne qui affiche une liste (« Pommier, Poirier ») se cherche aussi.
+  const valeur = Array.isArray(lue) ? lue.filter((v) => typeof v === "string").join(", ") : lue
   return (typeof valeur === "string" || typeof valeur === "number") && contientTexte(valeur, String(saisie ?? ""))
 }
 

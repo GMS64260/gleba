@@ -5,6 +5,7 @@
  * Stats, alertes, graphiques, et soins à planifier
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
 import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
@@ -471,7 +472,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
     }
   }
   const bulkSoinsReport = (days: number) => reporterSoins({ days }, `de ${days} jour(s)`)
-  const bulkSoinsReportTo = (date: string) => reporterSoins({ date }, `au ${new Date(date).toLocaleDateString('fr-FR')}`)
+  const bulkSoinsReportTo = (date: string) => reporterSoins({ date }, `au ${jourAffiche(date)}`)
 
   // QA #5/#8 — un toucher OUVRE le détail (dose/voie) ; l'enregistrement passe
   // par un bouton explicite, jamais par le simple tap sur la carte.
@@ -697,7 +698,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                                     )}
                                   </div>
                                   <Badge variant={enRetard ? "destructive" : "outline"} className="shrink-0 text-[11px]">
-                                    {datePriorite.toLocaleDateString("fr-FR")}
+                                    {jourAffiche(datePriorite)}
                                   </Badge>
                                 </div>
                                 <div className="mt-2 flex flex-wrap gap-2">
@@ -752,17 +753,17 @@ export function DashboardTab({ year }: DashboardTabProps) {
                                   <div className="flex flex-wrap gap-1">
                                     {attente.lait && (
                                       <Badge variant="outline" className="border-blue-200 text-[11px] text-blue-700">
-                                        Lait {new Date(attente.lait.remiseVente).toLocaleDateString("fr-FR")}
+                                        Lait {jourAffiche(attente.lait.remiseVente)}
                                       </Badge>
                                     )}
                                     {attente.viande && (
                                       <Badge variant="outline" className="border-red-200 text-[11px] text-red-700">
-                                        Viande {new Date(attente.viande.remiseVente).toLocaleDateString("fr-FR")}
+                                        Viande {jourAffiche(attente.viande.remiseVente)}
                                       </Badge>
                                     )}
                                     {attente.oeufs && (
                                       <Badge variant="outline" className="border-amber-200 text-[11px] text-amber-700">
-                                        Œufs {new Date(attente.oeufs.remiseVente).toLocaleDateString("fr-FR")}
+                                        Œufs {jourAffiche(attente.oeufs.remiseVente)}
                                       </Badge>
                                     )}
                                   </div>
@@ -1395,21 +1396,21 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     <td className="p-2 text-slate-600">{a.traitement}</td>
                     <td className="p-2">
                       {a.lait ? (
-                        <span className="text-blue-700 font-medium">le {new Date(a.lait.remiseVente).toLocaleDateString('fr-FR')}</span>
+                        <span className="text-blue-700 font-medium">le {jourAffiche(a.lait.remiseVente)}</span>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
                     </td>
                     <td className="p-2">
                       {a.oeufs ? (
-                        <span className="text-amber-700 font-medium">le {new Date(a.oeufs.remiseVente).toLocaleDateString('fr-FR')}</span>
+                        <span className="text-amber-700 font-medium">le {jourAffiche(a.oeufs.remiseVente)}</span>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
                     </td>
                     <td className="p-2">
                       {a.viande ? (
-                        <span className="text-red-700 font-medium">le {new Date(a.viande.remiseVente).toLocaleDateString('fr-FR')}</span>
+                        <span className="text-red-700 font-medium">le {jourAffiche(a.viande.remiseVente)}</span>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
@@ -1533,7 +1534,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                   return (
                     <span className={`text-xs flex-shrink-0 flex items-center gap-1 ${isLate ? 'text-red-600 font-medium' : 'text-muted-foreground'}`}>
                       {isLate && <AlertTriangle className="h-3 w-3" />}
-                      {refDate.toLocaleDateString('fr-FR')}
+                      {jourAffiche(refDate)}
                       {isLate && ' (en retard)'}
                     </span>
                   )

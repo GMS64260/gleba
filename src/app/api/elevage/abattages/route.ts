@@ -10,6 +10,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
@@ -32,6 +33,7 @@ import { apresDemain, MESSAGE_ABATTAGE_FUTUR } from '@/lib/interventions/date-re
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
 
 const LOT_ABATTAGE_SELECT = {
   id: true,
@@ -154,12 +156,7 @@ export async function GET(request: NextRequest) {
     const { annee, bornes } = lireAnnee(searchParams)
 
     const where: Prisma.AbattageWhereInput = { userId: session.user.id, annule: { not: true } }
-    if (bornes || dateDebut || dateFin) {
-      const date: Prisma.DateTimeFilter = bornes ? { ...bornes } : {}
-      if (dateDebut) date.gte = new Date(dateDebut)
-      if (dateFin) date.lte = new Date(dateFin)
-      where.date = date
-    }
+    if (bornes || dateDebut || dateFin) where.date = { ...bornes, ...bornesPeriode(dateDebut, dateFin) }
     if (destination) where.destination = destination
 
     const abattages = await prisma.abattage.findMany({
@@ -211,7 +208,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -552,6 +551,7 @@ export async function PATCH(request: NextRequest) {
             montantHT: totalHT,
             montantTVA: totalTVA,
             montantTTC: prixTotalTTC,
+            categorieComptable: 'viande', atelier: 'elevage',
           }],
         })
 

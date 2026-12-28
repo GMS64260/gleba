@@ -24,6 +24,8 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { valeurDepuisSaisieLibre, type ValeurPorteGreffe } from "@/lib/verger/porte-greffe-saisie"
 import { comparerTexte } from "@/lib/recherche/texte"
+import { normalizeReferentielKey } from "@/lib/normalize"
+import { VarieteAConfirmer } from "@/components/verger/VarieteAConfirmer"
 
 export interface PorteGreffeCatalogue {
   id: string
@@ -41,6 +43,8 @@ interface ChampPorteGreffeProps {
   /** Saisies libres déjà utilisées sur les autres arbres (mode texte libre). */
   suggestions: string[]
   onChange: (valeur: ValeurPorteGreffe) => void
+  /** Vrai tant que l'espèce a changé sans que ce porte-greffe ait été gardé ou retiré. */
+  onAConfirmer?: (aConfirmer: boolean) => void
   className?: string
 }
 
@@ -54,9 +58,17 @@ export function ChampPorteGreffe({
   portGreffe,
   porteGreffeNom,
   suggestions,
-  onChange,
+  onChange: changer,
+  onAConfirmer,
   className,
 }: ChampPorteGreffeProps) {
+  // Espèce pour laquelle ce porte-greffe a été lu ou choisi. La changer laissait
+  // M26 sur un prunier, au milieu de ses choix compatibles (fiche du 2026-12-27).
+  const [choisiPour, setChoisiPour] = React.useState(espece ?? "")
+  const onChange = (valeur: ValeurPorteGreffe) => {
+    setChoisiPour(espece ?? "")
+    changer(valeur)
+  }
   // null = chargement en cours ; [] = aucun porte-greffe de référence pour l'espèce.
   const [catalogue, setCatalogue] = React.useState<PorteGreffeCatalogue[] | null>(espece ? null : [])
 
@@ -93,6 +105,21 @@ export function ChampPorteGreffe({
   const refConnue = React.useRef<{ porteGreffeId: string; libelle: string } | null>(null)
   if (porteGreffeId && libelle) refConnue.current = { porteGreffeId, libelle }
 
+  const dansLaListe = porteGreffeId != null && !!catalogue?.some((p) => p.id === porteGreffeId)
+  const aConfirmer = !!libelle && !!espece?.trim() && !!choisiPour.trim() && !dansLaListe
+    && normalizeReferentielKey(choisiPour) !== normalizeReferentielKey(espece)
+  React.useEffect(() => { onAConfirmer?.(aConfirmer) }, [aConfirmer, onAConfirmer])
+  const question = aConfirmer && (
+    <VarieteAConfirmer
+      porteGreffe
+      variete={libelle ?? ""}
+      choisiePour={choisiPour}
+      espece={espece ?? ""}
+      onGarder={() => setChoisiPour(espece ?? "")}
+      onRetirer={() => onChange({ porteGreffeId: null, portGreffe: null })}
+    />
+  )
+
   if (catalogue === null) {
     return <Input id={id} value={libelle ?? ""} readOnly disabled placeholder="Chargement…" className={className} />
   }
@@ -101,6 +128,7 @@ export function ChampPorteGreffe({
     // Le champ change de composant selon le catalogue (Input, Combobox, Select) :
     // chacun reçoit l'id, sinon le <Label htmlFor> de l'écran ne désigne plus rien.
     return (
+      <>
       <Combobox
         id={id}
         value={libelle ?? ""}
@@ -118,15 +146,18 @@ export function ChampPorteGreffe({
         placeholder="Ex: M26"
         className={className}
       />
+      {question}
+      </>
     )
   }
 
   // L'arbre peut pointer un porte-greffe hors de la liste de son espèce
   // (espèce modifiée depuis, entrée devenue privée) : on le garde visible.
-  const horsListe = porteGreffeId != null && !catalogue.some((p) => p.id === porteGreffeId)
+  const horsListe = porteGreffeId != null && !dansLaListe
   const valeur = porteGreffeId ?? (portGreffe ? SAISIE_LIBRE : AUCUN)
 
   return (
+    <>
     <Select
       value={valeur}
       onValueChange={(v) => {
@@ -148,7 +179,7 @@ export function ChampPorteGreffe({
           <SelectItem value={SAISIE_LIBRE}>{portGreffe} (saisie libre)</SelectItem>
         )}
         {horsListe && (
-          <SelectItem value={porteGreffeId}>{libelle ?? "Porte-greffe enregistré"}</SelectItem>
+          <SelectItem value={porteGreffeId}>{libelle ?? "Porte-greffe enregistré"} (hors liste pour {espece})</SelectItem>
         )}
         {catalogue.map((pg) => (
           <SelectItem key={pg.id} value={pg.id}>
@@ -160,5 +191,7 @@ export function ChampPorteGreffe({
         ))}
       </SelectContent>
     </Select>
+    {question}
+    </>
   )
 }

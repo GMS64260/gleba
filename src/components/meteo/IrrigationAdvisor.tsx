@@ -1,8 +1,10 @@
 "use client"
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { useAccesService } from "@/hooks/use-acces-service"
 
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import {
   Droplets,
@@ -139,7 +141,9 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
   const listeAffichee = React.useRef(false)
   const [savingPlancheId, setSavingPlancheId] = React.useState<string | null>(null)
 
+  const derniereDemande = useDerniereDemande()
   const fetchRecos = React.useCallback(async (forceRefresh = false) => {
+    const actuelle = derniereDemande()
     try {
       if (forceRefresh) setRefreshing(true)
       else setLoading(true)
@@ -152,12 +156,15 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
 
       const res = await fetch(url)
       if (!res.ok) throw new Error("Erreur API")
-      setData(await res.json())
+      const lu = await res.json()
+      if (!actuelle()) return
+      setData(lu)
       // Sans cette remise à zéro, l'erreur d'un premier essai restait affichée
       // après un rechargement réussi.
       setError(null)
       listeAffichee.current = true
     } catch {
+      if (!actuelle()) return
       if (forceRefresh && listeAffichee.current) {
         toast({
           variant: "destructive",
@@ -169,10 +176,12 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
         setError("Les conseils d'irrigation n'ont pas pu être chargés.")
       }
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (actuelle()) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
-  }, [parcelleId, toast])
+  }, [parcelleId, toast, derniereDemande])
 
   // Ticket QA cmv3japsf : « Noter » demande la quantité versée. Avec elle, le
   // bilan retranche ces litres ; « Quantité inconnue » (litres null) compte un
@@ -458,7 +467,7 @@ function BlocNappe({ data: nappeData, indisponible }: { data: NappeData | null; 
                 </p>
                 {nappeData.nappe.dateReleve && (
                   <p className={`text-[10px] ${isStale ? 'text-amber-600' : 'text-cyan-500'}`}>
-                    Relevé du {new Date(nappeData.nappe.dateReleve).toLocaleDateString("fr-FR")}
+                    Relevé du {jourAffiche(nappeData.nappe.dateReleve)}
                     {isStale && ` — ${ageMois} mois, ne pas utiliser pour piloter l'arrosage`}
                   </p>
                 )}
@@ -498,7 +507,7 @@ function BlocNappe({ data: nappeData, indisponible }: { data: NappeData | null; 
         <div className="px-3 py-1.5 border-b bg-slate-50 flex items-center gap-2">
           <Info className="h-3.5 w-3.5 text-slate-400" />
           <p className="text-[10px] text-slate-400">
-            Nappe ({nappeData.station.commune}) : dernier relevé trop ancien ({new Date(nappeData.nappe.dateReleve).toLocaleDateString("fr-FR")})
+            Nappe ({nappeData.station.commune}) : dernier relevé trop ancien ({jourAffiche(nappeData.nappe.dateReleve)})
           </p>
         </div>
       )}
@@ -658,7 +667,7 @@ function RecoRow({
           <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500">
             {reco.derniereIrrigation && (
               <span>
-                Dernier arrosage : {new Date(reco.derniereIrrigation).toLocaleDateString("fr-FR")}
+                Dernier arrosage : {jourAffiche(reco.derniereIrrigation)}
               </span>
             )}
             {/* « Goutte-a-goutte » enregistré par la fiche planche (QA cmv3javy4). */}

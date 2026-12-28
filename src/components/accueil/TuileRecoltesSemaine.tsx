@@ -5,6 +5,7 @@ import Link from "next/link"
 
 import { annulerRecolte, noterRecolte, rouvrirCulture, terminerCulture } from "@/lib/accueil/client"
 import type { RecolteSemaineAccueil, SaisieRecolte } from "@/lib/accueil/types"
+import { libelleJourCivil } from "@/lib/jour-civil"
 import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { toast } from "@/hooks/use-toast"
 import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
@@ -28,7 +29,7 @@ export interface TuileRecoltesSemaineProps {
   rang?: number
 }
 
-const JOUR = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric" })
+const jourDeSemaine = (date: string | Date) => libelleJourCivil(date, { weekday: "long", day: "numeric" }) ?? ""
 
 export function TuileRecoltesSemaine({ recoltes, chargement, rang }: TuileRecoltesSemaineProps) {
   const [enSaisie, setEnSaisie] = React.useState<RecolteSemaineAccueil | null>(null)
@@ -152,7 +153,7 @@ export function TuileRecoltesSemaine({ recoltes, chargement, rang }: TuileRecolt
                 role="listitem"
                 etat="neutre"
                 titre={`${r.especeNom}${r.plancheNom ? ` ${r.plancheNom}` : ""}`}
-                meta={[JOUR.format(new Date(r.date)), r.varieteNom ?? ""]}
+                meta={[jourDeSemaine(r.date), r.varieteNom ?? ""]}
                 pastille={<PastilleEtat etat="neutre" libelle="À récolter" className="hidden sm:inline-flex" />}
                 action={{ libelle: "Noter", onClick: () => setEnSaisie(r) }}
               />

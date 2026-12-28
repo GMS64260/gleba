@@ -41,3 +41,18 @@ export function computeManquantsBreakdown(besoins: BesoinShape[]): ManquantsBrea
   }
   return { nbMissingGraines, nbMissingCaieux, nbLowGraines, nbLowCaieux }
 }
+
+/** « 3 références » : une ligne de l'écran (une espèce ou une variété), jamais des graines. */
+export const accorderReferences = (n: number) => `${n} référence${n > 1 ? 's' : ''}`
+
+/**
+ * « 2 références sans stock, dont 1 en bulbilles · 1 référence en stock insuffisant ».
+ *
+ * Le résumé comptait des lignes et les nommait des graines : « 2 graine(s)
+ * manquants » sous 357 graines à commander (fiche du 2026-12-27).
+ */
+export function phraseReferences(n: { nbMissing: number; nbLow: number; nbMissingCaieux?: number; nbLowCaieux?: number }): string {
+  const partie = (nombre: number, caieux: number, etat: string) =>
+    nombre > 0 ? [`${accorderReferences(nombre)} ${etat}${caieux > 0 && caieux < nombre ? `, dont ${caieux} en bulbilles ou tubercules` : ''}`] : []
+  return [...partie(n.nbMissing, n.nbMissingCaieux ?? 0, 'sans stock'), ...partie(n.nbLow, n.nbLowCaieux ?? 0, 'en stock insuffisant')].join(' · ')
+}

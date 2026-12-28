@@ -4,6 +4,7 @@
  * POST /api/arbres/observations - Créer une observation
  */
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { listerObservationsSante } from "@/lib/observations-sante"
@@ -23,6 +24,7 @@ import { lireRefCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { chargerCibleObservee } from "@/lib/verger/cible-observee"
 import { remplacerTraitementPrevu } from "@/lib/verger/remplacer-traitement-prevu"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireMesures, MESURES_OBSERVATION } from "@/lib/verger/mesures"
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -51,7 +53,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 
@@ -115,6 +119,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: operateur.refus }, { status: 400 })
     }
     const operateurId = operateur.operateurId
+    const mesures = lireMesures(body, MESURES_OBSERVATION)
     const observation = await prisma.$transaction(async (tx) => {
       // L'arbre, ou le lot, du compte : lu sous le verrou que prennent la clôture
       // et la baisse d'effectif d'un lot.
@@ -145,9 +150,9 @@ export async function POST(request: NextRequest) {
           traitement: body.traitement || null,
           methodeTraitement: body.methodeTraitement || null,
           produit: body.produit || null,
-          doseAppliquee: body.doseAppliquee === "" || body.doseAppliquee == null ? null : parseFloat(body.doseAppliquee),
+          doseAppliquee: mesures.doseAppliquee ?? null,
           uniteDose: body.uniteDose || null,
-          dar: body.dar === "" || body.dar == null ? null : parseInt(body.dar),
+          dar: mesures.dar ?? null,
           numAMM: body.numAMM || null,
           resolu: body.resolu || false,
           dateResolution: body.dateResolution ? new Date(body.dateResolution) : null,
@@ -160,20 +165,20 @@ export async function POST(request: NextRequest) {
           ),
           // PROMPT 11 LOT D — PBI
           stadeBBCH: body.stadeBBCH || null,
-          pctOrganesTouches: body.pctOrganesTouches != null ? parseInt(body.pctOrganesTouches) : null,
+          pctOrganesTouches: mesures.pctOrganesTouches ?? null,
           photoUrl: body.photoUrl || null,
           // DEV3 #1 — Champs réglementaires (arrêté du 4 mai 2017 modifié)
-          surfaceTraiteeHa: body.surfaceTraiteeHa != null ? parseFloat(body.surfaceTraiteeHa) : null,
-          volumeBouillieLHa: body.volumeBouillieLHa != null ? parseFloat(body.volumeBouillieLHa) : null,
-          volumeBouillieLTotal: body.volumeBouillieLTotal != null ? parseFloat(body.volumeBouillieLTotal) : null,
-          temperatureC: body.temperatureC != null ? parseFloat(body.temperatureC) : null,
-          ventKmh: body.ventKmh != null ? parseFloat(body.ventKmh) : null,
-          hygrometriePct: body.hygrometriePct != null ? parseInt(body.hygrometriePct) : null,
+          surfaceTraiteeHa: mesures.surfaceTraiteeHa ?? null,
+          volumeBouillieLHa: mesures.volumeBouillieLHa ?? null,
+          volumeBouillieLTotal: mesures.volumeBouillieLTotal ?? null,
+          temperatureC: mesures.temperatureC ?? null,
+          ventKmh: mesures.ventKmh ?? null,
+          hygrometriePct: mesures.hygrometriePct ?? null,
           pluie24h: body.pluie24h != null ? Boolean(body.pluie24h) : null,
-          pluie24hMm: body.pluie24hMm != null ? parseFloat(body.pluie24hMm) : null,
+          pluie24hMm: mesures.pluie24hMm ?? null,
           epiPortes: Array.isArray(body.epiPortes) ? body.epiPortes : [],
           zntRespectee: body.zntRespectee != null ? Boolean(body.zntRespectee) : null,
-          zntDistanceM: body.zntDistanceM != null ? parseInt(body.zntDistanceM) : null,
+          zntDistanceM: mesures.zntDistanceM ?? null,
           parcelleId,
           // `operateurId` est une FK vers User : toute autre valeur (le front a
           // historiquement envoyé du texte libre) provoquerait une violation FK.

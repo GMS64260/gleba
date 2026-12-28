@@ -3,6 +3,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server"
+import { creationRejouable } from "@/lib/api/creation-rejouable"
 import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { ETAPES_TYPES, type TypeFormation } from "@/data/essences-forestieres"
@@ -12,7 +13,9 @@ interface Params {
   params: Promise<{ id: string }>
 }
 
-export async function POST(request: NextRequest, { params }: Params) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest, { params }: Params) {
   const { error, session } = await requireAuthApi()
   if (error) return error
 

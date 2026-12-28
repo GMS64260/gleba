@@ -12,6 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
@@ -26,6 +27,7 @@ import {
   detecterConsanguinite,
   dureeGestationEspece,
 } from '@/lib/reproduction'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
 
 /**
  * Refus d'une campagne de lutte qui n'appartient pas au compte, sinon `null`.
@@ -74,11 +76,7 @@ export async function GET(request: NextRequest) {
   const where: Prisma.SaillieWhereInput = { userId: session.user.id }
   if (statut) where.statut = statut
   if (femelleId) where.femelleId = parseInt(femelleId, 10)
-  if (from || to) {
-    where.date = {}
-    if (from) where.date.gte = new Date(from)
-    if (to) where.date.lte = new Date(to)
-  }
+  if (from || to) where.date = bornesPeriode(from, to)
 
   const saillies = await prisma.saillie.findMany({
     where,
@@ -95,7 +93,9 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ data: saillies })
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

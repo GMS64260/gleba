@@ -5,6 +5,7 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
@@ -21,6 +22,7 @@ import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
 import { ventilationSousVerrou } from '@/lib/comptabilite/ventilation-sous-verrou'
 import { champsEnvoyes, refusModificationDerivee } from '@/lib/comptabilite/ecriture-derivee'
 import { ensureFournisseurForUser } from '@/lib/comptabilite/ensure-fournisseur'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -40,11 +42,7 @@ export async function GET(request: NextRequest) {
 
     if (categorie) where.categorie = { in: categoriesDepenseFiltrees(categorie) }
     if (paye !== null && paye !== '') where.paye = paye === 'true'
-    if (dateDebut || dateFin) {
-      where.date = {}
-      if (dateDebut) where.date.gte = new Date(dateDebut)
-      if (dateFin) where.date.lte = new Date(dateFin)
-    }
+    if (dateDebut || dateFin) where.date = bornesPeriode(dateDebut, dateFin)
 
     const [depenses, toutes] = await Promise.all([
       prisma.depenseManuelle.findMany({
@@ -73,7 +71,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

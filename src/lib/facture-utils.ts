@@ -36,6 +36,9 @@ export interface LigneFactureInput {
   montantTVA: number
   montantTTC: number
   statutBio?: string | null
+  /** Compte et atelier d'une vente facturée directement : gardés, ils survivent au retour en stock du lot (C08, revue du 2026-12-27). */
+  categorieComptable?: string | null
+  atelier?: string | null
 }
 
 export interface CreerFactureParams {
@@ -564,8 +567,8 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
           statutBio: l.statutBio ?? null,
           articleStockType: l.articleStockType ?? null,
           articleStockId: l.articleStockId ?? null,
-          categorieComptable: classements[index]?.categorieComptable ?? null,
-          atelier: classements[index]?.atelier ?? null,
+          categorieComptable: l.categorieComptable ?? classements[index]?.categorieComptable ?? null,
+          atelier: l.atelier ?? classements[index]?.atelier ?? null,
         })),
       },
     },

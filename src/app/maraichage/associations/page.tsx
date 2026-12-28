@@ -12,6 +12,7 @@ import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, Heart, Users } from "lucide-react"
 
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -79,7 +80,8 @@ const columns: ColumnDef<AssociationWithRelations>[] = [
 
       return (
         <div className="flex flex-wrap gap-1">
-          {details.slice(0, 5).map((d, i) => {
+          <ListeRepliable elements={details} limite={5} nom="espèces">
+            {(d, i) => {
             const name = d.especeId || d.familleId || d.groupe || "?"
             const color = d.espece?.couleur || d.famille?.couleur || "#888"
             const incompatible = row.original.type === "incompatible"
@@ -95,12 +97,8 @@ const columns: ColumnDef<AssociationWithRelations>[] = [
                 {name}
               </Badge>
             )
-          })}
-          {details.length > 5 && (
-            <Badge variant="secondary" className="text-xs">
-              +{details.length - 5}
-            </Badge>
-          )}
+          }}
+          </ListeRepliable>
         </div>
       )
     },

@@ -131,6 +131,8 @@ interface BilanData {
     stocks: number
     creances: number
     creditTVA: number
+    /** Trop versé, ou versé avant la date de l'achat. */
+    avancesFournisseurs?: number
     disponibilites: number
   }
   passif: {
@@ -138,6 +140,8 @@ interface BilanData {
     resultatExercice: number
     dettesFournisseurs: number
     clientsARembourser: number
+    /** Reçu avant la date de la vente. */
+    avancesClients?: number
     tvaAPayer: number
     /** Réel simplifié agricole : TVA des ventes que les clients n'ont pas encore payées. */
     tvaEnAttente?: number
@@ -918,6 +922,17 @@ export default function RapportsPage() {
                               </TableCell>
                             </TableRow>
                           )}
+                          {(bilanData.actif.avancesFournisseurs ?? 0) > 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">À récupérer auprès des fournisseurs</div>
+                                <div className="text-xs text-muted-foreground">409 · trop versé, ou versé avant la date de l&apos;achat</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.actif.avancesFournisseurs ?? 0)}
+                              </TableCell>
+                            </TableRow>
+                          )}
                           <TableRow>
                             <TableCell>
                               <div className="font-medium">Disponibilités</div>
@@ -991,6 +1006,17 @@ export default function RapportsPage() {
                               </TableCell>
                               <TableCell className="text-right font-mono">
                                 {formatMontant(bilanData.passif.clientsARembourser)}
+                              </TableCell>
+                            </TableRow>
+                          )}
+                          {(bilanData.passif.avancesClients ?? 0) > 0 && (
+                            <TableRow>
+                              <TableCell>
+                                <div className="font-medium">Avances reçues des clients</div>
+                                <div className="text-xs text-muted-foreground">4191 · payées avant la date de la vente</div>
+                              </TableCell>
+                              <TableCell className="text-right font-mono">
+                                {formatMontant(bilanData.passif.avancesClients ?? 0)}
                               </TableCell>
                             </TableRow>
                           )}

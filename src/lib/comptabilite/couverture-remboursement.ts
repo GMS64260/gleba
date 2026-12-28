@@ -1,0 +1,24 @@
+import { jourCivilStocke } from '@/lib/jour-civil'
+import { entierCentimes } from './monnaie'
+
+/**
+ * Premier jour, à partir de `depuis`, où il a été rendu plus que ce qui avait
+ * été reçu ; `null` si chaque remboursement est couvert. Seul le total était
+ * comparé : un remboursement daté d'avant le premier paiement passait, et la
+ * créance dépassait la facture à la clôture (revue du 2026-12-27). Le même
+ * jour, l'ordre de saisie ne compte pas.
+ */
+export function jourDecouvert(mouvements: ReadonlyArray<{ date: Date; montantCentimes: bigint | number }>, depuis?: Date): string | null {
+  const parJour = new Map<string, number>()
+  for (const m of mouvements) {
+    const jour = jourCivilStocke(m.date)!
+    parJour.set(jour, (parJour.get(jour) ?? 0) + entierCentimes(m.montantCentimes))
+  }
+  const debut = depuis ? jourCivilStocke(depuis)! : ''
+  let cumul = 0
+  for (const jour of [...parJour.keys()].sort()) {
+    cumul += parJour.get(jour)!
+    if (cumul < 0 && jour >= debut) return jour
+  }
+  return null
+}

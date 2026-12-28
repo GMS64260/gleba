@@ -27,6 +27,7 @@ import { verrouillerStockCommercial } from "@/lib/stocks/verrou-commercial"
 import { cleCible, lireRefCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { chargerCibleObservee } from "@/lib/verger/cible-observee"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireMesures, MESURES_OBSERVATION } from "@/lib/verger/mesures"
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { error, session } = await requireAuthApi()
@@ -50,7 +51,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ error: "Observation non trouvée" }, { status: 404 })
     }
 
-    const data: Record<string, unknown> = {}
+    // Nombres relus avec les bornes de l'écran ; un champ absent reste inchangé.
+    const mesures = lireMesures(body, MESURES_OBSERVATION, existing)
+    const data: Record<string, unknown> = Object.fromEntries(Object.entries(mesures).filter(([, valeur]) => valeur !== undefined))
     // Le dialog d'édition envoie aussi date et cible : sans ces deux blocs,
     // leurs modifications étaient silencieusement perdues.
     // Renvoyés inchangés, ils ne comptent pas comme une correction : leur seule
@@ -76,27 +79,16 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (body.traitement !== undefined) data.traitement = texteOuNull(body.traitement)
     if (body.methodeTraitement !== undefined) data.methodeTraitement = texteOuNull(body.methodeTraitement)
     if (body.produit !== undefined) data.produit = texteOuNull(body.produit)
-    if (body.doseAppliquee !== undefined) data.doseAppliquee = body.doseAppliquee === "" || body.doseAppliquee == null ? null : parseFloat(body.doseAppliquee)
     if (body.uniteDose !== undefined) data.uniteDose = texteOuNull(body.uniteDose)
-    if (body.dar !== undefined) data.dar = body.dar === "" || body.dar == null ? null : parseInt(body.dar)
     if (body.numAMM !== undefined) data.numAMM = texteOuNull(body.numAMM)
     if (body.notes !== undefined) data.notes = body.notes
     // PROMPT 11 LOT D — PBI
     if (body.stadeBBCH !== undefined) data.stadeBBCH = body.stadeBBCH || null
-    if (body.pctOrganesTouches !== undefined) data.pctOrganesTouches = body.pctOrganesTouches == null ? null : parseInt(body.pctOrganesTouches)
     if (body.photoUrl !== undefined) data.photoUrl = body.photoUrl || null
     // DEV3 #1 — Champs réglementaires (arrêté du 4 mai 2017 modifié)
-    if (body.surfaceTraiteeHa !== undefined) data.surfaceTraiteeHa = body.surfaceTraiteeHa == null ? null : parseFloat(body.surfaceTraiteeHa)
-    if (body.volumeBouillieLHa !== undefined) data.volumeBouillieLHa = body.volumeBouillieLHa == null ? null : parseFloat(body.volumeBouillieLHa)
-    if (body.volumeBouillieLTotal !== undefined) data.volumeBouillieLTotal = body.volumeBouillieLTotal == null ? null : parseFloat(body.volumeBouillieLTotal)
-    if (body.temperatureC !== undefined) data.temperatureC = body.temperatureC == null ? null : parseFloat(body.temperatureC)
-    if (body.ventKmh !== undefined) data.ventKmh = body.ventKmh == null ? null : parseFloat(body.ventKmh)
-    if (body.hygrometriePct !== undefined) data.hygrometriePct = body.hygrometriePct == null ? null : parseInt(body.hygrometriePct)
     if (body.pluie24h !== undefined) data.pluie24h = body.pluie24h == null ? null : Boolean(body.pluie24h)
-    if (body.pluie24hMm !== undefined) data.pluie24hMm = body.pluie24hMm == null ? null : parseFloat(body.pluie24hMm)
     if (body.epiPortes !== undefined) data.epiPortes = Array.isArray(body.epiPortes) ? body.epiPortes : []
     if (body.zntRespectee !== undefined) data.zntRespectee = body.zntRespectee == null ? null : Boolean(body.zntRespectee)
-    if (body.zntDistanceM !== undefined) data.zntDistanceM = body.zntDistanceM == null ? null : parseInt(body.zntDistanceM)
     if (body.parcelleId !== undefined) {
       // Clé étrangère revalidée en appartenance (son nom sort au registre phyto).
       const parcelleId = body.parcelleId ? String(body.parcelleId) : null

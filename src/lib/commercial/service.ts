@@ -116,7 +116,9 @@ export async function creerDocument(userId: string, cle: string, contenu: Conten
     // Sérialise le double envoi avant tout effet ; une reprise rend le même brouillon.
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:${cle}`}, 0))`
     const existant = await tx.documentCommercial.findUnique({ where: { userId_cleCreation: { userId, cleCreation: cle } }, include: relationsDocument })
-    if (existant) return existant
+    // Réponse perdue, puis formulaire corrigé : le brouillon reprend la dernière
+    // saisie. Le premier contenu était rendu comme s'il venait d'être enregistré.
+    if (existant) return existant.statut === 'brouillon' && existant.type === contenu.type ? remplacerBrouillon(tx, userId, existant, contenu) : existant
     if (commande) await verifierCommandeSansBon(tx, userId, commande, contenu)
     const { lignes, ...data } = await preparer(tx, userId, contenu)
     return tx.documentCommercial.create({ data: {
@@ -127,6 +129,12 @@ export async function creerDocument(userId: string, cle: string, contenu: Conten
   }, { timeout: 15_000 })
 }
 
+async function remplacerBrouillon(tx: Tx, userId: string, d: DocumentComplet, contenu: ContenuDocument) {
+  verifierClientDeLaCommande(d.commandeClient, contenu.clientId)
+  const { lignes, ...data } = await preparer(tx, userId, contenu)
+  return tx.documentCommercial.update({ where: { id: d.id }, data: { ...data, ...INCREMENT_VERSION, lignes: { deleteMany: {}, create: lignes } }, include: relationsDocument })
+}
+
 export async function modifierDocument(userId: string, id: string, contenu: ContenuDocument, versionLue?: VersionLue) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
@@ -135,9 +143,7 @@ export async function modifierDocument(userId: string, id: string, contenu: Cont
     if (versionFichePerimee(versionLue, d)) throw new FicheModifieeAilleurs('Document', d.version)
     if (d.statut !== 'brouillon' || d.devisOrigineId) throw new ErreurCommerciale('Seul un brouillon créé directement est modifiable. Dupliquez ce document pour le réviser.')
     if (contenu.type !== d.type) throw new ErreurCommerciale('Le type du document ne se modifie pas', 400)
-    verifierClientDeLaCommande(d.commandeClient, contenu.clientId)
-    const { lignes, ...data } = await preparer(tx, userId, contenu)
-    return tx.documentCommercial.update({ where: { id: d.id }, data: { ...data, ...INCREMENT_VERSION, lignes: { deleteMany: {}, create: lignes } }, include: relationsDocument })
+    return remplacerBrouillon(tx, userId, d, contenu)
   })
 }
 

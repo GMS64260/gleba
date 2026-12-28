@@ -19,7 +19,7 @@ const CHAMPS: [fichier: string, reperes: string[]][] = [
   ["app/maraichage/recoltes/[id]/page.tsx", ["field.value"]],
   ["components/elevage/ReservationsSubTab.tsx", ["form.acompte", "form.montant"]],
   ["components/commercial/FormulaireDocument.tsx", ["-quantite`} name=", "-prixUnitaire`} name="]],
-  ["app/comptabilite/factures/page.tsx", ["ligne.prixUnitaire"]],
+  ["app/comptabilite/factures/page.tsx", ["ligne.prixAffiche ?? ligne.prixUnitaire"]],
   ["components/elevage/EspecesTab.tsx", ["formData.poidsAdulte", "formData.rendementCarcasse", "formData.consommationJour", "formData.prixAchat"]],
   ["app/onboarding/page.tsx", ["s.plancheLongueur", "s.plancheLargeur"]],
 ]

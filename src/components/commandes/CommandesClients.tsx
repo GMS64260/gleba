@@ -6,6 +6,7 @@
  */
 import * as React from "react"
 import Link from "next/link"
+import { lienChezMoiEspece } from "@/lib/especes/fiche-url"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -37,14 +38,16 @@ const titreSemaine = (lundi: string) => `Semaine du ${jour(lundi, { day: "numeri
 
 function Besoin({ b }: { b: BesoinVu }) {
   const q = (n: number) => formatQuantite(n, b.unite)
-  const [texte, couleur] = {
+  // Une culture doit en donner, sans qu'on sache combien : ce n'est pas un manque annoncé.
+  const aEstimer = b.previsionInconnue && b.verdict === "manque"
+  const [texte, couleur] = aEstimer ? ["À vérifier : récolte prévue inconnue", "text-amber-800"] : {
     couvert: ["Couvert", "text-green-800"],
     si_garde: ["À vérifier : compte sur le reste des semaines d’avant", "text-amber-800"],
     manque: [`Il manquera ${q(b.manque)}`, "text-red-700"],
   }[b.verdict]
   const detail = [
     `${q(b.commande)} en commande${b.aConfirmer > 0 ? ` (dont ${q(b.aConfirmer)} à confirmer)` : ""}`,
-    `${q(b.prevu)} en récolte prévue`,
+    b.previsionInconnue ? `${b.prevu > 0 ? `${q(b.prevu)} au moins` : "quantité inconnue"} en récolte prévue` : `${q(b.prevu)} en récolte prévue`,
     b.stock > 0 && `${q(b.stock)} en stock`,
     b.garde > 0 && `${q(b.garde)} de reste`,
   ].filter(Boolean)
@@ -52,6 +55,7 @@ function Besoin({ b }: { b: BesoinVu }) {
     <li className="py-2">
       <p className="flex flex-wrap justify-between gap-x-3 text-sm"><span className="font-medium">{b.nom}</span><span className={`font-medium ${couleur}`}>{texte}</span></p>
       <p className="text-sm text-muted-foreground">{detail.join(" · ")}</p>
+      {b.previsionInconnue && <Link href={lienChezMoiEspece(b.especeId)} className="text-sm text-primary underline">Renseigner le rendement de l’espèce</Link>}
     </li>
   )
 }
@@ -102,8 +106,18 @@ export function CommandesClients() {
     const { cle, commande } = saisie
     try {
       await (commande ? requete(`${API}/${commande.id}`, "PUT", { ...contenu, versionLue: commande.version }) : requete(API, "POST", { ...contenu, cle }))
+      // « Déjà confirmée » se coche à la création seulement : gardée quand la
+      // création s'est finie par une correction (réponse du premier envoi perdue).
+      if (commande?.statut === "a_confirmer" && contenu.confirmee) await requete(`${API}/${commande.id}`, "PATCH", { statut: "confirmee" })
     } catch (e) {
       const refus = e as Error & { code?: string; versionActuelle?: number }
+      if (!commande && refus.code === "COMMANDE_DEJA_CREEE") {
+        // La suite corrige la commande du premier envoi au lieu d'en créer une autre.
+        const premiere = await requete<CommandeVue>(`${API}/${cle}`)
+        setSaisie({ cle, commande: premiere })
+        actualiser()
+        throw new Error(`${refus.message} Enregistrez de nouveau pour la remplacer par ce qui est affiché ici, ou fermez cette fenêtre pour garder la première version.`)
+      }
       if (!commande || refus.code !== "MODIFIE_AILLEURS" || typeof refus.versionActuelle !== "number") throw e
       // La saisie reste ouverte ; un second enregistrement l'impose.
       setSaisie({ cle, commande: { ...commande, version: refus.versionActuelle } })

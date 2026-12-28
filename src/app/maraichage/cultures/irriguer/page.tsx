@@ -7,6 +7,7 @@
  * « à arroser » des tâches en dérivent (src/lib/irrigation/a-arroser.ts).
  */
 
+import { libelleJourCivil } from "@/lib/jour-civil"
 import * as React from "react"
 import { Suspense } from "react"
 import Link from "next/link"
@@ -242,6 +243,9 @@ function CulturesIrriguerContent() {
   React.useEffect(() => {
     fetchData()
   }, [fetchData])
+  // Toujours la lecture de la saison affichée, même si elle a changé pendant l'envoi.
+  const relire = React.useRef(fetchData)
+  relire.current = fetchData
 
   const toggleIrrigation = async (cultureId: number, currentValue: boolean | null) => {
     try {
@@ -261,7 +265,7 @@ function CulturesIrriguerContent() {
         description: currentValue ? "Irrigation désactivée" : "Irrigation activée",
       })
       // La tournée du jour dépend de la coche : on la relit du serveur.
-      fetchData(true)
+      relire.current(true)
     } catch {
       toast({
         variant: "destructive",
@@ -296,10 +300,10 @@ function CulturesIrriguerContent() {
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
           if (!annule.ok) throw new Error(annule.erreur)
-          await fetchData(true)
+          await relire.current(true)
         },
       })
-      void fetchData(true)
+      void relire.current(true)
     } catch (e) {
       toast({
         variant: "destructive",
@@ -342,10 +346,10 @@ function CulturesIrriguerContent() {
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
           if (!annule.ok) throw new Error(annule.erreur)
-          await fetchData(true)
+          await relire.current(true)
         },
       })
-      void fetchData(true)
+      void relire.current(true)
     } catch (e) {
       toast({
         variant: "destructive",
@@ -962,12 +966,12 @@ function CulturesIrriguerContent() {
                         )}
                       </div>
                       <span className="text-muted-foreground text-xs">
-                        {new Date(c.derniereIrrigation!).toLocaleDateString('fr-FR', {
+                        {(libelleJourCivil(c.derniereIrrigation!, {
                           day: 'numeric',
                           month: 'short',
                           hour: '2-digit',
                           minute: '2-digit',
-                        })}
+                        }) ?? "")}
                       </span>
                     </div>
                   ))}

@@ -7,6 +7,7 @@
 
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { lireAnnee } from '@/lib/api/annee'
 import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -18,6 +19,7 @@ import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { Prisma } from '@prisma/client'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { refusModificationCollecteEntamee } from '@/lib/elevage/stock-oeufs'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
 
 class CollecteEntameeError extends Error {}
 /** Casses et œufs souillés supérieurs à la collecte : saisie invalide, pas un conflit de stock. */
@@ -124,9 +126,7 @@ export async function GET(request: NextRequest) {
     const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100') || 100, 1), PLAFOND_LISTE)
     const { annee, bornes } = lireAnnee(searchParams)
 
-    const date: Prisma.DateTimeFilter = { ...bornes }
-    if (dateDebut) date.gte = new Date(dateDebut)
-    if (dateFin) date.lte = new Date(dateFin)
+    const date: Prisma.DateTimeFilter = { ...bornes, ...bornesPeriode(dateDebut, dateFin) }
     const where: Prisma.ProductionOeufWhereInput = { userId: session.user.id, date }
     if (lotId) where.lotId = parseInt(lotId)
     if (animalId) where.animalId = parseInt(animalId)
@@ -185,7 +185,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

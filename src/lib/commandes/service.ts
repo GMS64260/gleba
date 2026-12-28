@@ -12,8 +12,11 @@ import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { anneeIso, besoinsParSemaine, etalerRecolte, lundiDe, lundiDeSemaineIso, type Apport, type BesoinSemaine, type Quantite } from './couverture'
 import { bonALivrer, estAHonorer, type ContenuCommande, type StatutCommande } from './regles'
 
+/** Même clé, autre contenu : le premier envoi avait bien été enregistré. */
+export const CODE_COMMANDE_DEJA_CREEE = 'COMMANDE_DEJA_CREEE'
+
 export class ErreurCommande extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message)
   }
 }
@@ -38,7 +41,8 @@ export type CommandeVue = {
   lignes: { especeId: string | null; produit: string; quantite: number; unite: UniteQuantite }[]
 }
 export type ProduitProposable = { especeId: string; nom: string; unite: UniteQuantite }
-export type BesoinVu = BesoinSemaine & { nom: string }
+/** `previsionInconnue` : une culture créée doit en donner, mais son espèce n'a pas de rendement. */
+export type BesoinVu = BesoinSemaine & { nom: string; previsionInconnue: boolean }
 export type TableauCommandes = {
   aujourdhui: string
   semaines: { lundi: string; besoins: BesoinVu[]; commandes: CommandeVue[] }[]
@@ -87,15 +91,19 @@ async function chargerStocks(userId: string, aujourdhui: string): Promise<Quanti
 }
 
 /** Récoltes attendues des cultures CRÉÉES : une suggestion de rotation n'est pas une promesse. */
-async function chargerApports(userId: string, annees: number[]): Promise<Apport[]> {
+async function chargerApports(userId: string, annees: number[]): Promise<{ apports: Apport[]; inconnus: Map<string, string> }> {
   const apports: Apport[] = []
+  /** Par espèce sans rendement, la première semaine où elle se récolte. */
+  const inconnus = new Map<string, string>()
   for (const annee of annees) {
     const { recoltesCreees } = await getRecoltesPrevuesDetail(userId, annee, 'semaine')
-    for (const { especeId, unite, quantite, periodeNum, fin } of recoltesCreees) {
-      apports.push(...etalerRecolte({ especeId, unite, quantite, lundi: lundiDeSemaineIso(annee, periodeNum) }, fin))
+    for (const { especeId, unite, quantite, rendementInconnu, periodeNum, fin } of recoltesCreees) {
+      const lundi = lundiDeSemaineIso(annee, periodeNum)
+      if (rendementInconnu && lundi < (inconnus.get(especeId) ?? '9999')) inconnus.set(especeId, lundi)
+      apports.push(...etalerRecolte({ especeId, unite, quantite, lundi }, fin))
     }
   }
-  return apports
+  return { apports, inconnus }
 }
 
 /** Ce que la ferme peut promettre : ce qui pousse et ce qui est en stock. */
@@ -131,7 +139,7 @@ export async function chargerTableauCommandes(userId: string, maintenant: Date =
   const premiere = anneeIso(enCours)
   const derniere = Math.min(premiere + 2, Math.max(premiere + 1, ...commandes.map((c) => anneeIso(lundiDe(c.dateLivraison)))))
   const annees = Array.from({ length: derniere - premiere + 2 }, (_, i) => premiere - 1 + i)
-  const [stocks, apports] = await Promise.all([chargerStocks(userId, aujourdhui), chargerApports(userId, annees)])
+  const [stocks, { apports, inconnus }] = await Promise.all([chargerStocks(userId, aujourdhui), chargerApports(userId, annees)])
 
   const besoins = besoinsParSemaine(
     commandes.flatMap((c) =>
@@ -152,7 +160,7 @@ export async function chargerTableauCommandes(userId: string, maintenant: Date =
     const semaine = semaines.get(lundi) ?? {
       lundi,
       besoins: (besoins.get(lundi) ?? [])
-        .map((b) => ({ ...b, nom: noms.get(b.especeId) ?? b.especeId }))
+        .map((b) => ({ ...b, nom: noms.get(b.especeId) ?? b.especeId, previsionInconnue: (inconnus.get(b.especeId) ?? '9999') <= lundi }))
         .sort((a, b) => Number(b.verdict === 'manque') - Number(a.verdict === 'manque') || a.nom.localeCompare(b.nom, 'fr')),
       commandes: [],
     }
@@ -212,12 +220,34 @@ async function preparer(tx: Prisma.TransactionClient, userId: string, contenu: C
   }
 }
 
+/** La commande enregistrée dit-elle encore ce que l'écran envoie ? Une espèce se compare par son identifiant. */
+function memeSaisie(
+  existante: Prisma.CommandeClientGetPayload<{ include: { lignes: true } }>,
+  contenu: ContenuCommande,
+  confirmee: boolean,
+): boolean {
+  const lignes = (ls: { especeId: string | null; produit: string; quantite: number; unite: string }[]) =>
+    JSON.stringify(ls.map((l) => [l.especeId ?? l.produit, !l.especeId, l.quantite, l.unite]))
+  return existante.clientId === contenu.clientId
+    && existante.dateLivraison.toISOString().slice(0, 10) === contenu.dateLivraison
+    && (existante.notes || null) === (contenu.notes || null)
+    && lignes(existante.lignes) === lignes(contenu.lignes)
+    // Confirmée depuis par un autre écran : ce n'est pas une autre saisie.
+    && (existante.version > 0 || existante.statut === (confirmee ? 'confirmee' : 'a_confirmer'))
+}
+
 /** `cle` : identifiant choisi par l'écran. Un envoi rejoué après une coupure rend la même commande. */
 export async function creerCommande(userId: string, cle: string, contenu: ContenuCommande, confirmee: boolean): Promise<{ id: string }> {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:${cle}`}, 0))`
-    const existante = await tx.commandeClient.findFirst({ where: { id: cle, userId }, select: { id: true } })
-    if (existante) return existante
+    const existante = await tx.commandeClient.findFirst({ where: { id: cle, userId }, include: { lignes: { orderBy: { ordre: 'asc' } } } })
+    if (existante) {
+      // Rejouée telle quelle : c'est la même commande. Corrigée après une réponse
+      // perdue, elle était annoncée enregistrée et la correction disparaissait
+      // (fiche du 2026-12-27).
+      if (memeSaisie(existante, contenu, confirmee)) return { id: existante.id }
+      throw new ErreurCommande('Votre premier envoi avait bien été enregistré, avec son contenu d’alors.', 409, CODE_COMMANDE_DEJA_CREEE)
+    }
     const { donnees, lignes } = await preparer(tx, userId, contenu, null)
     return tx.commandeClient.create({
       data: { id: cle, userId, ...donnees, statut: confirmee ? 'confirmee' : 'a_confirmer', lignes: { create: lignes } },

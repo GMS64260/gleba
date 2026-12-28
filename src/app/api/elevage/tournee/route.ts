@@ -4,6 +4,8 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import { getActeurId } from '@/lib/exploitation/garde-session'
 import { nommerCibles } from '@/lib/elevage/cible.server'
 import prisma from '@/lib/prisma'
+import { prochaineOccurrence } from '@/lib/elevage/recurrence-tache'
+import { fuseauDuTerritoire } from '@/lib/capteurs/connecteurs'
 import { Prisma } from '@prisma/client'
 
 const completeSchema = z.object({
@@ -79,9 +81,9 @@ export async function POST(request: NextRequest) {
       data: { userId, tacheId: tache.id, dateEcheance: d.dateEcheance, dateRealisation: d.dateRealisation ?? new Date(), notes: d.notes ?? null, clientOperationId: d.clientOperationId },
     })
     if (tache.recurrenceJours) {
-      let prochaine = new Date(tache.prochaineEcheance.getTime() + tache.recurrenceJours * 86_400_000)
-      while (prochaine <= new Date()) prochaine = new Date(prochaine.getTime() + tache.recurrenceJours * 86_400_000)
-      await tx.tacheTerrainElevage.update({ where: { id: tache.id }, data: { prochaineEcheance: prochaine } })
+      const ferme = await tx.exploitation.findUnique({ where: { userId }, select: { territoire: true } })
+      const prochaineEcheance = prochaineOccurrence(tache.prochaineEcheance, tache.recurrenceJours, fuseauDuTerritoire(ferme?.territoire))
+      await tx.tacheTerrainElevage.update({ where: { id: tache.id }, data: { prochaineEcheance } })
     } else {
       await tx.tacheTerrainElevage.update({ where: { id: tache.id }, data: { actif: false } })
     }

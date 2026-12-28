@@ -4,6 +4,7 @@
  * Page d'edition d'une espece - Version enrichie avec onglets
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
@@ -1653,7 +1654,7 @@ export default function EditEspecePage() {
                         {monStock == null
                           ? "Aucun stock suivi pour cette espèce chez vous : saisissez un comptage, ou enregistrez une récolte."
                           : monStock.dateInventaire
-                            ? `${phraseLotsEnStock(monStock.detail.lots)} Dernier comptage : ${formatQuantite(monStock.detail.inventaire, monStock.unite)} le ${new Date(monStock.dateInventaire).toLocaleDateString("fr-FR")}.`
+                            ? `${phraseLotsEnStock(monStock.detail.lots)} Dernier comptage : ${formatQuantite(monStock.detail.inventaire, monStock.unite)} le ${jourAffiche(monStock.dateInventaire)}.`
                             : phraseLotsEnStock(monStock.detail.lots)}{" "}
                         Comptez les produits restés à la ferme, hors boutique, après avoir saisi les récoltes et sorties déjà faites : un comptage aligne les lots sur ce que vous trouvez.{" "}
                         Même stock que{" "}

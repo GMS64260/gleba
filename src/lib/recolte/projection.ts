@@ -130,6 +130,15 @@ export function rendementParM2(
 }
 
 /**
+ * La récolte de cette espèce se prévoit-elle ? Sans rendement au m², une
+ * projection vaut 0 par convention : ce zéro n'est pas une prévision, et un
+ * écran le dit au lieu de l'additionner (fiche du 2026-12-27).
+ */
+export function rendementProjetable(rendement: number | null | undefined, uniteRendement: string | null | undefined): boolean {
+  return rendementParM2(rendement, uniteRendement) !== null
+}
+
+/**
  * Kilos attendus d'une culture occupant `surfaceM2`.
  *
  * Rend 0 — et non un chiffre inventé — quand le rendement est absent ou non

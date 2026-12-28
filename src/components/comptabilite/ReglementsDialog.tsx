@@ -1,6 +1,7 @@
 'use client'
 import { formatJourPiece } from "@/lib/facture-regles"
 import * as React from 'react'
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -106,7 +107,9 @@ export function ReglementsDialog({
     new Intl.NumberFormat('fr-FR', { style: 'currency', currency: suivi?.devise || 'EUR' }).format(
       v,
     )
+  const derniereDemande = useDerniereDemande()
   const charger = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setCharge(true)
     setErreur(null)
     setRefus(null)
@@ -115,6 +118,7 @@ export function ReglementsDialog({
         '/api/comptabilite/reglements?' + new URLSearchParams({ type, id: String(id) }),
       )
       const d = await r.json()
+      if (!actuelle()) return
       if (!r.ok) throw new Error(d.error || 'Chargement impossible.')
       setSuivi(d)
       setMontant(
@@ -122,11 +126,12 @@ export function ReglementsDialog({
       )
       setHistorique(!d.detaille && d.historiquePaye)
     } catch (e) {
+      if (!actuelle()) return
       setErreur(e instanceof Error ? e.message : 'Chargement impossible.')
     } finally {
-      setCharge(false)
+      if (actuelle()) setCharge(false)
     }
-  }, [id, type])
+  }, [id, type, derniereDemande])
   React.useEffect(() => {
     if (ouvert) {
       void charger()

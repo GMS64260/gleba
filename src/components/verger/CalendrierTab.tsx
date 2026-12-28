@@ -4,6 +4,7 @@
  * Onglet Calendrier & Taches du verger - Stats, graphiques et operations en attente
  */
 
+import { jourAffiche } from "@/lib/jour-civil"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
 import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
@@ -211,7 +212,7 @@ function LotCard({
           effectifLot(lot),
           libelleParcelles(lot.parcelles),
           lot.fenetre ? `fenêtre ${lot.fenetre}` : "",
-          !lot.fenetre && lot.echeance ? `prévu le ${lot.echeance.toLocaleDateString("fr-FR")}` : "",
+          !lot.fenetre && lot.echeance ? `prévu le ${jourAffiche(lot.echeance)}` : "",
         ]}
         pastille={<PastilleEtat etat={etat} libelle={libelle} className="hidden sm:inline-flex" />}
         secondaire={

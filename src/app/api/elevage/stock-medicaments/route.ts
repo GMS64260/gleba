@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
@@ -29,7 +30,9 @@ export async function GET() {
   return NextResponse.json({ data })
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   const parsed = schema.safeParse(await request.json())
@@ -100,6 +103,8 @@ export async function POST(request: NextRequest) {
 const schemaModification = z.object({
   id: z.string().min(1),
   quantite: z.coerce.number().min(0).optional(),
+  /** Quantité affichée à l'ouverture : un soin a pu prélever depuis. */
+  quantiteLue: z.coerce.number().min(0).optional(),
   datePeremption: z.coerce.date().nullable().optional(),
   fournisseur: z.string().max(200).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
@@ -112,22 +117,38 @@ export async function PATCH(request: NextRequest) {
   if (error) return error
   const parsed = schemaModification.safeParse(await request.json())
   if (!parsed.success) return NextResponse.json({ error: 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
-  const { id, rebut, ...champs } = parsed.data
-  const stock = await prisma.stockMedicamentElevage.findFirst({ where: { id, userId: session.user.id } })
-  if (!stock) return NextResponse.json({ error: 'Stock introuvable' }, { status: 404 })
-  const data: Record<string, unknown> = { ...champs }
-  if (rebut) {
-    const jour = new Date().toLocaleDateString('fr-FR')
-    data.quantite = 0
-    data.notes = [stock.notes, `Mis au rebut le ${jour} (${formatNombre(Number(stock.quantite), 3)} ${stock.unite} restants).`].filter(Boolean).join('\n')
-  }
-  if (Object.keys(data).length === 0) return NextResponse.json({ error: 'Aucune modification' }, { status: 400 })
-  const maj = await prisma.stockMedicamentElevage.update({
-    where: { id },
-    data,
+  const { id, rebut, quantiteLue, ...champs } = parsed.data
+  const lu = () => prisma.stockMedicamentElevage.findFirst({
+    where: { id, userId: session.user.id },
     include: { produit: { select: { id: true, nom: true, amm: true } } },
   })
-  return NextResponse.json({ data: maj })
+  const stock = await lu()
+  if (!stock) return NextResponse.json({ error: 'Stock introuvable' }, { status: 404 })
+  const data: Record<string, unknown> = { ...champs }
+  const jour = new Date().toLocaleDateString('fr-FR')
+  const quantite = (n: number) => `${formatNombre(n, 3)} ${stock.unite}`
+  const refusStockChange = (reste: number) => NextResponse.json({
+    error: `Il reste maintenant ${quantite(reste)} dans ce lot : un soin ou un ajout est passé depuis. Relisez la quantité avant de la corriger.`,
+    code: 'STOCK_CHANGE',
+  }, { status: 409 })
+  if (rebut) {
+    data.quantite = 0
+    data.notes = [stock.notes, `Mis au rebut le ${jour} (${quantite(Number(stock.quantite))} restants).`].filter(Boolean).join('\n')
+  } else if (champs.quantite !== undefined && champs.quantite !== Number(stock.quantite)) {
+    if (quantiteLue !== undefined && Math.abs(quantiteLue - Number(stock.quantite)) > 1e-6) return refusStockChange(Number(stock.quantite))
+    // L'écart se lit sur le lot : une correction ne se confond pas avec un soin.
+    data.notes = [champs.notes ?? stock.notes, `Quantité corrigée le ${jour} : ${quantite(Number(stock.quantite))} → ${quantite(champs.quantite)}.`].filter(Boolean).join('\n')
+  }
+  if (Object.keys(data).length === 0) return NextResponse.json({ error: 'Aucune modification' }, { status: 400 })
+  // Écrit seulement si le lot n'a pas bougé depuis la lecture : une dose prélevée entre-temps serait rendue au stock.
+  const { count } = await prisma.stockMedicamentElevage.updateMany({
+    where: { id, userId: session.user.id, ...(data.quantite !== undefined ? { quantite: stock.quantite } : {}) },
+    data,
+  })
+  const relu = await lu()
+  if (!relu) return NextResponse.json({ error: 'Stock introuvable' }, { status: 404 })
+  if (count === 0) return refusStockChange(Number(relu.quantite))
+  return NextResponse.json({ data: relu })
 }
 
 export async function DELETE(request: NextRequest) {

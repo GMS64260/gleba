@@ -1055,12 +1055,13 @@ export async function upsertVenteFromReservationElevage(
   reservation: ReservationComptaInput,
 ) {
   if (reservation.statut === 'annulee') return null
-  const acompte = Number(reservation.acompte || 0)
-  const total = Number(reservation.montant || 0)
+  // Au centime, y compris pour une réservation d'avant : le solde est ce qui reste, sans second arrondi.
+  const acompte = arrondiEuros(Number(reservation.acompte || 0))
+  const total = arrondiEuros(Number(reservation.montant || 0))
   const livree = reservation.statut === 'livree'
   const taux = 5.5
   const encaisse = livree && total > 0 ? Math.min(acompte, total) : acompte
-  const solde = livree && total > 0 ? Math.max(total - encaisse, 0) : 0
+  const solde = livree && total > 0 ? Math.max(arrondiEuros(total - encaisse), 0) : 0
   const refs = [`${reservation.id}:acompte`, `${reservation.id}:solde`]
   const suiviParRef = new Map<string, SuiviVente>()
   for (const sourceRef of refs) {

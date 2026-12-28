@@ -36,7 +36,9 @@ import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { GpsPositionButton } from "@/components/gps/GpsPositionButton"
 import { GpsMapPickerDialog } from "@/components/gps/GpsMapPickerDialog"
-import { ReleveGpsDialog } from "@/components/verger/ReleveGpsDialog"
+import { ReleveGpsDialog, type FicheReleve } from "@/components/verger/ReleveGpsDialog"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
+import { jourAffiche } from "@/lib/jour-civil"
 import { roundCoord } from "@/lib/geolocation"
 import { adequationEspece } from "@/lib/adequation-zone"
 import { demanderRecalculCalendrier } from "@/lib/verger/demande-recalcul"
@@ -303,7 +305,7 @@ function makeColumns(
       meta: { className: "hidden md:table-cell" },
       cell: ({ getValue }) => {
         const date = getValue() as string | null
-        return date ? new Date(date).toLocaleDateString("fr-FR") : "-"
+        return date ? jourAffiche(date) : "-"
       },
     },
     {
@@ -362,6 +364,10 @@ function makeColumns(
   ]
 }
 
+/** Choix du formulaire d'ajout : laisser Gleba trouver la parcelle, ou n'en vouloir aucune. */
+const PARCELLE_AUTO = "__auto__"
+const SANS_PARCELLE = "__aucune__"
+
 export function ArbresTab() {
   const peutEcrire = usePeutEcrire()
   const router = useRouter()
@@ -379,6 +385,7 @@ export function ArbresTab() {
   const [fournisseursRef, setFournisseursRef] = React.useState<string[]>([])
   const [parcelles, setParcelles] = React.useState<ParcelleVerger[]>([])
   const [lotsArbres, setLotsArbres] = React.useState<LotArbres[]>([])
+  const [nonLus, setNonLus] = React.useState({ arbres: false, lots: false })
   const [closOuverts, setClosOuverts] = React.useState(false)
   const lotsEnPlace = lotsArbres.filter((l) => !l.closLe), lotsClos = lotsArbres.filter((l) => l.closLe)
   // Seuls les champs touchés, par lot : la relecture de la liste (après tout
@@ -477,19 +484,19 @@ export function ArbresTab() {
       if (!estActuelle()) return
       setData(arbresResult.value)
 
-      if (lotsResult.status === "fulfilled" && Array.isArray(lotsResult.value)) {
-        setLotsArbres(lotsResult.value as LotArbres[])
-      } else {
-        setLotsArbres([])
-      }
+      // Lots non lus : ils ne disparaissent pas de l'écran comme s'il n'y en
+      // avait aucun, et l'inventaire incomplet se dit (fiche du 2026-12-27).
+      const lotsLus = lotsResult.status === "fulfilled" && Array.isArray(lotsResult.value)
+      if (lotsLus) setLotsArbres(lotsResult.value as LotArbres[])
+      setNonLus({ arbres: false, lots: !lotsLus })
     } catch {
       if (!estActuelle()) return
       setData([])
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les arbres" })
+      setNonLus({ arbres: true, lots: false })
     } finally {
       if (estActuelle()) setIsLoading(false)
     }
-  }, [toast, selectedEtat])
+  }, [selectedEtat])
   const fetchData = useDernierChargeur(chargerArbres)
 
   const noterSurLot = (onglet: "operations" | "productions", lotId: number) =>
@@ -770,8 +777,10 @@ export function ArbresTab() {
     .map((a) => ({ id: a.id, nom: a.nom, espece: a.espece, variete: a.variete })),
   [arbresAffiches, filteredData])
 
-  const handleGpsSaved = React.useCallback((arbreId: number, lat: number, lng: number) => {
-    setData((prev) => prev.map((a) => (a.id === arbreId ? { ...a, gpsLat: lat, gpsLng: lng } : a)))
+  // La position a pu rattacher l'arbre à une parcelle : la ligne et le compteur
+  // « Sans parcelle » prennent la fiche enregistrée, pas la seule position.
+  const handleGpsSaved = React.useCallback((arbreId: number, fiche: FicheReleve) => {
+    setData((prev) => prev.map((a) => (a.id === arbreId ? { ...a, ...fiche } : a)))
   }, [])
 
   const resetForm = () => {
@@ -818,11 +827,13 @@ export function ArbresTab() {
       porteGreffeChoisi ? `Porte-greffe : ${porteGreffeChoisi.nom}` : null,
       conduiteChoisie ? `Conduite : ${conduiteChoisie}` : null,
       newArbre.fournisseur ? `Fournisseur : ${newArbre.fournisseur}` : null,
-      newArbre.dateAchat ? `Acheté le ${new Date(`${newArbre.dateAchat}T12:00:00`).toLocaleDateString("fr-FR")}` : null,
+      newArbre.dateAchat ? `Acheté le ${jourAffiche(newArbre.dateAchat)}` : null,
       newArbre.prixAchat ? `Prix d'achat : ${formatNombre(Number(newArbre.prixAchat), 2)}` : null,
     ].filter(Boolean)
     return lignes.length > 0 ? lignes.join(" · ") : null
   }
+
+  const parcelleChoisie = newArbre.parcelleGeoId === SANS_PARCELLE ? "" : newArbre.parcelleGeoId
 
   const buildArbrePayload = (overrideNom?: string, overrideDatePlantation?: string, overrideDateAchat?: string) => ({
     nom: overrideNom ?? newArbre.nom,
@@ -845,7 +856,9 @@ export function ArbresTab() {
     circonferenceCm: newArbre.circonferenceCm ? parseFloat(newArbre.circonferenceCm) : null,
     gpsLat: newArbre.gpsLat ? parseFloat(newArbre.gpsLat) : null,
     gpsLng: newArbre.gpsLng ? parseFloat(newArbre.gpsLng) : null,
-    parcelleGeoId: newArbre.parcelleGeoId || null,
+    parcelleGeoId: parcelleChoisie || null,
+    // « Aucune parcelle » choisi exprès : le serveur n'en attribue pas une à la place.
+    ...(newArbre.parcelleGeoId === SANS_PARCELLE ? { sansParcelle: true } : {}),
   })
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -853,6 +866,9 @@ export function ArbresTab() {
     // Un double-clic sur « Ajouter l'arbre » envoyait deux POST et créait
     // deux arbres identiques (constaté en prod le 2026-08-10).
     if (isSubmitting) return
+    // Hauteur négative, première production en 2150 : le champ fautif le dit
+    // avant toute création, prix d'un lot compris (il part dans sa note).
+    if (saisieInvalide(e.currentTarget as HTMLFormElement)) return
     // Source de secours : certains navigateurs/agents remplissent
     // `input[type=date]` juste avant le submit, alors que la mise à jour React
     // contrôlée n'est pas encore visible dans la closure courante.
@@ -908,7 +924,7 @@ export function ArbresTab() {
         ? "Le nom du lot est requis."
         : !Number.isInteger(n) || n < 1 || n > 200
           ? "Le nombre d'arbres du lot doit être compris entre 1 et 200."
-          : !newArbre.parcelleGeoId
+          : !parcelleChoisie
             ? "Choisissez la parcelle du verger : un lot est toujours rattaché à une parcelle."
             : null
       if (manque) {
@@ -925,7 +941,7 @@ export function ArbresTab() {
         const res = await fetch("/api/arbres/lots", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ nom: batchPrefix.trim(), espece: newArbre.espece, variete: newArbre.variete, effectif: n, parcelleGeoId: newArbre.parcelleGeoId, datePlantation, notes: notesDuLot() }),
+          body: JSON.stringify({ nom: batchPrefix.trim(), espece: newArbre.espece, variete: newArbre.variete, effectif: n, parcelleGeoId: parcelleChoisie, datePlantation, notes: notesDuLot() }),
         })
         const payload = await res.json().catch(() => ({}))
         if (!res.ok) {
@@ -978,12 +994,13 @@ export function ArbresTab() {
     <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
       <Label htmlFor="arbre-parcelle">{batchMode ? "Parcelle du verger *" : "Parcelle du verger (optionnel)"}</Label>
       <Select
-        value={newArbre.parcelleGeoId || (batchMode ? "" : "__none__")}
-        onValueChange={(v) => setNewArbre((current) => ({ ...current, parcelleGeoId: v === "__none__" ? "" : v }))}
+        value={batchMode ? parcelleChoisie : newArbre.parcelleGeoId || PARCELLE_AUTO}
+        onValueChange={(v) => setNewArbre((current) => ({ ...current, parcelleGeoId: v === PARCELLE_AUTO ? "" : v }))}
       >
         <SelectTrigger id="arbre-parcelle"><SelectValue placeholder={batchMode ? "Choisir une parcelle" : "Aucune parcelle"} /></SelectTrigger>
         <SelectContent>
-          {!batchMode && <SelectItem value="__none__">Aucune parcelle</SelectItem>}
+          {!batchMode && <SelectItem value={PARCELLE_AUTO}>Automatique (position GPS, sinon votre seule parcelle)</SelectItem>}
+          {!batchMode && <SelectItem value={SANS_PARCELLE}>Aucune parcelle</SelectItem>}
           {parcellesVerger.map((p) => (
             <SelectItem key={p.id} value={p.id}>
               {p.nom}{p.usage ? ` — ${p.usage}` : ""}
@@ -1139,6 +1156,14 @@ export function ArbresTab() {
         </a>
       </div>
 
+      {(nonLus.arbres || nonLus.lots) && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <p>{nonLus.arbres
+            ? "Vos arbres n’ont pas pu être lus."
+            : "Vos lots d’arbres n’ont pas pu être relus : l’inventaire ci-dessous peut être incomplet."}</p>
+          <Button type="button" size="sm" variant="outline" className="min-h-11 bg-white" disabled={isLoading} onClick={() => void fetchData()}>Réessayer</Button>
+        </div>
+      )}
       <DataTable
         columns={columns}
         data={filteredData}
@@ -1159,7 +1184,7 @@ export function ArbresTab() {
         onRowEdit={(row) => router.push(`/verger/${row.id}`)}
         onRowDelete={(row) => setArbreToDelete(row)}
         searchPlaceholder="Rechercher un arbre..."
-        emptyMessage="Aucun arbre trouvé."
+        emptyMessage={nonLus.arbres ? "Liste des arbres non lue." : "Aucun arbre trouvé."}
         enableRowSelection
         bulkActions={(rows, clearSelection) => (
           <div className="flex flex-wrap items-center gap-2">

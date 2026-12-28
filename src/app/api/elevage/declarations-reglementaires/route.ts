@@ -10,6 +10,7 @@ import {
 import { chargerDeclarationsReglementaires } from "@/lib/elevage/declarations-reglementaires.server"
 import { enregistrerSuiviDeclaration } from "@/lib/elevage/suivi-declarations.server"
 import { estApresAujourdhui } from "@/lib/elevage/chronologie"
+import { jourCivilStocke } from "@/lib/jour-civil"
 
 const currentYear = () => new Date().getUTCFullYear()
 
@@ -117,6 +118,19 @@ export async function PATCH(request: NextRequest) {
       { error: "La date d’envoi ne peut pas être postérieure à aujourd’hui." },
       { status: 400 },
     )
+  }
+
+  // Ni avant l'événement qu'elle déclare : une entrée du 20 « envoyée » le 10.
+  if (data.transmisAt && !horsGleba) {
+    const envoi = jourCivilStocke(data.transmisAt)
+    const evenement = jourCivilStocke(declaration.dateEvenement)
+    if (envoi && evenement && envoi < evenement) {
+      const jourFr = (jour: string) => jour.split("-").reverse().join("/")
+      return NextResponse.json(
+        { error: `« ${declaration.libelle} » date du ${jourFr(evenement)} : l’envoi ne peut pas être daté du ${jourFr(envoi)}. Corrigez la date d’envoi ou celle de l’événement.`, champ: "transmisAt" },
+        { status: 422 },
+      )
+    }
   }
 
   const reset = data.statut === "A_DECLARER"

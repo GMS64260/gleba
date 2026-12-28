@@ -68,4 +68,14 @@ describe('dose de semis', () => {
     // Un godet reçoit au moins une graine.
     expect(doseDeSemis({ ...choux, doseSemis: null }, null)).toEqual({ dose: 1, uniteDose: 'graines_plant', deLItineraire: false })
   })
+
+  it('C50 : 41 graines à 100 € le mille font 4,10 €, avec ou sans graines par gramme ; au poids, le calcul reste au poids', () => {
+    const laitue = { nom: 'Laitue fictive', modeSemis: 'plant_repique', doseSemis: null, uniteDose: null, tauxGermination: 100, margeSecuritePct: 15 }
+    const mesure = { surfaceM2: 2, nbPlants: 35 }
+    for (const nbGrainesG of [800, null]) {
+      expect(coutSemis({ espece: laitue, variete: { prixGraine: 100, unitePrixGraine: 'mille_graines', nbGrainesG }, mesure })).toEqual({ cout: 4.1, aPreciser: null })
+    }
+    expect(coutSemis({ espece: laitue, variete: { prixGraine: 1000, unitePrixGraine: 'kg', nbGrainesG: 800 }, mesure }).cout).toBeCloseTo(0.05, 2)
+    expect(coutSemis({ espece: laitue, variete: { prixGraine: 100, unitePrixGraine: 'mille_graines', nbGrainesG: null }, mesure: { surfaceM2: 0, nbPlants: 0 } }).aPreciser).toEqual({ etat: 'inconnu', raison: 'surface' })
+  })
 })

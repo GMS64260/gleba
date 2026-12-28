@@ -15,6 +15,8 @@ import { Droplets, Ruler, MapPin, Loader2, Satellite, Pencil, RotateCw } from "l
 import { alertDialog } from "@/lib/global-dialog"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { formatNombre } from "@/lib/format-utils"
+import { ListesNonLues } from "@/components/ui/listes-non-lues"
+import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 import { useExploitation } from "@/hooks/use-exploitation"
 
 interface Planche {
@@ -74,26 +76,28 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
     typeSol: string; retentionEau: string
   } | null>(null)
 
-  React.useEffect(() => {
-    fetch("/api/planches?pageSize=500").then(r => r.json()).then(data => {
-      const planches = (data.data || data || []) as { ilot?: string | null }[]
-      const unique = [...new Set(planches.map((p) => p.ilot).filter(Boolean))] as string[]
-      setIlotOptions(unique.sort(comparerTexte).map(v => ({ value: v, label: v })))
-    }).catch(() => {})
-
-    fetch("/api/carte").then(r => r.json()).then(data => {
-      const list = (Array.isArray(data) ? data : []) as { id: string; nom: string }[]
-      setParcelles(list.map((p) => ({ id: p.id, nom: p.nom })))
-    }).catch(() => {})
-
+  const lireListes = React.useCallback(() => lireListesDeChoix({
+    "les îlots": {
+      url: "/api/planches?pageSize=500",
+      recevoir: (json) => {
+        const planches = lignesDe<{ ilot?: string | null }>(json)
+        const unique = [...new Set(planches.map((p) => p.ilot).filter(Boolean))] as string[]
+        setIlotOptions(unique.sort(comparerTexte).map(v => ({ value: v, label: v })))
+      },
+    },
+    "les parcelles": {
+      url: "/api/carte",
+      recevoir: (json) => setParcelles(lignesDe<{ id: string; nom: string }>(json).map((p) => ({ id: p.id, nom: p.nom }))),
+    },
     // QA 2026-09-28 — l'onglet Rotation renvoyait vers « Année de départ du
     // cycle de rotation » dans Informations, qui n'existait plus (ancien
     // composant PlancheInfo). Rotation et année de départ s'éditent ici.
-    fetch("/api/rotations?pageSize=200").then(r => r.json()).then(data => {
-      const list = (Array.isArray(data?.data) ? data.data : []) as { id: string; nbAnnees?: number | null }[]
-      setRotations(list.map((r) => ({ id: r.id, nbAnnees: r.nbAnnees ?? null })))
-    }).catch(() => {})
-  }, [])
+    "les rotations": {
+      url: "/api/rotations?pageSize=200",
+      recevoir: (json) => setRotations(lignesDe<{ id: string; nbAnnees?: number | null }>(json).map((r) => ({ id: r.id, nbAnnees: r.nbAnnees ?? null }))),
+    },
+  }), [])
+  const listes = useListesDeChoix(lireListes)
 
   const hasGPS = !!(planche.parcelleGeo?.centroidLat && planche.parcelleGeo?.centroidLng)
 
@@ -194,6 +198,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
           Cette fiche est modifiable : cliquez sur une valeur, puis validez avec Entrée ou la coche.
         </div>
       )}
+      <ListesNonLues listes={listes} />
       {/* Dimensions */}
       <Card>
         <CardHeader>
@@ -321,6 +326,7 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                 <td className="py-2 font-medium">
                   <select
                     disabled={lectureSeule}
+                    aria-label="Parcelle"
                     value={planche.parcelleGeoId || ""}
                     onChange={async (e) => {
                       await handleUpdate('parcelleGeoId', e.target.value || null)
@@ -328,6 +334,11 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
                     className="bg-transparent border-0 p-0 text-sm font-medium cursor-pointer hover:text-green-600"
                   >
                     <option value="">Aucune</option>
+                    {/* La parcelle enregistrée se lit même quand la liste manque :
+                        la fiche affichait « Aucune » après un échec de lecture. */}
+                    {planche.parcelleGeoId && !parcelles.some((p) => p.id === planche.parcelleGeoId) && (
+                      <option value={planche.parcelleGeoId}>{planche.parcelleGeo?.nom ?? "Parcelle enregistrée"}</option>
+                    )}
                     {parcelles.map(p => (
                       <option key={p.id} value={p.id}>{p.nom}</option>
                     ))}

@@ -13,6 +13,8 @@
 
 import * as React from "react"
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll"
+import { useOngletVisible } from "@/hooks/use-onglet-visible"
+
 interface TabDef {
   id: string
   label: string
@@ -49,8 +51,11 @@ export function ModuleTabBar({ tabs, activeTab, onTabChange, accent, actions }: 
   // Suit le header escamotable : quand il s'efface au scroll, les onglets
   // du module remontent seuls en haut de l'écran.
   const headerHidden = useHideOnScroll()
+  const barre = React.useRef<HTMLElement>(null)
+  useOngletVisible(barre, `${activeTab}/${tabs.length}`)
   return (
     <nav
+      ref={barre}
       className={`relative top-0 z-40 border-b border-t-2 border-lin ${a.top} bg-craie/90 font-ui text-encre backdrop-blur-sm xl:sticky xl:top-[var(--module-tabbar-top)] xl:transition-[top] xl:duration-200 motion-reduce:transition-none`}
       // Ticket cmsx5x1z2 — décalage MESURÉ (publié par AppHeader dans
       // `--app-header-h`) et non plus 61 px codés en dur : un header qui passe
@@ -68,7 +73,7 @@ export function ModuleTabBar({ tabs, activeTab, onTabChange, accent, actions }: 
             seulement « Calendrier » fermé, ce qui rendait les autres sections
             introuvables sur les écrans tactiles. */}
         <div className="space-y-2 py-2 xl:hidden">
-          <div className="-mx-4 overflow-x-auto px-4 pb-0.5 scrollbar-hide lg:-mx-6 lg:px-6">
+          <div data-onglets-defilants className="-mx-4 overflow-x-auto px-4 pb-0.5 scrollbar-hide lg:-mx-6 lg:px-6">
             <div className="flex w-max min-w-full items-center gap-1.5">
               {tabs.map((tab) => {
                 const isActive = activeTab === tab.id
@@ -101,7 +106,7 @@ export function ModuleTabBar({ tabs, activeTab, onTabChange, accent, actions }: 
         </div>
 
         <div className="hidden xl:flex xl:items-center xl:justify-between">
-          <div className="flex min-w-0 items-center -mb-px overflow-x-auto scrollbar-hide">
+          <div data-onglets-defilants className="flex min-w-0 items-center -mb-px overflow-x-auto scrollbar-hide">
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id
               return (

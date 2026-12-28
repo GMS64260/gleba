@@ -20,7 +20,7 @@ import { assemblerAssociations, semainesRecolteEffectives } from './associations
 import { semainesDeRecolte } from './cultures/fenetre-recolte'
 import { appliquerDecalageItp, decalageItpPourLecteur } from './calendrier-climat'
 import { datesDepuisItp, semaineVersDate } from './cultures/dates-itp'
-import { projectionRecolte, type UniteQuantite } from './recolte/projection'
+import { projectionRecolte, rendementProjetable, type UniteQuantite } from './recolte/projection'
 import {
   ajouterQuantite,
   arrondirQuantites,
@@ -186,6 +186,8 @@ export interface RecoltePrevue {
     quantite: number
     /** Ventilation complète, seule forme affichable (cf. recolte/quantites). */
     quantiteParUnite: QuantiteParUnite
+    /** Pas de rendement au m² : la quantité est inconnue, pas nulle. */
+    rendementInconnu: boolean
     surface: number // m2
   }[]
   /** Part en kilos du total de la période. */
@@ -206,6 +208,8 @@ export interface BesoinSemence {
   nbPlants: number
   /** Mode de propagation décidé par l'espèce (cf. `Espece.modeSemis`). */
   mode: 'graine_directe' | 'plant_repique' | 'bulbe_caieu' | 'bouture'
+  /** L'espèce n'en déclare pas : déduit de la plantation prévue ou non (`modeDeSemisRetenu`). */
+  modeDeduit: boolean
   /** Besoin en grammes — 0 si `mode === 'bulbe_caieu'`. */
   grainesNecessaires: number
   /** Besoin en caieux/bulbes/plants entiers — 0 si mode graine_*. */
@@ -269,6 +273,8 @@ export interface BesoinSemence {
 
 export interface BesoinPlant {
   especeId: string
+  /** Mode de semis absent du référentiel : compté ici parce qu'une plantation est prévue. */
+  modeDeduit: boolean
   especeCouleur: string | null
   varieteId: string | null
   nbPlants: number
@@ -953,7 +959,7 @@ export interface RecoltesPrevuesDetail {
   projectionCreeesParUnite: QuantiteParUnite
   projectionSuggestionsParUnite: QuantiteParUnite
   /** Chaque culture créée, avec la période où sa récolte commence et le jour où elle finit. */
-  recoltesCreees: { especeId: string; unite: UniteQuantite; quantite: number; periodeNum: number; fin: string | null }[]
+  recoltesCreees: { especeId: string; unite: UniteQuantite; quantite: number; rendementInconnu: boolean; periodeNum: number; fin: string | null }[]
 }
 
 export async function getRecoltesPrevues(
@@ -1002,6 +1008,7 @@ export async function getRecoltesPrevuesDetail(
         especeCouleur: string | null
         quantite: number
         quantiteParUnite: QuantiteParUnite
+        rendementInconnu: boolean
         surface: number
       }
     >
@@ -1084,8 +1091,10 @@ export async function getRecoltesPrevuesDetail(
       effectif.uniteRendement,
     )
     const unite = prevu.unite
+    const inconnu = !rendementProjetable(effectif.rendement, effectif.uniteRendement)
     const quantite = realises ? resteARecolter(prevu, realises) : prevu.quantite
-    if (realises && !(quantite > 0)) continue
+    // Récolte commencée : plus rien à attendre, sauf si on ne sait pas l'estimer.
+    if (realises && !inconnu && !(quantite > 0)) continue
     ajouterQuantite(culture.existante ? projectionCreees : projectionSuggestions, unite, quantite)
     const key = culture.especeId
 
@@ -1095,6 +1104,7 @@ export async function getRecoltesPrevuesDetail(
         especeCouleur: culture.especeCouleur,
         quantite: 0,
         quantiteParUnite: {},
+        rendementInconnu: inconnu,
         surface: 0,
       })
     }
@@ -1102,7 +1112,7 @@ export async function getRecoltesPrevuesDetail(
     const especeGroup = group.especes.get(key)!
     ajouterQuantite(especeGroup.quantiteParUnite, unite, quantite)
     if (culture.existante) {
-      recoltesCreees.push({ especeId: key, unite, quantite, periodeNum, fin: creee?.finRecolte ? jourCivilStocke(creee.finRecolte) : null })
+      recoltesCreees.push({ especeId: key, unite, quantite, rendementInconnu: inconnu, periodeNum, fin: creee?.finRecolte ? jourCivilStocke(creee.finRecolte) : null })
     }
     if (unite === 'kg') especeGroup.quantite += quantite
     especeGroup.surface += surfaceRetenue
@@ -1265,7 +1275,7 @@ export async function getBesoinsSemences(
   userId: string,
   annee: number
 ): Promise<BesoinSemence[]> {
-  const { calculerBesoin, grainesParGrammeRetenues } = await import('./semences/calcul')
+  const { calculerBesoin, grainesParGrammeRetenues, modeDeSemisRetenu } = await import('./semences/calcul')
   // QA cmsob4f5t — les suggestions (existante: false) comptent dans les
   // besoins, comme le fait déjà getBesoinsPlants : l'écran Plants incluait
   // les tomates suggérées, Semences ignorait les haricots suggérés. Le
@@ -1349,6 +1359,11 @@ export async function getBesoinsSemences(
   const userStockMap = new Map(userStocks.map(us => [us.varieteId, us]))
 
   const itpDoseMap = new Map(itpsRattaches.map(i => [i.id, i]))
+  // Un seul mode par espèce et variété : dès qu'une de leurs cultures se plante,
+  // l'écran « Plants » compte ses plants, et celui-ci leurs graines.
+  const plantees = new Set(culturesPrevues.filter((c) => c.semainePlantation !== null).map((c) => `${c.especeId}|${c.varieteId || ''}`))
+  const modeRetenu = (especeId: string, varieteId: string | null) =>
+    modeDeSemisRetenu(especeMap.get(especeId)?.modeSemis, plantees.has(`${especeId}|${varieteId || ''}`))
 
   // Accumulation par couple espèce + variété.
   type Acc = {
@@ -1405,7 +1420,7 @@ export async function getBesoinsSemences(
     // fois, sans dépendre de l'ordre des cultures d'une même variété.
     const espece = especeMap.get(culture.especeId)
     const unite = (espece?.uniteDose ?? null) as UniteDoseSemence
-    const { dose, deLItineraire } = doseDeSemis(espece, culture.itpId ? itpDoseMap.get(culture.itpId) : null)
+    const { dose, deLItineraire } = doseDeSemis(espece && { ...espece, modeSemis: modeRetenu(culture.especeId, culture.varieteId).mode }, culture.itpId ? itpDoseMap.get(culture.itpId) : null)
     const poids = unite === 'graines_plant' ? mesure.nbPlants : mesure.surfaceM2
     cur.aDoseItp ||= deLItineraire
     if (dose != null) cur.doses.add(dose)
@@ -1459,8 +1474,9 @@ export async function getBesoinsSemences(
       nbGrainesG: grainesParGramme,
     })
 
+    const { mode, deduit: modeDeduit } = modeRetenu(acc.especeId, acc.varieteId)
     const entree: BesoinSemenceInput = {
-      mode: (espece?.modeSemis ?? 'graine_directe') as 'graine_directe' | 'plant_repique' | 'bulbe_caieu' | 'bouture',
+      mode: mode as 'graine_directe' | 'plant_repique' | 'bulbe_caieu' | 'bouture',
       surfaceM2: acc.surfaceTotale,
       nbPlants: acc.nbPlants,
       caieuxALaSurface: acc.caieuxALaSurface,
@@ -1473,7 +1489,7 @@ export async function getBesoinsSemences(
       stockGrammes: stockEffectif.grammes,
       grainesComptees: stockEffectif.source === 'mesure' ? null : stock?.stockNbGraines ?? null,
       // Un plant à repiquer se sème : des plants prêts n'en sont pas les graines.
-      stockUnites: (espece?.modeSemis === 'plant_repique' ? stock?.stockNbGraines : stock?.stockPlants) ?? 0,
+      stockUnites: (mode === 'plant_repique' ? stock?.stockNbGraines : stock?.stockPlants) ?? 0,
     }
     const calc = calculerBesoin({ ...entree, doseGParM2: doseEffective })
     const calcSansMarge = calculerBesoin({ ...entree, margeSecuritePct: 0, doseGParM2: doseEffective })
@@ -1499,6 +1515,7 @@ export async function getBesoinsSemences(
       surfaceTotale: Math.round(acc.surfaceTotale * 10) / 10,
       nbPlants: acc.nbPlants,
       mode: calc.mode,
+      modeDeduit,
       grainesNecessaires: calc.besoinGrammes,
       besoinCaieux: calc.besoinCaieux,
       margeSecuritePct: calc.margeSecuritePct,
@@ -1635,6 +1652,7 @@ export async function getBesoinsPlants(
     if (!besoinsMap.has(key)) {
       besoinsMap.set(key, {
         especeId: culture.especeId,
+        modeDeduit: !modeMap.get(culture.especeId),
         especeCouleur: culture.especeCouleur,
         varieteId: culture.varieteId,
         nbPlants: 0,

@@ -9,6 +9,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, avecVersionSiFiche, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
@@ -18,6 +19,7 @@ import { deleteAutoEntry, createDepenseFromLotAnimaux } from '@/lib/auto-compta'
 import { isPlausibleAnimalDate } from '@/lib/validations/elevage-animal'
 import { animauxSortisInclusDansLot, enregistrerChangementLot, isOwnedParcelle } from '@/lib/elevage/animal-lot'
 import { jourChange } from '@/lib/elevage/chronologie'
+import { especeBaseId } from '@/lib/elevage/espece-base'
 import { apresDemain, MESSAGE_ARRIVEE_LOT_FUTURE } from '@/lib/interventions/date-realisee'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { calculerTetesNonPondeuses, effectifPondeuses, estEspecePondeuse } from '@/lib/elevage/pondeuses'
@@ -111,7 +113,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -239,6 +243,23 @@ export async function PATCH(request: NextRequest) {
           { error: `Espèce animale "${especeAnimaleId}" introuvable`, champ: 'especeAnimaleId' },
           { status: 400 }
         )
+      }
+      // Un lot de brebis où vivent des chèvres : la composition ne les montrait plus.
+      if (especeBaseId(especeAnimaleId) !== especeBaseId(existing.especeAnimaleId)) {
+        const membres = await prisma.animal.findMany({
+          where: { userId: session.user.id, lotId: existing.id, statut: 'actif' },
+          select: { id: true, nom: true, identifiant: true, especeAnimaleId: true },
+          orderBy: { id: 'asc' },
+        })
+        const autres = membres.filter((a) => especeBaseId(a.especeAnimaleId) !== especeBaseId(especeAnimaleId))
+        if (autres.length > 0) {
+          const noms = autres.slice(0, 5).map((a) => a.nom || a.identifiant || `n° ${a.id}`).join(', ')
+          return NextResponse.json({
+            error: `Ce lot compte ${autres.length} ${autres.length > 1 ? 'animaux' : 'animal'} d’une autre espèce que le profil choisi (${noms}${autres.length > 5 ? '…' : ''}). Retirez-${autres.length > 1 ? 'les' : 'le'} d’abord du lot, avec « Composer le lot ».`,
+            champ: 'especeAnimaleId',
+            code: 'LOT_AUTRE_ESPECE',
+          }, { status: 409 })
+        }
       }
       updateData.especeAnimaleId = especeAnimaleId
     }

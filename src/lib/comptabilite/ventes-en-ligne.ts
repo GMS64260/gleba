@@ -59,13 +59,13 @@ const ATELIER_PAR_TYPE_STOCK = {
   oeufs: 'elevage', ruche: 'elevage', fromage: 'elevage', boutique: null,
 } as const satisfies Record<TypeStockCommercial, ModuleCompta | null>
 
-/** Atelier d'une ligne reliée à un stock, `null` sans lien. Celui gardé à l'émission d'une facture passe avant la fiche. */
+/** Atelier d'une ligne : celui gardé à l'émission de la facture, sinon celui de son stock ; `null` sans l'un ni l'autre. */
 export function atelierLienStock(
   ligne: ReferenceArticleStock & { atelier?: string | null },
   produits: ReadonlyMap<string, Parameters<typeof atelierProduitBoutique>[0]>,
 ): ModuleCompta | null {
-  if (!ligne.articleStockType) return null
   if (ligne.atelier) return bucketModuleCompta(ligne.atelier)
+  if (!ligne.articleStockType) return null
   if (ligne.articleStockType === 'boutique') return atelierProduitBoutique(produits.get(ligne.articleStockId ?? '') ?? {})
   return ATELIER_PAR_TYPE_STOCK[ligne.articleStockType as TypeStockCommercial] ?? 'autre'
 }

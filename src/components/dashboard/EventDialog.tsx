@@ -9,11 +9,9 @@ import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultur
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import { noterRecolte } from "@/lib/accueil/client"
 import { formatNombre } from "@/lib/format-utils"
-import { jourLocalISO } from "@/lib/jour-civil"
+import { jourEnLettres, jourLocalISO } from "@/lib/jour-civil"
 import * as React from "react"
 import Link from "next/link"
-import { format } from "date-fns"
-import { fr } from "date-fns/locale"
 import {
   Dialog,
   DialogContent,
@@ -254,7 +252,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
             <div>
               <DialogTitle>{config.label}</DialogTitle>
               <DialogDescription>
-                {format(new Date(event.date), "EEEE d MMMM yyyy", { locale: fr })}
+                {jourEnLettres(event.date)}
               </DialogDescription>
             </div>
           </div>
@@ -342,6 +340,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
                 <Input
                   id="event-recolte-date"
                   type="date"
+                  required
                   value={dateRecolte}
                   max={jourLocalISO(new Date())}
                   onChange={(e) => setDateRecolte(e.target.value)}

@@ -17,6 +17,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
@@ -34,7 +35,9 @@ function modeElevageLabel(mode: string | null): string | null {
   return null
 }
 
-export async function POST(
+export const POST = creationRejouable(creer)
+
+async function creer(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {

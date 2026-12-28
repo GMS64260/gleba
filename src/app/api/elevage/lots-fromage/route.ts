@@ -13,6 +13,7 @@ import { apresDemain, MESSAGE_FABRICATION_FUTURE } from '@/lib/interventions/dat
 import { refusDatesLimitesFabrication } from '@/lib/elevage/date-limite-fromage'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { lotFromageSchema } from '@/lib/validations/lait'
@@ -43,7 +44,9 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ data: lots })
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

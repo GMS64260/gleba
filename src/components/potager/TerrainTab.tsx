@@ -17,6 +17,7 @@ import {
   Users,
 } from "lucide-react"
 
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { DataTable } from "@/components/tables/DataTable"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -450,7 +451,8 @@ const associationColumns: ColumnDef<AssociationWithRelations>[] = [
         return <span className="text-muted-foreground">-</span>
       return (
         <div className="flex flex-wrap gap-1">
-          {details.slice(0, 5).map((d, i) => {
+          <ListeRepliable elements={details} limite={5} nom="espèces">
+            {(d, i) => {
             const name = d.especeId || d.familleId || d.groupe || "?"
             const color = d.espece?.couleur || d.famille?.couleur || "#888"
             const incompatible = row.original.type === "incompatible"
@@ -468,12 +470,8 @@ const associationColumns: ColumnDef<AssociationWithRelations>[] = [
                 {name}
               </Badge>
             )
-          })}
-          {details.length > 5 && (
-            <Badge variant="secondary" className="text-xs">
-              +{details.length - 5}
-            </Badge>
-          )}
+          }}
+          </ListeRepliable>
         </div>
       )
     },

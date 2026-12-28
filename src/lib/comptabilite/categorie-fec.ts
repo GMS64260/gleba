@@ -274,12 +274,16 @@ type FactureFec = Parameters<typeof categorieFecLigneFactureElevage>[0] & { id: 
  * culture, `repartition-avoir.ts`), au centime. Un avoir qui reprend tout le
  * HT et toute la TVA d'un taux rend à chaque compte ses montants d'origine
  * (FB-6D87VD), et une réduction ne part pas seule au 708000 quand la vente
- * sort en 701. Les montants et la TVA de la pièce ne changent pas.
+ * sort en 701. Les montants et la TVA de la pièce ne changent pas. Plusieurs
+ * avoirs : chacun prend sa part de ce que les précédents ont laissé, et celui
+ * qui solde le taux rend à chaque compte exactement son reste.
  */
 export function lignesFacturePourFec(
   facture: FactureFec,
   contexte: ContexteCategorieFec,
   origine?: ReadonlyArray<LigneFecClassee>,
+  /** Avoirs émis avant celui-ci sur la même facture (`chargerAvoirsPrecedents`). */
+  precedents: ReadonlyArray<{ lignes: ReadonlyArray<{ tauxTVA: number; montantHT: number; montantTVA: number }> }> = [],
 ): LigneFecClassee[] {
   const source = () => categorieFecLigneFactureElevage(facture, contexte.recoltesParFacture.get(facture.id) ?? 0)
   const classees: LigneFecClassee[] = []
@@ -300,30 +304,44 @@ export function lignesFacturePourFec(
       if (memeTaux(o.tauxTVA, t) && ttc > 0) poids.set(o.categorie, (poids.get(o.categorie) ?? 0) + ttc)
     }
     const unique = categorieFecLigneAvoir(t, origine ?? [])
-    const dOrigine = (origine ?? []).filter((o) => memeTaux(o.tauxTVA, t))
-    const [avoir, facturee] = [cumul(groupe), cumul(dOrigine)]
-    if (!unique && dOrigine.length && avoir.montantHT === facturee.montantHT && avoir.montantTVA === facturee.montantTVA) {
-      for (const categorie of new Set(dOrigine.map((o) => o.categorie))) {
-        const montants = cumul(dOrigine.filter((o) => o.categorie === categorie))
-        if (montants.montantHT || montants.montantTVA) classees.push({ description: groupe[0].description, categorie, ...montants, tauxTVA: groupe[0].tauxTVA })
-      }
-    } else if (unique || poids.size === 1) {
+    if (unique || poids.size === 1) {
       const categorie = unique ?? [...poids.keys()][0]
       for (const l of groupe) classees.push(ligneClassee(l, categorie))
     } else if (poids.size === 0) {
       for (const l of groupe) classees.push(ligneClassee(l, categorieFecLibelle(l.description)))
     } else {
-      const categories = [...poids.keys()]
-      const valeurs = categories.map((c) => poids.get(c) ?? 0)
-      const ht = repartirAuProrata(groupe.reduce((s, l) => s + l.montantHT, 0), valeurs)
-      const tva = repartirAuProrata(groupe.reduce((s, l) => s + (l.montantTVA || 0), 0), valeurs)
-      categories.forEach((categorie, i) => {
-        if (ht[i] === 0 && tva[i] === 0) return
-        classees.push({ description: groupe[0].description, categorie, montantHT: ht[i], montantTVA: tva[i], tauxTVA: groupe[0].tauxTVA })
-      })
+      const restes = new Map<string, { ht: number; tva: number }>()
+      for (const o of origine ?? []) {
+        if (!memeTaux(o.tauxTVA, t)) continue
+        const r = restes.get(o.categorie) ?? { ht: 0, tva: 0 }
+        restes.set(o.categorie, { ht: r.ht + arrondiCentimes(o.montantHT), tva: r.tva + arrondiCentimes(o.montantTVA || 0) })
+      }
+      for (const p of precedents) {
+        const rendu = cumul(p.lignes.filter((l) => memeTaux(l.tauxTVA, t)))
+        for (const [categorie, part] of partagerEntreComptes(rendu, restes, poids)) {
+          const r = restes.get(categorie)!
+          restes.set(categorie, { ht: r.ht - part.ht, tva: r.tva - part.tva })
+        }
+      }
+      for (const [categorie, part] of partagerEntreComptes(cumul(groupe), restes, poids)) {
+        if (part.ht || part.tva) classees.push({ description: groupe[0].description, categorie, montantHT: part.ht / 100, montantTVA: part.tva / 100, tauxTVA: groupe[0].tauxTVA })
+      }
     }
   }
   return classees
+}
+
+/** Part de chaque compte dans un montant rendu, en centimes : son reste exact quand l'avoir solde le taux, sinon au prorata des restes. */
+function partagerEntreComptes(rendu: { montantHT: number; montantTVA: number }, restes: ReadonlyMap<string, { ht: number; tva: number }>, origine: ReadonlyMap<string, number>) {
+  const [ht, tva] = [arrondiCentimes(rendu.montantHT), arrondiCentimes(rendu.montantTVA)]
+  const comptes = [...restes]
+  if (comptes.reduce((s, [, r]) => s + r.ht, 0) === ht && comptes.reduce((s, [, r]) => s + r.tva, 0) === tva) return comptes
+  const ouverts = [...origine.keys()].filter((c) => { const r = restes.get(c); return r && r.ht + r.tva > 0 })
+  // Tout était déjà rendu (avoirs anciens, sans contrôle) : les montants d'origine servent de clé.
+  const categories = ouverts.length ? ouverts : [...origine.keys()]
+  const poids = categories.map((c) => { const r = restes.get(c)!; return ouverts.length ? (r.ht + r.tva) / 100 : origine.get(c)! })
+  const parts = [repartirAuProrata(ht / 100, poids), repartirAuProrata(tva / 100, poids)]
+  return categories.map((c, i) => [c, { ht: arrondiCentimes(parts[0][i]), tva: arrondiCentimes(parts[1][i]) }] as const)
 }
 
 /** HT et TVA cumulés, au centime exact. */

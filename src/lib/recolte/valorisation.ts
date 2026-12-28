@@ -39,6 +39,7 @@
  * le chargement des ventes reçoit son client en paramètre.
  */
 
+import { arrondiEuros } from '@/lib/comptabilite/arrondi'
 import type { PrismaClient } from '@prisma/client'
 
 import { formatPrixUnitaire } from '@/lib/comptabilite/prix-unitaire'
@@ -234,7 +235,7 @@ export function valoriserLot(
   return {
     source: prix.source,
     prixUnitaire: prix.prixUnitaire,
-    valeur: Math.round(lot.quantite * prix.prixUnitaire * 100) / 100,
+    valeur: arrondiEuros(lot.quantite * prix.prixUnitaire),
     unite,
     nombreVentes,
   }

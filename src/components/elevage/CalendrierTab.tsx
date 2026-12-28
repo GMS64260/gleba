@@ -5,9 +5,11 @@
  * Pattern inspire du CalendrierTab potager
  */
 
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { useSearchParams } from "next/navigation"
 import {
   Stethoscope,
@@ -45,7 +47,7 @@ import { PastilleEtat } from "@/components/accueil/PastilleEtat"
 import { etatEcheance } from "@/lib/accueil/elevage"
 import type { EcheanceElevage } from "@/lib/elevage/agenda.server"
 import { libelleDatePrevue, libelleRetard } from "@/lib/accueil/etat-tache"
-import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
+import { jourCivilStocke, jourLocalISO, jourAffiche } from "@/lib/jour-civil"
 import { formatNombre } from "@/lib/format-utils"
 
 // ============================================================
@@ -289,23 +291,28 @@ export function CalendrierTab() {
     })
   }, [weekStart])
 
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setIsLoading(true)
     try {
       const res = await fetch(
         `/api/elevage/taches?start=${weekStart.toISOString()}&end=${weekEnd.toISOString()}${filiereSel !== "toutes" ? `&filiere=${filiereSel}` : ""}`
       )
       if (!res.ok) throw new Error("semaine non chargée")
-      setData(await res.json())
+      const lu = await res.json()
+      if (!actuelle()) return
+      setData(lu)
       setNonCharge(false)
     } catch {
+      if (!actuelle()) return
       // L'ancienne semaine ne reste pas affichée sous la nouvelle.
       setData(null)
       setNonCharge(true)
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [weekStart, weekEnd, filiereSel])
+  }, [weekStart, weekEnd, filiereSel, derniereDemande])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -485,17 +492,17 @@ export function CalendrierTab() {
                     <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
                       {attente.lait && (
                         <span className="font-medium text-blue-700">
-                          Remise en vente du lait le {new Date(attente.lait.remiseVente).toLocaleDateString("fr-FR")}
+                          Remise en vente du lait le {jourAffiche(attente.lait.remiseVente)}
                         </span>
                       )}
                       {attente.viande && (
                         <span className="font-medium text-red-700">
-                          Remise en vente de la viande le {new Date(attente.viande.remiseVente).toLocaleDateString("fr-FR")}
+                          Remise en vente de la viande le {jourAffiche(attente.viande.remiseVente)}
                         </span>
                       )}
                       {attente.oeufs && (
                         <span className="font-medium text-amber-700">
-                          Remise en vente des œufs le {new Date(attente.oeufs.remiseVente).toLocaleDateString("fr-FR")}
+                          Remise en vente des œufs le {jourAffiche(attente.oeufs.remiseVente)}
                         </span>
                       )}
                     </div>
@@ -525,22 +532,21 @@ export function CalendrierTab() {
                 échéance se lit en verbe (« En retard », « Aujourd'hui »,
                 « Sous 5 j »), plus seulement par la couleur d'un point. */}
             <div className="rounded-lg border border-lin-doux bg-craie">
-              {echeances.slice(0, 15).map((e) => {
+              <ListeRepliable elements={echeances} limite={15} nom="échéances" enveloppe={(bouton) => <div className="p-2">{bouton}</div>}>
+                {(e) => {
                 const etat = etatEcheance(e)
                 return (
                   <LigneRegistre
                     key={e.id}
                     etat={etat}
                     titre={e.titre}
-                    meta={[e.detail ?? "", e.date ? new Date(e.date).toLocaleDateString("fr-FR") : ""]}
+                    meta={[e.detail ?? "", e.date ? jourAffiche(e.date) : ""]}
                     pastille={<PastilleEtat etat={etat} libelle={libelleEcheance(e)} />}
                   />
                 )
-              })}
+              }}
+              </ListeRepliable>
             </div>
-            {echeances.length > 15 && (
-              <p className="text-xs text-slate-400 mt-2">+{echeances.length - 15} autre(s) échéance(s)…</p>
-            )}
           </CardContent>
         </Card>
       )}

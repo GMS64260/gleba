@@ -114,17 +114,19 @@ describe('GET ventes manuelles — statistiques par devise', () => {
       vente(3, 90000, 'EUR', { userId: 'ferme-tiers' }),
       vente(4, 90000, 'EUR', { categorie: 'fruits' }),
       vente(5, 90000, 'EUR', { paye: true }),
-      vente(6, 90000, 'EUR', { date: new Date('2026-10-31T23:59:59.999Z') }),
-      vente(7, 90000, 'EUR', { date: new Date('2026-11-11T00:00:00.001Z') }),
+      // Veille et lendemain à Paris ; une pièce horodatée du dernier jour compte (C41, revue du 2026-12-27).
+      vente(6, 90000, 'EUR', { date: new Date(2026, 9, 31, 23, 59, 59, 999) }),
+      vente(7, 90000, 'EUR', { date: new Date(2026, 10, 12) }),
+      vente(8, 30, 'EUR', { date: new Date('2026-11-11T14:00:00.000Z') }),
     ]
     const filtre = '?categorie=legumes&paye=false&dateDebut=2026-11-01&dateFin=2026-11-11'
     const complet = await lire(filtre)
     const page = await lire(`${filtre}&limit=1`)
-    expect(complet.data.map((v: { id: number }) => v.id)).toEqual([1, 2])
+    expect(complet.data.map((v: { id: number }) => v.id)).toEqual([1, 2, 8])
     expect(page.data.map((v: { id: number }) => v.id)).toEqual([1])
     expect(page.stats).toEqual(complet.stats)
-    expect(page.stats).toEqual({ count: 2, total: null, totalParDevise: [
-      { monnaie: 'EUR', total: 12.5, count: 1 }, { monnaie: 'XPF', total: 800, count: 1 },
+    expect(page.stats).toEqual({ count: 3, total: null, totalParDevise: [
+      { monnaie: 'EUR', total: 42.5, count: 2 }, { monnaie: 'XPF', total: 800, count: 1 },
     ] })
     expect(mocks.exploitation).toHaveBeenCalledWith({ where: { userId: 'ferme-test' }, select: { devise: true, territoire: true } })
   })

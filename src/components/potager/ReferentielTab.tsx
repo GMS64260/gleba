@@ -5,6 +5,7 @@
  */
 
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
@@ -201,23 +202,27 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
   // aussi une espèce par le nom d'une de ses variétés.
   const [recherche, setRecherche] = React.useState("")
 
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setIsLoading(true)
     try {
       const response = await fetch(`/api/especes?pageSize=500&annee=${year}&varietes=1`)
       if (!response.ok) throw new Error("Erreur")
       const result = await response.json()
+      if (!actuelle()) return
       const items = Array.isArray(result) ? result : result.data || []
       setData(items)
       setFilteredData(items)
       setEchec(false)
     } catch {
+      if (!actuelle()) return
       setEchec(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les espèces" })
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [toast, year])
+  }, [toast, year, derniereDemande])
 
   React.useEffect(() => {
     fetchData()

@@ -31,7 +31,7 @@ describe('création d’une récolte de fruits : péremption', () => {
 describe('création d’une récolte de fruits : chronologie (FB-EFZIYD, FB-LSBHGO)', () => {
   const avecPlantation = (datePlantation: Date | null) => mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn({
     arbre: { findFirst: vi.fn(async () => ({ id: 1, datePlantation, zoneId: null, parcelleGeo: null })) },
-    recolteArbre: { findFirst: vi.fn(async () => { throw SUITE }) },
+    recolteArbre: { findMany: vi.fn(async () => { throw SUITE }) },
   }))
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-24T10:00:00Z')) })
   afterEach(() => { vi.useRealTimers() })

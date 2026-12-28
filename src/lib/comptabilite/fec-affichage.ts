@@ -25,3 +25,7 @@ export function formatMontantFec(montant: number): string {
  */
 export const AVERTISSEMENT_FEC_SANS_A_NOUVEAUX =
   "Ce fichier contient les écritures de l'exercice, sans les à-nouveaux (créances, dettes et trésorerie reportées de l'exercice précédent). Votre comptable doit les ajouter avant tout dépôt."
+
+/** Seconde limite du fichier : Gleba n'a pas de validation des écritures (revue du 2026-12-27). */
+export const AVERTISSEMENT_FEC_A_VALIDER =
+  "Fichier préparatoire : Gleba n'enregistre pas la date de validation des écritures. La colonne ValidDate reprend la date de l'écriture. Votre comptable valide les écritures avant tout dépôt."

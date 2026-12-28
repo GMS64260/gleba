@@ -4,8 +4,10 @@
  * Onglet Animaux - Animaux individuels + Lots en sous-onglets
  */
 
+import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { versChampNombre } from "@/lib/saisie/nombre"
 import * as React from "react"
+import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { ChampsEncaissement } from "@/components/comptabilite/ChampsEncaissement"
 import { encaissementVenteInitial } from "@/lib/comptabilite/encaissement-vente"
 import { urlApercu } from "@/lib/apercu-document"
@@ -82,7 +84,7 @@ import {
 import { ChampNombre } from '@/components/ui/champ-decimal'
 import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
 import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 // ============================================================
 // Types
@@ -457,7 +459,9 @@ function AnimauxSubTab({ year }: { year: number }) {
   // Parcelles géoréférencées, pour situer un animal sur la carte (cartographie
   // élevage 2026-07-21 : rattachement direct animal → parcelle, hors lot).
   const [parcellesList, setParcellesList] = React.useState<Array<{ id: string; nom: string }>>([])
+  const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
+    const actuelle = derniereDemande()
     setIsLoading(true)
     try {
       let url = '/api/elevage/animaux?'
@@ -477,10 +481,19 @@ function AnimauxSubTab({ year }: { year: number }) {
         setAnimaux(liste)
         if (!cheptelRes) setCheptelComplet(liste)
       }
-      if (cheptelRes?.ok) setCheptelComplet((await cheptelRes.json()).data)
-      if (especesRes.ok) setEspeces((await especesRes.json()).data)
+      if (cheptelRes?.ok) {
+        const lu = await cheptelRes.json()
+        if (!actuelle()) return
+        setCheptelComplet((lu).data)
+      }
+      if (especesRes.ok) {
+        const lu = await especesRes.json()
+        if (!actuelle()) return
+        setEspeces((lu).data)
+      }
       if (lotsRes.ok) {
         const lotsJson = await lotsRes.json()
+        if (!actuelle()) return
         const lots: Array<{ id: number; nom: string | null; especeAnimaleId: string; especeAnimale?: { nom: string } | null; statut: string; prixAchatTotal: number | null }> = lotsJson.data ?? []
         const actifs = lots.filter((l) => l.statut === "actif")
         setLotsEspeces(actifs.map((l) => ({ especeAnimaleId: l.especeAnimaleId, especeNom: l.especeAnimale?.nom ?? null })))
@@ -488,19 +501,25 @@ function AnimauxSubTab({ year }: { year: number }) {
       }
       if (parcellesRes.ok) {
         const pj = await parcellesRes.json()
+        if (!actuelle()) return
         setParcellesList((Array.isArray(pj) ? pj : []).map((p: { id: string; nom: string }) => ({ id: p.id, nom: p.nom })))
       }
-      if (racesRes.ok) setRaces((await racesRes.json()).data ?? [])
+      if (racesRes.ok) {
+        const lu = await racesRes.json()
+        if (!actuelle()) return
+        setRaces((lu).data ?? [])
+      }
       exigerReponse(animauxRes)
       setNonCharge(false)
     } catch {
+      if (!actuelle()) return
       setAnimaux([])
       setNonCharge(true)
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger les données" })
     } finally {
-      setIsLoading(false)
+      if (actuelle()) setIsLoading(false)
     }
-  }, [filterStatut, toast])
+  }, [filterStatut, toast, derniereDemande])
 
   React.useEffect(() => { fetchData() }, [fetchData])
 
@@ -674,14 +693,10 @@ function AnimauxSubTab({ year }: { year: number }) {
         throw new Error(description)
       }
       const payload = await response.json().catch(() => ({}))
-      toast({ title: isEdit ? "Animal mis à jour" : "Animal créé" })
-      if (!isEdit && payload?.warning) {
-        toast({
-          variant: "destructive",
-          title: "Prérequis réglementaire à compléter",
-          description: payload.warning,
-        })
-      }
+      // Un seul message tient à l'écran : le second remplaçait « Animal créé ».
+      toast(!isEdit && payload?.warning
+        ? { variant: "destructive", title: "Animal créé, prérequis réglementaire à compléter", description: payload.warning, duration: 30_000 }
+        : { title: isEdit ? "Animal mis à jour" : "Animal créé" })
       setIsDialogOpen(false)
       resetAnimalForm()
       fetchData()
@@ -723,11 +738,14 @@ function AnimauxSubTab({ year }: { year: number }) {
 
   // --- Dialogs abattage / vente / mort ---
   const [abattageDialog, setAbattageDialog] = React.useState<Animal | null>(null)
-  const [abattageForm, setAbattageForm] = React.useState({
+  // Une sortie déclarée repart toujours d'un formulaire neuf : la saisie annulée
+  // sur un animal ne passe jamais sur un autre (revue du 2026-12-27).
+  const nouvelAbattage = (animal?: Animal) => ({
     date: todayLocalISO(),
-    poidsVif: "", poidsCarcasse: "", destination: "auto_consommation", prixVente: "", lieu: "", notes: "",
+    poidsVif: animal?.poidsActuel?.toString() || "", poidsCarcasse: "", destination: "auto_consommation", prixVente: "", lieu: "", notes: "",
     nEtablissementDestination: "",
   })
+  const [abattageForm, setAbattageForm] = React.useState(() => nouvelAbattage())
   const [isSavingAbattage, setIsSavingAbattage] = React.useState(false)
 
   const [venteDialog, setVenteDialog] = React.useState<Animal | null>(null)
@@ -740,10 +758,8 @@ function AnimauxSubTab({ year }: { year: number }) {
   const [isSavingVente, setIsSavingVente] = React.useState(false)
 
   const [mortDialog, setMortDialog] = React.useState<Animal | null>(null)
-  const [mortForm, setMortForm] = React.useState({
-    date: todayLocalISO(),
-    cause: "", notes: "",
-  })
+  const nouvelleMort = () => ({ date: todayLocalISO(), cause: "", notes: "" })
+  const [mortForm, setMortForm] = React.useState(nouvelleMort)
   const [isSavingMort, setIsSavingMort] = React.useState(false)
 
   const motifRefus = async (res: Response, defaut: string): Promise<string> => {
@@ -778,7 +794,6 @@ function AnimauxSubTab({ year }: { year: number }) {
       if (!res.ok) throw new Error(await motifRefus(res, "Impossible d'enregistrer l'abattage"))
       toast({ title: "Abattage enregistré", description: `${abattageDialog.nom || abattageDialog.identifiant || ''} marqué comme abattu` })
       setAbattageDialog(null)
-      setAbattageForm({ date: todayLocalISO(), poidsVif: "", poidsCarcasse: "", destination: "auto_consommation", prixVente: "", lieu: "", notes: "", nEtablissementDestination: "" })
       fetchData()
     } catch (e) {
       toast({ variant: "destructive", title: "Abattage non enregistré", description: e instanceof Error ? e.message : "Impossible d'enregistrer l'abattage" })
@@ -1216,7 +1231,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                 </div>
                 <div className="space-y-2">
                   <Label>Date d&apos;arrivée</Label>
-                  <Input type="date" name="dateArrivee" min="1990-01-01" max={todayLocalISO()} value={formData.dateArrivee} onChange={(e) => setFormData(f => ({ ...f, dateArrivee: e.target.value }))} onInput={resynchroniserDate("dateArrivee")} onBlur={resynchroniserDate("dateArrivee")} />
+                  <Input type="date" name="dateArrivee" required={editingAnimalId === null} min="1990-01-01" max={todayLocalISO()} value={formData.dateArrivee} onChange={(e) => setFormData(f => ({ ...f, dateArrivee: e.target.value }))} onInput={resynchroniserDate("dateArrivee")} onBlur={resynchroniserDate("dateArrivee")} />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4">
@@ -1356,7 +1371,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                     <span className="ml-2 font-normal text-muted-foreground">
                       {sortieEnEdition.statut === "actif" ? "fiche active" : sortieEnEdition.statut}
                       {sortieEnEdition.dateSortie
-                        ? ` le ${new Date(sortieEnEdition.dateSortie).toLocaleDateString("fr-FR")}`
+                        ? ` le ${jourAffiche(sortieEnEdition.dateSortie)}`
                         : ""}
                     </span>
                   </div>
@@ -1545,18 +1560,14 @@ function AnimauxSubTab({ year }: { year: number }) {
                             </DropdownMenuItem>
                             {capacites(coerceFiliere(animal.especeAnimale.filiere)).abattage && (
                               <DropdownMenuItem onClick={() => {
-                                setAbattageForm((form) => ({
-                                  ...form,
-                                  date: todayLocalISO(),
-                                  poidsVif: animal.poidsActuel?.toString() || "",
-                                }))
+                                setAbattageForm(nouvelAbattage(animal))
                                 setAbattageDialog(animal)
                               }}>
                                 Enregistrer un abattage
                               </DropdownMenuItem>
                             )}
                             <DropdownMenuItem onClick={() => {
-                              setMortForm((form) => ({ ...form, date: todayLocalISO() }))
+                              setMortForm(nouvelleMort())
                               setMortDialog(animal)
                             }}>
                               Enregistrer un décès
@@ -1659,7 +1670,8 @@ function AnimauxSubTab({ year }: { year: number }) {
                     <TableCell className="max-w-[180px]">
                       {animal.statutsSanitairesStructures?.length ? (
                         <div className="flex flex-wrap gap-1">
-                          {animal.statutsSanitairesStructures.slice(0, 2).map((statut) => (
+                          <ListeRepliable elements={animal.statutsSanitairesStructures} limite={2} nom="statuts sanitaires">
+                            {(statut) => (
                             <Badge
                               key={statut.id}
                               variant="outline"
@@ -1673,25 +1685,18 @@ function AnimauxSubTab({ year }: { year: number }) {
                             >
                               {statut.maladie.nom} · {statut.statut === "en_cours" ? "en cours" : statut.statut}
                             </Badge>
-                          ))}
-                          {animal.statutsSanitairesStructures.length > 2 && (
-                            <Badge variant="outline" className="text-[10px]">
-                              +{animal.statutsSanitairesStructures.length - 2}
-                            </Badge>
                           )}
+                          </ListeRepliable>
                         </div>
                       ) : animal.statutSanitaire.length ? (
                         <div className="flex flex-wrap gap-1">
-                          {animal.statutSanitaire.slice(0, 2).map((statut) => (
-                            <Badge key={statut} variant="outline" className="max-w-[170px] truncate text-[10px]">
-                              {statut}
-                            </Badge>
-                          ))}
-                          {animal.statutSanitaire.length > 2 && (
-                            <Badge variant="outline" className="text-[10px]">
-                              +{animal.statutSanitaire.length - 2}
-                            </Badge>
-                          )}
+                          <ListeRepliable elements={animal.statutSanitaire} limite={2} nom="statuts sanitaires">
+                            {(statut) => (
+                              <Badge key={statut} variant="outline" className="max-w-[170px] truncate text-[10px]">
+                                {statut}
+                              </Badge>
+                            )}
+                          </ListeRepliable>
                         </div>
                       ) : (
                         <span className="text-xs text-muted-foreground">Inconnu</span>
@@ -1766,7 +1771,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                                   <button
                                     type="button"
                                     aria-label={`Enregistrer l'abattage de ${nomLigneAnimal(animal)}`}
-                                    onClick={() => { setAbattageForm(f => ({ ...f, date: todayLocalISO(), poidsVif: animal.poidsActuel?.toString() || "" })); setAbattageDialog(animal) }}
+                                    onClick={() => { setAbattageForm(nouvelAbattage(animal)); setAbattageDialog(animal) }}
                                     className="p-1.5 rounded-md transition-colors bg-slate-100 text-slate-400 hover:bg-red-100 hover:text-red-600"
                                   >
                                     <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1780,7 +1785,7 @@ function AnimauxSubTab({ year }: { year: number }) {
                                 <button
                                   type="button"
                                   aria-label={`Déclarer le décès de ${nomLigneAnimal(animal)}`}
-                                  onClick={() => { setMortForm(f => ({ ...f, date: todayLocalISO() })); setMortDialog(animal) }}
+                                  onClick={() => { setMortForm(nouvelleMort()); setMortDialog(animal) }}
                                   className="p-1.5 rounded-md transition-colors bg-slate-100 text-slate-400 hover:bg-slate-200 hover:text-slate-600"
                                 >
                                   <Skull className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1835,7 +1840,7 @@ function AnimauxSubTab({ year }: { year: number }) {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Date</Label>
-                <Input type="date" max={todayLocalISO()} value={abattageForm.date} onChange={(e) => setAbattageForm(f => ({ ...f, date: e.target.value }))} />
+                <Input type="date" required max={todayLocalISO()} value={abattageForm.date} onChange={(e) => setAbattageForm(f => ({ ...f, date: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Destination *</Label>
@@ -1910,7 +1915,7 @@ function AnimauxSubTab({ year }: { year: number }) {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Date</Label>
-                <Input type="date" max={demainLocalISO()} value={venteForm.date} onChange={(e) => setVenteForm(f => ({ ...f, date: e.target.value }))} />
+                <Input type="date" required max={demainLocalISO()} value={venteForm.date} onChange={(e) => setVenteForm(f => ({ ...f, date: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Prix de vente (€) *</Label>
@@ -1967,7 +1972,7 @@ function AnimauxSubTab({ year }: { year: number }) {
           <form onSubmit={handleMortSubmit} className="space-y-4">
             <div className="space-y-2">
               <Label>Date</Label>
-              <Input type="date" max={todayLocalISO()} value={mortForm.date} onChange={(e) => setMortForm(f => ({ ...f, date: e.target.value }))} />
+              <Input type="date" required max={todayLocalISO()} value={mortForm.date} onChange={(e) => setMortForm(f => ({ ...f, date: e.target.value }))} />
             </div>
             <div className="space-y-2">
               <Label>Cause du décès</Label>
@@ -2086,12 +2091,13 @@ function LotsSubTab() {
 
   // Dialog abattage lot
   const [abatLotDialog, setAbatLotDialog] = React.useState<Lot | null>(null)
-  const [abatLotForm, setAbatLotForm] = React.useState({
+  const nouvelAbattageLot = () => ({
     date: todayLocalISO(),
     quantite: "1", poidsVif: "", poidsCarcasse: "",
     destination: "auto_consommation", prixVente: "", lieu: "", notes: "",
     nEtablissementDestination: "",
   })
+  const [abatLotForm, setAbatLotForm] = React.useState(nouvelAbattageLot)
   const [isSavingAbatLot, setIsSavingAbatLot] = React.useState(false)
 
   const handleAbatLotSubmit = async (e: React.FormEvent) => {
@@ -2127,7 +2133,6 @@ function LotsSubTab() {
       }
       toast({ title: "Abattage enregistré", description: `${abatLotForm.quantite} animal(aux) du lot ${abatLotDialog.nom || `#${abatLotDialog.id}`}` })
       setAbatLotDialog(null)
-      setAbatLotForm({ date: todayLocalISO(), quantite: "1", poidsVif: "", poidsCarcasse: "", destination: "auto_consommation", prixVente: "", lieu: "", notes: "", nEtablissementDestination: "" })
       fetchData()
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible d'enregistrer l'abattage" })
@@ -2308,7 +2313,8 @@ function LotsSubTab() {
       const payload = {
         especeAnimaleId: formData.especeAnimaleId,
         nom: formData.nom || null,
-        dateArrivee: formData.dateArrivee || undefined,
+        // En modification, une date vidée est un effacement voulu : omise, l'ancienne revenait.
+        dateArrivee: formData.dateArrivee || (isEdit ? null : undefined),
         quantiteInitiale: formData.quantiteInitiale ? parseInt(formData.quantiteInitiale, 10) : undefined,
         provenance: formData.provenance || null,
         prixAchatTotal: isEdit && formData.prixAchatTotal === prixLotLuRef.current
@@ -2437,7 +2443,7 @@ function LotsSubTab() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="lot-date-arrivee">Date d&apos;arrivée</Label>
-                    <Input id="lot-date-arrivee" type="date" max={editingLotId === null ? todayLocalISO() : undefined} value={formData.dateArrivee} onChange={(e) => setFormData(f => ({ ...f, dateArrivee: e.target.value }))} />
+                    <Input id="lot-date-arrivee" type="date" required={editingLotId === null} max={editingLotId === null ? todayLocalISO() : undefined} value={formData.dateArrivee} onChange={(e) => setFormData(f => ({ ...f, dateArrivee: e.target.value }))} />
                   </div>
                   <div className="space-y-2">
                     <Label>Prix total</Label>
@@ -2636,7 +2642,7 @@ function LotsSubTab() {
                         )
                       })()}
                     </TableCell>
-                    <TableCell>{lot.dateArrivee ? new Date(lot.dateArrivee).toLocaleDateString('fr-FR') : '-'}</TableCell>
+                    <TableCell>{lot.dateArrivee ? jourAffiche(lot.dateArrivee) : '-'}</TableCell>
                     <TableCell>
                       {lot.parcelleGeo ? (
                         <Link href={`/jardin/carte?parcelle=${lot.parcelleGeo.id}`} className="inline-flex items-center gap-1 text-amber-700 hover:text-amber-900 hover:underline">
@@ -2686,7 +2692,7 @@ function LotsSubTab() {
                                 <button
                                   type="button"
                                   aria-label={`Enregistrer un abattage depuis le lot ${nomLigneLot(lot)}`}
-                                  onClick={() => { setAbatLotForm(f => ({ ...f, date: todayLocalISO(), quantite: "1" })); setAbatLotDialog(lot) }}
+                                  onClick={() => { setAbatLotForm(nouvelAbattageLot()); setAbatLotDialog(lot) }}
                                   className="p-1.5 rounded-md transition-colors bg-slate-100 text-slate-400 hover:bg-red-100 hover:text-red-600"
                                 >
                                   <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2805,7 +2811,7 @@ function LotsSubTab() {
             <div className="grid grid-cols-3 gap-4">
               <div className="space-y-2">
                 <Label>Date</Label>
-                <Input type="date" max={todayLocalISO()} value={abatLotForm.date} onChange={(e) => setAbatLotForm(f => ({ ...f, date: e.target.value }))} />
+                <Input type="date" required max={todayLocalISO()} value={abatLotForm.date} onChange={(e) => setAbatLotForm(f => ({ ...f, date: e.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>Quantité *</Label>

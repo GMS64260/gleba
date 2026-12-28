@@ -26,6 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { useToast } from "@/hooks/use-toast"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 
 type Provenance = "db" | "env" | "defaut"
 type SettingValue = boolean | number | string
@@ -270,7 +271,7 @@ export function ReglagesNotifications() {
     groupe: "notifications" | "seuils",
     cles: SettingKey[]
   ) => {
-    if (!reglages || !reglagesInitiaux) return
+    if (!reglages || !reglagesInitiaux || saisieInvalide()) return
 
     const messageValidation = validerReglages(reglages, cles)
     if (messageValidation) {

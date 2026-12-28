@@ -1,4 +1,5 @@
 import { jourChange, motifArriveeAvantNaissance, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
 import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -463,6 +464,10 @@ export async function PUT(
       if (refusChronologie) {
         return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
       }
+    }
+    if (dateNaissance && jourChange(dateNaissance, existing.dateNaissance)) {
+      const contredite = await motifNaissanceContredite(prisma, session.user.id, existing.id, new Date(dateNaissance))
+      if (contredite) return NextResponse.json({ error: contredite, champ: 'dateNaissance' }, { status: 422 })
     }
 
     let fromagesEcartes: SignalementFromages | null = null

@@ -52,6 +52,8 @@ vi.mock('@/lib/prisma', () => ({
     soinAnimal: { findMany: mocks.soinFindMany },
     // Audit 2026-10-19 — le PUT vérifie que la nouvelle espèce est visible.
     especeAnimale: { findFirst: mocks.especeFindFirst },
+    // Événements que la nouvelle date de naissance pourrait contredire : aucun ici.
+    naissanceAnimale: { findFirst: async () => null }, saillie: { findFirst: async () => null }, pesee: { findFirst: async () => null },
   },
 }))
 

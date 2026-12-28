@@ -20,6 +20,7 @@ import {
   subMonths,
 } from "date-fns"
 import { fr } from "date-fns/locale"
+import { jourCivilStocke } from "@/lib/jour-civil"
 import { ChevronLeft, ChevronRight, Sprout, Leaf, Package, Droplets, Calendar, CalendarDays, CloudRain } from "lucide-react"
 
 import { libelleIrrigationInutile } from "@/lib/irrigation-meteo-decision"
@@ -254,7 +255,8 @@ export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps
   const eventsByDay = React.useMemo(() => {
     const map = new Map<string, CalendarEvent[]>()
     events.forEach(event => {
-      const dateKey = format(new Date(event.date), "yyyy-MM-dd")
+      const dateKey = jourCivilStocke(event.date)
+      if (!dateKey) return
       if (!map.has(dateKey)) {
         map.set(dateKey, [])
       }

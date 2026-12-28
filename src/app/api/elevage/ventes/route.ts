@@ -10,6 +10,7 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
@@ -65,6 +66,8 @@ import { libelleTypeVente } from '@/lib/elevage/types-vente'
 import { formatNombre } from '@/lib/format-utils'
 import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-vente'
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
+import { bornesPeriode } from '@/lib/api/dates-filtre'
+import { categorieFecVenteElevage } from '@/lib/comptabilite/categorie-fec'
 
 // Plafond d'une vente unitaire, à la saisie comme à la correction.
 const SEUIL_VENTE_PRODUIT = 100_000
@@ -85,12 +88,7 @@ export async function GET(request: NextRequest) {
     const where: Prisma.VenteProduitWhereInput = { userId: session.user.id, annule: { not: true } }
     if (bornes) where.date = { ...bornes }
     if (type) where.type = type
-    if (dateDebut || dateFin) {
-      const date: Prisma.DateTimeFilter = { ...bornes }
-      if (dateDebut) date.gte = new Date(dateDebut)
-      if (dateFin) date.lte = new Date(dateFin)
-      where.date = date
-    }
+    if (dateDebut || dateFin) where.date = { ...bornes, ...bornesPeriode(dateDebut, dateFin) }
     // Filtre par statut de paiement
     const payeParam = searchParams.get('paye')
     if (payeParam !== null) {
@@ -157,7 +155,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = creationRejouable(creer)
+
+async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 
@@ -887,6 +887,7 @@ export async function PATCH(request: NextRequest) {
             montantHT: totalHT,
             montantTVA: totalTVA,
             montantTTC: totalFinal,
+            categorieComptable: categorieFecVenteElevage(typeF), atelier: 'elevage',
           }],
         })
 
