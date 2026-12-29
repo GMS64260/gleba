@@ -4,7 +4,7 @@
  */
 
 import { PrismaClient } from "@prisma/client"
-import { normalizeReferentielKey } from '../src/lib/normalize'
+import { nomEtCleReferentiel, normalizeReferentielKey } from '../src/lib/normalize'
 import {
   familles,
   fournisseurs,
@@ -131,7 +131,7 @@ async function main() {
 
   // Fournisseurs
   for (const f of fournisseurs) {
-    await prisma.fournisseur.upsert({ where: { id: f.id }, update: {}, create: f })
+    await prisma.fournisseur.upsert({ where: { id: f.id }, update: {}, create: { ...f, ...nomEtCleReferentiel(f.id) } })
   }
   console.log(`✓ Fournisseurs: ${fournisseurs.length}`)
 

@@ -1038,7 +1038,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   const referentielArbres = useListesDeChoix(React.useCallback(() => lireListesDeChoix({
     "espèces": { url: "/api/especes?type=all_arbres&pageSize=500", recevoir: (json) => setArbreEspecesRef(lignesDe<EspeceCandidate>(json)) },
     "variétés": { url: "/api/varietes?pageSize=1000", recevoir: (json) => setArbreVarietesLues(lignesDe<{ id: string; nom?: string | null; especeId: string }>(json)) },
-    "fournisseurs": { url: "/api/comptabilite/fournisseurs?actif=true", recevoir: (json) => setArbreFournisseursRef(lignesDe<{ id: string }>(json).map((f) => f.id).filter(Boolean)) },
+    "fournisseurs": { url: "/api/comptabilite/fournisseurs?actif=true", recevoir: (json) => setArbreFournisseursRef(lignesDe<{ nom: string }>(json).map((f) => f.nom).filter(Boolean)) },
   }), []))
   const arbreVarietesRef = React.useMemo(() => {
     const especes = new Set(arbreEspecesRef.map((e) => e.id))

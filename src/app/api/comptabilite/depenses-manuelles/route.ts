@@ -23,6 +23,7 @@ import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
 import { ventilationSousVerrou } from '@/lib/comptabilite/ventilation-sous-verrou'
 import { champsEnvoyes, refusModificationDerivee } from '@/lib/comptabilite/ecriture-derivee'
 import { ensureFournisseurForUser } from '@/lib/comptabilite/ensure-fournisseur'
+import { MESSAGE_FOURNISSEUR_INACCESSIBLE, fournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
@@ -96,12 +97,16 @@ async function creer(request: NextRequest) {
     // au centime ; une ventilation fournie a déjà été contrôlée par le schéma.
     const { montantHT, montantTVA } = ventilationRetenue(montant, tauxTVA, rest.montantHT, rest.montantTVA)
 
-    // QA 2026-05-15 — Bug #11 : auto-création du fournisseur si seul
-    // un `fournisseurNom` est fourni (saisie rapide). Le find-or-create
-    // est idempotent, donc pas de doublon si le fournisseur existait.
+    // Fiche choisie : seulement une des siennes ou du catalogue partagé. Son nom
+    // s'écrit sur la dépense, qui le garde si la fiche change ou disparaît.
+    const fiche = rest.fournisseurId ? await fournisseurAccessible(userId, rest.fournisseurId) : null
+    if (rest.fournisseurId && !fiche) return NextResponse.json({ error: MESSAGE_FOURNISSEUR_INACCESSIBLE }, { status: 400 })
+
+    // QA 2026-05-15 — Bug #11 : un nom saisi seul (saisie rapide) rattache la
+    // dépense à la fiche de ce nom, s'il y en a une.
     const depense = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
-      let resolvedFournisseurId: string | null = rest.fournisseurId ?? null
+      let resolvedFournisseurId: string | null = fiche?.id ?? null
       if (!resolvedFournisseurId && rest.fournisseurNom) {
         resolvedFournisseurId = await ensureFournisseurForUser(
           userId,
@@ -121,7 +126,7 @@ async function creer(request: NextRequest) {
           montant,
           module: rest.module ?? null,
           fournisseurId: resolvedFournisseurId,
-          fournisseurNom: rest.fournisseurNom ?? null,
+          fournisseurNom: rest.fournisseurNom ?? fiche?.nom ?? null,
           refFacture: rest.refFacture ?? null,
           paye: rest.paye,
           dateEcheance: rest.dateEcheance ?? null,
@@ -209,7 +214,14 @@ export async function PATCH(request: NextRequest) {
       updateData.tvaInferee = false
     }
     if (updates.fournisseurNom !== undefined) updateData.fournisseurNom = updates.fournisseurNom
-    if (updates.fournisseurId !== undefined) updateData.fournisseurId = updates.fournisseurId
+    if (updates.fournisseurId !== undefined) {
+      if (updates.fournisseurId && updates.fournisseurId !== existing.fournisseurId) {
+        const fiche = await fournisseurAccessible(session.user.id, updates.fournisseurId)
+        if (!fiche) return NextResponse.json({ error: MESSAGE_FOURNISSEUR_INACCESSIBLE }, { status: 400 })
+        if (updates.fournisseurNom === undefined) updateData.fournisseurNom = fiche.nom
+      }
+      updateData.fournisseurId = updates.fournisseurId
+    }
     // Même règle que pour le client d'une vente : la dépense suit le nom corrigé.
     else if (updates.fournisseurNom !== undefined && !updates.fournisseurNom) updateData.fournisseurId = null
     else if (updates.fournisseurNom && updates.fournisseurNom !== existing.fournisseurNom) {

@@ -932,10 +932,10 @@ export function AssistantStepPlante({
                                           <Check className="h-4 w-4 text-green-600" />
                                         )}
                                       </div>
-                                      {v.fournisseurId && (
+                                      {v.fournisseur && (
                                         <div className="text-xs text-muted-foreground flex items-center gap-1">
                                           <ShoppingBag className="h-3 w-3" />
-                                          {v.fournisseurId}
+                                          {v.fournisseur.nom}
                                         </div>
                                       )}
                                     </div>

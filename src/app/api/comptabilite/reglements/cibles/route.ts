@@ -14,6 +14,7 @@ import {
 import { enCentimes, soldeReglement } from '@/lib/comptabilite/monnaie'
 import { chargerNetsVentesAnnulees, netVenteAnnulee } from '@/lib/comptabilite/commandes-annulees'
 import { ciblesEmprunt } from '@/lib/comptabilite/emprunts.server'
+import { whereFournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 import { contientLitteral } from '@/lib/recherche/like'
 import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 export async function GET(request: NextRequest) {
@@ -24,6 +25,9 @@ export async function GET(request: NextRequest) {
   const contient = contientLitteral(q)
   // « helene » retrouve la pièce d'Hélène : un relevé bancaire s'écrit sans accent (même cause que FB-8V5XOQ).
   const trouves = await idsSansAccent(userId, q, ['facture', 'venteElevage', 'vente', 'client', 'depense'])
+  const fiches = q
+    ? await prisma.fournisseur.findMany({ where: { AND: [whereFournisseurAccessible(userId), { nom: contient }] }, select: { id: true } })
+    : []
   const parmi = (ids: string[]) => ({ id: { in: ids.map(Number) } })
   // Le solde d'une réservation se règle ici ; son acompte se suit dans Élevage,
   // sauf annulé : il est à rendre (FB-4CN36I). Écarté dans la requête, il ne
@@ -114,7 +118,7 @@ export async function GET(request: NextRequest) {
                 { description: contient },
                 { refFacture: contient },
                 { fournisseurNom: contient },
-                { fournisseurId: contient },
+                { fournisseurId: { in: fiches.map((f) => f.id) } },
                 { numeroPiece: contient },
                 parmi(trouves.depense),
               ],
@@ -126,6 +130,10 @@ export async function GET(request: NextRequest) {
     }),
     prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
   ])
+  const sansNom = depenses.flatMap((d) => (d.fournisseurId && !d.fournisseurNom ? [d.fournisseurId] : []))
+  const nomsFiches = new Map(sansNom.length
+    ? (await prisma.fournisseur.findMany({ where: { AND: [whereFournisseurAccessible(userId), { id: { in: sansNom } }] }, select: { id: true, nom: true } })).map((f) => [f.id, f.nom])
+    : [])
   const avoirs = factures.length
     ? await prisma.facture.findMany({
         where: {
@@ -199,7 +207,8 @@ export async function GET(request: NextRequest) {
       libelle: [
         d.numeroPiece,
         d.description,
-        d.fournisseurNom || d.fournisseurId,
+        // La clé d'une fiche n'est pas un nom : sans nom saisi, celui de la fiche.
+        d.fournisseurNom || nomsFiches.get(d.fournisseurId ?? ''),
         d.refFacture ? 'réf. ' + d.refFacture : null,
       ]
         .filter(Boolean)

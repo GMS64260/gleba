@@ -10,6 +10,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 import { estVisibleReferentiel, visibiliteReferentiel } from '@/lib/referentiel-communaute'
+import { masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
 import { enregistrerSeuilGraines, enregistrerStockVariete, seuilGrainesSchema, stockVarieteSchema } from '@/lib/stocks/stock-variete'
 import { enregistrerInventaireEspece, inventaireEspeceSchema, messageAjustementLots } from '@/lib/stocks/inventaire-espece'
 import { ESPECE_TYPES_MARAICHAGE, ESPECE_TYPES_VERGER } from '@/lib/validations/espece'
@@ -61,11 +62,13 @@ const whereVarietesStock = (userId: string) => {
 const CHAMPS_VARIETE = {
   id: true, nom: true, especeId: true, nbGrainesG: true, fournisseurId: true, userId: true, partageCommunaute: true,
   espece: { select: { nom: true } },
+  fournisseur: { select: { nom: true, userId: true } },
 } satisfies Prisma.VarieteSelect
 
 /** Champs affichés d'une variété ; celle que son auteur a retirée ne donne plus que son nom. */
 function champsAffiches(v: Prisma.VarieteGetPayload<{ select: typeof CHAMPS_VARIETE }>, userId: string) {
   const visible = estVisibleReferentiel(v, userId)
+  const { fournisseurId, fournisseur } = masquerFournisseurPrive(v, userId)
   return {
     id: v.id,
     // Refactor clé technique : id = cuid opaque pour le perso ; on expose le
@@ -74,7 +77,8 @@ function champsAffiches(v: Prisma.VarieteGetPayload<{ select: typeof CHAMPS_VARI
     especeId: v.especeId,
     especeNom: v.espece?.nom ?? v.especeId,
     nbGrainesG: visible ? v.nbGrainesG : null,
-    fournisseurId: visible ? v.fournisseurId : null,
+    fournisseurId: visible ? fournisseurId : null,
+    fournisseurNom: visible ? fournisseur?.nom ?? null : null,
   }
 }
 

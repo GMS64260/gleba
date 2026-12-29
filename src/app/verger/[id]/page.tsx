@@ -120,7 +120,7 @@ interface VarieteRef {
 }
 
 interface FournisseurRef {
-  id?: string | null
+  nom?: string | null
 }
 
 // Types d'arbre et catégories d'espèce proposées par type : liste unique
@@ -214,7 +214,7 @@ export default function DetailArbrePage() {
     },
     "fournisseurs": {
       url: "/api/comptabilite/fournisseurs?actif=true",
-      recevoir: (json) => setFournisseursRef(lignesDe<FournisseurRef>(json).map((f) => f.id).filter((f): f is string => Boolean(f))),
+      recevoir: (json) => setFournisseursRef(lignesDe<FournisseurRef>(json).map((f) => f.nom).filter((f): f is string => Boolean(f))),
     },
     [PARCELLES]: {
       url: "/api/carte",

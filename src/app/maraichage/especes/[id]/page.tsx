@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
+import { SelectNatif } from "@/components/ui/select-natif"
 import {
   Select,
   SelectContent,
@@ -135,7 +136,7 @@ interface Variete {
   nom: string | null
   especeId: string
   fournisseurId: string | null
-  fournisseur: { id: string } | null
+  fournisseur: { id: string; nom: string } | null
   semaineRecolte: number | null
   dureeRecolte: number | null
   semaineFloraison: number | null
@@ -236,7 +237,7 @@ export default function EditEspecePage() {
   const [varietes, setVarietes] = React.useState<Variete[]>([])
   // Un échec ne doit pas se lire comme « aucune variété ».
   const [varietesIllisibles, setVarietesIllisibles] = React.useState(false)
-  const [fournisseurs, setFournisseurs] = React.useState<{ id: string }[]>([])
+  const [fournisseurs, setFournisseurs] = React.useState<{ id: string; nom: string; personnel: boolean }[]>([])
   const [showVarieteDialog, setShowVarieteDialog] = React.useState(false)
   const [editingVariete, setEditingVariete] = React.useState<Variete | null>(null)
   // `isSubmitting` est déjà pris par le formulaire principal de l'espèce.
@@ -479,7 +480,7 @@ export default function EditEspecePage() {
   // Listes de choix : non lues, elles se disent et se relancent, sans fermer la fiche.
   const lireListes = React.useCallback(() => lireListesDeChoix({
     "familles botaniques": { url: "/api/familles", recevoir: (json) => setFamilles(lignesDe<{ id: string }>(json)) },
-    "fournisseurs": { url: "/api/comptabilite/fournisseurs?pageSize=500", recevoir: (json) => setFournisseurs(lignesDe<{ id: string }>(json)) },
+    "fournisseurs": { url: "/api/comptabilite/fournisseurs?actif=true", recevoir: (json) => setFournisseurs(lignesDe<{ id: string; nom: string; personnel: boolean }>(json)) },
   }).then(setListesNonLues), [])
 
   // Charger les données
@@ -625,6 +626,8 @@ export default function EditEspecePage() {
   }
 
   // --- Variétés handlers ---
+  // Au catalogue, créée par l'administration ou venue d'un autre membre : elle ne cite que le catalogue.
+  const fournisseursPropresExclus = editingVariete ? editingVariete.userId !== session?.user?.id : session?.user?.role === "ADMIN"
   const resetVarieteForm = () => {
     setVarieteForm(EMPTY_VARIETE_FORM)
     setEditingVariete(null)
@@ -1823,7 +1826,7 @@ export default function EditEspecePage() {
                               className={v.id === varieteSurlignee ? "bg-amber-100 transition-colors" : undefined}
                             >
                               <TableCell className="font-medium">{v.nom ?? v.id}</TableCell>
-                              <TableCell>{v.fournisseur?.id || "-"}</TableCell>
+                              <TableCell>{v.fournisseur?.nom || "-"}</TableCell>
                               <TableCell>{v.bio ? "Oui" : "-"}</TableCell>
                               <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                                 {[
@@ -1964,22 +1967,23 @@ export default function EditEspecePage() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <Label>Fournisseur</Label>
-                  <Select
+                  <Label htmlFor="variete-fournisseur">Fournisseur</Label>
+                  <SelectNatif
+                    id="variete-fournisseur"
                     value={varieteForm.fournisseurId}
-                    onValueChange={(v) => setVarieteForm({ ...varieteForm, fournisseurId: v })}
+                    onChange={(e) => setVarieteForm({ ...varieteForm, fournisseurId: e.target.value })}
                   >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Aucun" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {fournisseurs.map((f) => (
-                        <SelectItem key={f.id} value={f.id}>
-                          {f.id}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    <option value="">Aucun</option>
+                    {/* Fournisseur en place mais désactivé depuis : il reste lisible et se garde. */}
+                    {editingVariete?.fournisseur && !fournisseurs.some((f) => f.id === editingVariete.fournisseur?.id) && (
+                      <option value={editingVariete.fournisseur.id}>{editingVariete.fournisseur.nom}</option>
+                    )}
+                    {([["Mes fournisseurs", true], ["Catalogue Gleba", false]] as const).map(([titre, personnel]) => {
+                      const groupe = fournisseurs.filter((f) => f.personnel === personnel)
+                      if (groupe.length === 0 || (personnel && fournisseursPropresExclus)) return null
+                      return <optgroup key={titre} label={titre}>{groupe.map((f) => <option key={f.id} value={f.id}>{f.nom}</option>)}</optgroup>
+                    })}
+                  </SelectNatif>
                 </div>
                 <div className="flex items-end pb-2">
                   <div className="flex items-center gap-2">

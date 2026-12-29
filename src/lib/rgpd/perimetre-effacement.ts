@@ -402,6 +402,7 @@ export const PERIMETRE_EFFACEMENT = {
 
   // Commerce et comptabilité
   CommandeClient: effacer('commerce', 'Commandes de clients à livrer : une promesse, pas une pièce comptable.'),
+  Fournisseur: effacer('commerce', 'Fiches fournisseurs de la ferme (`userId`) ; le catalogue partagé (`userId` nul) est hors périmètre.', { condition: 'Le nom du fournisseur reste écrit sur la dépense conservée (`fournisseurNom`).' }),
   LigneCommandeClient: effacer('commerce', 'Produits d’une commande.', { rattachement: 'parent', parent: 'CommandeClient' }),
   AffectationCommande: effacer('commerce', 'Lots mis de côté pour une commande.', { rattachement: 'parent', parent: 'CommandeClient' }),
   Client: { ...COMPTA, domaine: 'commerce', motif: 'Acheteurs mentionnés sur les pièces.', condition: 'Seules les fiches liées à une pièce conservée ; les autres sont effacées. Clé SET NULL depuis les pièces, mais ville, pays et courriel de l’acheteur sont encore relus sur la fiche.', aValider: 'Quand l’instantané acheteur sera complet sur la pièce, effacer toutes les fiches clients ?' },
@@ -482,7 +483,6 @@ export const PERIMETRE_EFFACEMENT = {
 
   // Référentiels et système (sans tenant)
   Famille: instance('referentiel', 'Familles botaniques.'),
-  Fournisseur: instance('referentiel', 'Fournisseurs du catalogue partagé (sans propriétaire).', { aValider: 'Table partagée portant IBAN, courriel et téléphone sans propriétaire : qui l’alimente, et doit-elle rester sans tenant ?' }),
   Destination: instance('referentiel', 'Destinations des récoltes.'),
   Fertilisant: instance('referentiel', 'Catalogue des fertilisants.'),
   PorteGreffeEspece: instance('referentiel', 'Jointure porte-greffes ↔ espèces.'),

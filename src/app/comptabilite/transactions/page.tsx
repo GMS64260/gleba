@@ -54,6 +54,7 @@ import { jourCivilStocke } from '@/lib/jour-civil'
 import { getAvailableYears } from "@/components/year-selector"
 import { libellesTotauxParDevise, type SousTotalDevise } from "@/lib/comptabilite/totaux-devise"
 import type { Devise } from "@/lib/territoires"
+import { lignesDe } from "@/hooks/use-listes-de-choix"
 
 // DEV1 #3 — Modes de règlement (lus par compteTresorerie pour générer
 // la contrepartie 512 banque / 530 caisse / 411 client / 401 fournisseur).
@@ -456,6 +457,17 @@ function TransactionsPageInner() {
   const [suiviPaye, setSuiviPaye] = React.useState(false)
   // Un acompte de réservation est une somme reçue : jamais « À crédit » (refusé aussi par le serveur).
   const modesDuSuivi = MODES_REGLEMENT.filter((m) => m.value !== "À crédit" || suivant?.reglementsDisponibles !== false)
+  // Noms proposés à la saisie d'une dépense. Le champ reste libre : sans cette
+  // liste (panne, module fermé), on tape le nom comme avant, sans avertissement.
+  const [nomsFournisseurs, setNomsFournisseurs] = React.useState<string[]>([])
+  React.useEffect(() => {
+    let utile = true
+    fetch("/api/comptabilite/fournisseurs?actif=true")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => { if (utile && json) setNomsFournisseurs([...new Set(lignesDe<{ nom: string }>(json).map((f) => f.nom))]) })
+      .catch(() => {})
+    return () => { utile = false }
+  }, [])
   // Listes que le serveur n'a pas rendues : à distinguer d'une liste vide.
   const [nonLus, setNonLus] = React.useState({ revenus: false, depenses: false, sources: false })
   // Le règlement d'une vente d'atelier se pointe ici : décocher en fait une vente
@@ -1645,8 +1657,11 @@ function TransactionsPageInner() {
                     )}
                     {formType === "depense" && (
                       <div>
-                        <Label>Fournisseur</Label>
+                        <Label htmlFor="depense-fournisseur">Fournisseur</Label>
                         <Input
+                          id="depense-fournisseur"
+                          list="depense-fournisseurs-fiches"
+                          autoComplete="off"
                           value={formData.fournisseur}
                           onChange={(e) => setFormData({ ...formData, fournisseur: e.target.value })}
                           placeholder="Nom fournisseur"
@@ -1779,6 +1794,8 @@ function TransactionsPageInner() {
               </Label>
               <Input
                 id="edit-tiers"
+                list={editing?.source === "VenteManuelle" ? undefined : "depense-fournisseurs-fiches"}
+                autoComplete="off"
                 placeholder="Aucun"
                 value={editForm.tiers}
                 onChange={(e) => setEditForm({ ...editForm, tiers: e.target.value })}
@@ -1904,6 +1921,10 @@ function TransactionsPageInner() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <datalist id="depense-fournisseurs-fiches">
+        {nomsFournisseurs.map((nom) => <option key={nom} value={nom} />)}
+      </datalist>
 
       <DeleteConfirmDialog
         open={deleting !== null}

@@ -44,7 +44,7 @@ const optionalBic = z
   .optional()
 
 export const createFournisseurSchema = z.object({
-  id: z.string().min(1, 'Nom/ID requis').max(100),
+  nom: z.string().trim().min(1, 'Nom requis').max(100),
   contact: z.string().max(200).nullable().optional(),
   adresse: z.string().max(500).nullable().optional(),
   ville: z.string().max(100).nullable().optional(),

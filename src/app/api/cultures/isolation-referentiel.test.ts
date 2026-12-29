@@ -50,7 +50,7 @@ const varietes = jeuReferentiel((id, nom) => ({
   nom: `Variété ${nom}`,
   especeId: id,
   fournisseurId: 'graines-sa',
-  fournisseur: { id: 'graines-sa', contact: 'Jean', email: 'jean@graines.example', iban: 'FR76-IBAN-SECRET' },
+  fournisseur: { id: 'graines-sa', nom: 'Graines SA', userId: null, contact: 'Jean', email: 'jean@graines.example', iban: 'FR76-IBAN-SECRET' },
 }))
 const itps = jeuReferentiel((id, nom) => ({
   id: `i-${id}`,
@@ -194,12 +194,12 @@ describe('GET /api/cultures — liste', () => {
 })
 
 describe('GET /api/cultures/[id] — fiche', () => {
-  it("fiche masquée ; le fournisseur de la variété se limite à son id", async () => {
+  it("fiche masquée ; le fournisseur de la variété se limite à son nom", async () => {
     const res = await GET(requete('GET', '/api/cultures/1174'), params('1174'))
     expect(res.status).toBe(200)
     const corps = await res.json()
     attendreReferentielsMasques(corps)
-    expect(corps.variete.fournisseur).toEqual({ id: 'graines-sa' })
+    expect(corps.variete.fournisseur).toEqual({ id: 'graines-sa', nom: 'Graines SA', userId: null })
     expect(JSON.stringify(corps)).not.toContain('IBAN-SECRET')
     expect(JSON.stringify(corps)).not.toContain('jean@graines.example')
   })

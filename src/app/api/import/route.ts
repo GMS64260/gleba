@@ -49,6 +49,8 @@ interface ImportData {
   }>
   fournisseurs?: Array<{
     id: string
+    nom?: string | null
+    userId?: string | null
     contact?: string | null
     adresse?: string | null
     email?: string | null
@@ -439,10 +441,18 @@ export async function POST(request: NextRequest) {
 
     // 2. Fournisseurs
     if (isAdmin && data.fournisseurs?.length) {
+      // Le catalogue partagé seulement : une fiche de ferme (celle du fichier, ou
+      // celle qui porte ici cet identifiant) n'y entre pas et n'est pas réécrite.
+      const deFerme = new Set((await tx.fournisseur.findMany({
+        where: { id: { in: data.fournisseurs.map((f) => f.id) }, userId: { not: null } }, select: { id: true },
+      })).map((f) => f.id))
       for (const item of data.fournisseurs) {
+        if (item.userId || deFerme.has(item.id)) continue
         await tx.fournisseur.upsert({
           where: { id: item.id },
           update: {
+            // Une sauvegarde d'avant le 2026-12-29 n'a pas de nom : son identifiant l'était.
+            ...(item.nom ? nomEtCleReferentiel(item.nom) : {}),
             contact: item.contact,
             adresse: item.adresse,
             email: item.email,
@@ -453,6 +463,7 @@ export async function POST(request: NextRequest) {
           },
           create: {
             id: item.id,
+            ...nomEtCleReferentiel(item.nom || item.id),
             contact: item.contact,
             adresse: item.adresse,
             email: item.email,
@@ -537,7 +548,12 @@ export async function POST(request: NextRequest) {
 
     // 4. Variétés
     if (isAdmin && data.varietes?.length) {
+      // Ces variétés sont officielles : elles ne citent que le catalogue partagé.
+      const fournisseursPartages = new Set((await tx.fournisseur.findMany({
+        where: { userId: null, id: { in: data.varietes.flatMap((v) => v.fournisseurId ?? []) } }, select: { id: true },
+      })).map((f) => f.id))
       for (const item of data.varietes) {
+        const fournisseurId = item.fournisseurId && !fournisseursPartages.has(item.fournisseurId) ? undefined : item.fournisseurId
         const especeExists = await tx.espece.findUnique({ where: { id: item.especeId } })
         if (!especeExists) continue
 
@@ -548,7 +564,7 @@ export async function POST(request: NextRequest) {
           update: {
             ...INCREMENT_VERSION,
             especeId: item.especeId,
-            fournisseurId: item.fournisseurId,
+            fournisseurId,
             semaineRecolte: item.semaineRecolte,
             dureeRecolte: item.dureeRecolte,
             nbGrainesG: item.nbGrainesG,
@@ -561,7 +577,7 @@ export async function POST(request: NextRequest) {
             id: item.id,
             nomNormalise: normalizeVarieteName(item.id),
             especeId: item.especeId,
-            fournisseurId: item.fournisseurId,
+            fournisseurId,
             semaineRecolte: item.semaineRecolte,
             dureeRecolte: item.dureeRecolte,
             nbGrainesG: item.nbGrainesG,

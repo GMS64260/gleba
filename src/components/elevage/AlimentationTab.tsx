@@ -217,7 +217,7 @@ interface Aliment {
   consoMoyJour?: number | null
   joursAutonomie?: number | null
   dateRupture?: string | null
-  fournisseur: { id: string; contact: string | null } | null
+  fournisseur: { id: string; nom: string; contact: string | null } | null
   _count: { consommations: number }
 }
 

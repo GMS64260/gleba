@@ -14,7 +14,7 @@
 
 ## Résumé
 
-211 modèles Prisma classés : 83 à effacer, 107 à conserver, 0 à anonymiser, 21 hors périmètre. 46 modèles portent un point à valider par Guillaume.
+211 modèles Prisma classés : 84 à effacer, 107 à conserver, 0 à anonymiser, 20 hors périmètre. 45 modèles portent un point à valider par Guillaume.
 
 Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la reprise des référentiels partagés par « Communauté Gleba » et la signature « Ancien membre » des versions publiées s’appliquent à la suppression du compte (`reprendreReferentielCommunaute`, `src/lib/account-lifecycle.ts`).
 
@@ -213,6 +213,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | Modèle | Catégorie | Rattachement | Motif et condition | Durée | Base légale | Fichiers | À valider |
 |---|---|---|---|---|---|---|---|
 | `CommandeClient` | Effacer | proprietaire | Commandes de clients à livrer : une promesse, pas une pièce comptable. | — | — | — | — |
+| `Fournisseur` | Effacer | proprietaire | Fiches fournisseurs de la ferme (`userId`) ; le catalogue partagé (`userId` nul) est hors périmètre. Le nom du fournisseur reste écrit sur la dépense conservée (`fournisseurNom`). | — | — | — | — |
 | `LigneCommandeClient` | Effacer | parent : `CommandeClient` | Produits d’une commande. | — | — | — | — |
 | `AffectationCommande` | Effacer | parent : `CommandeClient` | Lots mis de côté pour une commande. | — | — | — | — |
 | `Client` | Conserver | proprietaire | Acheteurs mentionnés sur les pièces. Seules les fiches liées à une pièce conservée ; les autres sont effacées. Clé SET NULL depuis les pièces, mais ville, pays et courriel de l’acheteur sont encore relus sur la fiche. | Dix ans à compter de la clôture de l’exercice (C. com.) ; six ans au titre du contrôle fiscal (LPF), absorbés par les dix ans. | [Code de commerce, art. L123-22, al. 2](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327) ; [Livre des procédures fiscales, art. L102 B, I](https://www.legifrance.gouv.fr/codes/texte_lc/LEGITEXT000006069583) | — | Oui |
@@ -311,7 +312,6 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | Modèle | Catégorie | Rattachement | Motif et condition | Durée | Base légale | Fichiers | À valider |
 |---|---|---|---|---|---|---|---|
 | `Famille` | Hors périmètre | instance | Familles botaniques. | — | — | — | — |
-| `Fournisseur` | Hors périmètre | instance | Fournisseurs du catalogue partagé (sans propriétaire). | — | — | — | Oui |
 | `Destination` | Hors périmètre | instance | Destinations des récoltes. | — | — | — | — |
 | `Fertilisant` | Hors périmètre | instance | Catalogue des fertilisants. | — | — | — | — |
 | `PorteGreffeEspece` | Hors périmètre | instance | Jointure porte-greffes ↔ espèces. | — | — | — | — |
@@ -363,8 +363,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 22. `DocumentCommercial` (proposé : conserver) — Un devis non accepté est-il une pièce à conserver ?
 23. `EnvoiCommercial` (proposé : effacer) — Conserver la preuve d’envoi d’une facture avec la facture ?
 24. `CommandeBoutique` (proposé : conserver) — Commande en ligne payée : pièce justificative à conserver dix ans, avec les coordonnées complètes de l’acheteur particulier ?
-25. `Fournisseur` (proposé : hors périmètre) — Table partagée portant IBAN, courriel et téléphone sans propriétaire : qui l’alimente, et doit-elle rester sans tenant ?
-26. `ApiError` (proposé : hors périmètre) — Les messages d’erreur peuvent contenir des données saisies : purge à trente jours suffisante ?
+25. `ApiError` (proposé : hors périmètre) — Les messages d’erreur peuvent contenir des données saisies : purge à trente jours suffisante ?
 
 Questions transverses :
 
@@ -410,6 +409,7 @@ Relations d’un modèle conservé vers un modèle effacé, lues dans le schéma
 | `OperationArbre.lotArbres` | `LotArbres` | NoAction | l’effacement serait refusé par la base |
 | `PhotoAvis.temoignage` | `TemoignageRecolte` | Cascade | la ligne conservée partirait en cascade |
 | `StatutSanitaireElevage.maladie` | `MaladieElevage` | Restrict | l’effacement serait refusé par la base |
+| `Variete.fournisseur` | `Fournisseur` | SetNull | la référence serait mise à nul |
 
 Autres points techniques : les miroirs comptables (`VenteManuelle`, `DepenseManuelle` avec `auto = true`) sont liés à leur source par `sourceType`/`sourceId` sans clé : la phase 2 ne doit pas passer par les helpers de suppression des sources, qui suppriment aussi le miroir. Les modèles sans clé étrangère vers `users` ne sont emportés par aucune cascade.
 

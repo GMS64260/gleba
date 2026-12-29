@@ -48,6 +48,19 @@ describe('masquerReferentielsEmbarques', () => {
     }
   })
 
+  it("le fournisseur propre à l'auteur d'une variété partagée ne sort pas avec elle ; le catalogue et le sien, si", () => {
+    const servir = (variete: object, proprietaire: string | null) =>
+      masquerReferentielsEmbarques({ id: 1, userId: MOI, variete: { ...variete, fournisseurId: 'Jean, voisin', fournisseur: { id: 'Jean, voisin', nom: 'Jean, voisin', userId: proprietaire } } }, MOI)
+    const cachee = servir(varietes.partagee, AUTRE)
+    expect(cachee.variete).toMatchObject({ nom: 'Variété Entrée partagée', fournisseurId: null, fournisseur: null })
+    expect(JSON.stringify(cachee)).not.toContain('Jean')
+    expect(servir(varietes.partagee, null).variete).toMatchObject({ fournisseur: { nom: 'Jean, voisin' } })
+    expect(servir(varietes.moi, MOI).variete).toMatchObject({ fournisseur: { nom: 'Jean, voisin' } })
+    // Sans la fiche, on ne sait pas à qui elle est : l'identifiant se tait aussi.
+    const { variete } = masquerReferentielsEmbarques({ id: 1, userId: MOI, variete: { ...varietes.partagee, fournisseurId: 'Jean, voisin' } }, MOI)
+    expect(variete.fournisseurId).toBeNull()
+  })
+
   it('relations imbriquées et listes : étapes de rotation, cultures de planche, variétés d’une espèce', () => {
     const planche = {
       id: 'p1',

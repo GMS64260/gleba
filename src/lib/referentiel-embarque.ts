@@ -19,6 +19,7 @@
  * planche ou de l'animal reste celui du compte, il n'est pas touché.
  */
 
+import { masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
 import { estVisibleReferentiel, masquerEntree } from '@/lib/referentiel-communaute'
 
 const ESPECE = [
@@ -68,7 +69,8 @@ function estObjetSimple(v: unknown): v is Record<string, unknown> {
  * visibilité ne se juge pas ici : seul l'auteur est masqué.
  */
 function masquerFiche(fiche: Record<string, unknown>, champs: readonly string[], currentUserId: string): Record<string, unknown> {
-  const masquee = masquerEntree(fiche, currentUserId)
+  // Une variété partagée n'emporte pas le fournisseur privé de son auteur.
+  const masquee = masquerFournisseurPrive(masquerEntree(fiche, currentUserId), currentUserId)
   if (!('partageCommunaute' in fiche) || estVisibleReferentiel(fiche, currentUserId)) return masquee
   return Object.fromEntries(Object.entries(masquee).filter(([champ]) => champs.includes(champ)))
 }
