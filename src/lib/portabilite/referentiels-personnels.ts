@@ -93,7 +93,12 @@ const CLE_DEPUIS_NOM: Partial<Record<string, (nom: string) => string>> = {
   Espece: normalizeReferentielKey,
   ITP: normalizeReferentielKey,
   Variete: normalizeVarieteName,
-  Fournisseur: normalizeReferentielKey,
+  Fournisseur: cleFournisseur,
+}
+
+/** Un nom sans lettre ni chiffre (« - ») n'a pas de clé : son texte en tient lieu, l'index unique en exige une par fiche. */
+function cleFournisseur(nom: string): string {
+  return normalizeReferentielKey(nom) || nom.trim().toLowerCase()
 }
 
 /**
@@ -103,7 +108,7 @@ const CLE_DEPUIS_NOM: Partial<Record<string, (nom: string) => string>> = {
 export function nommerFournisseurs(lignes: readonly Ligne[]): Ligne[] {
   return lignes.map((ligne) => {
     const nom = typeof ligne.nom === "string" && ligne.nom.trim() ? ligne.nom : String(ligne.id ?? "")
-    return { ...ligne, nom, nomNormalise: normalizeReferentielKey(nom) }
+    return { ...ligne, nom, nomNormalise: cleFournisseur(nom) }
   })
 }
 

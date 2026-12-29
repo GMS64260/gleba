@@ -414,6 +414,10 @@ export async function exportAccount(userId: string, appVersion = "1.0.0"): Promi
     data[meta.name] = meta.name === "Fournisseur" ? rows.map((r) => (r.userId === userId ? r : sansCoordonneesBancaires(r))) : rows
     stats[meta.name] = rows.length
   }
+  // Une variété partagée par un autre membre cite parfois son propre fournisseur,
+  // dont l'ancien identifiant est le nom : ce lien ne sort pas de chez lui.
+  const fournisseursVisibles = new Set((data.Fournisseur ?? []).map((f) => f.id))
+  data.Variete = (data.Variete ?? []).map((v) => (v.fournisseurId && !fournisseursVisibles.has(v.fournisseurId) ? { ...v, fournisseurId: null } : v))
 
   // 2) Données owned : filtrées par userId. On retire le champ userId du dump
   //    (réinjecté à l'import avec l'utilisateur cible).

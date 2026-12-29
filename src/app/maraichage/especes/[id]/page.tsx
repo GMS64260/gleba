@@ -626,8 +626,8 @@ export default function EditEspecePage() {
   }
 
   // --- Variétés handlers ---
-  // Créée par l'administration ou déjà au catalogue : vue de toutes les fermes.
-  const varieteOfficielle = editingVariete ? editingVariete.userId == null : session?.user?.role === "ADMIN"
+  // Au catalogue, créée par l'administration ou venue d'un autre membre : elle ne cite que le catalogue.
+  const fournisseursPropresExclus = editingVariete ? editingVariete.userId !== session?.user?.id : session?.user?.role === "ADMIN"
   const resetVarieteForm = () => {
     setVarieteForm(EMPTY_VARIETE_FORM)
     setEditingVariete(null)
@@ -1980,8 +1980,7 @@ export default function EditEspecePage() {
                     )}
                     {([["Mes fournisseurs", true], ["Catalogue Gleba", false]] as const).map(([titre, personnel]) => {
                       const groupe = fournisseurs.filter((f) => f.personnel === personnel)
-                      // Une variété officielle, vue de toutes les fermes, ne cite que le catalogue.
-                      if (groupe.length === 0 || (personnel && varieteOfficielle)) return null
+                      if (groupe.length === 0 || (personnel && fournisseursPropresExclus)) return null
                       return <optgroup key={titre} label={titre}>{groupe.map((f) => <option key={f.id} value={f.id}>{f.nom}</option>)}</optgroup>
                     })}
                   </SelectNatif>

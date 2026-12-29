@@ -25,23 +25,32 @@ ALTER TABLE "fournisseurs"
 -- Reprise. Jusqu'au 2026-11-04, un nom tapé dans une dépense créait une fiche
 -- visible de toutes les fermes (« Jean Martin, voisin, foin »). Ces fiches se
 -- reconnaissent : ni type, ni coordonnées, jamais modifiées ; la reprise du
--- 2026-05-15 y avait seulement recopié le nom comme contact.
+-- 2026-05-15 y avait seulement recopié le nom comme contact. Une ferme qui a
+-- ensuite choisi la sienne pour une variété ou un aliment à elle la garde aussi ;
+-- citée par une entrée du catalogue (sans propriétaire), la fiche reste commune.
 CREATE TEMPORARY TABLE "fournisseurs_nes_de_depenses" ON COMMIT DROP AS
 SELECT f."fournisseur" AS "id",
-       count(DISTINCT d."user_id") AS "comptes",
-       min(d."user_id") AS "compte"
+       count(DISTINCT c."compte") AS "comptes",
+       count(*) FILTER (WHERE c."depense") AS "depenses",
+       count(c."fournisseur") AS "citations",
+       min(c."compte") AS "compte"
   FROM "fournisseurs" f
-  LEFT JOIN "depenses_manuelles" d ON d."fournisseur_id" = f."fournisseur"
+  LEFT JOIN (
+    SELECT "fournisseur_id" AS "fournisseur", "user_id" AS "compte", true AS "depense" FROM "depenses_manuelles"
+    UNION ALL
+    SELECT "fournisseur", "user_id", false FROM "varietes"
+    UNION ALL
+    SELECT "fournisseur", "owner_user_id", false FROM "aliments"
+  ) c ON c."fournisseur" = f."fournisseur"
  WHERE f."type" IS NULL
    AND f."version" = 0
    AND (f."contact" IS NULL OR f."contact" = f."fournisseur")
    AND COALESCE(f."adresse", f."ville", f."code_postal", f."email", f."telephone", f."site_web",
                 f."siret", f."siren", f."tva_intra", f."iban", f."bic", f."rib_cle", f."banque_nom", f."notes") IS NULL
-   AND NOT EXISTS (SELECT 1 FROM "varietes" v WHERE v."fournisseur" = f."fournisseur")
-   AND NOT EXISTS (SELECT 1 FROM "aliments" a WHERE a."fournisseur" = f."fournisseur")
- GROUP BY f."fournisseur";
+ GROUP BY f."fournisseur"
+HAVING count(*) FILTER (WHERE c."fournisseur" IS NOT NULL AND c."compte" IS NULL) = 0;
 
--- Citée par les dépenses d'une seule ferme : la fiche lui revient. Deux graphies
+-- Citée par une seule ferme, dont une dépense au moins : la fiche lui revient. Deux graphies
 -- du même nom dans une ferme (« Super U », « Super-U ») restent deux fiches :
 -- la seconde reçoit une clé distincte plutôt que de bloquer la migration.
 WITH "rendues" AS (
@@ -50,7 +59,7 @@ WITH "rendues" AS (
          row_number() OVER (PARTITION BY n."compte", f."nom_normalise" ORDER BY f."created_at", f."fournisseur") AS "rang"
     FROM "fournisseurs" f
     JOIN "fournisseurs_nes_de_depenses" n ON n."id" = f."fournisseur"
-   WHERE n."comptes" = 1
+   WHERE n."comptes" = 1 AND n."depenses" > 0
 )
 UPDATE "fournisseurs" f
    SET "user_id" = r."compte",
@@ -65,7 +74,7 @@ UPDATE "fournisseurs" f
 UPDATE "fournisseurs" f
    SET "actif" = false
   FROM "fournisseurs_nes_de_depenses" n
- WHERE n."id" = f."fournisseur" AND n."comptes" = 0;
+ WHERE n."id" = f."fournisseur" AND n."citations" = 0;
 
 CREATE INDEX "fournisseurs_user_id_idx" ON "fournisseurs"("user_id");
 CREATE UNIQUE INDEX "fournisseurs_user_nomnorm_key"

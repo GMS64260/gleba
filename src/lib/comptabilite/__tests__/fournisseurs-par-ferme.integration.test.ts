@@ -23,7 +23,9 @@ import { GET as listerAliments, POST as creerAliment } from '@/app/api/elevage/a
 import { GET as listerVarietes, POST as creerVariete } from '@/app/api/varietes/route'
 import { PUT as modifierVariete } from '@/app/api/varietes/[id]/route'
 import { GET as lireEspece } from '@/app/api/especes/[id]/route'
+import { GET as exporterDonnees } from '@/app/api/export/route'
 import { exportAccount, importAccount } from '@/lib/account-transfer'
+import { exporterDonneesTabulaires } from '@/lib/export-tabulaire'
 import { nomEtCleReferentiel, normalizeReferentielKey } from '@/lib/normalize'
 import prisma from '@/lib/prisma'
 
@@ -232,6 +234,44 @@ describe.skipIf(!active)('Fournisseurs propres à chaque ferme, PostgreSQL', () 
     expect(liens.filter((l) => l.fournisseurId === copie.id)).toHaveLength(2)
     expect(liens.filter((l) => l.fournisseurId === ficheA)).toHaveLength(0)
     expect(await prisma.fournisseur.findUniqueOrThrow({ where: { id: ficheA } })).toMatchObject({ userId: a })
+  })
+
+  it('les exports d’une autre ferme portent la variété partagée, sans le fournisseur de son auteur', async () => {
+    // Avant le 2026-12-29 l'identifiant était le nom : c'est lui qui sortirait.
+    const nom = `Jean Fictif, foin ${marque}`
+    await prisma.fournisseur.create({ data: { id: nom, ...nomEtCleReferentiel(nom), userId: a } })
+    const { id } = await prisma.variete.findFirstOrThrow({ where: { userId: a, especeId } })
+    await prisma.variete.update({ where: { id }, data: { fournisseurId: nom } })
+    entrer(b)
+    const sauvegarde = await exportAccount(b)
+    expect((sauvegarde.data.Variete as { id: string }[]).find((v) => v.id === id)).toMatchObject({ fournisseurId: null })
+    expect(JSON.stringify(sauvegarde)).not.toContain(nom)
+    const donnees = await (await exporterDonnees(requete('/api/export'))).text()
+    expect(donnees).toContain(`Variété ${marque}`)
+    expect(donnees).not.toContain(nom)
+    // Son auteur, lui, le garde.
+    expect((await exportAccount(a)).data.Variete.find((v) => v.id === id)).toMatchObject({ fournisseurId: nom })
+    await prisma.variete.update({ where: { id }, data: { fournisseurId: ficheA } })
+    await prisma.fournisseur.delete({ where: { id: nom } })
+  })
+
+  it('l’export en tableur contient le carnet de la ferme, pas le catalogue', async () => {
+    const { fichiers } = await exporterDonneesTabulaires(a)
+    expect(fichiers.find((f) => f.modele === 'Fournisseur')).toMatchObject({ fichier: 'fournisseurs.csv', lignes: await prisma.fournisseur.count({ where: { userId: a } }) })
+  })
+
+  it('restaure deux fournisseurs dont le nom n’est qu’un signe', async () => {
+    const sauvegarde = JSON.parse(JSON.stringify(await exportAccount(b)))
+    const [fiche] = sauvegarde.data.Fournisseur.filter((f: { userId: string | null }) => f.userId === b)
+    sauvegarde.data.Fournisseur = ['-', '—'].map((nom) => ({ ...fiche, id: `${nom}${marque}`, nom, nomNormalise: '' }))
+    sauvegarde.data.Aliment = []
+    const cible = await membre()
+    sauvegarde.data.DepenseManuelle = []
+    sauvegarde.data.Variete = [{ ...sauvegarde.data.Variete[0], id: `perso-${marque}`, nom: `Perso ${marque}`, nomNormalise: `perso ${marque}`, userId: b, partageCommunaute: false, fournisseurId: `-${marque}` },
+      { ...sauvegarde.data.Variete[0], id: `perso2-${marque}`, nom: `Perso2 ${marque}`, nomNormalise: `perso2 ${marque}`, userId: b, partageCommunaute: false, fournisseurId: `—${marque}` }]
+    await expect(importAccount(cible, sauvegarde)).resolves.toBeTruthy()
+    const noms = (await prisma.fournisseur.findMany({ where: { userId: cible } })).map((f) => f.nom).sort()
+    expect(noms).toEqual(['-', '—'].sort())
   })
 
   it('lit une sauvegarde d’avant les fiches par ferme (sans nom ni propriétaire), sans rien ajouter au catalogue', async () => {
