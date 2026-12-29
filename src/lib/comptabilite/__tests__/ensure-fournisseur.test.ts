@@ -5,7 +5,7 @@ vi.mock('@/lib/prisma', () => ({ default: {} }))
 import { normalizeReferentielKey } from '@/lib/normalize'
 import { ensureFournisseurForUser } from '../ensure-fournisseur'
 
-type Fiche = { id: string; nom: string; userId: string | null }
+type Fiche = { id: string; nom: string; userId: string | null; actif?: boolean }
 
 /**
  * Le filtre d'accès (`whereFournisseurAccessible`) est éprouvé sur une vraie
@@ -16,7 +16,7 @@ function base(fiches: Fiche[]) {
   return {
     fournisseur: {
       findMany: vi.fn(async ({ where }: { where: { nomNormalise: string } }) =>
-        fiches.filter((f) => normalizeReferentielKey(f.nom) === where.nomNormalise)),
+        fiches.filter((f) => normalizeReferentielKey(f.nom) === where.nomNormalise).map((f) => ({ actif: true, ...f }))),
       findFirst: vi.fn(async ({ where }: { where: { id: string } }) => fiches.find((f) => f.id === where.id) ?? null),
       create: vi.fn(),
     },
@@ -34,6 +34,15 @@ describe('ensureFournisseurForUser', () => {
   it('préfère la fiche de la ferme à celle du catalogue qui porte le même nom', async () => {
     const db = base([kokopelli, { id: 'cuid-2', nom: 'KOKOPELLI', userId: 'compte-a' }])
     expect(await ensureFournisseurForUser('compte-a', { nom: 'Kokopelli' }, db as never)).toBe('cuid-2')
+  })
+
+  it('préfère la fiche active du catalogue à la copie que la ferme a désactivée, quel que soit leur ordre', async () => {
+    const copie: Fiche = { id: 'cuid-3', nom: 'Kokopelli', userId: 'compte-a', actif: false }
+    for (const fiches of [[copie, kokopelli], [kokopelli, copie]]) {
+      expect(await ensureFournisseurForUser('compte-a', { nom: 'Kokopelli' }, base(fiches) as never)).toBe('Kokopelli')
+    }
+    // Sans homonyme actif, la fiche désactivée de la ferme reste la bonne.
+    expect(await ensureFournisseurForUser('compte-a', { nom: 'Kokopelli' }, base([copie]) as never)).toBe('cuid-3')
   })
 
   it('ne crée jamais de fiche pour un nom inconnu : la dépense garde le nom saisi', async () => {

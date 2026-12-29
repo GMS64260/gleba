@@ -5,3 +5,6 @@ export class ErreurElevage extends Error {
     this.name = 'ErreurElevage'
   }
 }
+
+/** Vente réglée puis remboursée en entier : l'écran demande si l'animal, ou la marchandise, est revenu. */
+export const CODE_RETOUR_A_CONFIRMER = 'RETOUR_A_CONFIRMER'

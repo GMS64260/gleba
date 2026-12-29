@@ -40,11 +40,12 @@ import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecri
 import { ReglementVenteError } from '@/lib/comptabilite/reglement-vente'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
 import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { montantExigible } from '@/lib/comptabilite/montant-exigible'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
-import { verifierPointageDetaille } from '@/lib/comptabilite/suivi-reglement-source'
+import { suiviReglementActif, verifierPointageDetaille } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
-import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { CODE_RETOUR_A_CONFIRMER, ErreurElevage } from '@/lib/elevage/erreurs'
 import { jourChange } from '@/lib/elevage/chronologie'
 import { MESSAGE_VENTE_FUTURE, venteTropEnAvance } from '@/lib/interventions/date-realisee'
 import { corpsLaitIndisponible, estVenteEnLitres, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
@@ -193,7 +194,8 @@ async function creer(request: NextRequest) {
     let notes = parsed.data.notes ?? null
     // Au centime : 0,347 kg × 24,90 € donnait 8,6403 €, repris tel quel par le
     // miroir, le KPI et la facture alors que le FEC arrondit ligne à ligne.
-    const prixTotal = arrondiEuros(quantite * prixUnitaire)
+    // Au franc en francs Pacifique.
+    const prixTotal = await montantExigible(session.user.id, quantite * prixUnitaire)
 
     // Ticket cms1vqsqu — vente d'animal vivant à 0 € sans garde-fou.
     // La validation stricte n'est appliquée QUE si le body porte le marqueur
@@ -501,6 +503,8 @@ async function creer(request: NextRequest) {
   }
 }
 
+const VENTE_REGLEE = 'Cette vente a des paiements enregistrés. Dans Règlements, notez le remboursement du client, ou annulez le paiement saisi par erreur. La vente pourra ensuite être annulée.'
+
 export async function DELETE(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -538,7 +542,18 @@ export async function DELETE(request: NextRequest) {
         const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId, searchParams.get('prudent') === '1')
         if (!liee.ok) return liee
       }
-      await deleteAutoEntry('vente_produit', existing.id, 'vente', session.user.id, tx)
+      // Vente réglée puis entièrement remboursée : elle s'annule si le retour est
+      // confirmé, et ses paiements restent au journal (FB-0GSK8S).
+      const remboursementConfirme = searchParams.get('retour') === '1'
+      const suivi = courante.factureId ? null : await suiviReglementActif(tx, session.user.id, cleSourceReglement('vente', 'vente_produit', existing.id))
+      if (suivi && suivi.regle > 0) throw new ErreurElevage(VENTE_REGLEE)
+      if (suivi && !remboursementConfirme) throw new ErreurElevage(
+        courante.type === 'animal_vivant'
+          ? 'Le client a été remboursé en entier. Confirmez le retour de l’animal pour annuler la vente.'
+          : 'Le client a été remboursé en entier. Confirmez le retour de la marchandise pour annuler la vente.',
+        409, CODE_RETOUR_A_CONFIRMER,
+      )
+      await deleteAutoEntry('vente_produit', existing.id, 'vente', session.user.id, tx, { remboursementConfirme })
 
       // Soft-delete : marquer comme annule au lieu de supprimer
       await tx.venteProduit.update({
@@ -599,7 +614,7 @@ export async function DELETE(request: NextRequest) {
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
-    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof StockOeufsVenteError) {
       return NextResponse.json({ error: error.message }, { status: error.status })
@@ -727,7 +742,8 @@ export async function PATCH(request: NextRequest) {
       const pu = updateData.prixUnitaire ?? existing.prixUnitaire
       // Quantité et prix renvoyés inchangés par le formulaire : le total déjà
       // enregistré (et facturé, encaissé) reste le sien (FB-5WCAQ8).
-      updateData.prixTotal = arrondiEuros(q === existing.quantite && pu === existing.prixUnitaire ? existing.prixTotal : q * pu)
+      updateData.prixTotal = q === existing.quantite && pu === existing.prixUnitaire ? arrondiEuros(existing.prixTotal)
+        : await montantExigible(session.user.id, q * pu, { sourceType: 'vente_produit', id: existing.id, factureId: existing.factureId })
     }
     // Mêmes gardes que le POST, sur les valeurs finales : le PATCH acceptait
     // une quantité de 3 pour UN animal vivant (recette triplée, une seule tête

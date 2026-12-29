@@ -18,6 +18,7 @@ import { chargerHistoriqueRegimeTva, regimeTvaAu } from './regime-tva-historique
 import { schemaContexteFiscal } from './schema-contexte-fiscal'
 import { repartirVentesEnLigne } from './ventes-en-ligne'
 import { ateliersDeFacture, ateliersDeVente } from './ventilation-revenus'
+import { ventilerTTC } from './ventilation-ttc'
 import { repartirMouvements, type EtatTaxe, type MouvementRecette, type NatureMouvement, type PieceReglee } from './journal-encaissements'
 
 /** Argent déplacé entre deux poches de la ferme : ni recette ni dépense. */
@@ -134,7 +135,7 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
   })).map((c) => [c.id, c.clientNom]))
 
   // ─── Ce que chaque pièce dit d'elle-même ──────────────────────────────
-  const taxeDeVente = (v: Vente): { taxe: number | null; etatTaxe: EtatTaxe } => {
+  const taxeDeVente = (v: Pick<Vente, 'date' | 'montantTVA' | 'sourceType' | 'auto' | 'tvaInferee'>): { taxe: number | null; etatTaxe: EtatTaxe } => {
     const fige = schemaContexteFiscal.safeParse((v as { contexteFiscal?: unknown }).contexteFiscal)
     const regime = fige.success ? fige.data.regimeTva : regimeAu(v.date)
     // Les taux de la TGC ne sont pas gérés : ne rien affirmer.
@@ -160,6 +161,14 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
     client: v.clientNom || (v.client?.userId === userId ? v.client.nom : null) || (v.sourceId != null ? commandes.get(v.sourceId) ?? null : null),
     acompte: estAcompteReservation(v),
   })
+  // Vente d'élevage rendue et remboursée : son écriture a disparu, elle dit encore d'où venait l'argent (FB-0GSK8S).
+  const sansPiece = dossiers.flatMap((d) => (factureDuDossier(d) || d.cibles.some((c) => parCle.has(c.cle)) ? [] : d.cibles.filter((c) => c.type === 'VenteProduit').map((c) => Number(c.reference))))
+  const rendues = new Map((sansPiece.length ? await prisma.venteProduit.findMany({ where: { userId, id: { in: sansPiece }, annule: true } }) : []).map((v) => [v.id, v]))
+  const ficheRendue = (v: { date: Date; prixTotal: number; tauxTVA: number; type: string; description: string | null; client: string | null }): Fiche => ({
+    ttc: enCentimes(v.prixTotal), ...taxeDeVente({ date: v.date, montantTVA: ventilerTTC(v.prixTotal, v.tauxTVA).montantTVA, sourceType: 'vente_produit', auto: true, tvaInferee: false }),
+    ateliers: enParts([{ module: 'elevage', montant: v.prixTotal }]), piece: '', jourPiece: jourCivilStocke(v.date), origine: 'Vente d’élevage annulée',
+    libelle: v.description || 'Vente ' + v.type, client: v.client, acompte: false,
+  })
   const ficheFacture = (f: Facture): Fiche => ({
     ttc: enCentimes(f.totalTTC), taxe: enCentimes(taxesFactures.get(f.id) ?? 0), etatTaxe: 'connue', ateliers: enParts(ateliersDeFacture(f), f.lignesRangees), unite: uniteDe(monnaieFacture(f.emetteurSnapshot, f.date)),
     piece: f.numero, jourPiece: jourCivilStocke(f.date), origine: 'Facture', libelle: f.objet || 'Facture ' + f.numero, client: f.clientNom, acompte: f.type === 'acompte',
@@ -179,7 +188,8 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
     const cible = factureDuDossier(d)
     const facture = cible ? parFacture.get(Number(cible.reference)) : undefined
     const vente = facture ? undefined : d.cibles.map((c) => parCle.get(c.cle)).find((v) => v)
-    const lue = facture ? ficheFacture(facture) : vente ? ficheVente(vente) : null
+    const rendue = facture || vente ? undefined : d.cibles.map((c) => (c.type === 'VenteProduit' ? rendues.get(Number(c.reference)) : undefined)).find((v) => v)
+    const lue = facture ? ficheFacture(facture) : vente ? ficheVente(vente) : rendue ? { ...ficheRendue(rendue), unite: uniteDe(d.devise) } : null
     const fiche: Fiche = lue ? { ...lue, piece: lue.piece || pieceDuDossier(d) } : {
       ttc: entierCentimes(d.montantReferenceCentimes), taxe: null, etatTaxe: 'inconnue', ateliers: [],
       piece: pieceDuDossier(d), jourPiece: jourCivilStocke(d.datePiece), origine: 'Pièce supprimée', libelle: d.libelle, client: d.tiers, acompte: false,

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   enregistrerArrosageMesure: vi.fn(),
   annulerArrosageCultures: vi.fn(),
   annulerArrosageMesure: vi.fn(),
+  culturesEncoreEnPlace: vi.fn(async (_userId: string, ids: number[]) => ({ connues: ids.length, ids })),
 }))
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -22,6 +23,8 @@ vi.mock('@/lib/irrigation-recording', () => ({
   annulerArrosageCultures: mocks.annulerArrosageCultures,
   annulerArrosageMesure: mocks.annulerArrosageMesure,
   supprimerArrosageNote: vi.fn(),
+  culturesEncoreEnPlace: mocks.culturesEncoreEnPlace,
+  CODE_CULTURE_PLUS_EN_PLACE: 'CULTURE_PLUS_EN_PLACE',
 }))
 
 import { AccesServiceRefuse } from '@/lib/abonnement/serveur'

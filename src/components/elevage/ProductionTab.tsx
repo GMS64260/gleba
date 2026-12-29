@@ -71,6 +71,7 @@ import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/ho
 import { libellePondeuses, oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
 import { confirmDialog } from "@/lib/global-dialog"
+import { CODE_RETOUR_A_CONFIRMER } from "@/lib/elevage/erreurs"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { symboleDevise, formatMontantDevise, demainLocalISO, todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { estAbattable, motifCarcasseTropLourde } from '@/lib/elevage/abattage-regles'
@@ -1590,17 +1591,32 @@ function VentesSubTab({ year }: { year?: number } = {}) {
     }
   }
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (vente: Vente) => {
     if (!(await confirmDialog("Supprimer cette vente ?"))) return
+    const animal = vente.type === "animal_vivant"
+    const supprimer = async (suite = "") => {
+      const res = await fetch(`/api/elevage/ventes?id=${vente.id}${suite}`, { method: 'DELETE' })
+      return { res, p: await res.json().catch(() => null) }
+    }
     try {
-      const res = await fetch(`/api/elevage/ventes?id=${id}`, { method: 'DELETE' })
+      let { res, p } = await supprimer()
+      // Payée puis remboursée en entier : le retour se confirme, il ne se déduit pas du remboursement.
+      const retour = res.status === 409 && p?.code === CODE_RETOUR_A_CONFIRMER
+      if (retour) {
+        const confirme = await confirmDialog(
+          `Le client a été remboursé en entier. ${animal ? "L’animal redevient présent dans le cheptel" : "La marchandise revient en stock"} et la vente sort des revenus. Les paiements et le remboursement restent dans vos comptes.`,
+          { title: animal ? "L’animal est-il revenu ?" : "La marchandise est-elle revenue ?", confirmLabel: "Oui, annuler la vente", cancelLabel: "Garder la vente", variant: "warning" },
+        )
+        if (!confirme) return
+        ;({ res, p } = await supprimer("&retour=1"))
+      }
       if (res.ok) {
         // `info` : le fromage rendu est encore en affinage, il reste à le marquer prêt.
-        const p = await res.json().catch(() => null)
-        toast({ title: "Vente supprimée", description: p?.info })
+        toast({ title: retour ? "Vente annulée" : "Vente supprimée", description: p?.info ?? (retour ? "Les paiements et le remboursement sont conservés." : undefined) })
+        // L'animal revenu se propose de nouveau à la vente : sa liste sera rechargée.
+        if (animal) setAnimauxDemandes(false)
         fetchData()
       } else {
-        const p = await res.json().catch(() => null)
         toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de supprimer la vente" })
       }
     } catch {
@@ -1851,7 +1867,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                         {vente.factureId ? <Link href={`/comptabilite/factures?id=${vente.factureId}`} className="text-xs underline">Suivre la facture</Link> : <Button variant="ghost" size="sm" onClick={() => handleEdit(vente)} title="Modifier" aria-label={`Modifier ${sujetVente(vente)}`} className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>}
-                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleDelete(vente.id)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer ${sujetVente(vente)}`}>&times;</Button>
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleDelete(vente)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer ${sujetVente(vente)}`}>&times;</Button>
                       </div>
                     </TableCell>
                   </TableRow>

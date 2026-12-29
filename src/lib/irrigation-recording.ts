@@ -2,12 +2,32 @@ import prisma from "@/lib/prisma"
 import type { Prisma } from "@prisma/client"
 import { arrondirLitres, litresEnregistrables } from '@/lib/irrigation/quantite-versee'
 import { irrigationCache } from "@/lib/irrigation-cache"
-import { cultureIrrigationDemarreeWhere } from "@/lib/irrigation-eligibility"
+import { cultureIrrigationDemarreeWhere, cultureIrrigationEstDemarree } from "@/lib/irrigation-eligibility"
 import { idsAExpirer } from "@/lib/irrigation-peremption"
 import { whereArrosageNote } from "@/lib/irrigation/arrosages-notes"
 
 /** Deux « Noter » à moins de 10 minutes d'écart sont un seul arrosage. */
 export const FENETRE_DOUBLON_MS = 10 * 60_000
+
+/** Arrosage noté depuis une liste d'avant l'annulation ou la fin de la culture (FB-BM5XD9). */
+export const CODE_CULTURE_PLUS_EN_PLACE = "CULTURE_PLUS_EN_PLACE"
+
+/**
+ * Parmi ces cultures, celles qui sont encore semées ou plantées, au moment de
+ * noter. La liste affichée peut dater d'avant une annulation : sans ce contrôle,
+ * une laitue redevenue « planifiée » recevait un arrosage.
+ */
+export async function culturesEncoreEnPlace(userId: string, cultureIds: unknown[]): Promise<{ connues: number; ids: number[] }> {
+  const demandees = Array.from(new Set(cultureIds.filter((id): id is number => Number.isInteger(id) && Number(id) > 0)))
+  const cultures = demandees.length
+    ? await prisma.culture.findMany({
+        where: { userId, id: { in: demandees } },
+        select: { id: true, terminee: true, semisFait: true, plantationFaite: true },
+      })
+    : []
+  const enPlace = new Set(cultures.filter((c) => c.terminee === null && cultureIrrigationEstDemarree(c)).map((c) => c.id))
+  return { connues: cultures.length, ids: demandees.filter((id) => enPlace.has(id)) }
+}
 
 interface EnregistrerArrosageParams {
   userId: string

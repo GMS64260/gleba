@@ -171,6 +171,27 @@ describe.skipIf(!BASE_JETABLE)('clôture d’un exercice', () => {
     expect([fec.includes('120,00'), (await fecTexte(2025)).includes('130,00')]).toEqual([true, true])
   })
 
+  it('une année qui n’a que des amortissements ou une variation de stock se clôt aussi (FB-65RVWU)', async () => {
+    const aClore = async () => (await appeler(lister, C)).data.aClore
+    const inventorier = (date: string, quantite: number) => prisma.inventaireStock.create({ data: { userId, date: jour(date), statut: 'valide', valideLe: jour(date), lignes: [{ cle: 'libre:foin', categorie: 'Fourrages', famille: 'approvisionnement', atelier: 'elevage', nom: 'Foin', unite: 'botte', releve: null, compte: quantite, cout: 1, methode: 'achat', accepte: false, traitement: 'stock', note: '' }] } })
+    expect(await aClore()).toEqual([])
+    // Premier inventaire : il ouvre les stocks, sans écriture.
+    await inventorier('2024-12-31', 38)
+    expect(await aClore()).toEqual([])
+    await inventorier('2025-12-31', 35)
+    expect(await aClore()).toEqual([2025])
+    await prisma.inventaireStock.deleteMany({ where: { userId } })
+    // Repris au soir du 31 décembre 2024 : l'usure de 2024 est déjà dans la reprise.
+    await enregistrerImmobilisation(userId, null, null, { libelle: 'Matériel', nature: 'materiel', depenseId: null, montant: 4800, dateAcquisition: '2024-01-01', miseEnService: '2024-01-01', dureeMois: 60, reprise: { au: '2024-12-31', amorti: 960 }, ateliers: [{ atelier: 'autre', part: 100 }], notes: null })
+    expect(await aClore()).toEqual([2025])
+    // Un terrain ne s'use pas, et une serre achetée en 2023 ne s'use qu'une fois en service.
+    await enregistrerImmobilisation(userId, null, null, { libelle: 'Pré', nature: 'terrain', depenseId: null, montant: 9000, dateAcquisition: '2010-03-01', miseEnService: '2010-03-01', dureeMois: null, reprise: null, ateliers: [{ atelier: 'autre', part: 100 }], notes: null })
+    await enregistrerImmobilisation(userId, null, null, { libelle: 'Serre', nature: 'materiel', depenseId: null, montant: 1200, dateAcquisition: '2023-10-01', miseEnService: '2026-01-01', dureeMois: 60, reprise: null, ateliers: [{ atelier: 'autre', part: 100 }], notes: null })
+    expect(await aClore()).toEqual([2025])
+    await cloreAnnee(2025)
+    expect((await appeler(lister, C)).data).toMatchObject({ aClore: [], clotures: [{ annee: 2025, resultat: -960 }] })
+  })
+
   it('les années se closent dans l’ordre et se rouvrent à rebours', async () => {
     await vendre({ date: '2024-06-01', montant: 40 }); await vendre()
     expect((await appeler(lister, C)).data.aClore).toEqual([2025, 2024])

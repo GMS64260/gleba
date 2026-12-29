@@ -112,3 +112,8 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
   }
   return marquerArticlesBloques(db, userId, articles, maintenant)
 }
+
+/** Catalogue d'un bon ou d'une facture. La variante privée y garde, bloquées et avec leur motif, les récoltes sous délai (FB-7WSA29). */
+export function chargerCatalogueDocument(userId: string, db: DbStockCommercial = prisma, maintenant = new Date()): Promise<ArticleStockCommercial[]> {
+  return chargerCatalogueStock(userId, db, maintenant)
+}

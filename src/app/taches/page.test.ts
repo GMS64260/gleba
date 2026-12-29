@@ -101,3 +101,20 @@ describe("Tâches : récolte notée", () => {
     expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Récolte enregistrée" }))
   })
 })
+
+describe("Tâches : arrosage d'une culture qui n'est plus en place", () => {
+  it("dit le refus, referme la saisie et relit la liste (FB-BM5XD9)", async () => {
+    lecture = () => Response.json(taches({ irrigation: [{
+      cle: "planche:p1", plancheRefId: "p1", plancheNom: "B4", ilot: null, cultureIds: [12], especes: "Laitue", urgence: "haute", raison: "Déficit de 18 mm.", sousAbri: false, litresParM2: 4, surfaceM2: 10,
+    }] }))
+    render(React.createElement(TachesPage))
+    await screen.findByText("B4")
+    await cliquer(/^Noter/)
+    lecture = () => Response.json(taches())
+    marquer = () => Response.json({ error: "Cette culture n’est plus en place : l’arrosage n’a pas été noté.", code: "CULTURE_PLUS_EN_PLACE" }, { status: 409 })
+    await cliquer("Quantité inconnue")
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "destructive", description: expect.stringContaining("plus en place") })))
+    await waitFor(() => expect(screen.queryByText("B4")).toBeNull())
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+})

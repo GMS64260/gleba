@@ -29,6 +29,7 @@ vi.mock('@/lib/prisma', () => {
   }
   return { default: {
     venteProduit: { findFirst: m.venteAvant },
+    exploitation: { findUnique: async () => ({ devise: 'EUR' }) }, venteManuelle: { findMany: async () => [] }, cibleReglement: { findMany: async () => [] },
     soinAnimal: { findMany: m.soins },
     $transaction: (fn: (t: typeof tx) => unknown) => fn(tx),
   } }

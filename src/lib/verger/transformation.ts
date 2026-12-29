@@ -153,7 +153,7 @@ export async function listerLotsTransformes(userId: string) {
     },
   })
   const verdicts = await chargerVerdictsDarTransformes(prisma, userId, lots.map(l => l.id))
-  return lots.map(({ _count, mouvements: pertes, ...lot }) => ({ ...lot, pertes, annulable: _count.mouvements === 0, warnings: verdicts.get(lot.id)?.avertissements ?? [] }))
+  return lots.map(({ _count, mouvements: pertes, ...lot }) => ({ ...lot, pertes, annulable: _count.mouvements === 0, warnings: verdicts.get(lot.id)?.avertissements ?? [], bloque: verdicts.get(lot.id)?.niveau === 'bloquant' }))
 }
 
 /**

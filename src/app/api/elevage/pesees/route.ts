@@ -3,7 +3,9 @@
  * GET ?animalId=  → historique + GMQ ; POST ; DELETE?id=
  * Le poids était jusqu'ici un champ unique écrasé (Animal.poidsActuel) → aucune
  * courbe de croissance. On historise, on calcule le GMQ (gain moyen quotidien)
- * entre pesées, et on maintient Animal.poidsActuel = dernière pesée.
+ * entre pesées, et une nouvelle dernière pesée devient Animal.poidsActuel.
+ * Un poids saisi à la main sur la fiche n'est pas une pesée : celle qui le
+ * remplace le retient (`poidsFicheAvant`) et le rend si on la retire (FB-PGZ8LN).
  * Scopé userId ; appartenance de l'animal validée à l'écriture.
  */
 
@@ -30,20 +32,32 @@ async function animalPossede(userId: string, animalId: number): Promise<boolean>
   return !!a
 }
 
-// Recale Animal.poidsActuel sur la pesée la plus récente (ou null si plus aucune).
-async function majPoidsActuel(tx: Prisma.TransactionClient, userId: string, animalId: number) {
-  const derniere = await tx.pesee.findFirst({
-    // Jamais une pesée datée après aujourd'hui (saisies antérieures au refus ci-dessous).
-    where: { userId, animalId, date: { lte: finJourCivil(new Date()) } },
-    orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-    select: { poidsKg: true },
-  })
-  await tx.animal.updateMany({
-    where: { id: animalId, userId },
-    // Le poids figure dans le formulaire de l'animal : sa version avance.
-    data: { poidsActuel: derniere ? derniere.poidsKg : null, ...INCREMENT_VERSION },
-  })
+type Suivi = { userId: string; animalId: number }
+
+/** Pesée la plus récente : elle donne le poids courant de l'animal. */
+const dernierePesee = (tx: Prisma.TransactionClient, { userId, animalId }: Suivi) => tx.pesee.findFirst({
+  // Jamais une pesée datée après aujourd'hui (saisies antérieures au refus ci-dessous).
+  where: { userId, animalId, date: { lte: finJourCivil(new Date()) } },
+  orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+  select: { id: true, poidsKg: true },
+})
+
+const peseeSuivante = (tx: Prisma.TransactionClient, suivi: Suivi, p: { date: Date; createdAt: Date }) => tx.pesee.findFirst({
+  where: { ...suivi, OR: [{ date: { gt: p.date } }, { date: p.date, createdAt: { gt: p.createdAt } }] },
+  orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+  select: { id: true, poidsFicheAvant: true },
+})
+
+/** Poids de la fiche et dernière pesée, l'animal verrouillé : deux saisies simultanées se suivent. */
+async function etatPoids(tx: Prisma.TransactionClient, suivi: Suivi) {
+  await tx.$queryRaw`SELECT id FROM animaux WHERE id = ${suivi.animalId} AND user_id = ${suivi.userId} FOR UPDATE`
+  const animal = await tx.animal.findFirst({ where: { id: suivi.animalId, userId: suivi.userId }, select: { poidsActuel: true } })
+  return { poids: animal?.poidsActuel ?? null, derniere: await dernierePesee(tx, suivi) }
 }
+
+// Le poids figure dans le formulaire de l'animal : sa version avance.
+const ecrirePoids = (tx: Prisma.TransactionClient, { userId, animalId }: Suivi, poidsActuel: number | null) =>
+  tx.animal.updateMany({ where: { id: animalId, userId }, data: { poidsActuel, ...INCREMENT_VERSION } })
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -107,11 +121,20 @@ async function creer(request: NextRequest) {
     const avantNaissance = animal ? motifPeseeAvantNaissance(d.date, animal) : null
     if (avantNaissance) return NextResponse.json({ error: avantNaissance, champ: 'date' }, { status: 422 })
     const pesee = await prisma.$transaction(async (tx) => {
-      const saved = await tx.pesee.create({
-        data: { userId: session.user.id, animalId: d.animalId, date: d.date, poidsKg: d.poidsKg, notes: d.notes ?? null },
-      })
-      await majPoidsActuel(tx, session.user.id, d.animalId)
-      return saved
+      const suivi = { userId: session.user.id, animalId: d.animalId }
+      const avant = await etatPoids(tx, suivi)
+      const saved = await tx.pesee.create({ data: { ...suivi, date: d.date, poidsKg: d.poidsKg, notes: d.notes ?? null } })
+      if ((await dernierePesee(tx, suivi))?.id !== saved.id) {
+        // Une pesée ancienne, saisie après coup, ne change pas le poids courant. Elle
+        // reprend le poids de fiche que retenait la suivante, qui la remplace désormais.
+        const suivante = await peseeSuivante(tx, suivi, saved)
+        if (!suivante || suivante.poidsFicheAvant === null) return saved
+        await tx.pesee.update({ where: { id: suivante.id }, data: { poidsFicheAvant: null } })
+        return tx.pesee.update({ where: { id: saved.id }, data: { poidsFicheAvant: suivante.poidsFicheAvant } })
+      }
+      await ecrirePoids(tx, suivi, saved.poidsKg)
+      if (avant.poids === null || avant.poids === avant.derniere?.poidsKg) return saved
+      return tx.pesee.update({ where: { id: saved.id }, data: { poidsFicheAvant: avant.poids } })
     })
     return NextResponse.json({ data: pesee }, { status: 201 })
   } catch (err) {
@@ -126,11 +149,25 @@ export async function DELETE(request: NextRequest) {
   const { searchParams } = new URL(request.url)
   const id = searchParams.get('id')
   if (!id) return NextResponse.json({ error: 'ID requis' }, { status: 400 })
-  const existing = await prisma.pesee.findFirst({ where: { id, userId: session.user.id }, select: { id: true, animalId: true } })
+  const existing = await prisma.pesee.findFirst({ where: { id, userId: session.user.id }, select: { animalId: true } })
   if (!existing) return NextResponse.json({ error: 'Pesée introuvable' }, { status: 404 })
   await prisma.$transaction(async (tx) => {
+    const suivi = { userId: session.user.id, animalId: existing.animalId }
+    const avant = await etatPoids(tx, suivi)
+    const retiree = await tx.pesee.findFirst({ where: { id, ...suivi } })
+    if (!retiree) return // retirée entre-temps par un autre écran
     await tx.pesee.delete({ where: { id } })
-    await majPoidsActuel(tx, session.user.id, existing.animalId)
+    if (avant.derniere?.id !== id) {
+      // La pesée suivante remplace désormais ce que celle-ci avait remplacé.
+      const suivante = retiree.poidsFicheAvant === null ? null : await peseeSuivante(tx, suivi, retiree)
+      if (suivante && suivante.poidsFicheAvant === null) {
+        await tx.pesee.update({ where: { id: suivante.id }, data: { poidsFicheAvant: retiree.poidsFicheAvant } })
+      }
+      return
+    }
+    // Un poids saisi depuis sur la fiche n'appartient pas à cette pesée.
+    if (avant.poids !== retiree.poidsKg) return
+    await ecrirePoids(tx, suivi, retiree.poidsFicheAvant ?? (await dernierePesee(tx, suivi))?.poidsKg ?? null)
   })
   return NextResponse.json({ success: true })
 }

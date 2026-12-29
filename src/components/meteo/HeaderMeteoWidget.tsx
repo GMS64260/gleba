@@ -88,6 +88,10 @@ function HeaderMeteoWidgetInterne({ showLune = false }: { showLune?: boolean }) 
     // cours, qui pouvait sinon arriver après la suivante et l'écraser.
     const controller = new AbortController()
     const { signal } = controller
+    // Le relevé affiché est celui de la parcelle quittée : sous le nom de la
+    // nouvelle, il lui prêtait la température d'une autre (FB-GLEXU9).
+    setMeteo(null)
+    setLoading(true)
     async function load() {
       try {
         const carteRes = await fetch("/api/carte", { signal })

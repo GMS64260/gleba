@@ -3,7 +3,8 @@ import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { CHAMPS_HORS_FICHE, FicheModifieeAilleurs, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
-import { arrondiCentimes, arrondiEuros, prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
+import { arrondiDevise, prixUnitaireDuMontant, totalDeVente } from '@/lib/comptabilite/arrondi'
+import { deviseDeLaVente } from '@/lib/comptabilite/montant-exigible'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
@@ -440,15 +441,19 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         // Une correction du PU recalcule le total ; un total seul déduit le PU.
         // D394 — le total s'enregistre au centime (2,5 × 4,27 = 10,68, pas
         // 10,675) : l'écran, la recette et le FEC lisent le même montant.
-        prixTotal = arrondiEuros(body.prixTotal != null ? donnees.prixTotal! :
-          body.prixKg != null || existing.prixTotal == null || reliquat > 0
-            ? quantiteVendue * (donnees.prixKg ?? 0) : existing.prixTotal)
+        // Au franc en francs Pacifique (FB-GVJI13), sauf une vente déjà enregistrée
+        // dont le prix ne change pas : corriger sa note ne touche pas son montant.
+        const prixInchange = existing.statut === 'vendu' && existing.prixTotal != null && body.prixTotal == null && body.prixKg == null && !(reliquat > 0)
+        const devise = prixInchange ? null : await deviseDeLaVente(userId, existing.statut === 'vendu' ? { sourceType: 'recolte', id: recolteId, factureId: existing.factureId } : null)
+        const totalRecu = body.prixTotal != null ? donnees.prixTotal
+          : body.prixKg != null || existing.prixTotal == null || reliquat > 0 ? null : existing.prixTotal
+        prixTotal = totalDeVente(quantiteVendue, totalRecu, body.prixTotal != null && body.prixKg == null ? null : donnees.prixKg, devise)
         prixKg = body.prixKg != null ? donnees.prixKg! : body.prixTotal != null
-          ? prixUnitaireDuMontant(quantiteVendue, prixTotal, existing.prixKg) : existing.prixKg ?? prixTotal / quantiteVendue
+          ? prixUnitaireDuMontant(quantiteVendue, prixTotal, existing.prixKg, devise) : existing.prixKg ?? prixTotal / quantiteVendue
         if (!(Number.isFinite(prixTotal) && prixTotal > 0 && Number.isFinite(prixKg) && prixKg > 0)) {
           return refuser('Indiquez un montant de vente strictement positif.', 400, { champ: 'prixTotal' })
         }
-        if (arrondiCentimes(quantiteVendue * prixKg) !== arrondiCentimes(prixTotal)) {
+        if (!prixInchange && arrondiDevise(quantiteVendue * prixKg, devise) !== prixTotal) {
           return refuser('Le prix total doit correspondre à la quantité vendue multipliée par le prix unitaire.', 400, { champ: 'prixTotal' })
         }
         Object.assign(updateData, { prixTotal, prixKg })

@@ -51,6 +51,7 @@ vi.mock("@/lib/prisma", () => {
     default: {
       recolte: { findUnique: mocks.recolteFindUnique },
       culture: { findUnique: mocks.cultureFindUnique },
+      exploitation: { findUnique: async () => ({ devise: "EUR" }) }, venteManuelle: { findMany: async () => [] }, cibleReglement: { findMany: async () => [] },
       produitBoutique: { findFirst: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0) },
       $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
     },

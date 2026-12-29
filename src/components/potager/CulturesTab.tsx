@@ -28,6 +28,7 @@ import { useAccesService } from "@/hooks/use-acces-service"
 import { etatCulture } from "@/lib/cultures/etat"
 import type { PluviometrieBulkItem } from "@/app/api/meteo/pluviometrie-bulk/route"
 import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
+import { dureeSansPluie, portionPluie, resumerPluie } from "@/lib/pluie-resume"
 import { formatNombre } from "@/lib/format-utils"
 import { lireJson } from "@/hooks/use-chargement"
 
@@ -463,15 +464,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
   )
 
   // Bug 32 — Résumé pluie global (au lieu de la colonne dupliquée 19×).
-  // On prend la médiane des planches en plein air (les planches sous abri
-  // ne reçoivent pas de pluie directe et sont exclues).
-  const pluieResume = React.useMemo(() => {
-    const items = Array.from(pluieMap.values()).filter((p) => !p.sousAbri && p.total7j !== null)
-    if (items.length === 0) return null
-    const total7j = items.reduce((s, i) => s + (i.total7j ?? 0), 0) / items.length
-    const joursSansPluie = Math.max(...items.map((i) => i.joursSansPluie ?? 0))
-    return { total7j: Math.round(total7j * 10) / 10, joursSansPluie, nbPlanches: items.length }
-  }, [pluieMap])
+  const pluieResume = React.useMemo(() => resumerPluie(pluieMap.values()), [pluieMap])
 
   const fetchData = React.useCallback(async (silencieux = false) => {
     const requestId = ++latestRequestRef.current
@@ -582,11 +575,8 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
             <span>
               <strong>{formatNombre(pluieResume.total7j, 3)} mm</strong> de pluie cumulée sur 7 j
-              {/* Aujourd'hui compris : 1 veut dire qu'il a plu hier. */}
-              {pluieResume.joursSansPluie > 1 && (
-                <> · {pluieResume.joursSansPluie} jours sans pluie significative</>
-              )}
-              <span className="text-muted-foreground"> (moyenne {pluieResume.nbPlanches} planches plein air)</span>
+              <span className="text-muted-foreground"> ({portionPluie(pluieResume)})</span>
+              {dureeSansPluie(pluieResume) && <> · {dureeSansPluie(pluieResume)}</>}
             </span>
             <SourceOpenMeteo as="span" className="sm:ml-auto" />
           </div>

@@ -416,6 +416,12 @@
        explicitement marqué overflow-x-auto (tableaux, onglets). */
     overflow-x: hidden;
   }
+  /* FB-TIRRVJ : sur iPhone, le libellé choisi compte en entier dans la largeur de
+     la page même quand le champ le coupe ; un libellé long la faisait glisser de
+     côté. WebKit ignore `overflow` sur un select : seul `contain: paint` l'arrête. */
+  select {
+    contain: paint;
+  }
 }
 
 /* ============================================================ */

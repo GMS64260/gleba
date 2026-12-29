@@ -266,6 +266,8 @@ const libellePaye = (paye: boolean | null) => (paye === null ? "N/A" : paye ? "O
 /** Les exports écrivent tout l'exercice, pas la première page de la liste (FB-U56YHR). */
 const LIMITE_EXPORT = 5000
 
+const ONGLETS = ["compte-de-resultat", "bilan", "tva", "analyse", "export"]
+
 export default function RapportsPage() {
   const devise = useDevise()
   const formatMontant = (value: number) => devise === null ? "—" : formatMontantDevise(value, devise)
@@ -282,6 +284,11 @@ export default function RapportsPage() {
   // DEV1 #5 — Onglet par défaut renommé : ce qui s'appelait "bilan" est en
   // réalité un compte de résultat. Le vrai bilan est dans un onglet séparé.
   const [activeTab, setActiveTab] = React.useState("compte-de-resultat")
+  // `?tab=tva` : l'alerte de Trésorerie mène droit à l'onglet (FB-J27UBA).
+  React.useEffect(() => {
+    const demande = new URLSearchParams(window.location.search).get("tab")
+    if (demande && ONGLETS.includes(demande)) setActiveTab(demande)
+  }, [])
   const [bilanData, setBilanData] = React.useState<BilanData | null>(null)
   const [erreurBilan, setErreurBilan] = React.useState('')
   const [isLoading, setIsLoading] = React.useState(true)

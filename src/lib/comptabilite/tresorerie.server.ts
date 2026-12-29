@@ -329,7 +329,7 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
     if (!prevue('prelevement')) manques.push({ cle: 'prelevement', texte: 'Aucun prélèvement personnel prévu.', montant: null, lien: null })
     if (!prevue('cotisations')) manques.push({ cle: 'cotisations', texte: 'Aucune cotisation sociale prévue.', montant: null, lien: null })
   }
-  if (collecteTvaFrancaise(exploitation?.regimeTva ?? null) && !prevue('tva')) manques.push({ cle: 'tva', texte: 'Votre exploitation collecte la TVA et aucun paiement de TVA n’est prévu.', montant: null, lien: '/comptabilite/tva' })
+  if (collecteTvaFrancaise(exploitation?.regimeTva ?? null) && !prevue('tva')) manques.push({ cle: 'tva', texte: 'Votre exploitation collecte la TVA et aucun paiement de TVA n’est prévu.', montant: null, lien: '/comptabilite/rapports?tab=tva' })
   const parJour = (a: Flux, b: Flux) => (a.enRetardDepuis ?? a.jour).localeCompare(b.enRetardDepuis ?? b.jour) || a.montant - b.montant || a.cle.localeCompare(b.cle)
   return { jour, devise, depart: { total: solde.total, poches: solde.poches, horsReleve: solde.horsReleve }, flux: flux.sort(parJour), aTraiter: aTraiter.sort(parJour), realises: solde.realises, previsions, manques }
 }

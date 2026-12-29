@@ -67,6 +67,8 @@ export interface InventaireLu {
   surLaParcelle: boolean
   disponibles: { id: number; nom: string; variete: string | null; datePlantation: Date | null }[]
   disponiblesTronques: boolean
+  /** Noms de fiches finissant par un numéro : l'écran annonce les premiers libres, comme `passerEnInventaire` les donnera. */
+  nomsNumerotes: string[]
   /** `plants` : ceux du départ, pertes et passages en fiches compris, sans les ajouts notés ensuite. */
   lotsDisponibles: { id: number; nom: string; variete: string | null; datePlantation: Date | null; plants: number }[]
 }
@@ -86,16 +88,18 @@ export async function lireInventaire(tx: Tx, userId: string, campagneId: number)
   }
   // Fiches et lots déjà saisis à la main que l'on peut rattacher.
   const parcelle = campagne.parcelleGeoId ? { parcelleGeoId: campagne.parcelleGeoId } : {}
-  const [disponibles, lots] = await Promise.all([
+  const [disponibles, lots, noms] = await Promise.all([
     tx.arbre.findMany({
       where: { AND: [filtreArbresVivants(userId), SANS_CAMPAGNE], ...parcelle },
       select: { id: true, nom: true, variete: true, datePlantation: true }, orderBy: { nom: 'asc' }, take: MAX_FICHES_PROPOSEES + 1,
     }),
     tx.lotArbres.findMany({ where: { userId, ligneCampagneId: null, ...parcelle }, select: { ...SELECT_LOT, variete: true, datePlantation: true }, orderBy: { nom: 'asc' } }),
+    tx.arbre.findMany({ where: { userId }, select: { nom: true } }),
   ])
   return {
     plantee: campagne.datePlantationReelle !== null, lignes: vues, surLaParcelle: campagne.parcelleGeoId !== null,
     disponibles: disponibles.slice(0, MAX_FICHES_PROPOSEES), disponiblesTronques: disponibles.length > MAX_FICHES_PROPOSEES,
+    nomsNumerotes: [...new Set(noms.flatMap((a) => (/\d\s*$/.test(a.nom) ? [a.nom] : [])))],
     lotsDisponibles: lots.map((l) => ({ id: l.id, nom: l.nom, variete: l.variete, datePlantation: l.datePlantation, plants: plantsDeDepart({ arbres: 0, lots: [l] }) })),
   }
 }

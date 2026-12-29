@@ -44,7 +44,8 @@ export async function GET(request: NextRequest) {
     const parcelleId = searchParams.get('parcelleId')
     const forceRefresh = searchParams.get('refresh') === '1'
 
-    const cacheKey = irrigationCacheKey(userId, parcelleId)
+    const cultivees = await prisma.culture.aggregate({ where: { userId }, _count: { _all: true }, _max: { updatedAt: true } })
+    const cacheKey = irrigationCacheKey(userId, parcelleId, { nombre: cultivees._count._all, modifiee: cultivees._max.updatedAt })
 
     // Vérifier le cache (sauf si refresh forcé) AVANT tout appel externe.
     if (!forceRefresh) {
