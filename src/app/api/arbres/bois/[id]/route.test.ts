@@ -27,6 +27,7 @@ vi.mock("@/lib/prisma", () => {
     $executeRaw: vi.fn(), $queryRaw: vi.fn(async () => []),
     productionBois: { findUnique: mocks.productionFindUnique, update: mocks.productionUpdate },
     client: { findFirst: mocks.clientFindFirst },
+    exploitation: { findUnique: vi.fn(async () => ({ devise: "EUR" })) },
     venteManuelle: { findFirst: vi.fn(async () => null) },
     facture: { findFirst: vi.fn(async () => ({ id: 9, numero: 'F-2026-0009', statut: 'emise' })) },
   }
