@@ -67,7 +67,7 @@ function Pieces({ atelier, nom, annee, formatMontant }: { atelier: ModuleCompta;
     <DialogContent className="max-h-[90dvh] max-w-xl overflow-y-auto">
       <DialogHeader>
         <DialogTitle>Coûts {annee}, {nom}</DialogTitle>
-        <DialogDescription>{donnees ? `${formatMontant(donnees.total)} au total. ` : ""}Une charge partagée n’y figure que pour la part de l’atelier.</DialogDescription>
+        <DialogDescription>{donnees ? `${formatMontant(donnees.total)} au total. ` : ""}{atelier === "autre" ? "Une charge partagée n’y figure que pour la part restée en frais généraux." : "Une charge partagée n’y figure que pour la part de l’atelier."}</DialogDescription>
       </DialogHeader>
       {!!erreur && <EchecChargement message="Ces coûts n’ont pas pu être lus." onReessayer={() => void recharger()} />}
       {!donnees && !erreur && <Skeleton className="h-40 w-full" />}
@@ -80,7 +80,7 @@ function Pieces({ atelier, nom, annee, formatMontant }: { atelier: ModuleCompta;
               <li key={i} className="flex items-baseline justify-between gap-3 py-2">
                 <span className="min-w-0 break-words">
                   {l.date && <span className="tabular-nums text-muted-foreground">{jourAffiche(l.date)} </span>}
-                  {l.libelle}{l.piece?.numero && <span className="text-muted-foreground">, pièce {l.piece.numero}</span>}
+                  {l.piece?.numero ? l.libelle.replace(/\.$/, "") : l.libelle}{l.piece?.numero && <span className="text-muted-foreground">, pièce {l.piece.numero}</span>}
                   {l.piece?.url && <> <a className="text-primary underline underline-offset-2" href={l.piece.url} target="_blank" rel="noopener noreferrer" aria-label={`Ouvrir le justificatif de « ${l.libelle} »`}>Justificatif</a></>}
                 </span>
                 <span className="shrink-0 text-right tabular-nums">{formatMontant(l.montant)}{l.total !== undefined && <span className="block text-xs text-muted-foreground">sur {formatMontant(l.total)}</span>}</span>

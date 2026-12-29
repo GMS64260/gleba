@@ -233,6 +233,16 @@ describe.skipIf(!active)('coûts de production', () => {
       expect([parModule.potager.couts, parModule.general.couts, totauxEspeces.coutTotal]).toEqual([25, 50, 0])
     })
 
+    it('avec le hors atelier, les ateliers font les totaux de la ferme, revenus compris (2026-12-29)', async () => {
+      const f = await maraicher()
+      await f.vente('autre', 'service', 115.5); await f.vente('elevage', 'oeufs', 40)
+      await f.depense('autre', 'abonnement', 12); await f.depense('elevage', 'autre', 7)
+      const { parModule: p, totaux } = await f.lire()
+      expect(p.general).toMatchObject({ revenus: 115.5, couts: 12, marge: 103.5 })
+      const ensemble = (cle: 'revenus' | 'couts' | 'marge') => Object.values(p).reduce((s, a) => s + a[cle], 0)
+      expect([ensemble('revenus'), ensemble('couts'), ensemble('marge')]).toEqual([totaux.revenus, totaux.coutTotal, totaux.margeBrute])
+    })
+
     it('un travail sans culture cette année compte au maraîchage, heures comprises', async () => {
       const f = await maraicher()
       await f.intervention({ plancheId: (await f.planche()).id, coutMainOeuvre: 40, dureeMinutes: 90, nbPersonnes: 2 })
