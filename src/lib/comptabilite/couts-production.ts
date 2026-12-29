@@ -710,8 +710,11 @@ export async function computeCoutsProduction(userId: string, year: number) {
         },
         ...analyse('elevage', elevageRevenus, elevageCoutsTotal, 0, 0),
       },
+      // Avec les trois ateliers, cette part fait les totaux de la ferme : revenus compris.
       general: {
+        revenus: round2(kpiCompta.revenusParModuleYtd.parModule.autre),
         couts: round2(coutsGeneraux),
+        marge: round2(kpiCompta.revenusParModuleYtd.parModule.autre - coutsGeneraux),
         chargesPartagees: partage('autre'),
       },
     },

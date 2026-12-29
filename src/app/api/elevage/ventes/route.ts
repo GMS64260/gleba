@@ -64,7 +64,9 @@ import {
   tauxTvaVenteProduitParDefaut,
 } from '@/lib/elevage/produits-ruche'
 import { libelleTypeVente } from '@/lib/elevage/types-vente'
-import { formatNombre } from '@/lib/format-utils'
+import { formatMontantDevise, formatNombre } from '@/lib/format-utils'
+import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
+import type { Devise } from '@/lib/territoires'
 import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-vente'
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
@@ -72,7 +74,19 @@ import { categorieFecVenteElevage } from '@/lib/comptabilite/categorie-fec'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 // Plafond d'une vente unitaire, à la saisie comme à la correction.
-const SEUIL_VENTE_PRODUIT = 100_000
+const PLAFOND_VENTE: Record<Devise, number> = { EUR: 100_000, XPF: 12_000_000 }
+
+/**
+ * Refus d'un total trop élevé pour être juste, dans la monnaie de la ferme. Le plafond valait
+ * 100 000 quelle que soit la monnaie : en francs Pacifique (840 €), une vache ne se vendait pas.
+ */
+async function refusTotalAberrant(userId: string, total: number, calcul: (montant: (n: number) => string) => string) {
+  if (!(total > PLAFOND_VENTE.EUR)) return null
+  const devise = deviseCouranteExploitation(await prisma.exploitation.findUnique({ where: { userId }, select: { devise: true } }))
+  if (total <= PLAFOND_VENTE[devise]) return null
+  const montant = (n: number) => formatMontantDevise(n, devise)
+  return NextResponse.json({ error: `Montant à vérifier : ${calcul(montant)}, au-dessus de ${montant(PLAFOND_VENTE[devise])}. Corrigez la quantité ou le prix, ou enregistrez la vente en plusieurs fois.` }, { status: 400 })
+}
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -203,7 +217,7 @@ async function creer(request: NextRequest) {
     }
     if (cessionGratuite && prixUnitaire > 0) {
       return NextResponse.json(
-        { error: 'Une cession à titre gratuit doit avoir un prix de 0 € — décochez « Cession à titre gratuit » ou mettez le prix à 0.' },
+        { error: 'Une cession à titre gratuit n’a pas de prix : décochez « Cession à titre gratuit » ou mettez le prix à 0.' },
         { status: 400 }
       )
     }
@@ -294,16 +308,8 @@ async function creer(request: NextRequest) {
 
     // QA 2026-05-15 — garde-fou anti-saisie aberrante : un test a fait
     // remonter en compta une ligne "999 999 douzaines d'œufs à 4€ = 4M€".
-    // On bloque toute vente unitaire > 100 000 € à la saisie ; les
-    // ventes en gros au-dessus passent via un POST dédié confirmé.
-    if (prixTotal > SEUIL_VENTE_PRODUIT) {
-      return NextResponse.json(
-        {
-          error: `Saisie aberrante : ${formatNombre(quantite, 3)} ${unite ?? 'unités'} × ${formatNombre(prixUnitaire, 2)} € = ${formatNombre(prixTotal, 2)} €. Au-dessus de ${formatNombre(SEUIL_VENTE_PRODUIT)} €, contactez l'administrateur ou découpez la saisie.`,
-        },
-        { status: 400 }
-      )
-    }
+    const tropEleve = await refusTotalAberrant(session.user.id, prixTotal, (montant) => `${formatNombre(quantite, 3)} ${unite ?? 'unités'} × ${montant(prixUnitaire)} = ${montant(prixTotal)}`)
+    if (tropEleve) return tropEleve
 
     // Bilan matière du lait (2026-11-03) : une vente de lait cru qui dépasse
     // le lait collecté sur 7 jours demande confirmation (422 confirmable).
@@ -729,12 +735,9 @@ export async function PATCH(request: NextRequest) {
     if (existing.type === 'animal_vivant' && updateData.quantite !== undefined && updateData.quantite !== 1) {
       return NextResponse.json({ error: 'Une vente individuelle porte sur un seul animal.', champ: 'quantite' }, { status: 400 })
     }
-    if (updateData.prixTotal !== undefined && updateData.prixTotal > SEUIL_VENTE_PRODUIT) {
-      return NextResponse.json(
-        { error: `Saisie aberrante : le total de ${formatNombre(updateData.prixTotal, 2)} € dépasse ${formatNombre(SEUIL_VENTE_PRODUIT)} €. Découpez la saisie.` },
-        { status: 400 },
-      )
-    }
+    const total = updateData.prixTotal
+    const tropEleve = total === undefined ? null : await refusTotalAberrant(session.user.id, total, (montant) => `la vente fait ${montant(total)}`)
+    if (tropEleve) return tropEleve
     if (updateData.unite !== undefined && (typeof updateData.unite !== 'string' || !updateData.unite.trim() || updateData.unite.length > 30)) {
       return NextResponse.json({ error: 'Unité invalide', champ: 'unite' }, { status: 400 })
     }
@@ -762,7 +765,7 @@ export async function PATCH(request: NextRequest) {
     const notesFinales = String((updateData.notes ?? existing.notes) ?? '')
     if (payeFinal === true && prixTotalFinal === 0 && !notesFinales.startsWith('[Cession gratuite]')) {
       return NextResponse.json(
-        { error: 'Une vente payée ne peut pas être à 0 € : décochez « Vente payée » ou saisissez un prix.' },
+        { error: 'Une vente payée ne peut pas être à zéro : décochez « Vente payée » ou saisissez un prix.' },
         { status: 400 }
       )
     }

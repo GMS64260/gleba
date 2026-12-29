@@ -48,6 +48,7 @@ import {
   Clock,
   Leaf,
   X,
+  Wrench,
 } from "lucide-react"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { formatQuantite, formatQuantiteParUnite, quantitesNonNulles, type QuantiteParUnite } from "@/lib/recolte/quantites"
@@ -169,7 +170,7 @@ interface CoutsData {
     potager: ModuleData
     verger: ModuleData
     elevage: ModuleData
-    general: { couts: number }
+    general: { revenus: number; couts: number; marge: number }
   }
   tauxHoraireFamilial?: number | null
   totaux: Totaux
@@ -396,6 +397,8 @@ export default function CoutsProductionPage() {
 
   /** Part du coût total qui n'est dans aucune dépense : ce qui a été semé, épandu, mangé ou soigné sans achat. */
   const biens = data?.totaux.biens ?? { achats: 0, usure: 0, sorties: 0 }, poidsDesBiens = arrondiEuros(biens.usure + biens.sorties)
+  // Sans lui, les ateliers affichés ne faisaient pas les totaux du haut (2026-12-29).
+  const horsAtelier = data?.parModule && (data.parModule.general.revenus || data.parModule.general.couts) ? data.parModule.general : null
   const sansAchat = arrondiEuros((data?.totaux.coutTotal ?? 0) - (data?.totaux.depensesComptables ?? 0) + biens.achats - poidsDesBiens)
 
   /** Prix moyen d'une unité de vente : les ventes d'une autre unité n'y entrent pas (FB-YBJ1JF). */
@@ -532,7 +535,7 @@ export default function CoutsProductionPage() {
 
         {/* Résumé par module */}
         {data?.parModule && (
-          <div className="grid gap-4 md:grid-cols-3 mb-6">
+          <div className={`grid gap-4 mb-6 ${horsAtelier ? "md:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3"}`}>
             <Card className="border-green-200">
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2 text-green-700">
@@ -581,6 +584,22 @@ export default function CoutsProductionPage() {
                 )}
               </CardContent>
             </Card>
+            {horsAtelier && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <Wrench className="h-4 w-4" /> Hors atelier
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="text-sm space-y-1">
+                  <div className="flex justify-between"><span className="text-muted-foreground">Revenus</span><span className="font-medium text-green-700">{formatMontant(horsAtelier.revenus)}</span></div>
+                  <div className="flex justify-between"><span className="text-muted-foreground">Frais généraux</span><span className="font-medium text-red-600">{formatMontant(horsAtelier.couts)}</span></div>
+                  <div className="flex justify-between border-t pt-1"><span className="font-medium">Marge</span><span className={`font-bold ${horsAtelier.marge >= 0 ? 'text-green-700' : 'text-red-600'}`}>{formatMontant(horsAtelier.marge)}</span></div>
+                  <AnalyseAtelier atelier="autre" nom="hors atelier" annee={selectedYear} donnees={{ marge: horsAtelier.marge }} formatMontant={formatMontant} />
+                  <p className="pt-1 text-xs text-muted-foreground">Ventes et dépenses sans atelier. Avec les autres, elles font la marge de la ferme.</p>
+                </CardContent>
+              </Card>
+            )}
           </div>
         )}
 

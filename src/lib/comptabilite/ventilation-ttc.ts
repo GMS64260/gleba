@@ -17,8 +17,8 @@
 import { formatNombre } from '@/lib/format-utils'
 import { arrondiCentimes as versCentimes } from './arrondi'
 
-/** « 12,50 € » : toujours deux décimales, dans les refus lus par l'utilisateur. */
-const enEuros = (montant: number) => `${montant.toFixed(2).replace('.', ',')} €`
+/** « 12,50 » : toujours deux décimales, dans les refus lus par l'utilisateur ; sans monnaie, la règle vaut pour l'euro et le franc Pacifique. */
+const enClair = (montant: number) => montant.toFixed(2).replace('.', ',')
 
 export interface Ventilation {
   montantHT: number
@@ -69,10 +69,10 @@ export function refusVentilationFournie(
   const ht = htFourni ? versCentimes(montantHT) : ttc - versCentimes(montantTVA!)
   const tva = tvaFournie ? versCentimes(montantTVA) : ttc - versCentimes(montantHT!)
   if (ht + tva !== ttc) {
-    return `HT (${enEuros(ht / 100)}) + TVA (${enEuros(tva / 100)}) doit égaler le montant TTC (${enEuros(ttc / 100)}).`
+    return `HT (${enClair(ht / 100)}) + TVA (${enClair(tva / 100)}) doit égaler le montant TTC (${enClair(ttc / 100)}).`
   }
   if (ht < 0 || tva < 0 || Math.abs(tva - Math.round((ht * tauxTVA) / 100)) > (tauxTVA === 0 ? 0 : 1)) {
-    return `La TVA ne correspond pas au taux de ${formatNombre(tauxTVA, 2)} % : pour ${enEuros(ttc / 100)} TTC, attendu HT ${enEuros(canon.montantHT)} et TVA ${enEuros(canon.montantTVA)}.`
+    return `La TVA ne correspond pas au taux de ${formatNombre(tauxTVA, 2)} % : pour ${enClair(ttc / 100)} TTC, attendu HT ${enClair(canon.montantHT)} et TVA ${enClair(canon.montantTVA)}.`
   }
   return null
 }

@@ -26,7 +26,7 @@ function reponse(postes: Record<string, number>, parEspece: object[] = [], parCu
   const coutTotal = Math.round(Object.values(postes).reduce((s, v) => s + v, 0) * 100) / 100
   const atelier = { revenus: 0, couts: 0, marge: 0 }
   return {
-    parEspece, parCulture, parModule: { potager: atelier, verger: atelier, elevage: atelier, general: { couts: 0 } },
+    parEspece, parCulture, parModule: { potager: atelier, verger: atelier, elevage: atelier, general: atelier },
     totaux: { revenus: 0, depensesComptables: coutTotal, coutSemences: 0, coutIntrants: 0, coutFertilisation: 0, coutMainOeuvre: 0, coutVerger: 0, coutElevage: 0, coutsGeneraux: 0, ...postes,
       coutTotal, margeBrute: -coutTotal, margePercent: 0, production: 0, surface: 0, heuresTravaillees: 0, nbEspeces: parEspece.length, nbCultures: parCulture.length },
     meta: { annee: 2026, module: 'all', generatedAt: '2026-12-24T10:00:00.000Z' },
@@ -185,5 +185,24 @@ describe('taux de marge sans recette (FB-9IVY7V)', () => {
     const perte = reponse({ coutVerger: 120 })
     await afficher({ ...perte, totaux: { ...perte.totaux, revenus: 100, margePercent: -20 } })
     expect(carte()).toBe('Marge %-20 %Rentabilité faible')
+  })
+})
+
+describe('« Hors atelier » (2026-12-29)', () => {
+  const atelier = (revenus: number, couts: number) => ({ revenus, couts, marge: revenus - couts })
+  const titres = () => ['Maraîchage', 'Verger', 'Élevage', 'Hors atelier'].filter((t) => [...document.querySelectorAll('.text-sm.flex')].some((e) => propre(e.textContent).trim() === t))
+
+  it('montre les frais généraux et les ventes sans atelier : les cartes font la marge de la ferme', async () => {
+    const vide = reponse({ coutsGeneraux: 30, coutElevage: 10 })
+    await afficher({ ...vide, parModule: { potager: atelier(0, 0), verger: atelier(0, 0), elevage: atelier(50, 10), general: atelier(15.5, 30) } })
+    expect(titres()).toEqual(['Maraîchage', 'Verger', 'Élevage', 'Hors atelier'])
+    const carte = propre(screen.getByText('Hors atelier').closest('.rounded-xl')!.textContent)
+    expect(carte).toContain('Revenus15,50 €'); expect(carte).toContain('Frais généraux30,00 €'); expect(carte).toContain('Marge-14,50 €')
+    expect(screen.getByRole('button', { name: 'Voir les coûts, hors atelier' })).toBeTruthy()
+  })
+
+  it('reste absent quand tout est rattaché à un atelier', async () => {
+    await afficher(reponse({ coutElevage: 10 }))
+    expect(titres()).toEqual(['Maraîchage', 'Verger', 'Élevage'])
   })
 })

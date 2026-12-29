@@ -16,14 +16,14 @@ import prisma from '@/lib/prisma'
 import PDFDocument from 'pdfkit'
 import { identifiantLegalAffichage } from '@/lib/territoires'
 import { libellePetit } from '@/lib/elevage/espece-base'
+import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
+import { formatMontantPdf } from '@/lib/format-utils'
 
 type RouteParams = { params: Promise<{ id: string }> }
 const TYPES = ['contrat', 'engagement', 'attestation'] as const
 type DocType = (typeof TYPES)[number]
 
 const fr = (d: Date | string | null | undefined) => (d ? new Date(d).toLocaleDateString('fr-FR') : '……………')
-const euro = (n: number | null | undefined) =>
-  n != null ? `${n.toLocaleString('fr-FR').replace(/\u202f/g, ' ')} €` : '……………'
 
 export async function GET(request: NextRequest, { params }: RouteParams) {
   const { session, error } = await requireAuthApi()
@@ -49,6 +49,10 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
         })
       : Promise.resolve(null),
   ])
+
+  // Le prix signé se dit dans la monnaie de la ferme, pas en euros à Nouméa.
+  const devise = deviseCouranteExploitation(exploitation)
+  const prix = (n: number | null | undefined) => (n != null ? formatMontantPdf(n, devise) : '……………')
 
   const petit = resa.petitNaissanceId ? naissance?.petits.find((p) => p.id === resa.petitNaissanceId) ?? null : null
   const especeId = naissance?.mere?.especeAnimale?.id ?? ''
@@ -164,8 +168,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     // ── Corps par type ──────────────────────────────────────────────
     if (type === 'contrat') {
       h('Conditions de la réservation')
-      p(`Prix de cession convenu : ${euro(resa.montant)}.`)
-      p(`Acompte versé à la réservation : ${euro(resa.acompte)}${resa.acompte != null && resa.montant != null ? `, soit un solde de ${euro(resa.montant - resa.acompte)} à la remise.` : '.'}`)
+      p(`Prix de cession convenu : ${prix(resa.montant)}.`)
+      p(`Acompte versé à la réservation : ${prix(resa.acompte)}${resa.acompte != null && resa.montant != null ? `, soit un solde de ${prix(resa.montant - resa.acompte)} à la remise.` : '.'}`)
       p(`Date de réservation : ${fr(resa.dateReservation)}. Date de remise prévue : ${fr(resa.dateLivraison)}.`)
       p(`L'animal ne pourra être remis qu'après son identification, lorsqu'elle est obligatoire, et la remise des documents applicables à son espèce et au type de cession.`)
       p(`Pour les espèces visées par l'article L. 214-8 du code rural, la cession ne peut intervenir moins de sept jours après la délivrance du certificat d'engagement et de connaissance au cessionnaire.`)
@@ -186,7 +190,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       p(`Mention manuscrite et signature de l'acquéreur : …………………………………………………………………………………………`)
     } else {
       h('Cession')
-      p(`Le cédant déclare céder à l'acquéreur l'animal désigné ci-dessus, au prix de ${euro(resa.montant)}, à la date du ${fr(resa.dateLivraison)}.`)
+      p(`Le cédant déclare céder à l'acquéreur l'animal désigné ci-dessus, au prix de ${prix(resa.montant)}, à la date du ${fr(resa.dateLivraison)}.`)
       h('Mentions et garanties')
       small(
         chienOuChat
