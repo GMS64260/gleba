@@ -70,7 +70,7 @@ interface VarieteStock {
   stockPlants: number | null
   dateStock: string | null
   nbGrainesG: number | null
-  fournisseurId: string | null
+  fournisseurNom: string | null
 }
 
 interface FertilisantStock {
@@ -570,7 +570,7 @@ function StocksPageContent() {
         item.varieteNom,
         item.especeId,
         item.especeNom,
-        item.fournisseurId,
+        item.fournisseurNom,
       ])
     ),
     [data?.graines, searches.graines, enStockSeulement.graines]
@@ -583,7 +583,7 @@ function StocksPageContent() {
         item.varieteNom,
         item.especeId,
         item.especeNom,
-        item.fournisseurId,
+        item.fournisseurNom,
       ])
     ),
     [data?.plants, searches.plants, enStockSeulement.plants]
@@ -874,7 +874,7 @@ function StocksPageContent() {
                           <Link href={lienVarieteFicheEspece(v.especeId, v.id)} className="hover:underline" title="Ouvrir la fiche de la variété">
                             {v.varieteNom ?? v.id}
                           </Link>
-                          <SousNom details={[v.especeNom ?? v.especeId, !!v.nbGrainesG && `${formatNombre(v.nbGrainesG, 2)} graines/g`, v.fournisseurId, v.dateStock && `noté le ${dateCourte(v.dateStock)}`]} />
+                          <SousNom details={[v.especeNom ?? v.especeId, !!v.nbGrainesG && `${formatNombre(v.nbGrainesG, 2)} graines/g`, v.fournisseurNom, v.dateStock && `noté le ${dateCourte(v.dateStock)}`]} />
                         </TableCell>
                         <TableCell className={GRAND_ECRAN}>
                           <Link href={lienFicheEspece(v.especeId)} className="hover:underline">
@@ -920,7 +920,7 @@ function StocksPageContent() {
                             </Badge>
                           )}
                         </TableCell>
-                        <TableCell className={GRAND_ECRAN}>{v.fournisseurId || "-"}</TableCell>
+                        <TableCell className={GRAND_ECRAN}>{v.fournisseurNom || "-"}</TableCell>
                         <TableCell className={GRAND_ECRAN}>{dateCourte(v.dateStock) ?? "-"}</TableCell>
                       </TableRow>
                     ))}
@@ -974,7 +974,7 @@ function StocksPageContent() {
                       <TableRow key={v.id}>
                         <TableCell className="font-medium">
                           {v.varieteNom ?? v.id}
-                          <SousNom details={[v.especeNom ?? v.especeId, v.fournisseurId, v.dateStock && `noté le ${dateCourte(v.dateStock)}`]} />
+                          <SousNom details={[v.especeNom ?? v.especeId, v.fournisseurNom, v.dateStock && `noté le ${dateCourte(v.dateStock)}`]} />
                         </TableCell>
                         <TableCell className={GRAND_ECRAN}>{v.especeNom ?? v.especeId}</TableCell>
                         <TableCell>
@@ -987,7 +987,7 @@ function StocksPageContent() {
                             unit={accorderPlants}
                           />
                         </TableCell>
-                        <TableCell className={GRAND_ECRAN}>{v.fournisseurId || "-"}</TableCell>
+                        <TableCell className={GRAND_ECRAN}>{v.fournisseurNom || "-"}</TableCell>
                         <TableCell className={GRAND_ECRAN}>{dateCourte(v.dateStock) ?? "-"}</TableCell>
                       </TableRow>
                     ))}

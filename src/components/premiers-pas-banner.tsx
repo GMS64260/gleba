@@ -272,7 +272,8 @@ export const CONFIGS: Record<ModuleKey, ModuleConfig> = {
       {
         key: "fournisseur",
         label: "Ajouter un fournisseur",
-        done: hasData(r.four),
+        // Le catalogue partagé remplit déjà la liste : seules ses propres fiches comptent.
+        done: ((r.four as { stats?: { personnels?: number } } | null | undefined)?.stats?.personnels ?? 0) > 0,
         href: "/comptabilite/fournisseurs",
         hint: "Pour la TVA déductible sur achats",
       },

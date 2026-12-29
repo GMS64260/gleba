@@ -15,7 +15,8 @@ import { sansChamps } from '@/lib/sans-champs'
 import { statsAvisPourRefs } from '@/lib/avis/stats-liste'
 import { visibiliteReferentiel, attributionCreation, masquerEntree } from '@/lib/referentiel-communaute'
 import { enregistrerStockVariete, separerStockVariete, serialiserVariete } from '@/lib/stocks/stock-variete'
-import { SELECT_FOURNISSEUR_SANS_BANQUE } from '@/lib/comptabilite/fournisseur-public'
+import { SELECT_FOURNISSEUR_SANS_BANQUE, masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
+import { MESSAGE_FOURNISSEUR_INACCESSIBLE, fournisseurAccessible, whereFournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 
 // GET /api/varietes - Référentiel global (lecture)
 export async function GET(request: NextRequest) {
@@ -70,6 +71,8 @@ export async function GET(request: NextRequest) {
 
     if (fournisseurId) {
       where.fournisseurId = fournisseurId
+      // Une fiche privée d'une autre ferme ne se devine pas par ses variétés partagées.
+      where.fournisseur = whereFournisseurAccessible(session!.user.id)
     }
 
     if (bio === 'true') {
@@ -141,7 +144,7 @@ export async function GET(request: NextRequest) {
       const { userStocks, ...rest } = v
       // Ni la variété ni son espèce ne portent l'id d'un autre compte.
       const base = serialiserVariete(
-        { ...masquerEntree(rest, userId), espece: masquerEntree(rest.espece, userId) },
+        { ...masquerFournisseurPrive(masquerEntree(rest, userId), userId), espece: masquerEntree(rest.espece, userId) },
         userStocks[0],
       )
       if (!statsMap) return base
@@ -212,17 +215,10 @@ async function creer(request: NextRequest) {
       )
     }
 
-    // Vérifier que le fournisseur existe si fourni
-    if (data.fournisseurId) {
-      const fournisseur = await prisma.fournisseur.findUnique({
-        where: { id: data.fournisseurId },
-      })
-      if (!fournisseur) {
-        return NextResponse.json(
-          { error: `Le fournisseur "${data.fournisseurId}" n'existe pas` },
-          { status: 400 }
-        )
-      }
+    // Un fournisseur de la ferme ou du catalogue ; une variété officielle, vue de
+    // tous, ne cite que le catalogue.
+    if (data.fournisseurId && !await fournisseurAccessible(session!.user.id, data.fournisseurId, { partageSeul: estOfficiel })) {
+      return NextResponse.json({ error: MESSAGE_FOURNISSEUR_INACCESSIBLE }, { status: 400 })
     }
 
     // Dédup scoped par origine (cf. index uniques partiels) : l'officiel est unique

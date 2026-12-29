@@ -17,7 +17,8 @@ import {
   whereReferentielCible,
 } from '@/lib/referentiel-communaute'
 import { enregistrerStockVariete, separerStockVariete, serialiserVariete } from '@/lib/stocks/stock-variete'
-import { SELECT_FOURNISSEUR_SANS_BANQUE } from '@/lib/comptabilite/fournisseur-public'
+import { SELECT_FOURNISSEUR_SANS_BANQUE, masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
+import { MESSAGE_FOURNISSEUR_INACCESSIBLE, fournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 
 type RouteParams = { params: Promise<{ id: string }> }
@@ -69,17 +70,17 @@ export async function PUT(
       )
     }
 
-    // Vérifier que le fournisseur existe si fourni
-    if (validationResult.data.fournisseurId) {
-      const fournisseur = await prisma.fournisseur.findUnique({
-        where: { id: validationResult.data.fournisseurId },
-      })
-      if (!fournisseur) {
-        return NextResponse.json(
-          { error: `Le fournisseur "${validationResult.data.fournisseurId}" n'existe pas` },
-          { status: 400 }
-        )
-      }
+    // Un administrateur qui corrige la variété d'un membre n'en voit pas le
+    // fournisseur privé (rendu vide) : sa correction ne le détache pas.
+    const fournisseurCache = existing.userId !== null && existing.userId !== session!.user.id
+      && existing.fournisseurId !== null && !await fournisseurAccessible(session!.user.id, existing.fournisseurId)
+    if (fournisseurCache && !validationResult.data.fournisseurId) delete validationResult.data.fournisseurId
+
+    // Un fournisseur de la ferme ou du catalogue ; la variété officielle, ou celle
+    // d'un autre membre, ne cite que le catalogue. Le lien déjà en place se garde.
+    if (validationResult.data.fournisseurId && validationResult.data.fournisseurId !== existing.fournisseurId
+      && !await fournisseurAccessible(session!.user.id, validationResult.data.fournisseurId, { partageSeul: existing.userId !== session!.user.id })) {
+      return NextResponse.json({ error: MESSAGE_FOURNISSEUR_INACCESSIBLE }, { status: 400 })
     }
 
     // Sécurité (parité avec le POST) : si on change l'espèce parente, elle doit
@@ -169,7 +170,7 @@ export async function PUT(
       const userStock = await enregistrerStockVariete(tx, session!.user.id, id, stock)
       return serialiserVariete(
         // L'espèce a pu être retirée du partage depuis : sa fiche ne sort plus entière.
-        masquerReferentielsEmbarques(masquerEntree(maj, session!.user.id), session!.user.id),
+        masquerReferentielsEmbarques(masquerFournisseurPrive(masquerEntree(maj, session!.user.id), session!.user.id), session!.user.id),
         userStock,
       )
     })

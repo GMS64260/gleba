@@ -700,7 +700,7 @@ export function ArbresTab() {
     },
     "fournisseurs": {
       url: "/api/comptabilite/fournisseurs?actif=true",
-      recevoir: (json) => setFournisseursRef(lignesDe<{ id: string }>(json).map((f) => f.id).filter(Boolean)),
+      recevoir: (json) => setFournisseursRef(lignesDe<{ nom: string }>(json).map((f) => f.nom).filter(Boolean)),
     },
     ...lireParcelles(),
   }), [lireParcelles]))

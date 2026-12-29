@@ -7,7 +7,7 @@
 - **ORM** : Prisma 5.22.0
 - **BDD** : PostgreSQL 16 avec PostGIS 3.4
 - **Multi-tenancy** : Par `userId` sur chaque modèle métier
-- **Référentiels globaux** : Espece, Variete, ITP, Famille, Fournisseur, Destination, Fertilisant, EspeceAnimale, Aliment
+- **Référentiels globaux** : Espece, Variete, ITP, Famille, Fournisseur (plus les fiches propres à chaque ferme), Destination, Fertilisant, EspeceAnimale, Aliment
 - **Stocks per-user** : UserStockVariete, UserStockFertilisant, UserStockAliment, UserStockEspece
 
 ## Migrations
@@ -58,9 +58,11 @@ Familles botaniques (Solanacées, Cucurbitacées, etc.).
 - **Relations** : especes[], associationDetails[]
 
 ### Fournisseur (`fournisseurs`)
-Fournisseurs de semences, aliments, matériel.
-- **PK** : `id` (String)
-- **Champs** : contact, adresse, type (semences/aliments/animaux/materiel/mixte), conditionsPaiement, actif
+Fournisseurs de semences, aliments, matériel : catalogue commun (`userId` nul) et fiches propres à chaque ferme.
+- **PK** : `id` (String, clé technique jamais affichée)
+- **Unique** : (userId, nomNormalise) pour les fiches d'une ferme
+- **FK** : userId → User (Cascade)
+- **Champs** : nom, nomNormalise (clé de comparaison), contact, adresse, type (semences/aliments/animaux/materiel/mixte), conditionsPaiement, actif
 - **Relations** : varietes[], aliments[]
 
 ### Destination (`destinations`)

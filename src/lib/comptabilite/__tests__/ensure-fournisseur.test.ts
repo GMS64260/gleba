@@ -2,39 +2,49 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/prisma', () => ({ default: {} }))
 
+import { normalizeReferentielKey } from '@/lib/normalize'
 import { ensureFournisseurForUser } from '../ensure-fournisseur'
 
+type Fiche = { id: string; nom: string; userId: string | null }
+
 /**
- * Revue du 2026-11-04 — la table des fournisseurs est globale : un nom tapé
- * dans une dépense ne doit plus y créer de fiche visible de tous les comptes.
+ * Le filtre d'accès (`whereFournisseurAccessible`) est éprouvé sur une vraie
+ * base par `fournisseurs-par-ferme.integration.test.ts` ; ici, la base rend déjà
+ * des fiches accessibles.
  */
-function base(ids: string[]) {
+function base(fiches: Fiche[]) {
   return {
     fournisseur: {
-      findMany: vi.fn(async () => ids.map((id) => ({ id }))),
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (ids.includes(where.id) ? { id: where.id } : null)),
+      findMany: vi.fn(async ({ where }: { where: { nomNormalise: string } }) =>
+        fiches.filter((f) => normalizeReferentielKey(f.nom) === where.nomNormalise)),
+      findFirst: vi.fn(async ({ where }: { where: { id: string } }) => fiches.find((f) => f.id === where.id) ?? null),
       create: vi.fn(),
     },
   }
 }
+const kokopelli: Fiche = { id: 'Kokopelli', nom: 'Kokopelli', userId: null }
 
 describe('ensureFournisseurForUser', () => {
-  it("rattache un nom au fournisseur du référentiel, sans tenir compte de la casse ni des accents", async () => {
-    const db = base(['Kokopelli', 'La Ferme de Sainte Marthe'])
-    const id = await ensureFournisseurForUser('compte-a', { nom: '  la ferme de sainte marthe ' }, db as never)
-    expect(id).toBe('La Ferme de Sainte Marthe')
+  it('rattache un nom à la fiche existante, sans tenir compte de la casse ni des accents', async () => {
+    const db = base([kokopelli, { id: 'cuid-1', nom: 'La Pépinière de Sainte Marthe', userId: null }])
+    expect(await ensureFournisseurForUser('compte-a', { nom: '  la pepiniere de sainte marthe ' }, db as never)).toBe('cuid-1')
     expect(db.fournisseur.create).not.toHaveBeenCalled()
   })
 
-  it("ne crée jamais de fiche globale pour un nom inconnu : la dépense garde le nom saisi", async () => {
-    const db = base(['Kokopelli'])
-    const id = await ensureFournisseurForUser('compte-a', { nom: 'Jean Martin (voisin, foin)' }, db as never)
-    expect(id).toBeNull()
+  it('préfère la fiche de la ferme à celle du catalogue qui porte le même nom', async () => {
+    const db = base([kokopelli, { id: 'cuid-2', nom: 'KOKOPELLI', userId: 'compte-a' }])
+    expect(await ensureFournisseurForUser('compte-a', { nom: 'Kokopelli' }, db as never)).toBe('cuid-2')
+  })
+
+  it('ne crée jamais de fiche pour un nom inconnu : la dépense garde le nom saisi', async () => {
+    const db = base([kokopelli])
+    expect(await ensureFournisseurForUser('compte-a', { nom: 'Jean Martin (voisin, foin)' }, db as never)).toBeNull()
+    expect(await ensureFournisseurForUser('compte-a', { nom: '   ' }, db as never)).toBeNull()
     expect(db.fournisseur.create).not.toHaveBeenCalled()
   })
 
-  it("respecte un identifiant choisi s'il existe, et l'ignore sinon", async () => {
-    const db = base(['Kokopelli'])
+  it("respecte un identifiant choisi s'il est accessible, et l'ignore sinon", async () => {
+    const db = base([kokopelli])
     expect(await ensureFournisseurForUser('compte-a', { fournisseurId: 'Kokopelli' }, db as never)).toBe('Kokopelli')
     expect(await ensureFournisseurForUser('compte-a', { fournisseurId: 'Inconnu' }, db as never)).toBeNull()
   })

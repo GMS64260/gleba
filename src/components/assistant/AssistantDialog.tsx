@@ -106,7 +106,7 @@ export interface VarieteData {
   id: string
   nom?: string | null
   especeId: string
-  fournisseurId?: string | null
+  fournisseur?: { nom: string } | null
   userStockGraines?: number | null
   userStockPlants?: number | null
   /** Nombre de graines comptées, indépendant du poids. */

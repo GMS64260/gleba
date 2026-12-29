@@ -35,7 +35,7 @@ import prisma from "@/lib/prisma"
 import { visibiliteReferentiel } from "@/lib/referentiel-communaute"
 import { whereAlimentAccessible } from "@/lib/elevage/aliment-accessible"
 import {
-  ajouterFichesCitees, champProprietaire, PLAFOND_REFERENTIELS_RECREES, recreerReferentielPersonnel, referentielsUtilises, remapperCompositionRation,
+  ajouterFichesCitees, champProprietaire, PLAFOND_REFERENTIELS_RECREES, nommerFournisseurs, recreerReferentielPersonnel, referentielsUtilises, remapperCompositionRation,
   type ModeleRestaure,
 } from "@/lib/portabilite/referentiels-personnels"
 import { avertissementConservees, avertissementLiensPerdus, LignesRestantes, reecrireLigne, resteTelleQuelle, vientDuCompte } from "@/lib/portabilite/lignes-restantes"
@@ -44,6 +44,7 @@ import { EcritureParLots, SEUIL_LOTS } from "@/lib/portabilite/ecriture-par-lots
 import { identifiantsAEcrire } from "@/lib/portabilite/identifiants-pris"
 import { rattacherCatalogueCommun } from "@/lib/portabilite/catalogue-commun"
 import { sansCoordonneesBancaires } from "@/lib/comptabilite/fournisseur-public"
+import { whereFournisseurAccessible } from "@/lib/comptabilite/fournisseur-accessible"
 import { FUSEAU_PAR_DEFAUT, FUSEAUX_PROPOSES, RETENTION_MESURES_JOURS, SEUIL_MESURES_BRUTES_EXPORT } from "@/lib/capteurs/connecteurs"
 import { marquerAgregatsSansBrut } from "@/lib/capteurs/agregats"
 import { marquerEcartementsManuels } from "@/lib/elevage/attente-lait"
@@ -180,6 +181,8 @@ interface DelegueDynamique {
  */
 const REFERENTIELS_HORS_RELATION: Readonly<Record<string, readonly RelMeta[]>> = {
   ProphylaxieElevage: [{ fkField: "especeAnimaleId", targetModel: "EspeceAnimale", nullable: true }],
+  // Le nom reste écrit sur la dépense : le lien peut revenir vide.
+  DepenseManuelle: [{ fkField: "fournisseurId", targetModel: "Fournisseur", nullable: true }],
 }
 
 /**
@@ -366,6 +369,17 @@ async function decrireBoutiqueNonSauvegardee(userId: string): Promise<string | n
   return `Boutique en ligne non incluse : ${pluriel(produits, "produit")} et leur stock, ${pluriel(commandes, "commande")}. Ces données ne seront pas restaurées par ce fichier.`
 }
 
+/** Référentiels personnels sans partage à la communauté : officiel, ou propre au compte. */
+const VISIBILITE_PARTICULIERE: Readonly<Record<string, (userId: string) => Row>> = {
+  Aliment: whereAlimentAccessible,
+  Fournisseur: whereFournisseurAccessible,
+}
+
+/** Lignes d'un référentiel que le compte voit, à l'export comme à la restauration ; `undefined` = toutes. */
+function visibiliteModele(meta: ModelMeta, userId: string): Row | undefined {
+  return meta.estCommunautaire ? visibiliteReferentiel(userId) : VISIBILITE_PARTICULIERE[meta.name]?.(userId)
+}
+
 /** Vue du manifeste attendue par `portabilite/referentiels-personnels`. */
 function modelesRestaures(manifest: Map<string, ModelMeta>): ModeleRestaure[] {
   return [...manifest.values()].filter((m) => m.klass !== "excluded").map((m) => ({
@@ -390,20 +404,14 @@ export async function exportAccount(userId: string, appVersion = "1.0.0"): Promi
   //    communautaires (cf. REFERENTIAL_COMMUNAUTAIRE).
   for (const meta of manifest.values()) {
     if (meta.klass !== "referential") continue
-    // Aliments : `ownerUserId` (et non `userId`) porte le propriétaire ; seuls
-    // l'officiel et les aliments du compte sont visibles (même règle que
-    // `whereAlimentAccessible`, revue du 2026-11-04).
-    const where = meta.estCommunautaire
-      ? visibiliteReferentiel(userId)
-      : meta.name === "Aliment"
-        ? whereAlimentAccessible(userId)
-        : undefined
+    const where = visibiliteModele(meta, userId)
     const rows = await delegue(prisma, meta.delegate).findMany(
       where ? { where } : undefined
     )
-    // Fournisseurs : table globale ; IBAN, BIC et clé RIB restent réservés à
-    // l'administration (audit #42), y compris dans une sauvegarde.
-    data[meta.name] = meta.name === "Fournisseur" ? rows.map((r) => sansCoordonneesBancaires(r)) : rows
+    // Fournisseurs du catalogue partagé : IBAN, BIC et clé RIB restent réservés
+    // à l'administration (audit #42), y compris dans une sauvegarde. La ferme
+    // emporte ses propres fiches entières.
+    data[meta.name] = meta.name === "Fournisseur" ? rows.map((r) => (r.userId === userId ? r : sansCoordonneesBancaires(r))) : rows
     stats[meta.name] = rows.length
   }
 
@@ -667,8 +675,7 @@ export const MODELES_FERME_SAISIE = [
   "facture", "venteManuelle", "depenseManuelle", "client",
   "immobilisation", "emprunt", "inventaireStock", "clotureExercice",
 ] as const
-// Pas de fournisseur ici : c'est un référentiel partagé, sans `userId`. Le
-// compter par `userId` faisait échouer tout import (champ inconnu de Prisma).
+// Pas de fournisseur ici : un carnet d'adresses ouvert d'avance n'est pas une ferme saisie.
 
 /**
  * Compte, par modèle, les données de ferme déjà présentes sur le compte.
@@ -704,7 +711,8 @@ export async function importAccount(
   opts: { dryRun?: boolean; isAdmin?: boolean } = {},
 ): Promise<ImportResult> {
   const manifest = buildManifest()
-  const data = payload?.data ?? {}
+  const data = { ...(payload?.data ?? {}) }
+  if (data.Fournisseur) data.Fournisseur = nommerFournisseurs(data.Fournisseur)
   const warnings: string[] = []
   const imported: Record<string, number> = {}
   const skipped: Record<string, number> = {}
@@ -868,11 +876,7 @@ export async function importAccount(
           // jamais une ligne du compte à l'entrée privée d'un autre (son contenu sortirait
           // ensuite embarqué dans les lectures métier). Même règle que l'export ; l'entrée
           // privée d'autrui est traitée comme absente, sans révéler qu'elle existe.
-          const visibilite = meta.estCommunautaire
-            ? visibiliteReferentiel(userId)
-            : meta.name === "Aliment"
-              ? whereAlimentAccessible(userId)
-              : null
+          const visibilite = visibiliteModele(meta, userId)
           const presentes = await delegue.findMany({
             where: visibilite ? { AND: [{ [pkField]: { in: pks } }, visibilite] } : { [pkField]: { in: pks } },
             select: { [pkField]: true },

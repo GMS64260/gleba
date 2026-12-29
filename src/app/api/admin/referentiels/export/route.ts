@@ -23,11 +23,14 @@ export async function GET(request: NextRequest) {
         case 'familles':
           return await prisma.famille.findMany({ orderBy: { id: 'asc' } })
         case 'fournisseurs':
-          return await prisma.fournisseur.findMany({ orderBy: { id: 'asc' } })
+          // Le catalogue partagé : le carnet d'une ferme n'est pas un référentiel.
+          return await prisma.fournisseur.findMany({ where: { userId: null }, orderBy: { id: 'asc' } })
         case 'especes':
           return await prisma.espece.findMany({ orderBy: { id: 'asc' } })
         case 'varietes':
-          return await prisma.variete.findMany({ orderBy: { id: 'asc' } })
+          return (await prisma.variete.findMany({ include: { fournisseur: { select: { userId: true } } }, orderBy: { id: 'asc' } }))
+            // Un fournisseur de ferme n'est pas dans ce fichier : son lien n'en sort pas.
+            .map(({ fournisseur, ...v }) => ({ ...v, fournisseurId: fournisseur?.userId ? null : v.fournisseurId }))
         case 'itps':
           return await prisma.iTP.findMany({ orderBy: { id: 'asc' } })
         case 'fertilisants':

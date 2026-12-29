@@ -125,7 +125,7 @@ export async function GET(
         variete: {
           // Aucun écran ne lit le fournisseur de la variété ; la ligne
           // complète emportait ses coordonnées et son bloc bancaire.
-          include: { fournisseur: { select: { id: true } } },
+          include: { fournisseur: { select: { id: true, nom: true, userId: true } } },
         },
         itp: true,
         planche: {

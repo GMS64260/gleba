@@ -23,7 +23,7 @@ export async function GET() {
       rotations,
     ] = await Promise.all([
       prisma.famille.count(),
-      prisma.fournisseur.count(),
+      prisma.fournisseur.count({ where: { userId: null } }),
       prisma.espece.count(),
       prisma.variete.count(),
       prisma.iTP.count(),

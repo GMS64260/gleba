@@ -115,7 +115,7 @@ describe("GET /api/stocks", () => {
   // Revue du 2026-12-22 : retirée du partage par son auteur, ou restée après son
   // départ, la variété emportait de l'écran la quantité saisie par les autres.
   it("garde le stock d'une variété retirée du partage : son nom, sans son fournisseur ni ses réglages", async () => {
-    const variete = { id: "v1", nom: "Oca rouge", especeId: "e1", espece: { nom: "Oca" }, nbGrainesG: 300, fournisseurId: "f1", userId: "autre" }
+    const variete = { id: "v1", nom: "Oca rouge", especeId: "e1", espece: { nom: "Oca" }, nbGrainesG: 300, fournisseurId: "f1", fournisseur: { nom: "Graines SA", userId: null }, userId: "autre" }
     const dateStock = new Date("2026-12-01T00:00:00.000Z")
     const servie = async (partageCommunaute: boolean) => {
       mocks.userStockVarieteFindMany.mockResolvedValue([{ stockGraines: 200, stockPlants: null, dateStock, variete: { ...variete, partageCommunaute } }])
@@ -125,9 +125,21 @@ describe("GET /api/stocks", () => {
     const partagee = await servie(true)
     expect(partagee).toEqual({
       id: "v1", varieteNom: "Oca rouge", especeId: "e1", especeNom: "Oca", stockGraines: 200, stockPlants: null,
-      dateStock: dateStock.toISOString(), nbGrainesG: 300, fournisseurId: "f1",
+      dateStock: dateStock.toISOString(), nbGrainesG: 300, fournisseurId: "f1", fournisseurNom: "Graines SA",
     })
-    expect(await servie(false)).toEqual({ ...partagee, nbGrainesG: null, fournisseurId: null })
+    expect(await servie(false)).toEqual({ ...partagee, nbGrainesG: null, fournisseurId: null, fournisseurNom: null })
+  })
+
+  it("tait le fournisseur propre à la ferme qui a partagé la variété, et montre le sien", async () => {
+    const servie = async (proprietaire: string) => {
+      mocks.userStockVarieteFindMany.mockResolvedValue([{ stockGraines: 5, stockPlants: null, dateStock: null, variete: {
+        id: "v1", nom: "Oca rouge", especeId: "e1", espece: { nom: "Oca" }, nbGrainesG: 300, userId: proprietaire, partageCommunaute: true,
+        fournisseurId: "f1", fournisseur: { nom: "Voisin du bas", userId: proprietaire },
+      } }])
+      return (await (await GET(new NextRequest("http://localhost/api/stocks?type=graines"))).json()).data[0]
+    }
+    expect(await servie("autre")).toMatchObject({ varieteNom: "Oca rouge", fournisseurId: null, fournisseurNom: null })
+    expect(await servie("user-1")).toMatchObject({ fournisseurId: "f1", fournisseurNom: "Voisin du bas" })
   })
 
   it("filtre les stocks du compte par type d'espèce", async () => {

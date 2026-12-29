@@ -15,6 +15,7 @@ import { MESSAGE_ALIMENT_INACCESSIBLE, alimentAccessible } from '@/lib/elevage/a
 import { lireNombreSaisi } from '@/lib/saisie/nombre'
 import { formatNombre } from '@/lib/format-utils'
 import { SELECT_FOURNISSEUR_SANS_BANQUE } from '@/lib/comptabilite/fournisseur-public'
+import { MESSAGE_FOURNISSEUR_INACCESSIBLE, fournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 
 const LIBELLES_MESURES = {
   stock: 'Stock', prix: 'Prix', stockMin: 'Seuil d’alerte', proteines: 'Protéines', energie: 'Énergie', ufl: 'UFL', pdin: 'PDIN', pdie: 'PDIE', uel: 'UEL',
@@ -63,7 +64,7 @@ export async function GET(request: NextRequest) {
         orderBy: { nom: 'asc' },
         include: {
           fournisseur: {
-            select: { id: true, contact: true },
+            select: { id: true, nom: true, contact: true },
           },
           _count: {
             select: { consommations: { where: { userId } } },
@@ -196,12 +197,8 @@ async function creer(request: NextRequest) {
     if ('refus' in lues) return lues.refus
     const { stock: parsedStock = null, prix: parsedPrix = null, stockMin: parsedStockMin = null, ...valeurs } = lues.mesures
 
-    if (fournisseurId) {
-      const fournisseur = await prisma.fournisseur.findFirst({
-        where: { id: fournisseurId },
-        select: { id: true },
-      })
-      if (!fournisseur) return NextResponse.json({ error: 'Fournisseur introuvable' }, { status: 400 })
+    if (fournisseurId && (typeof fournisseurId !== 'string' || !await fournisseurAccessible(userId, fournisseurId))) {
+      return NextResponse.json({ error: MESSAGE_FOURNISSEUR_INACCESSIBLE }, { status: 400 })
     }
 
     // Créer un aliment privé + stock per-user en transaction. Les aliments

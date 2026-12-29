@@ -13,7 +13,8 @@ import { refusSiPasProprietaire } from '@/lib/exploitation/garde-session'
 import { MESSAGE_MODULE_REFUSE, moduleOuvert } from '@/lib/exploitation/modules-chemins'
 import { exporterDonneesTabulaires } from '@/lib/export-tabulaire'
 import { sansChamps } from '@/lib/sans-champs'
-import { SELECT_FOURNISSEUR_SANS_BANQUE } from '@/lib/comptabilite/fournisseur-public'
+import { SELECT_FOURNISSEUR_SANS_BANQUE, masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
+import { whereFournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 
 const NOM_SEUL = { select: { nom: true } } as const
 
@@ -85,8 +86,9 @@ export async function GET(request: NextRequest) {
     ] = await Promise.all([
       // Référentiels globaux
       prisma.famille.findMany({ orderBy: { id: 'asc' } }),
-      // Table globale : sans IBAN, BIC ni clé RIB (réservés à l'administration).
-      prisma.fournisseur.findMany({ select: SELECT_FOURNISSEUR_SANS_BANQUE, orderBy: { id: 'asc' } }),
+      // Le catalogue partagé et les fiches de la ferme ; sans IBAN, BIC ni clé RIB
+      // (réservés à l'administration sur les fiches partagées).
+      prisma.fournisseur.findMany({ where: whereFournisseurAccessible(userId), select: SELECT_FOURNISSEUR_SANS_BANQUE, orderBy: { id: 'asc' } }),
       prisma.espece.findMany({ where: visible, orderBy: { id: 'asc' } }),
       prisma.variete.findMany({ where: visible, orderBy: { id: 'asc' } }),
       prisma.iTP.findMany({ where: visible, orderBy: { id: 'asc' } }),
@@ -128,7 +130,7 @@ export async function GET(request: NextRequest) {
       // Revue 2026-10-20 — l'auteur d'une entrée partagée par un autre compte
       // sort sous le marqueur « communaute », jamais son id.
       especes: especes.map((e) => masquerEntree(e, userId)),
-      varietes: varietes.map((v) => masquerEntree(v, userId)),
+      varietes: varietes.map((v) => masquerFournisseurPrive(masquerEntree(v, userId), userId)),
       itps: itps.map((i) => masquerEntree(i, userId)),
       rotations,
       rotationDetails,

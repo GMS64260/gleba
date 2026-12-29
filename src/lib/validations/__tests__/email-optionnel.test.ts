@@ -41,7 +41,7 @@ describe("e-mail facultatif des fiches client et fournisseur", () => {
   })
 
   it("applique la même règle aux fournisseurs", () => {
-    const r = createFournisseurSchema.safeParse({ id: "QA fournisseur", email: "" })
+    const r = createFournisseurSchema.safeParse({ nom: "QA fournisseur", email: "" })
     expect(r.success).toBe(true)
     expect(r.success && r.data.email).toBeNull()
   })

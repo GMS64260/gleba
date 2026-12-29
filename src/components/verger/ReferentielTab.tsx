@@ -148,7 +148,7 @@ interface EspeceDetail {
     especeId: string
     precocite: string | null
     fournisseurId: string | null
-    fournisseur: { id: string } | null
+    fournisseur: { id: string; nom: string } | null
   }[]
   itps: { id: string; nom: string | null }[]
   _count: { cultures: number; recoltes: number }
@@ -601,7 +601,7 @@ function EspecesReferentiel() {
                           <span className="font-medium">{v.nom ?? v.id}</span>
                           <div className="flex items-center gap-2 text-xs text-muted-foreground">
                             {v.precocite && <Badge variant="outline" className="text-[10px] px-1.5 py-0">{v.precocite}</Badge>}
-                            {v.fournisseur && <span>{v.fournisseur.id}</span>}
+                            {v.fournisseur && <span>{v.fournisseur.nom}</span>}
                           </div>
                         </div>
                       ))}

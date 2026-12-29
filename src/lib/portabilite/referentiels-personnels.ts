@@ -47,8 +47,8 @@ interface DelegueReferentiel {
   create: (args: { data: Ligne }) => Promise<Ligne>
 }
 
-/** Référentiels dont le propriétaire n'est pas porté par `userId`. */
-const PROPRIETAIRE_PARTICULIER: Record<string, ChampProprietaire> = { Aliment: "ownerUserId" }
+/** Référentiels personnels sans partage à la communauté, et la colonne de leur propriétaire. */
+const PROPRIETAIRE_PARTICULIER: Record<string, ChampProprietaire> = { Aliment: "ownerUserId", Fournisseur: "userId" }
 
 /** Champ du propriétaire d'un référentiel personnel, ou null s'il n'en a pas. */
 export function champProprietaire(modele: string, estCommunautaire: boolean): ChampProprietaire | null {
@@ -93,6 +93,18 @@ const CLE_DEPUIS_NOM: Partial<Record<string, (nom: string) => string>> = {
   Espece: normalizeReferentielKey,
   ITP: normalizeReferentielKey,
   Variete: normalizeVarieteName,
+  Fournisseur: normalizeReferentielKey,
+}
+
+/**
+ * Fournisseurs du fichier, nommés. Jusqu'au 2026-12-29 leur identifiant était leur
+ * nom, et une sauvegarde de cette époque n'en porte pas d'autre.
+ */
+export function nommerFournisseurs(lignes: readonly Ligne[]): Ligne[] {
+  return lignes.map((ligne) => {
+    const nom = typeof ligne.nom === "string" && ligne.nom.trim() ? ligne.nom : String(ligne.id ?? "")
+    return { ...ligne, nom, nomNormalise: normalizeReferentielKey(nom) }
+  })
 }
 
 /**
@@ -117,8 +129,8 @@ function criteresHomonyme(modele: string, donnees: Ligne): Ligne[] {
   const nom = typeof donnees.nom === "string" && donnees.nom ? donnees.nom : null
   if (typeof donnees.nomNormalise === "string" && donnees.nomNormalise) {
     criteres.push({ nomNormalise: donnees.nomNormalise })
-    // La clé d'une variété est obligatoire : aucune entrée ancienne sans clé à chercher.
-    if (nom && modele !== "Variete") criteres.push({ nomNormalise: null, nom })
+    // La clé d'une variété ou d'un fournisseur est obligatoire : aucune entrée ancienne sans clé à chercher.
+    if (nom && modele !== "Variete" && modele !== "Fournisseur") criteres.push({ nomNormalise: null, nom })
   } else if (nom) criteres.push({ nom })
   else if (typeof donnees.nomCommun === "string" && donnees.nomCommun) {
     criteres.push({ nomCommun: donnees.nomCommun, ...(typeof donnees.nomLatin === "string" ? { nomLatin: donnees.nomLatin } : {}) })

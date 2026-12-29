@@ -229,7 +229,10 @@ describe("sauvegarde de compte : rien qui appartienne à l'instance ou aux autre
     vi.clearAllMocks()
     mocks.rows = {
       parametre: [{ id: "smtp.pass", valeur: "secret-de-l-instance" }],
-      fournisseur: [{ id: "Graines SA", email: "contact@graines.example", iban: "FR7630006000011234567890189", bic: "AGRIFRPP", ribCle: "89", banqueNom: "Banque" }],
+      fournisseur: [
+        { id: "Graines SA", userId: null, email: "contact@graines.example", iban: "FR7630006000011234567890189", bic: "AGRIFRPP", ribCle: "89", banqueNom: "Banque" },
+        { id: "f-perso", userId: "compte-a", nom: "Voisin fictif", iban: "FR7630006000011234567890189" },
+      ],
       aliment: [{ id: "foin", nom: "Foin", ownerUserId: null }],
     }
     mocks.findMany.mockImplementation(async (name: string, args?: { where?: { userId?: string } }) => (args?.where?.userId === "cible" ? [] : mocks.rows[name] ?? []))
@@ -242,9 +245,14 @@ describe("sauvegarde de compte : rien qui appartienne à l'instance ou aux autre
     expect(mocks.findMany.mock.calls.some(([name]) => name === "parametre")).toBe(false)
   })
 
-  it("exporte les fournisseurs sans IBAN, BIC ni clé RIB", async () => {
+  it("exporte le catalogue partagé sans IBAN, BIC ni clé RIB, et les fiches de la ferme entières", async () => {
     const res = await exportAccount("compte-a")
-    expect(res.data.Fournisseur).toEqual([{ id: "Graines SA", email: "contact@graines.example", banqueNom: "Banque" }])
+    expect(res.data.Fournisseur).toEqual([
+      { id: "Graines SA", userId: null, email: "contact@graines.example", banqueNom: "Banque" },
+      { id: "f-perso", userId: "compte-a", nom: "Voisin fictif", iban: "FR7630006000011234567890189" },
+    ])
+    const appel = mocks.findMany.mock.calls.find(([name]) => name === "fournisseur")
+    expect(appel?.[1]).toEqual({ where: { OR: [{ userId: null }, { userId: "compte-a" }] } })
   })
 
   it("ne lit que les aliments officiels et ceux du compte", async () => {

@@ -141,7 +141,8 @@ Gleba est un ERP open source (AGPL-3.0) de gestion de micro-fermes diversifiées
 Chaque modèle métier possède un champ `userId` lié à `User`. Les requêtes Prisma filtrent systématiquement par `userId: session.user.id`.
 
 ### Référentiels vs données utilisateur
-- **Globaux** : Espece, Variete, ITP, Famille, Fournisseur, EspeceAnimale, Aliment, Fertilisant
+- **Globaux** : Espece, Variete, ITP, Famille, EspeceAnimale, Aliment, Fertilisant
+- **Catalogue commun et fiches propres à la ferme** : Fournisseur (`userId` nul = catalogue tenu par l'équipe Gleba ; sinon fiche visible de cette seule ferme, jamais partagée). Toute référence reçue passe par `src/lib/comptabilite/fournisseur-accessible.ts`
 - **Per-user** : Culture, Recolte, Planche, Arbre, Animal, Facture, etc.
 - **Stocks per-user** : Tables `UserStock*` (clé composite userId + referenceId)
 

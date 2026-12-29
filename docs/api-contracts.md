@@ -157,6 +157,10 @@
 | POST | `/api/comptabilite/clients` | Créer client |
 | PATCH | `/api/comptabilite/clients` | Modifier client |
 | DELETE | `/api/comptabilite/clients` | Soft-delete client |
+| GET | `/api/comptabilite/fournisseurs` | Fiches de la ferme (`personnel: true`) puis catalogue commun (filtres type/actif/recherche) |
+| POST | `/api/comptabilite/fournisseurs` | Créer une fiche de la ferme ; `partage: true` au catalogue commun, administrateur seulement |
+| PATCH | `/api/comptabilite/fournisseurs` | Modifier, renommer ou réactiver (403 sur le catalogue, 404 sur la fiche d'une autre ferme) |
+| DELETE | `/api/comptabilite/fournisseurs` | Effacer une fiche que rien ne cite, sinon la désactiver (`supprime`) |
 | GET | `/api/comptabilite/factures` | Lister factures (filtres year/statut/type/client) |
 | POST | `/api/comptabilite/factures` | Créer facture (auto-numéro) |
 | PATCH | `/api/comptabilite/factures` | Modifier facture (statut, paiement) |

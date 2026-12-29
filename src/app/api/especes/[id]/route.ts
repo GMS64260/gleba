@@ -22,7 +22,7 @@ import { rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { type UniteQuantite } from '@/lib/recolte/projection'
 import { arrondirQuantites, ajouterQuantite, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
-import { SELECT_FOURNISSEUR_SANS_BANQUE } from '@/lib/comptabilite/fournisseur-public'
+import { SELECT_FOURNISSEUR_SANS_BANQUE, masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
 import { ASSOCIATION_ACTIVE } from '@/lib/associations-alertes'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
@@ -144,7 +144,7 @@ export async function GET(
     // Aucun id d'un autre compte ne sort (espèce, variétés, itinéraires).
     return NextResponse.json({
       ...masquerEntree(espece, userId),
-      varietes: espece.varietes.map((v) => masquerEntree(v, userId)),
+      varietes: espece.varietes.map((v) => masquerFournisseurPrive(masquerEntree(v, userId), userId)),
       itps: espece.itps.map((i) => masquerEntree(i, userId)),
       monRendement: ligneCompte ? monRendement : null,
       rendementEffectif: rendementEffectif(espece, monRendement),

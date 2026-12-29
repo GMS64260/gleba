@@ -11,6 +11,8 @@ import { Prisma } from '@prisma/client'
 
 import prisma from '@/lib/prisma'
 import { requireAdminApi } from '@/lib/auth-utils'
+import { nomEtCleReferentiel } from '@/lib/normalize'
+import { sansChamps } from '@/lib/sans-champs'
 import { refusCorpsCoupe } from '@/lib/api/corps-coupe'
 
 /**
@@ -19,7 +21,8 @@ import { refusCorpsCoupe } from '@/lib/api/corps-coupe'
  */
 type DonneesImport = {
   familles?: Prisma.FamilleUncheckedCreateInput[]
-  fournisseurs?: Prisma.FournisseurUncheckedCreateInput[]
+  // Un fichier d'avant le 2026-12-29 n'a pas de nom : l'identifiant l'était.
+  fournisseurs?: Array<Omit<Prisma.FournisseurUncheckedCreateInput, 'id' | 'nom' | 'nomNormalise'> & { id: string; nom?: string | null }>
   especes?: Prisma.EspeceUncheckedCreateInput[]
   varietes?: Prisma.VarieteUncheckedCreateInput[]
   itps?: Prisma.ITPUncheckedCreateInput[]
@@ -98,10 +101,15 @@ export async function POST(request: NextRequest) {
       },
       fournisseurs: async () => {
         for (const item of data.fournisseurs || []) {
+          // Catalogue partagé seulement : ni la fiche d'une ferme venue du fichier,
+          // ni celle qui porte ici cet identifiant.
+          const existant = await db.fournisseur.findUnique({ where: { id: item.id }, select: { userId: true } })
+          if (item.userId || existant?.userId) continue
+          const champs = { ...sansChamps(item, 'nom', 'userId'), nomNormalise: undefined }
           await db.fournisseur.upsert({
             where: { id: item.id },
-            update: { ...item, ...INCREMENT_VERSION },
-            create: item,
+            update: { ...champs, ...(item.nom ? nomEtCleReferentiel(item.nom) : {}), ...INCREMENT_VERSION },
+            create: { ...champs, ...nomEtCleReferentiel(item.nom || item.id) },
           })
           stats.fournisseurs++
         }

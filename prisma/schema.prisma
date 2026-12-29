@@ -254,6 +254,7 @@ model User {
 
   // Référentiel perso (créé par l'utilisateur, cf. partageCommunaute / referentiel-communaute.ts)
   especesPerso             Espece[]            @relation("EspecePerso")
+  fournisseurs             Fournisseur[]       @relation("FournisseurDeFerme")
   varietesPerso            Variete[]           @relation("VarietePerso")
   itpsPerso                ITP[]               @relation("ItpPerso")
   porteGreffesPerso        PorteGreffe[]       @relation("PorteGreffePerso")
@@ -650,7 +651,16 @@ model Famille {
 
 /// Fournisseurs (semences, aliments, animaux)
 model Fournisseur {
-  id                 String   @id @map("fournisseur")
+  // Clé technique : le nom historique pour une fiche antérieure au 2026-12-29,
+  // un cuid ensuite. Jamais affichée : le nom vit dans `nom`.
+  id                 String   @id @default(cuid()) @map("fournisseur")
+  nom                String   @map("nom")
+  nomNormalise       String   @map("nom_normalise") // Clé de comparaison (`normalizeReferentielKey`)
+  // Fiche d'une ferme, visible d'elle seule ; null = catalogue partagé, tenu par
+  // l'équipe Gleba. Une fiche ne se partage pas entre fermes : elle porte des
+  // coordonnées. Règle d'accès : `src/lib/comptabilite/fournisseur-accessible.ts`.
+  userId             String?  @map("user_id")
+  proprietaire       User?    @relation("FournisseurDeFerme", fields: [userId], references: [id], onDelete: Cascade)
   contact            String?  @map("contact")
   adresse            String?  @map("adresse")
   ville              String?  @map("ville")
@@ -680,7 +690,10 @@ model Fournisseur {
   /// Version de fiche (`src/lib/api/version-fiche.ts`).
   version Int @default(0)
 
+  // Un nom par ferme : index unique partiel (user_id, nom_normalise) WHERE user_id
+  // IS NOT NULL, posé en SQL (20261229220000_fournisseurs_par_ferme).
   @@index([siret])
+  @@index([userId])
   @@map("fournisseurs")
 }
 

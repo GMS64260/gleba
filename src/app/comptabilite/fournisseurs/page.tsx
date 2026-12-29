@@ -1,7 +1,11 @@
 "use client"
 
 /**
- * Page Gestion des Fournisseurs
+ * Fournisseurs de la ferme, et catalogue partagé par toutes les fermes.
+ *
+ * Chaque ferme crée, modifie et retire ses propres fiches. Celles du catalogue
+ * se lisent ; l'équipe Gleba seule les modifie. Une ferme qui veut y noter son
+ * contact ou ses conditions en fait une fiche à elle.
  */
 
 import { FOURNISSEUR_TYPES } from "@/lib/iban"
@@ -9,7 +13,7 @@ import { LIBELLES_TYPE_FOURNISSEUR, typeFournisseurCanonique } from "@/lib/compt
 import * as React from "react"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import Link from "next/link"
-import { ArrowLeft, Truck, RefreshCw, Plus, Search, Edit, Trash2, ExternalLink } from "lucide-react"
+import { ArrowLeft, Truck, RefreshCw, Plus, Search, Edit, Trash2, ExternalLink, RotateCcw } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -24,6 +28,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { useToast } from "@/hooks/use-toast"
 import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { useSession } from "next-auth/react"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { normalizeReferentielKey } from "@/lib/normalize"
 import { confirmDialog } from "@/lib/global-dialog"
 import { EchecChargement } from "@/components/verger/EchecChargement"
 import { exigerReponse } from "@/lib/elevage/liste-non-chargee"
@@ -31,7 +37,11 @@ import { exigerReponse } from "@/lib/elevage/liste-non-chargee"
 interface Fournisseur {
   /** Version de fiche, renvoyée à la modification. */
   version?: number
+  /** Clé technique, jamais affichée. */
   id: string
+  nom: string
+  /** Fiche de la ferme ; sinon, du catalogue partagé. */
+  personnel: boolean
   contact: string | null
   adresse: string | null
   ville: string | null
@@ -44,7 +54,7 @@ interface Fournisseur {
   conditionsPaiement: number | null
   notes: string | null
   actif: boolean
-  _count?: { varietes: number; aliments: number }
+  _count?: { varietes: number; aliments: number; depenses: number }
 }
 
 
@@ -52,19 +62,59 @@ interface Fournisseur {
 interface FournisseursStats {
   total: number
   actifs: number
+  personnels: number
   parType: Record<string, number>
+}
+
+const FORMULAIRE_VIDE = {
+  nom: "",
+  contact: "",
+  email: "",
+  telephone: "",
+  adresse: "",
+  ville: "",
+  codePostal: "",
+  siteWeb: "",
+  siret: "",
+  type: "Mixte",
+  conditionsPaiement: "30",
+  notes: "",
+}
+
+const DELAIS_PAIEMENT = [0, 7, 15, 30, 45, 60]
+const libelleDelai = (jours: number | null | undefined) => (jours === 0 ? "Comptant" : `${jours ?? 30} jours`)
+
+/** Lien ouvrable : « www.semences.fr » se tape sans protocole, et rien d'autre que le web ne s'ouvre. */
+function lienWeb(adresse: string | null): string | null {
+  const texte = adresse?.trim()
+  if (!texte) return null
+  if (/^https?:\/\//i.test(texte)) return texte
+  return /^[a-z][a-z0-9+.-]*:/i.test(texte) ? null : `https://${texte}`
+}
+
+/** « 3 dépenses · 1 variété », vide si rien ne cite la fiche. */
+function usages(f: Fournisseur): string {
+  const { depenses = 0, varietes = 0, aliments = 0 } = f._count ?? {}
+  return ([[depenses, "dépense"], [varietes, "variété"], [aliments, "aliment"]] as const)
+    .flatMap(([n, mot]) => (n > 0 ? [`${n} ${mot}${n > 1 ? "s" : ""}`] : []))
+    .join(" · ")
+}
+
+/** Message du serveur, ou premier champ refusé s'il en nomme un. */
+function premiereErreur(reponse: { error?: string; details?: { fieldErrors?: Record<string, string[]> } } | null): string | null {
+  const champ = Object.values(reponse?.details?.fieldErrors ?? {}).flat()[0]
+  return champ ?? reponse?.error ?? null
 }
 
 export default function FournisseursPage() {
   const { toast } = useToast()
   const { data: session } = useSession()
-  // QA cmsqlixl2 / cmsqlpeoq — « Accès interdit » puis un dialogue qui reste
-  // ouvert sans rien dire : le répertoire des fournisseurs est un référentiel
-  // GLOBAL (le modèle Prisma n'a pas de userId, les fiches sont partagées entre
-  // tous les comptes), donc l'API réserve POST/PATCH/DELETE aux administrateurs.
-  // L'écran, lui, proposait les actions à tout le monde. Même correction que le
-  // référentiel de rotations (cmsp5fzf8) : on n'expose plus ce qui sera refusé.
-  const peutModifier = session?.user?.role === "ADMIN"
+  // Le droit de modifier dépend de la fiche : les siennes pour la ferme, celles
+  // du catalogue pour l'équipe Gleba (QA cmsqlixl2 : on n'expose pas ce que l'API
+  // refusera).
+  const isAdmin = session?.user?.role === "ADMIN"
+  const peutEcrire = usePeutEcrire()
+  const formId = React.useId()
   const [isLoading, setIsLoading] = React.useState(true)
   const [nonCharge, setNonCharge] = React.useState(false)
   const [fournisseurs, setFournisseurs] = React.useState<Fournisseur[]>([])
@@ -75,20 +125,9 @@ export default function FournisseursPage() {
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [editingFournisseur, setEditingFournisseur] = React.useState<Fournisseur | null>(null)
 
-  const [formData, setFormData] = React.useState({
-    id: "",
-    contact: "",
-    email: "",
-    telephone: "",
-    adresse: "",
-    ville: "",
-    codePostal: "",
-    siteWeb: "",
-    siret: "",
-    type: "Mixte",
-    conditionsPaiement: "30",
-    notes: "",
-  })
+  const [formData, setFormData] = React.useState(FORMULAIRE_VIDE)
+  const [partage, setPartage] = React.useState(false)
+  const [formError, setFormError] = React.useState<string | null>(null)
 
   const derniereDemande = useDerniereDemande()
   const fetchData = React.useCallback(async () => {
@@ -116,27 +155,17 @@ export default function FournisseursPage() {
   React.useEffect(() => { fetchData() }, [fetchData])
 
   const resetForm = () => {
-    setFormData({
-      id: "",
-      contact: "",
-      email: "",
-      telephone: "",
-      adresse: "",
-      ville: "",
-      codePostal: "",
-      siteWeb: "",
-      siret: "",
-      type: "Mixte",
-      conditionsPaiement: "30",
-      notes: "",
-    })
+    setFormData(FORMULAIRE_VIDE)
+    setPartage(false)
+    setFormError(null)
     setEditingFournisseur(null)
   }
 
-  const openEdit = (fournisseur: Fournisseur) => {
-    setEditingFournisseur(fournisseur)
+  const remplir = (fournisseur: Fournisseur) => {
+    setFormError(null)
+    setPartage(false)
     setFormData({
-      id: fournisseur.id,
+      nom: fournisseur.nom,
       contact: fournisseur.contact || "",
       email: fournisseur.email || "",
       telephone: fournisseur.telephone || "",
@@ -152,15 +181,29 @@ export default function FournisseursPage() {
     setDialogOpen(true)
   }
 
+  const openEdit = (fournisseur: Fournisseur) => {
+    setEditingFournisseur(fournisseur)
+    remplir(fournisseur)
+  }
+
+  /** Fiche du catalogue reprise à son compte : le formulaire s'ouvre rempli, rien n'est encore créé. */
+  const ajouterAuxMiens = (fournisseur: Fournisseur) => {
+    setEditingFournisseur(null)
+    remplir(fournisseur)
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (isSubmitting) return
     setIsSubmitting(true)
+    setFormError(null)
 
     try {
       const body = {
         ...formData,
         conditionsPaiement: parseInt(formData.conditionsPaiement),
+        ...(!editingFournisseur && isAdmin && partage ? { partage: true } : {}),
+        ...(editingFournisseur ? { id: editingFournisseur.id } : {}),
       }
 
       const response = await fetch('/api/comptabilite/fournisseurs', {
@@ -182,35 +225,144 @@ export default function FournisseursPage() {
         resetForm()
         fetchData()
       } else {
-        const err = await response.json()
-        throw new Error(err.error)
+        const err = await response.json().catch(() => null)
+        setFormError(premiereErreur(err) ?? "La fiche n'a pas pu être enregistrée. Réessayez.")
       }
-    } catch (error) {
-      toast({ variant: "destructive", title: "Erreur", description: (error instanceof Error && error.message) || "Impossible d'enregistrer" })
+    } catch {
+      setFormError("La fiche n'a pas pu être enregistrée. Vérifiez votre connexion, puis réessayez.")
     } finally {
       setIsSubmitting(false)
     }
   }
 
-  const handleDelete = async (fournisseur: Fournisseur) => {
-    if (!(await confirmDialog(`Désactiver le fournisseur "${fournisseur.id}" ?`))) return
+  /** Efface la fiche que rien ne cite, désactive les autres : le serveur tranche et le dit. */
+  const retirer = async (fournisseur: Fournisseur) => {
+    const cite = usages(fournisseur)
+    // Une fiche du catalogue peut être citée par des fermes que l'on ne voit pas : le serveur choisit.
+    const question = !fournisseur.personnel
+      ? `Retirer « ${fournisseur.nom} » du catalogue Gleba, pour toutes les fermes ?`
+      : cite
+        ? `« ${fournisseur.nom} » ne sera plus proposé. La fiche garde ses liens (${cite}) et peut être réactivée.`
+        : `La fiche « ${fournisseur.nom} » n'est citée nulle part : elle sera effacée.`
+    const efface = fournisseur.personnel && !cite
+    if (!(await confirmDialog(question, {
+      title: !fournisseur.personnel ? "Retirer du catalogue ?" : efface ? "Supprimer ce fournisseur ?" : "Désactiver ce fournisseur ?",
+      confirmLabel: !fournisseur.personnel ? "Retirer" : efface ? "Supprimer" : "Désactiver",
+      variant: efface ? "destructive" : "warning",
+    }))) return
 
     try {
-      const response = await fetch(`/api/comptabilite/fournisseurs?id=${fournisseur.id}`, {
+      const response = await fetch(`/api/comptabilite/fournisseurs?id=${encodeURIComponent(fournisseur.id)}`, {
         method: 'DELETE',
       })
-
+      const p = await response.json().catch(() => null)
       if (response.ok) {
-        toast({ title: "Fournisseur désactivé" })
+        toast({ title: p?.supprime ? "Fournisseur supprimé" : "Fournisseur désactivé" })
         fetchData()
       } else {
-        const p = await response.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de désactiver ce fournisseur" })
+        toast({ variant: "destructive", title: "Erreur", description: p?.error || "Ce fournisseur n'a pas pu être retiré. Réessayez." })
       }
     } catch {
-      toast({ variant: "destructive", title: "Erreur" })
+      toast({ variant: "destructive", title: "Erreur", description: "Ce fournisseur n'a pas pu être retiré. Vérifiez votre connexion, puis réessayez." })
     }
   }
+
+  const reactiver = async (fournisseur: Fournisseur) => {
+    try {
+      const response = await fetch('/api/comptabilite/fournisseurs', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: fournisseur.id, actif: true }),
+      })
+      const p = await response.json().catch(() => null)
+      if (!response.ok) throw new Error(p?.error)
+      toast({ title: "Fournisseur réactivé" })
+      fetchData()
+    } catch (error) {
+      toast({ variant: "destructive", title: "Erreur", description: (error instanceof Error && error.message) || "Ce fournisseur n'a pas pu être réactivé. Réessayez." })
+    }
+  }
+
+  const miens = fournisseurs.filter((f) => f.personnel)
+  const catalogue = fournisseurs.filter((f) => !f.personnel)
+  const nomsMiens = new Set(miens.map((f) => normalizeReferentielKey(f.nom)))
+  const delais = [...new Set([...DELAIS_PAIEMENT, Number(formData.conditionsPaiement) || 0])].sort((a, b) => a - b)
+
+  const ligne = (fournisseur: Fournisseur) => {
+    const lien = lienWeb(fournisseur.siteWeb)
+    const type = LIBELLES_TYPE_FOURNISSEUR[typeFournisseurCanonique(fournisseur.type)]
+    const cite = usages(fournisseur)
+    const modifiable = peutEcrire && (fournisseur.personnel || isAdmin)
+    // Au téléphone, les colonnes masquées se lisent sous le nom.
+    const resume = [type, fournisseur.contact, fournisseur.telephone, fournisseur.ville, cite].filter(Boolean).join(" · ")
+    return (
+      <TableRow key={fournisseur.id} className={!fournisseur.actif ? "text-muted-foreground" : ""}>
+        <TableCell className="max-w-0 font-medium md:max-w-none">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="break-words [overflow-wrap:anywhere]">{fournisseur.nom}</span>
+            {lien && (
+              <a href={lien} target="_blank" rel="noopener noreferrer" aria-label={`Site de ${fournisseur.nom} (nouvel onglet)`} className="text-muted-foreground hover:text-foreground">
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            )}
+            {!fournisseur.actif && <Badge variant="outline">Désactivé</Badge>}
+          </div>
+          <div className="mt-0.5 break-words text-xs font-normal text-muted-foreground [overflow-wrap:anywhere] md:hidden">{resume}</div>
+        </TableCell>
+        <TableCell className="hidden md:table-cell"><Badge variant="outline">{type}</Badge></TableCell>
+        <TableCell className="hidden md:table-cell">
+          <div className="text-sm">
+            {fournisseur.contact && <div>{fournisseur.contact}</div>}
+            {fournisseur.telephone && <div className="whitespace-nowrap text-muted-foreground">{fournisseur.telephone}</div>}
+            {fournisseur.email && <div className="text-muted-foreground">{fournisseur.email}</div>}
+          </div>
+        </TableCell>
+        <TableCell className="hidden md:table-cell">{fournisseur.ville || '-'}</TableCell>
+        <TableCell className="hidden md:table-cell">{libelleDelai(fournisseur.conditionsPaiement)}</TableCell>
+        <TableCell className="hidden text-sm text-muted-foreground md:table-cell lg:whitespace-nowrap">{cite || '-'}</TableCell>
+        <TableCell className="w-px whitespace-nowrap text-right">
+          <div className="flex justify-end gap-1">
+            {!fournisseur.personnel && peutEcrire && !nomsMiens.has(normalizeReferentielKey(fournisseur.nom)) && (
+              <Button variant="outline" size="sm" className="min-h-11 sm:min-h-9" aria-label={`Ajouter ${fournisseur.nom} à mes fournisseurs`} onClick={() => ajouterAuxMiens(fournisseur)}>
+                <Plus className="h-4 w-4 sm:mr-1" /><span className="hidden sm:inline">Ajouter aux miens</span>
+              </Button>
+            )}
+            {modifiable && (
+              <>
+                {!fournisseur.actif && (
+                  <Button variant="ghost" size="sm" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9" aria-label={`Réactiver le fournisseur ${fournisseur.nom}`} title="Réactiver" onClick={() => reactiver(fournisseur)}>
+                    <RotateCcw className="h-4 w-4" />
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9" aria-label={`Modifier le fournisseur ${fournisseur.nom}`} title="Modifier" onClick={() => openEdit(fournisseur)}>
+                  <Edit className="h-4 w-4" />
+                </Button>
+                {(fournisseur.actif || !cite) && (
+                  <Button variant="ghost" size="sm" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9" aria-label={`Retirer le fournisseur ${fournisseur.nom}`} title={!fournisseur.personnel ? "Retirer du catalogue" : cite ? "Désactiver" : "Supprimer"} onClick={() => retirer(fournisseur)}>
+                    <Trash2 className="h-4 w-4 text-red-500" />
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        </TableCell>
+      </TableRow>
+    )
+  }
+
+  const groupe = (titre: string, precision: string, lignes: Fournisseur[], vide: string) => (
+    <TableBody>
+      <TableRow className="bg-muted/50 hover:bg-muted/50">
+        <th scope="rowgroup" colSpan={7} className="px-2 py-2 text-left">
+          <span className="text-sm font-semibold text-foreground">{titre}</span>
+          <span className="ml-2 text-xs font-normal text-muted-foreground">{precision}</span>
+        </th>
+      </TableRow>
+      {lignes.length > 0 ? lignes.map(ligne) : (
+        <TableRow><TableCell colSpan={7} className="py-6 text-center text-muted-foreground">{vide}</TableCell></TableRow>
+      )}
+    </TableBody>
+  )
 
   return (
     <div className="min-h-screen bg-slate-50 aurora-bg-subtle">
@@ -225,7 +377,6 @@ export default function FournisseursPage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {peutModifier && (
             <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) resetForm(); }}>
               <DialogTrigger asChild>
                 <Button><Plus className="h-4 w-4 mr-2" />Nouveau fournisseur</Button>
@@ -234,22 +385,23 @@ export default function FournisseursPage() {
                 <DialogHeader>
                   <DialogTitle>{editingFournisseur ? "Modifier le fournisseur" : "Nouveau fournisseur"}</DialogTitle>
                 </DialogHeader>
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} onChange={() => setFormError(null)} className="space-y-4">
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
-                      <Label>Nom / Identifiant *</Label>
+                      <Label htmlFor={`${formId}-nom`}>Nom *</Label>
                       <Input
-                        value={formData.id}
-                        onChange={(e) => setFormData({ ...formData, id: e.target.value })}
-                        placeholder="Ex: Graines del Pais"
+                        id={`${formId}-nom`}
+                        value={formData.nom}
+                        onChange={(e) => setFormData({ ...formData, nom: e.target.value })}
+                        placeholder="Ex : Coopérative du village"
+                        maxLength={100}
                         required
-                        disabled={!!editingFournisseur}
                       />
                     </div>
                     <div>
-                      <Label>Type</Label>
+                      <Label htmlFor={`${formId}-type`}>Type</Label>
                       <Select value={formData.type} onValueChange={(v) => setFormData({ ...formData, type: v })}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectTrigger id={`${formId}-type`}><SelectValue /></SelectTrigger>
                         <SelectContent>
                           {FOURNISSEUR_TYPES.map((type) => (
                             <SelectItem key={type} value={type}>{LIBELLES_TYPE_FOURNISSEUR[type]}</SelectItem>
@@ -261,16 +413,18 @@ export default function FournisseursPage() {
 
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
-                      <Label>Contact</Label>
+                      <Label htmlFor={`${formId}-contact`}>Contact</Label>
                       <Input
+                        id={`${formId}-contact`}
                         value={formData.contact}
                         onChange={(e) => setFormData({ ...formData, contact: e.target.value })}
                         placeholder="Nom du contact"
                       />
                     </div>
                     <div>
-                      <Label>Téléphone</Label>
+                      <Label htmlFor={`${formId}-telephone`}>Téléphone</Label>
                       <Input
+                        id={`${formId}-telephone`}
                         value={formData.telephone}
                         onChange={(e) => setFormData({ ...formData, telephone: e.target.value })}
                         placeholder="06 12 34 56 78"
@@ -280,8 +434,9 @@ export default function FournisseursPage() {
 
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
-                      <Label>Email</Label>
+                      <Label htmlFor={`${formId}-email`}>Email</Label>
                       <Input
+                        id={`${formId}-email`}
                         type="email"
                         value={formData.email}
                         onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -289,8 +444,9 @@ export default function FournisseursPage() {
                       />
                     </div>
                     <div>
-                      <Label>Site web</Label>
+                      <Label htmlFor={`${formId}-siteWeb`}>Site web</Label>
                       <Input
+                        id={`${formId}-siteWeb`}
                         value={formData.siteWeb}
                         onChange={(e) => setFormData({ ...formData, siteWeb: e.target.value })}
                         placeholder="https://..."
@@ -299,8 +455,9 @@ export default function FournisseursPage() {
                   </div>
 
                   <div>
-                    <Label>Adresse</Label>
+                    <Label htmlFor={`${formId}-adresse`}>Adresse</Label>
                     <Input
+                      id={`${formId}-adresse`}
                       value={formData.adresse}
                       onChange={(e) => setFormData({ ...formData, adresse: e.target.value })}
                       placeholder="Adresse"
@@ -309,24 +466,27 @@ export default function FournisseursPage() {
 
                   <div className="grid gap-4 md:grid-cols-3">
                     <div>
-                      <Label>Code postal</Label>
+                      <Label htmlFor={`${formId}-codePostal`}>Code postal</Label>
                       <Input
+                        id={`${formId}-codePostal`}
                         value={formData.codePostal}
                         onChange={(e) => setFormData({ ...formData, codePostal: e.target.value })}
                         placeholder="31000"
                       />
                     </div>
                     <div>
-                      <Label>Ville</Label>
+                      <Label htmlFor={`${formId}-ville`}>Ville</Label>
                       <Input
+                        id={`${formId}-ville`}
                         value={formData.ville}
                         onChange={(e) => setFormData({ ...formData, ville: e.target.value })}
                         placeholder="Toulouse"
                       />
                     </div>
                     <div>
-                      <Label>SIRET</Label>
+                      <Label htmlFor={`${formId}-siret`}>SIRET</Label>
                       <Input
+                        id={`${formId}-siret`}
                         value={formData.siret}
                         onChange={(e) => setFormData({ ...formData, siret: e.target.value })}
                         placeholder="123 456 789 00012"
@@ -335,29 +495,36 @@ export default function FournisseursPage() {
                   </div>
 
                   <div>
-                    <Label>Conditions de paiement</Label>
+                    <Label htmlFor={`${formId}-paiement`}>Conditions de paiement</Label>
                     <Select value={formData.conditionsPaiement} onValueChange={(v) => setFormData({ ...formData, conditionsPaiement: v })}>
-                      <SelectTrigger className="w-[200px]"><SelectValue /></SelectTrigger>
+                      <SelectTrigger id={`${formId}-paiement`} className="w-[200px]"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="0">Comptant</SelectItem>
-                        <SelectItem value="7">7 jours</SelectItem>
-                        <SelectItem value="15">15 jours</SelectItem>
-                        <SelectItem value="30">30 jours</SelectItem>
-                        <SelectItem value="45">45 jours</SelectItem>
-                        <SelectItem value="60">60 jours</SelectItem>
+                        {delais.map((jours) => <SelectItem key={jours} value={String(jours)}>{libelleDelai(jours)}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>
 
                   <div>
-                    <Label>Notes</Label>
+                    <Label htmlFor={`${formId}-notes`}>Notes</Label>
                     <Textarea
+                      id={`${formId}-notes`}
                       value={formData.notes}
                       onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                       placeholder="Notes internes..."
                       rows={2}
                     />
                   </div>
+
+                  {isAdmin && !editingFournisseur && (
+                    <label className="flex min-h-11 cursor-pointer items-start gap-2 text-sm">
+                      <input type="checkbox" checked={partage} onChange={(e) => setPartage(e.target.checked)} className="mt-0.5 rounded" />
+                      <span>Fiche du catalogue Gleba, visible de toutes les fermes. Sinon, elle reste à cette ferme.</span>
+                    </label>
+                  )}
+
+                  {formError && (
+                    <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{formError}</div>
+                  )}
 
                   <DialogFooter>
                     <DialogClose asChild>
@@ -368,7 +535,6 @@ export default function FournisseursPage() {
                 </form>
               </DialogContent>
             </Dialog>
-            )}
             <Button variant="outline" size="sm" aria-label="Actualiser les fournisseurs" onClick={fetchData}><RefreshCw className="h-4 w-4" /></Button>
           </div>
         </div>
@@ -379,8 +545,11 @@ export default function FournisseursPage() {
         {stats && (
           <div className="grid grid-cols-2 gap-3 md:gap-4 max-md:[&>*>*]:px-3 max-md:[&>*>*:first-child]:pt-3 max-md:[&>*>*:last-child]:pb-3 max-md:[&_.text-2xl]:text-xl md:grid-cols-4 mb-6">
             <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Total fournisseurs</CardTitle></CardHeader>
-              <CardContent><p className="text-2xl font-bold">{stats.total}</p></CardContent>
+              <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Fournisseurs</CardTitle></CardHeader>
+              <CardContent>
+                <p className="text-2xl font-bold">{stats.total}</p>
+                <p className="text-xs text-muted-foreground">dont {miens.length} à vous</p>
+              </CardContent>
             </Card>
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Semences</CardTitle></CardHeader>
@@ -397,16 +566,6 @@ export default function FournisseursPage() {
           </div>
         )}
 
-        {!peutModifier && (
-          <Card className="mb-6">
-            <CardContent className="pt-4 text-sm text-muted-foreground">
-              Le répertoire des fournisseurs est un référentiel partagé par toutes les exploitations :
-              sa mise à jour est réservée à l&apos;équipe Gleba. Vos achats restent enregistrés
-              normalement depuis Comptabilité &gt; Dépenses, où le nom du fournisseur est libre.
-            </CardContent>
-          </Card>
-        )}
-
         {/* Filtres */}
         <Card className="mb-6">
           <CardContent className="pt-4">
@@ -416,6 +575,7 @@ export default function FournisseursPage() {
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
                     placeholder="Rechercher..."
+                    aria-label="Rechercher un fournisseur"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     className="pl-10"
@@ -429,7 +589,7 @@ export default function FournisseursPage() {
                   onChange={(e) => setShowInactifs(e.target.checked)}
                   className="rounded"
                 />
-                <span className="text-sm">Afficher inactifs</span>
+                <span className="text-sm">Afficher les désactivés</span>
               </label>
             </div>
           </CardContent>
@@ -447,73 +607,20 @@ export default function FournisseursPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Nom</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Contact</TableHead>
-                    <TableHead>Ville</TableHead>
-                    <TableHead>Paiement</TableHead>
-                    <TableHead>Produits</TableHead>
-                    <TableHead></TableHead>
+                    <TableHead className="hidden md:table-cell">Type</TableHead>
+                    <TableHead className="hidden md:table-cell">Contact</TableHead>
+                    <TableHead className="hidden md:table-cell">Ville</TableHead>
+                    <TableHead className="hidden md:table-cell">Paiement</TableHead>
+                    <TableHead className="hidden md:table-cell">Cité par</TableHead>
+                    <TableHead><span className="sr-only">Actions</span></TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
-                  {fournisseurs.map((fournisseur) => (
-                    <TableRow key={fournisseur.id} className={!fournisseur.actif ? "opacity-50" : ""}>
-                      <TableCell className="font-medium">
-                        <div className="flex items-center gap-2">
-                          {fournisseur.id}
-                          {fournisseur.siteWeb && (
-                            <a href={fournisseur.siteWeb} target="_blank" rel="noopener noreferrer">
-                              <ExternalLink className="h-3 w-3 text-muted-foreground" />
-                            </a>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{LIBELLES_TYPE_FOURNISSEUR[typeFournisseurCanonique(fournisseur.type)]}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-sm">
-                          {fournisseur.contact && <div>{fournisseur.contact}</div>}
-                          {fournisseur.telephone && <div className="text-muted-foreground">{fournisseur.telephone}</div>}
-                        </div>
-                      </TableCell>
-                      <TableCell>{fournisseur.ville || '-'}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline">
-                          {fournisseur.conditionsPaiement === 0 ? 'Comptant' : `${fournisseur.conditionsPaiement}j`}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-sm text-muted-foreground">
-                          {(fournisseur._count?.varietes || 0) + (fournisseur._count?.aliments || 0)} articles
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex gap-1">
-                          {peutModifier && (
-                            <>
-                              <Button variant="ghost" size="sm" aria-label={`Modifier le fournisseur ${fournisseur.id}`} onClick={() => openEdit(fournisseur)}>
-                                <Edit className="h-4 w-4" />
-                              </Button>
-                              {fournisseur.actif && (
-                                <Button variant="ghost" size="sm" aria-label={`Désactiver le fournisseur ${fournisseur.id}`} onClick={() => handleDelete(fournisseur)}>
-                                  <Trash2 className="h-4 w-4 text-red-500" />
-                                </Button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {fournisseurs.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                        {search.trim() ? "Aucun fournisseur ne correspond à cette recherche" : "Aucun fournisseur"}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
+                {groupe("Mes fournisseurs", "visibles de votre ferme seulement", miens, search.trim()
+                  ? "Aucun de vos fournisseurs ne correspond à cette recherche"
+                  : "Pas encore de fournisseur. Créez une fiche, ou ajoutez-en une depuis le catalogue ci-dessous.")}
+                {groupe("Catalogue Gleba", "commun à toutes les fermes", catalogue, search.trim()
+                  ? "Rien au catalogue ne correspond à cette recherche"
+                  : "Le catalogue est vide")}
               </Table>
             )}
           </CardContent>
