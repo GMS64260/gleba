@@ -11,6 +11,7 @@
  * table ajoutée plus tard entre dans l'export sans qu'on y pense.
  */
 
+import { sansChamps } from "@/lib/sans-champs"
 import { Prisma } from "@prisma/client"
 import { strToU8, zipSync, type Zippable } from "fflate"
 import { describeManifest, exportAccount } from "@/lib/account-transfer"
@@ -117,7 +118,7 @@ export async function exporterDonneesTabulaires(userId: string, dateExport = new
   const { data, avertissements = [] } = await exportAccount(userId)
   // Le carnet de la ferme voyage avec les référentiels, le catalogue commun en
   // moins : sans lui, `fournisseurId` d'une dépense ne renverrait à aucun fichier.
-  const carnet = (data.Fournisseur ?? []).filter((f) => f.userId === userId).map(({ userId: _proprietaire, nomNormalise: _cle, ...fiche }) => fiche)
+  const carnet = (data.Fournisseur ?? []).filter((f) => f.userId === userId).map((f) => sansChamps(f, "userId", "nomNormalise"))
   const nomsTables = new Map(Prisma.dmmf.datamodel.models.map((m) => [m.name, m.dbName]))
   return {
     ...construireArchiveTabulaire({

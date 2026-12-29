@@ -330,7 +330,7 @@ export default function FournisseursPage() {
             {modifiable && (
               <>
                 {!fournisseur.actif && (
-                  <Button variant="ghost" size="sm" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9" aria-label={`Réactiver le fournisseur ${fournisseur.nom}`} title="Réactiver" onClick={() => reactiver(fournisseur)}>
+                  <Button variant="ghost" size="sm" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9" aria-label={`Réactiver le fournisseur ${fournisseur.nom}`} title="Réactiver" disabled={!peutEcrire} onClick={() => reactiver(fournisseur)}>
                     <RotateCcw className="h-4 w-4" />
                   </Button>
                 )}
@@ -338,7 +338,7 @@ export default function FournisseursPage() {
                   <Edit className="h-4 w-4" />
                 </Button>
                 {(fournisseur.actif || !cite) && (
-                  <Button variant="ghost" size="sm" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9" aria-label={`Retirer le fournisseur ${fournisseur.nom}`} title={!fournisseur.personnel ? "Retirer du catalogue" : cite ? "Désactiver" : "Supprimer"} onClick={() => retirer(fournisseur)}>
+                  <Button variant="ghost" size="sm" className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9" aria-label={`Retirer le fournisseur ${fournisseur.nom}`} title={!fournisseur.personnel ? "Retirer du catalogue" : cite ? "Désactiver" : "Supprimer"} disabled={!peutEcrire} onClick={() => retirer(fournisseur)}>
                     <Trash2 className="h-4 w-4 text-red-500" />
                   </Button>
                 )}

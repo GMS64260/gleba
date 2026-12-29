@@ -463,8 +463,8 @@ function TransactionsPageInner() {
   React.useEffect(() => {
     let utile = true
     fetch("/api/comptabilite/fournisseurs?actif=true")
-      .then((r) => (r.ok ? r.json() : { data: [] }))
-      .then((json) => { if (utile) setNomsFournisseurs([...new Set(lignesDe<{ nom: string }>(json).map((f) => f.nom))]) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => { if (utile && json) setNomsFournisseurs([...new Set(lignesDe<{ nom: string }>(json).map((f) => f.nom))]) })
       .catch(() => {})
     return () => { utile = false }
   }, [])
