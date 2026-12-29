@@ -34,3 +34,30 @@ it("décochée, elle quitte la grille ; un travail planifié y reste", async () 
   }
   expect(coches()).toEqual([expect.stringContaining("Savon noir planifié")])
 })
+
+it("la légende n’affiche que les types choisis, puis tout de nouveau (ticket du 2026-08-16)", async () => {
+  const jour = new Date(); jour.setHours(12, 0, 0, 0)
+  const operation = (id: number, type: string) => ({
+    id, arbreId: 9, type, description: null, date: jour.toISOString(), datePrevue: jour.toISOString(), fait: false, aConfirmer: false, produit: null, quantite: null, unite: null, notes: null, cout: null,
+    arbre: { id: 9, nom: "Pommier fictif", type: "fruitier", espece: "Pommier", parcelleGeo: null },
+  })
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([operation(1, "taille"), operation(2, "taille"), operation(3, "traitement"), operation(4, "type_ancien")])))
+  render(createElement(VergerCalendarView, { year: jour.getFullYear() }))
+  const compte = () => screen.queryByText(/à faire \//)?.textContent
+  const type = (nom: string) => screen.getByRole("button", { name: nom })
+  await waitFor(() => expect(compte()).toBe("4 à faire / 4"))
+  expect(screen.queryByRole("button", { name: "Tout afficher" })).toBeNull()
+
+  fireEvent.click(type("Taille"))
+  expect(type("Taille").getAttribute("aria-pressed")).toBe("true")
+  expect(compte()).toBe("2 à faire / 2")
+  fireEvent.click(type("Traitement"))
+  expect(compte()).toBe("3 à faire / 3")
+  fireEvent.click(type("Taille")); fireEvent.click(type("Traitement")); fireEvent.click(type("Autre"))
+  expect(compte()).toBe("1 à faire / 1")
+
+  fireEvent.click(type("Autre")); fireEvent.click(type("Greffe"))
+  expect(screen.getByRole("status").textContent).toMatch(/^Aucun travail de ce type en /)
+  fireEvent.click(screen.getByRole("button", { name: "Tout afficher" }))
+  expect(compte()).toBe("4 à faire / 4")
+})

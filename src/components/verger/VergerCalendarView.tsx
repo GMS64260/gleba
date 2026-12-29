@@ -110,6 +110,9 @@ const TYPE_CONFIG: Record<string, { icon: React.ComponentType<{ className?: stri
   autre: { icon: Wrench, color: "text-slate-600", bg: "bg-slate-100", label: "Autre" },
 }
 
+/** Type affiché : un type inconnu de la légende se range sous « Autre ». */
+const typeAffiche = (op: OperationEvent) => (op.type in TYPE_CONFIG ? op.type : "autre")
+
 const WEEK_DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
 
 export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecoltes }: VergerCalendarViewProps) {
@@ -128,6 +131,14 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
     events: OperationEvent[]
   } | null>(null)
   const [daySheetOpen, setDaySheetOpen] = React.useState(false)
+  // La légende filtre la grille : rien de choisi, tout s'affiche (ticket du 2026-08-16).
+  const [typesChoisis, setTypesChoisis] = React.useState<ReadonlySet<string>>(() => new Set())
+  const basculerType = (type: string) =>
+    setTypesChoisis((courant) => {
+      const suivant = new Set(courant)
+      if (!suivant.delete(type)) suivant.add(type)
+      return suivant
+    })
 
   // Update month when year changes
   React.useEffect(() => {
@@ -225,6 +236,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
   const eventsByDay = React.useMemo(() => {
     const map = new Map<string, OperationEvent[]>()
     operations.forEach((op) => {
+      if (typesChoisis.size > 0 && !typesChoisis.has(typeAffiche(op))) return
       // Ticket cmsogc0z3 — une opération RÉALISÉE se place à sa date de
       // réalisation (`date`), pas à sa date prévue ; une opération planifiée
       // reste à sa date prévue. Même règle que le filtre d'année de la route
@@ -239,7 +251,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
       map.get(dateKey)!.push(op)
     })
     return map
-  }, [operations])
+  }, [operations, typesChoisis])
 
   // Panneau du jour sur téléphone : sa liste est relue dans `eventsByDay` à
   // chaque rendu, comme la bulle sur ordinateur. Figée à l'ouverture, une taille
@@ -511,22 +523,36 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
               })}
             </div>
 
-            {/* Legend */}
-            <div className="flex items-center justify-center gap-3 mt-3 text-xs text-muted-foreground flex-wrap">
+            {/* Légende, qui sert aussi de filtre */}
+            <div role="group" aria-label="N’afficher que certains travaux" className="flex items-center justify-center gap-1 mt-3 text-xs text-muted-foreground flex-wrap">
               {Object.entries(TYPE_CONFIG).map(([type, config]) => {
                 const Icon = config.icon
+                const choisi = typesChoisis.has(type)
                 return (
-                  <div key={type} className="flex items-center gap-1">
-                    <div
-                      className={`w-5 h-5 rounded ${config.bg} flex items-center justify-center`}
-                    >
+                  <button
+                    key={type}
+                    type="button"
+                    aria-pressed={choisi}
+                    onClick={() => basculerType(type)}
+                    title={choisi ? "Retirer du filtre" : "N’afficher que ces travaux"}
+                    className={`flex min-h-11 items-center gap-1 rounded-md px-2 transition-colors hover:bg-muted sm:min-h-8 ${choisi ? "bg-muted font-medium text-foreground ring-1 ring-inset ring-lime-600" : ""}`}
+                  >
+                    <span className={`w-5 h-5 rounded ${config.bg} flex items-center justify-center`}>
                       <Icon className={`h-3.5 w-3.5 ${config.color}`} />
-                    </div>
+                    </span>
                     <span>{config.label}</span>
-                  </div>
+                  </button>
                 )
               })}
+              {typesChoisis.size > 0 && (
+                <Button type="button" variant="outline" size="sm" className="min-h-11 text-xs sm:min-h-8" onClick={() => setTypesChoisis(new Set())}>
+                  Tout afficher
+                </Button>
+              )}
             </div>
+            <p role="status" className="mt-1 text-center text-xs text-muted-foreground">
+              {typesChoisis.size > 0 && monthOpsCount.total === 0 && `Aucun travail de ce type en ${format(currentMonth, "MMMM yyyy", { locale: fr })}.`}
+            </p>
 
             {/* Mobile Sheet */}
             <Sheet open={daySheetOpen} onOpenChange={setDaySheetOpen}>
