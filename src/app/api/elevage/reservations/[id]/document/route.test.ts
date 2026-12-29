@@ -1,3 +1,4 @@
+import { inflateSync } from "node:zlib"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
@@ -64,6 +65,18 @@ describe("projets de documents de réservation", () => {
       })
     },
   )
+
+  it.each([["XPF", "800 F", "700 F"], ["EUR", "800,00 €", "700,00 €"]])("écrit le prix dans la monnaie de la ferme : %s", async (devise, prix, solde) => {
+    mocks.exploitationFindUnique.mockResolvedValue({ devise })
+    const reponse = await GET(new NextRequest("http://localhost/api/elevage/reservations/resa-1/document?type=contrat"), { params: Promise.resolve({ id: "resa-1" }) })
+    const pdf = Buffer.from(await reponse.arrayBuffer()).toString("latin1")
+    const texte = [...pdf.matchAll(/FlateDecode\n>>\nstream\n([\s\S]*?)\nendstream/g)]
+      .map((flux) => inflateSync(Buffer.from(flux[1], "latin1")).toString("latin1")).join("\n")
+      .replace(/\[([^\]]*)\] TJ/g, (_, morceaux: string) => new TextDecoder("windows-1252").decode(Buffer.from([...morceaux.matchAll(/<([0-9a-f]*)>/g)].map((m) => m[1]).join(""), "hex")))
+      .replace(/\u00a0/g, " ")
+    expect(texte).toContain(`Prix de cession convenu : ${prix}.`)
+    expect(texte).toContain(`un solde de ${solde}`)
+  })
 
   it("rejette un type inconnu avant la lecture de la réservation", async () => {
     const response = await GET(

@@ -33,7 +33,7 @@ vi.mock('@/lib/elevage/stock-ruche', () => ({
 }))
 vi.mock('@/lib/prisma', () => ({ default: {
   animal: { findFirst: m.animalAvant }, venteProduit: { findFirst: m.venteAvant },
-  lotFromage: { findFirst: m.lotFromage },
+  lotFromage: { findFirst: m.lotFromage }, exploitation: { findUnique: async () => ({ devise: 'EUR' }) },
   $transaction: m.transaction,
 } }))
 
