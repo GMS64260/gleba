@@ -17,6 +17,7 @@ import { EchecChargement } from "@/components/verger/EchecChargement"
 import { useToast } from "@/hooks/use-toast"
 import { jourAffiche } from "@/lib/jour-civil"
 import type { InventaireLu, LigneInventaire } from "@/lib/verger/inventaire-campagne"
+import { nomsIndividuels } from "@/lib/verger/mouvements-lot"
 
 type Inventaire = Omit<InventaireLu, "disponibles" | "lotsDisponibles"> & {
   disponibles: (Omit<InventaireLu["disponibles"][number], "datePlantation"> & { datePlantation: string | null })[]
@@ -99,6 +100,8 @@ function Passer({ campagneId, ligne, inventaire, onAnnuler, onFait, onRelire }: 
   const [erreur, setErreur] = React.useState<string | null>(null)
   const id = React.useId()
   const lotChoisi = lotsDisponibles.find((l) => String(l.id) === lotId)
+  // Les premiers numéros libres, ceux que l'enregistrement donnera : 4 et 5 quand trois arbres existent déjà (FB-25E7XF).
+  const exemples = nomsIndividuels(base, 2, inventaire.nomsNumerotes)
   const total = mode === "rattacher" ? coches.length : mode === "rattacher_lot" ? lotChoisi?.plants ?? 0 : Number(nombre) || 0
 
   const envoyer = async (e: React.FormEvent) => {
@@ -179,7 +182,7 @@ function Passer({ campagneId, ligne, inventaire, onAnnuler, onFait, onRelire }: 
           : mode === "lot" ? `Un lot de ${plants(total)} sera créé.`
           : mode === "rattacher_lot" ? (lotChoisi ? `Ses ${plants(total)} comptent sur ce rang, pertes et arbres déjà en fiches compris.` : "")
           : mode === "rattacher" ? `${total} fiche${total > 1 ? "s" : ""} choisie${total > 1 ? "s" : ""} sur ${ligne.reste} plants à ajouter.`
-          : `${total} fiche${total > 1 ? "s" : ""} : « ${base} 1 »${total > 1 ? `, « ${base} 2 »${total > 2 ? "…" : ""}` : ""}`}
+          : `${total} fiche${total > 1 ? "s" : ""} : « ${exemples[0]} »${total > 1 ? `, « ${exemples[1]} »${total > 2 ? "…" : ""}` : ""}`}
       </p>
       {erreur && <p role="alert" className="text-sm text-destructive">{erreur}</p>}
       <div className="flex flex-wrap gap-2">

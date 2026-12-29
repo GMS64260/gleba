@@ -38,6 +38,8 @@ vi.mock('@/lib/prisma', () => {
   return { default: { $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } }
 })
 
+vi.mock('@/lib/comptabilite/montant-exigible', () => ({ deviseDeLaVente: vi.fn(async () => 'EUR') }))
+
 import { modifierVenteVerger } from '../vente'
 
 const SUITE = new Error('garde franchie')

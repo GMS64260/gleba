@@ -118,6 +118,7 @@ export async function deleteAutoEntry(
   // écritures des autres fermes (perte silencieuse de CA). Toujours scoper.
   userId?: string,
   tx?: AutoComptaTx,
+  options?: { remboursementConfirme?: boolean },
 ) {
   return inAutoComptaTransaction(tx, async (db) => {
     const where = { sourceType, sourceId, auto: true, ...(userId ? { userId } : {}) }
@@ -126,7 +127,7 @@ export async function deleteAutoEntry(
       : await db.depenseManuelle.findMany({ where, select: { userId: true } })).map((l) => l.userId)
     for (const proprietaire of [...new Set(proprietaires)].sort()) {
       await verrouillerReglements(db, proprietaire)
-      await verifierSuppressionSourceReglee(db, proprietaire, cleSourceReglement(table, sourceType, sourceId))
+      await verifierSuppressionSourceReglee(db, proprietaire, cleSourceReglement(table, sourceType, sourceId), options)
     }
     return table === 'vente' ? db.venteManuelle.deleteMany({ where }) : db.depenseManuelle.deleteMany({ where })
   })

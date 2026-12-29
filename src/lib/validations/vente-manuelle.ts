@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { dateEcritureSchema } from '@/lib/exercices'
-import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { arrondiDevise, arrondiEuros } from '@/lib/comptabilite/arrondi'
 import { formatNombre } from '@/lib/format-utils'
 import { REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
 import { refusVentilationFournie } from '@/lib/comptabilite/ventilation-ttc'
@@ -40,12 +40,12 @@ const venteManuelleBase = z.object({
 /**
  * Quantité × prix unitaire doit donner le total : 10 kg à 10,55 € faisaient
  * 220 €. L'écart admis est celui d'un prix unitaire lui-même arrondi au
- * centime (3 kg à 3,33 € pour 10 €).
+ * centime (3 kg à 3,33 € pour 10 €) ; en francs Pacifique, un demi-franc.
  */
-export function refusTotal(quantite: number | null | undefined, prixUnitaire: number | null | undefined, montant: number): string | null {
+export function refusTotal(quantite: number | null | undefined, prixUnitaire: number | null | undefined, montant: number, devise: string | null = 'EUR'): string | null {
   if (!quantite || prixUnitaire == null) return null
-  const attendu = arrondiEuros(quantite * prixUnitaire)
-  if (Math.abs(quantite * prixUnitaire - montant) <= Math.max(0.01, quantite * 0.005) + 1e-9) return null
+  const attendu = arrondiDevise(quantite * prixUnitaire, devise)
+  if (Math.abs(quantite * prixUnitaire - montant) <= Math.max(devise === 'XPF' ? 0.5 : 0.01, quantite * 0.005) + 1e-9) return null
   return `Le total ne correspond pas : ${formatNombre(quantite, 3)} × ${formatNombre(prixUnitaire, 4)} font ${formatNombre(attendu, 2)}, pas ${formatNombre(montant, 2)}. Corrigez la quantité, le prix unitaire ou le total.`
 }
 
@@ -55,13 +55,15 @@ export function refusTotal(quantite: number | null | undefined, prixUnitaire: nu
  * route les calcule. Une modification partielle se contrôle dans la route,
  * contre l'écriture relue sous verrou.
  */
-export const createVenteManuelleSchema = venteManuelleBase.superRefine((v, ctx) => {
+export const schemaCreationVenteManuelle = (devise: string | null = 'EUR') => venteManuelleBase.superRefine((v, ctx) => {
   const refus = refusVentilationFournie(v.montant, v.tauxTVA, v.montantHT, v.montantTVA)
   if (refus) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['montantTVA'], message: refus })
-  const total = refusTotal(v.quantite, v.prixUnitaire, v.montant)
+  const total = refusTotal(v.quantite, v.prixUnitaire, v.montant, devise)
   if (total) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['montant'], message: total })
   if (v.paye && v.modeReglement === 'À crédit') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['modeReglement'], message: REFUS_PAYEE_A_CREDIT })
-}).transform((v) => ({ ...v, paye: v.paye ?? v.modeReglement !== 'À crédit' }))
+}).transform((v) => ({ ...v, montant: v.montantHT == null && v.montantTVA == null ? arrondiDevise(v.montant, devise) : v.montant, paye: v.paye ?? v.modeReglement !== 'À crédit' }))
+
+export const createVenteManuelleSchema = schemaCreationVenteManuelle()
 
 export const updateVenteManuelleSchema = venteManuelleBase.partial().extend({
   id: z.number().int().min(1, 'ID requis'),

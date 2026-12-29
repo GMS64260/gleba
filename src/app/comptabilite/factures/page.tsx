@@ -40,7 +40,7 @@ import { adresseApresChoix, adresseDeFiche, clientDesigneParNom, normaliserNomCl
 import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { formatSiren, formatSiret } from '@/lib/siret'
 import { ChoisirStock, prixHTDuStock } from '@/components/commercial/ChoisirStock'
-import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
+import { blocageDeLigne, type ArticleStockCommercial } from '@/lib/commercial/stock-types'
 import { DocumentsCommerciaux } from '@/components/commercial/DocumentsCommerciaux'
 import { envoyerAvecConfirmationLait } from '@/lib/elevage/confirmation-lait'
 import { EnvoyerDocument } from '@/components/commercial/EnvoyerDocument'
@@ -554,12 +554,10 @@ export default function FacturesPage() {
     updateFactureStatut(f.id, "annulee", "Facture annulée")
   }
 
-  const addLigne = () => {
-    setLignes([
-      ...lignes,
-      { id: String(Date.now()), description: "", quantite: 1, unite: "unité", prixUnitaire: 0, tauxTVA: 5.5, tauxChoisi: 5.5, montantHT: 0, montantTVA: 0, montantTTC: 0 }
-    ])
-  }
+  const ligneVide = (): LigneFacture => (
+    { id: String(Date.now()), description: "", quantite: 1, unite: "unité", prixUnitaire: 0, tauxTVA: 5.5, tauxChoisi: 5.5, montantHT: 0, montantTVA: 0, montantTTC: 0 }
+  )
+  const addLigne = () => setLignes([...lignes, ligneVide()])
 
   /** Montants d'une ligne ; en franchise ou pour un client exonéré, la TVA est nulle quelle que soit la catégorie. */
   const calculerLigne = (l: LigneFacture, exonere: boolean): LigneFacture => {
@@ -589,6 +587,7 @@ export default function FacturesPage() {
     }))
   }
 
+  const [stocksFacture, setStocksFacture] = React.useState<ArticleStockCommercial[]>([])
   const ajouterStockFacture = (a: ArticleStockCommercial) => {
     const prix = prixHTDuStock(a, fermeSansTaxe) ?? 0
     const ligne = recalcLigne({ id: crypto.randomUUID(), description: a.nom, quantite: 1, unite: a.unite,
@@ -600,9 +599,8 @@ export default function FacturesPage() {
   const mentionTTC = (l: LigneFacture) =>
     l.prixAffiche === undefined ? null : mentionPrixUnitaireTTC({ prixUnitaire: l.prixUnitaire, tauxTVA: l.tauxTVA }, devise ?? undefined)
   const removeLigne = (id: string) => {
-    if (lignes.length > 1) {
-      setLignes(lignes.filter(l => l.id !== id))
-    }
+    // Seule ligne, venue du stock : elle se vide, un produit bloqué ne doit pas rester coincé.
+    setLignes(lignes.length > 1 ? lignes.filter(l => l.id !== id) : [ligneVide()])
   }
 
   const totalHT = arrondir(lignes.reduce((s, l) => s + l.montantHT, 0))
@@ -627,7 +625,9 @@ export default function FacturesPage() {
       return
     }
     const tropPrecise = lignes.findIndex((l) => !quantitePrecise(l.quantite))
+    const bloquee = lignes.findIndex((l) => blocageDeLigne(l, stocksFacture))
     const refusSaisie = erreurEcheance ?? (tropPrecise >= 0 ? `Ligne ${tropPrecise + 1}. ${REFUS_PRECISION_QUANTITE}.` : null)
+      ?? (bloquee >= 0 ? `Ligne ${bloquee + 1} : ce produit est bloqué à la date de la livraison. Retirez-la de la facture.` : null)
     if (refusSaisie) {
       toast({ variant: "destructive", title: "Facture à corriger", description: refusSaisie })
       return
@@ -1381,7 +1381,8 @@ export default function FacturesPage() {
                 )}
 
                 {/* Le prix du stock est TTC : le régime de la ferme, encore en lecture, dit s'il contient de la TVA. */}
-                {exploitationOk !== null && <ChoisirStock dateEffet={factureData.dateLivraison || factureData.date} onChoisir={ajouterStockFacture} />}
+                {exploitationOk !== null && <ChoisirStock dateEffet={factureData.dateLivraison || factureData.date} onChoisir={ajouterStockFacture} onStocks={setStocksFacture} />}
+                {lignes.map((l, i) => blocageDeLigne(l, stocksFacture) && <p key={l.id} role="alert" className="text-sm text-red-700">Ligne {i + 1}, produit bloqué : cette facture ne peut pas être enregistrée avec lui. {blocageDeLigne(l, stocksFacture)}</p>)}
                 <p className="text-sm text-muted-foreground">Les produits liés sont déduits du stock à l’émission de cette facture directe. Pour une livraison déjà enregistrée, facturez son bon depuis l’onglet Bons de livraison.</p>
                 <div>
                   <div className="flex items-center justify-between mb-2">
@@ -1468,7 +1469,7 @@ export default function FacturesPage() {
                           <TableCell className="text-sm">{formatMontant(ligne.montantHT)}</TableCell>
                           <TableCell className="font-bold text-sm">{formatMontant(ligne.montantTTC)}</TableCell>
                           <TableCell>
-                            <Button variant="ghost" size="sm" aria-label={`Retirer la ligne ${rang + 1}`} onClick={() => removeLigne(ligne.id)} disabled={lignes.length === 1}>
+                            <Button variant="ghost" size="sm" aria-label={`Retirer la ligne ${rang + 1}`} onClick={() => removeLigne(ligne.id)} disabled={lignes.length === 1 && !ligne.articleStockId}>
                               ×
                             </Button>
                           </TableCell>

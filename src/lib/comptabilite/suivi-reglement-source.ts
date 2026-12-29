@@ -53,9 +53,14 @@ export async function synchroniserReglementSource(
   })
   return { paye: suivi.regle >= total }
 }
-export async function verifierSuppressionSourceReglee(db: Db, userId: string, cle: string) {
+/**
+ * `remboursementConfirme` : la marchandise est revenue et tout ce que le client
+ * avait payé lui a été rendu (FB-0GSK8S). La vente s'annule ; ses paiements et
+ * leur remboursement, qui se compensent, restent au journal.
+ */
+export async function verifierSuppressionSourceReglee(db: Db, userId: string, cle: string, { remboursementConfirme = false } = {}) {
   const suivi = await suiviReglementActif(db, userId, cle)
-  if (!suivi) return
+  if (!suivi || (remboursementConfirme && suivi.regle === 0)) return
   // Une facture remplace la source au moment de la facturation ; le journal
   // de paiement reste sur le même dossier, sans dépendre du miroir supprimé.
   const facture = await db.cibleReglement.findFirst({

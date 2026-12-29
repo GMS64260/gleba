@@ -2,15 +2,15 @@
  * Cache en mémoire pour les recommandations d'irrigation
  * TTL : 2 minutes (voir TTL_MS)
  *
- * Clé : `${userId}_${parcelleId || 'all'}_${jour}` (le jour : après minuit, le
- * bilan de la veille ne sert plus).
+ * Clé : `${userId}_${parcelleId || 'all'}_${jour}_${empreinte}` (le jour : après
+ * minuit, le bilan de la veille ne sert plus ; l'empreinte : toute culture
+ * créée, modifiée ou supprimée, par un écran, un import ou l'assistant).
  * Stocké dans le process Node.js (partagé entre toutes les requêtes du même worker)
  */
 
 // 2 minutes (revue du 2026-10-10) : le bilan se recalcule vite (météo en
-// generic_cache), et plusieurs saisies qui le nourrissent (import, assistant,
-// cultures, planches en masse) n'invalident pas ce cache. Il ne sert plus qu'à
-// absorber les appels groupés d'un même affichage.
+// generic_cache), et les planches modifiées en masse n'invalident pas ce cache.
+// Il ne sert plus qu'à absorber les appels groupés d'un même affichage.
 const TTL_MS = 2 * 60 * 1000
 
 interface CacheEntry<T> {
@@ -67,7 +67,16 @@ class MemoryCache<T> {
 
 export const irrigationCache = new MemoryCache<unknown>()
 
-export function irrigationCacheKey(userId: string, parcelleId?: string | null, maintenant: Date = new Date()): string {
+/**
+ * `cultures` : nombre et dernière écriture des cultures du compte, lus avant
+ * elles. Une plantation annulée restait proposée à l'arrosage deux minutes,
+ * une plantation faite restait absente (FB-BM5XD9).
+ */
+export function irrigationCacheKey(
+  userId: string, parcelleId: string | null | undefined,
+  cultures: { nombre: number; modifiee: Date | null },
+  maintenant: Date = new Date(),
+): string {
   const jour = `${maintenant.getFullYear()}-${maintenant.getMonth() + 1}-${maintenant.getDate()}`
-  return `${userId}_${parcelleId || 'all'}_${jour}`
+  return `${userId}_${parcelleId || 'all'}_${jour}_${cultures.nombre}-${cultures.modifiee?.getTime() ?? 0}`
 }

@@ -19,6 +19,23 @@ export function arrondiEuros(valeur: number): number {
   return Number.isFinite(valeur) ? arrondiCentimes(valeur) / 100 : valeur
 }
 
+/** Montant à la précision de sa monnaie : le franc Pacifique n'a pas de centimes. Monnaie inconnue : au centime. */
+export function arrondiDevise(valeur: number, devise: string | null): number {
+  if (devise !== 'XPF' || !Number.isFinite(valeur)) return arrondiEuros(valeur)
+  const francs = Math.round(Number(Math.abs(valeur).toFixed(10)))
+  return valeur < 0 ? -francs || 0 : francs
+}
+
+/**
+ * Total d'une vente saisie, à la précision de sa monnaie. Quand le total reçu n'est
+ * que quantité × prix au centime, on repart du produit exact : arrondi une seconde
+ * fois, 1,365 kg à 363 F (495,495) passait par 495,50 puis 496 F au lieu de 495.
+ */
+export function totalDeVente(quantite: number, total: number | null | undefined, prixUnitaire: number | null | undefined, devise: string | null): number {
+  const produit = quantite * (prixUnitaire ?? 0)
+  return arrondiDevise(total == null || (prixUnitaire != null && arrondiEuros(produit) === arrondiEuros(total)) ? produit : total, devise)
+}
+
 /**
  * Écritures relues avec ces montants au centime, une par une et avant toute
  * somme, comme le FEC. Une écriture d'avant la règle peut en porter davantage
@@ -37,6 +54,6 @@ export function lignesAuCentime<K extends string, T extends { [P in K]: number |
  * redonne ce montant, sinon le quotient. Le quotient seul fait passer 0,46 €/kg
  * à 0,50 pour 0,12 kg, et l'écart suit toutes les corrections de quantité.
  */
-export function prixUnitaireDuMontant(quantite: number, montant: number, connu: number | null | undefined): number {
-  return connu != null && arrondiEuros(quantite * connu) === arrondiEuros(montant) ? connu : montant / quantite
+export function prixUnitaireDuMontant(quantite: number, montant: number, connu: number | null | undefined, devise: string | null = 'EUR'): number {
+  return connu != null && arrondiDevise(quantite * connu, devise) === arrondiDevise(montant, devise) ? connu : montant / quantite
 }

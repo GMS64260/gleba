@@ -297,6 +297,8 @@ export async function composerAujourdhui(
   // Une tâche prévue plus tôt dans la semaine, ou une récolte dont la fenêtre
   // court encore, n'est pas « en retard » (`retardJours` à 0) mais reste à
   // faire : sans elle, la liste annonçait « Rien d'urgent » dès le lendemain.
+  // En jours civils : l'échéance d'une facture née d'un bon de livraison est
+  // stockée à midi, et un écart d'instants lui ôtait un jour (FB-AOQO4Y).
   const joursDepuis = (date: string) => {
     if (!date) return 0
     const d = new Date(date)
@@ -463,8 +465,7 @@ export async function composerAujourdhui(
     // lecture des encours a échoué (source nommée en erreur plus bas).
     const resteDu = resteDuParFacture.get(f.id)
     if (resteDu === undefined) continue
-    const echeance = f.dateEcheance ? new Date(f.dateEcheance) : null
-    const retard = echeance ? Math.max(0, Math.round((debutJour.getTime() - echeance.getTime()) / 86_400_000)) : 0
+    const retard = Math.max(0, joursDepuis(jourCivilStocke(f.dateEcheance) ?? ""))
     elements.push({
       id: `creance:${f.id}`,
       source: "creance",
@@ -596,7 +597,7 @@ export async function composerAujourdhui(
                   montant: resteDuParFacture.get(f.id) ?? 0,
                   monnaie: monnaieParFacture.get(f.id) ?? null,
                   echeance: echeance ? echeance.toISOString() : null,
-                  retardJours: echeance ? Math.max(0, Math.round((debutJour.getTime() - echeance.getTime()) / 86_400_000)) : 0,
+                  retardJours: Math.max(0, joursDepuis(jourCivilStocke(f.dateEcheance) ?? "")),
                 }
               }),
               // Toutes les créances (factures, ventes d'atelier et ventes à

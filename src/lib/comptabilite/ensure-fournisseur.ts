@@ -19,8 +19,10 @@ export interface EnsureFournisseurInput {
 }
 
 /**
- * Rattache une dépense à une fiche EXISTANTE : d'abord celles de la ferme, puis
- * le catalogue partagé. Renvoie l'`id` de la fiche, ou null : le nom saisi reste
+ * Rattache une dépense à une fiche EXISTANTE : d'abord celles que la ferme
+ * utilise, puis le catalogue partagé, et seulement à défaut une fiche que la
+ * ferme a désactivée : le champ de saisie ne propose plus que l'homonyme actif
+ * du catalogue (FB-RZWE1T). Renvoie l'`id` de la fiche, ou null : le nom saisi reste
  * alors porté par la dépense (`fournisseurNom`).
  *
  * Aucune fiche n'est créée ici. Jusqu'au 2026-11-04, un nom tapé dans une
@@ -45,7 +47,8 @@ export async function ensureFournisseurForUser(
       // Une fiche partagée désactivée est sortie du catalogue ; la sienne, non.
       AND: [whereFournisseurAccessible(userId), { OR: [{ userId }, { actif: true }] }],
     },
-    select: { id: true, userId: true },
+    select: { id: true, userId: true, actif: true },
   })
-  return (candidats.find((f) => f.userId === userId) ?? candidats[0])?.id ?? null
+  const rang = (f: { userId: string | null; actif: boolean }) => (!f.actif ? 2 : f.userId === userId ? 0 : 1)
+  return candidats.sort((a, b) => rang(a) - rang(b))[0]?.id ?? null
 }

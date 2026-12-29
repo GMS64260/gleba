@@ -194,10 +194,20 @@ export const ChampNombre = React.forwardRef<HTMLInputElement, PropsChampNombre>(
     )
     // Tant que la valeur de l'état désigne le nombre tapé, le texte tapé reste
     // (« 2, » ne redevient pas « 2 ») ; il se réaligne quand elle change d'ailleurs.
+    const precedente = React.useRef(nombreOuNull(value))
     React.useEffect(() => {
+      const avant = precedente.current, recue = nombreOuNull(value)
+      precedente.current = recue
       if (!controle) return
-      setSaisie((courante) => (nombreOuNull(courante) === nombreOuNull(value) ? courante : versSaisieNombre(value)))
-    }, [controle, value])
+      setSaisie((courante) => {
+        const lue = nombreOuNull(courante)
+        // « 27,5 » collé dans un champ entier : l'écran en garde 27 (`parseInt`). Réécrire le
+        // champ effaçait le refus, et 27 s'enregistrait sans un mot (FB-H5C4XZ). Un état qui
+        // tenait 27,5 et passe à 27, lui, a été changé d'ailleurs.
+        const tronquee = entier === true && lue !== null && !Number.isInteger(lue) && Math.trunc(lue) === recue && avant !== lue
+        return lue === recue || tronquee ? courante : versSaisieNombre(value)
+      })
+    }, [controle, value, entier])
 
     const interne = React.useRef<HTMLInputElement | null>(null)
     const poserRef = usePoserRef(interne, ref)

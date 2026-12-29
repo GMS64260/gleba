@@ -6,7 +6,7 @@
 
 import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
-import { arrondiEuros } from "@/lib/comptabilite/arrondi"
+import { arrondiDevise } from "@/lib/comptabilite/arrondi"
 import * as React from "react"
 import { useSearchParams } from "next/navigation"
 import { ReglementVente, paiementVenteInitial } from "./ReglementVente"
@@ -747,7 +747,7 @@ function RecoltesFruitsSubTab() {
   const handleVendre = async () => {
     if (!selectedRecolte || venteEnCours || saisieInvalide()) return
     const prixKg = parseFloat(venteData.prixKg) || 0
-    const prixTotal = arrondiEuros(prixKg * selectedRecolte.quantite)
+    const prixTotal = arrondiDevise(prixKg * selectedRecolte.quantite, devise)
     if (!Number.isFinite(prixKg) || prixKg <= 0) { toast({ title: "Saisissez un prix supérieur à zéro", variant: "destructive" }); return }
     // Deux fiches du même nom : la vente ne part pas à la première venue.
     const client = clientChoisi(clientOptions, venteData.client)
@@ -1479,7 +1479,7 @@ function RecoltesFruitsSubTab() {
               </div>
               {venteData.prixKg && (
                 <p className="text-sm font-bold">
-                  Total : {formatNombre(arrondiEuros((parseFloat(venteData.prixKg) || 0) * selectedRecolte.quantite), 2)} {symbole}
+                  Total : {formatNombre(arrondiDevise((parseFloat(venteData.prixKg) || 0) * selectedRecolte.quantite, devise), 2)} {symbole}
                 </p>
               )}
               {selectedRecolte.warnings?.map(message => <p key={message} role="alert" className="text-sm text-amber-800">{message}</p>)}

@@ -406,7 +406,11 @@ function TachesContent() {
     setActionLoading(true)
     try {
       const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "taches")
-      if (!resultat.ok) throw new Error(resultat.erreur)
+      if (!resultat.ok) {
+        // Plus en place : le refus dit que la liste a changé, elle se relit (FB-BM5XD9).
+        if (resultat.perimee) { setPendingAction(null); fetchData({ silencieux: true }) }
+        throw new Error(resultat.erreur)
+      }
 
       if (litres) {
         fetchData({ silencieux: true })

@@ -60,7 +60,7 @@ describe.skipIf(!active)("Un produit transformé suit ses fruits, sur PostgreSQL
     expect(corps.warnings).toHaveLength(1)
     expect(corps.warnings[0]).toContain(traite.numLot)
     const [ligne] = await (await LISTER()).json()
-    expect(ligne.warnings).toEqual(corps.warnings)
+    expect(ligne).toMatchObject({ warnings: corps.warnings, bloque: true })
     const article = (await chargerCatalogueStock(auth.id, prisma, jour(3))).find((a) => a.type === "transforme")
     expect(article?.avertissements).toEqual(corps.warnings)
   })

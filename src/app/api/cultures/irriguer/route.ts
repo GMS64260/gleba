@@ -16,6 +16,8 @@ import prisma from '@/lib/prisma'
 import {
   annulerArrosageCultures,
   annulerArrosageMesure,
+  CODE_CULTURE_PLUS_EN_PLACE,
+  culturesEncoreEnPlace,
   enregistrerArrosageCultures,
   enregistrerArrosageMesure,
   supprimerArrosageNote,
@@ -121,13 +123,23 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ success: true, ...result })
     }
 
+    // La liste affichée peut dater d'avant l'annulation d'une plantation (FB-BM5XD9).
+    const demandees = Array.isArray(cultureIds) ? cultureIds : [cultureId]
+    const enPlace = marquerArrosage ? await culturesEncoreEnPlace(userId, demandees) : null
+    if (enPlace && enPlace.connues > 0 && enPlace.ids.length === 0) {
+      return NextResponse.json({
+        error: `${enPlace.connues > 1 ? 'Ces cultures ne sont plus en place' : 'Cette culture n’est plus en place'} : l’arrosage n’a pas été noté. La liste a changé depuis son affichage.`,
+        code: CODE_CULTURE_PLUS_EN_PLACE,
+      }, { status: 409 })
+    }
+
     // Arrosage multiple (groupe par îlot). Chaque culture demandée étend la
     // mise à jour à ses colocataires actifs sur la même planche.
-    if (marquerArrosage && cultureIds && Array.isArray(cultureIds)) {
+    if (enPlace && Array.isArray(cultureIds)) {
       // Quantité versée connue (ticket QA cmv3japsf) : le bilan retranche ces
       // litres au lieu de remettre la réserve pleine.
       if (body.litres !== undefined && body.litres !== null) {
-        const mesure = await enregistrerArrosageMesure({ userId, cultureIds, litres: Number(body.litres), notes })
+        const mesure = await enregistrerArrosageMesure({ userId, cultureIds: enPlace.ids, litres: Number(body.litres), notes })
         if (!mesure.ok) {
           return NextResponse.json({ error: mesure.erreur }, { status: mesure.erreur === 'Culture non trouvée' ? 404 : 400 })
         }
@@ -135,7 +147,7 @@ export async function PATCH(request: NextRequest) {
       }
       const result = await enregistrerArrosageCultures({
         userId,
-        cultureIds,
+        cultureIds: enPlace.ids,
         notes,
       })
       // Aucune culture du compte parmi celles demandées (page périmée,

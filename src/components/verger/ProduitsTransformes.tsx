@@ -63,8 +63,9 @@ interface LotTransforme {
   /** Pertes et destructions notées sur ce lot. */
   pertes?: { id: string; date: string; quantite: number; notes: string | null }[]
   sources: { id: string; quantite: number; unite: string; sourceNom: string; fruit: { id: number; numLot: string | null; date: string } & LigneCiblee | null }[]
-  /** Délai avant récolte de ses fruits. */
+  /** Délai avant récolte de ses fruits ; `bloque` : il court encore. */
   warnings?: string[]
+  bloque?: boolean
 }
 
 const fmt = (n: number) => formatNombre(n, 3)
@@ -464,9 +465,9 @@ export function ProduitsTransformesSubTab() {
                     </TableCell>
                     <TableCell>{lot.datePeremption ? jourAffiche(lot.datePeremption) : "-"}</TableCell>
                     <TableCell className="text-right">
-                      {lot.stockDisponibleCommercial > 0 && (
-                        <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=transforme:${lot.id}`}>Préparer un BL</Link>
-                      )}
+                      {lot.stockDisponibleCommercial > 0 && (lot.bloque
+                        ? <span className="block text-xs text-muted-foreground">Vente bloquée par un délai</span>
+                        : <Link className="block text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&stock=transforme:${lot.id}`}>Préparer un BL</Link>)}
                       {lot.stockDisponibleCommercial > 0 && <Button disabled={!peutEcrire} variant="ghost" size="sm" onClick={() => setPerte(lot)}>Perte</Button>}
                       {lot.annulable ? (
                         <Button disabled={!peutEcrire || annulation} variant="ghost" size="sm" onClick={() => annuler(lot)} title="Annuler la transformation : les fruits reviennent en stock">

@@ -4070,6 +4070,8 @@ model Pesee {
   date      DateTime @map("date")
   poidsKg   Float    @map("poids_kg")
   notes     String?  @map("notes")
+  /// Poids saisi à la main sur la fiche, que cette pesée a remplacé : rendu si on la retire.
+  poidsFicheAvant Float? @map("poids_fiche_avant")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([userId])

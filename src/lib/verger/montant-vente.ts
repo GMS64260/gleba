@@ -10,8 +10,8 @@ export function montantVenteFruit(lot: { prixTotal?: number | null; prixKg?: num
  * Tarif au kilo à garder avec un total : le tarif connu s'il donne ce total au
  * centime (1,51 €/kg reste 1,51 pour 3,78 €, FB-3G3DKR), sinon celui du total.
  */
-export function tarifVenteFruit(quantite: number, total: number, tarif: number | null | undefined) {
-  return prixUnitaireDuMontant(quantite, total, tarif)
+export function tarifVenteFruit(quantite: number, total: number, tarif: number | null | undefined, devise: string | null = 'EUR') {
+  return prixUnitaireDuMontant(quantite, total, tarif, devise)
 }
 
 export function periodeVenteVerger(debut: Date, fin: Date) {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
-import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
+import { chargerCatalogueDocument } from '@/lib/commercial/catalogue-stock'
 import { signalerStocksPromis } from '@/lib/boutique/stock-promis'
 import { signalerMisDeCote } from '@/lib/commandes/mis-de-cote'
 import { normaliserDateApi } from '@/lib/validations/date-api'
@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
   const date = normaliserDateApi(request.nextUrl.searchParams.get('date'))
   if (!date.ok) return NextResponse.json({ error: 'Date de livraison invalide' }, { status: 400 })
   try {
-    const catalogue = await chargerCatalogueStock(session.user.id, prisma, date.value ?? new Date())
+    const catalogue = await chargerCatalogueDocument(session.user.id, prisma, date.value ?? new Date())
     // Œufs, miel, fromage déjà promis à des commandes de la boutique, lots gardés pour
     // une autre commande de client : dit au choix du stock.
     const promis = await signalerStocksPromis(prisma, session.user.id, catalogue)

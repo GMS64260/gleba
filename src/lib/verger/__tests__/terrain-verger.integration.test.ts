@@ -47,6 +47,7 @@ import { POST as NUMEROTER } from '@/app/api/arbres/reperes/route'
 import { GET as REGISTRE_DES_INTERVENTIONS } from '@/app/api/interventions/route'
 import { DELETE as VIDER } from '@/app/api/user/delete-data/route'
 import { exportAccount, importAccount } from '@/lib/account-transfer'
+import { nomsIndividuels } from '@/lib/verger/mouvements-lot'
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import { getTachesVerger } from '@/lib/taches-verger'
 
@@ -266,6 +267,18 @@ describe.skipIf(!active)('verger : demandes de terrain', () => {
     expect(await nbArbres()).toBe(12)
     expect((await lireInventaire()).lignes.map((l: { reste: number }) => l.reste)).toEqual([0, 0])
     expect(await db.arbre.findFirst({ where: { userId: auth.id, variete: 'Conférence' }, orderBy: { id: 'asc' } })).toMatchObject({ rang: 'B', place: 1, fournisseur: 'Pépinière B', espece: 'Poirier' })
+  })
+
+  it('annonce les numéros que les arbres recevront : trois existent déjà, la suite commence à 4 (FB-25E7XF)', async () => {
+    const { id } = await campagne()
+    await db.campagnePlantation.update({ where: { id }, data: { datePlantationReelle: new Date(`${jour(-20)}T00:00:00Z`) } })
+    for (const nom of ['Williams rang A 1', 'WILLIAMS rang A 2', 'Williams rang A 3', 'Pommier du puits']) await planter({ nom, espece: 'Poirier', variete: 'Williams' })
+    const inventaire = await lire(await LIRE_INVENTAIRE(req(`/api/arbres/campagnes/${id}/inventaire`, 'GET'), params(id)), 200)
+    expect(inventaire.nomsNumerotes).not.toContain('Pommier du puits')
+    const annonces = nomsIndividuels('Williams rang A', 2, inventaire.nomsNumerotes)
+    expect(annonces).toEqual(['Williams rang A 4', 'Williams rang A 5'])
+    const cree = await inventorier(id, { ligneId: inventaire.lignes[0].id, mode: 'arbres', nombre: 2, base: 'Williams rang A' })
+    expect(cree.arbres.map((a: { nom: string }) => a.nom)).toEqual(annonces)
   })
 
   it('le relevé de mardi saisi vendredi laisse celui de jeudi en dernier', async () => {

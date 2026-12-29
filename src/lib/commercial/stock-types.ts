@@ -36,6 +36,17 @@ export interface ArticleStockCommercial {
   blocageDar?: { blocages: string[]; traitements: TraitementDarEnCours[] }
 }
 export function cleArticle(a: Pick<ArticleStockCommercial, 'type' | 'id'>) { return `${a.type}:${a.id}` }
+/** Tout ce que l'écran doit dire d'un article, le motif de son blocage d'abord. */
+export const messagesArticle = (a: Pick<ArticleStockCommercial, 'avertissements' | 'blocageDar'>) =>
+  [...new Set([...(a.blocageDar?.blocages ?? []), ...(a.avertissements ?? [])])]
+/**
+ * Motif de blocage de la ligne d'un document, lu dans les stocks à la date de
+ * la livraison : l'article peut y avoir été ajouté avant que la date change.
+ */
+export function blocageDeLigne(ligne: ReferenceArticleStock, stocks: readonly ArticleStockCommercial[]): string | null {
+  if (!ligne.articleStockType || !ligne.articleStockId) return null
+  return stocks.find((a) => a.type === ligne.articleStockType && a.id === ligne.articleStockId)?.blocageDar?.blocages.join(' ') ?? null
+}
 export function disponibleCommercial(lot: { quantite: number; stockDisponibleCommercial?: number | null }) {
   return lot.stockDisponibleCommercial ?? lot.quantite
 }

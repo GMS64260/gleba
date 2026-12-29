@@ -224,6 +224,10 @@ export async function ajouterReglementTx(
     throw new ErreurReglement('Le règlement dépasse le reste à payer. Actualisez la pièce.')
   if (montant < 0 && dejaRegle + montant < 0)
     throw new ErreurReglement('Le remboursement dépasse les règlements enregistrés.')
+  // Le franc Pacifique n'a pas de centimes : 0,50 F s'enregistrait et s'affichait 1 F (FB-GVJI13).
+  // Une pièce d'avant la règle, qui en porte, se solde encore exactement.
+  if (cible.devise === 'XPF' && montant % 100 && (montant > 0 ? plafond - dejaRegle : dejaRegle) % 100 === 0)
+    throw new ErreurReglement('En francs Pacifique, un règlement se saisit sans centimes.', 400)
   if (montant < 0) {
     const actifs = await lireVersementsActifs(db, userId, dossier.id)
     const jour = jourDecouvert([...actifs, { date: entree.date, montantCentimes: montant }], entree.date)

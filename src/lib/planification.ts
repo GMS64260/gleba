@@ -36,7 +36,7 @@ import { zoneEffectiveUser } from './terroir'
 import { etapeCycleRotation } from './rotation/etape-cycle'
 import { evaluerOccupationPlanche } from './planche-validation'
 import { lireVivaceEspeces, selectCulturesOccupation, vivaceACreer } from './planches/occupation'
-import { debutOccupation, finDeCycle, finRecolteDepuisItp, type CycleCulture } from './cultures/fenetre-recolte'
+import { debutOccupation, estVivaceEnPlace, finDeCycle, finRecolteDepuisItp, type CycleCulture } from './cultures/fenetre-recolte'
 import { nbPlantsCulture } from './cultures/quantite-plants'
 import { dateJourSeul, jourCivilStocke } from './jour-civil'
 import { surfaceCultureM2 } from './culture-surface'
@@ -98,6 +98,13 @@ export interface CulturePrevue {
    * disponible.
    */
   cultureDateRecolte: Date | null
+  /**
+   * Mise en place enregistrée sur la planche : `semainePlantation` l'oublie hors de l'année affichée.
+   * Le semis y compte quand l'itinéraire ne prévoit pas de plantation ; sinon il se fait en pépinière.
+   */
+  cultureDebut?: Date | null
+  /** Vivace non terminée : elle garde sa planche après sa récolte. */
+  cultureSansFin?: boolean
   /**
    * Fin de récolte enregistrée sur la culture (dérivée de l'itinéraire à la
    * création, ou prolongée à la main). Null pour une suggestion de rotation.
@@ -794,6 +801,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
           id: true,
           couleur: true,
           rendement: true,
+          vivace: true,
         },
       },
       itp: true,
@@ -858,6 +866,8 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         cultureLongueur: culture.longueur,
         cultureQuantite: culture.quantite ?? null,
         cultureDateRecolte: culture.dateRecolte ?? null,
+        cultureDebut: culture.datePlantation || semainesM2.semainePlantation == null ? debutOccupation(culture) : null,
+        cultureSansFin: estVivaceEnPlace(culture),
         cultureFinRecolte: culture.finRecolte ?? null,
         semaineFinRecolte: semaineFinRecolteDans(culture.finRecolte ?? null, annee),
         ilot: planche ? deriveIlot(planche.ilot, planche.nom) : null,
@@ -1774,6 +1784,7 @@ export async function getAssociations(
       )
     : []
 
+  const semaine = semainesDepuis(annee)
   // Géométrie (rotation comprise), chevauchement des périodes, cultures d'une
   // même planche : voir `assemblerAssociations`.
   return assemblerAssociations(
@@ -1792,6 +1803,9 @@ export async function getAssociations(
         c.cultureFinRecolte,
         c.itpId ? recolteParItp.get(c.itpId) ?? null : null
       ),
+      // FB-R5U369 : l'ail d'octobre se récolte l'an prochain, et n'a jamais côtoyé la fève de ce printemps.
+      dates: { debut: c.cultureDebut ? semaine(c.cultureDebut) : null, recolte: c.cultureDateRecolte ? semaine(c.cultureDateRecolte) : null },
+      sansFin: c.cultureSansFin,
     })),
     planches,
     alertes,
@@ -1800,14 +1814,19 @@ export async function getAssociations(
   )
 }
 
+/** Semaine d'une date comptée depuis la semaine 1 de l'année : 0 ou moins avant elle, au-delà de 52 après. */
+function semainesDepuis(annee: number) {
+  const semaineUn = new Date(annee, 0, 4, 12)
+  return (d: Date) => differenceInCalendarISOWeeks(midiDuJourCivil(d) ?? d, semaineUn) + 1
+}
+
 /** Cultures d'autres saisons encore sur leur planche pendant l'année affichée, sur leurs seules dates réelles. */
 async function chargerVoisinesAutresSaisons(userId: string, annee: number): Promise<CultureAutreSaison[]> {
   const cultures = await prisma.culture.findMany({
     where: { userId, terminee: null, plancheId: { not: null }, OR: [{ annee: { not: annee } }, { annee: null }] },
     select: { annee: true, especeId: true, dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true, terminee: true, espece: { select: { vivace: true } }, planche: { select: { nom: true } } },
   })
-  const semaineUn = new Date(annee, 0, 4, 12)
-  const semaine = (d: Date) => differenceInCalendarISOWeeks(midiDuJourCivil(d) ?? d, semaineUn) + 1
+  const semaine = semainesDepuis(annee)
   return cultures.flatMap((c) => {
     const occupee = periodeOccupee(c)
     if (!occupee || !c.planche?.nom) return []

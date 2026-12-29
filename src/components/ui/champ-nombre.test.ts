@@ -103,6 +103,30 @@ describe("ChampNombre : remplaçant d'un champ numérique natif", () => {
     expect(champ(container).validity.valid).toBe(true)
   })
 
+  it.each(["27,5", "27.5"])("« %s » collé dans un champ entier garde son refus, même si l'écran en a gardé 27 (FB-H5C4XZ)", (colle) => {
+    /** Comme la densité d'une culture : l'état reçoit `parseInt`. */
+    function Tronque() {
+      const [valeur, setValeur] = useState<number | null>(28)
+      return createElement(ChampNombre, { entier: true, value: valeur ?? "", onChange: (e: ChangeEvent<HTMLInputElement>) => setValeur(e.target.value ? parseInt(e.target.value) : null) })
+    }
+    const { container } = render(createElement(Tronque))
+    fireEvent.change(champ(container), { target: { value: colle } })
+    expect(champ(container).value).toBe(colle)
+    expect(champ(container).validationMessage).toBe("Indiquez un nombre entier.")
+    fireEvent.change(champ(container), { target: { value: "30" } })
+    expect(champ(container).value).toBe("30")
+    expect(champ(container).validity.valid).toBe(true)
+  })
+
+  it("champ entier dont l'état passe de 27,5 à 27 d'ailleurs (autre fiche chargée) : il montre 27", () => {
+    const rendu = (value: number) => createElement(ChampNombre, { entier: true, value, onChange: () => {} })
+    const { container, rerender } = render(rendu(27.5))
+    expect(champ(container).value).toBe("27,5")
+    rerender(rendu(27))
+    expect(champ(container).value).toBe("27")
+    expect(champ(container).validity.valid).toBe(true)
+  })
+
   it("sans min, le pas ne bloque pas une valeur déjà enregistrée plus fine que lui", () => {
     const { container } = render(createElement(Temoin, { recu: vi.fn(), initiale: "0.075", step: "0.01" }))
     expect(champ(container).validity.valid).toBe(true)

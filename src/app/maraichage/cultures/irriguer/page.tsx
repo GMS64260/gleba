@@ -281,7 +281,11 @@ function CulturesIrriguerContent() {
     setArrosageEnCours(true)
     try {
       const resultat = await noterArrosage([culture.id], notes, litres, "irriguer")
-      if (!resultat.ok) throw new Error(resultat.erreur)
+      if (!resultat.ok) {
+        // Plus en place : le refus dit que la liste a changé, elle se relit (FB-BM5XD9).
+        if (resultat.perimee) { setArrosageANoter(null); void relire.current(true) }
+        throw new Error(resultat.erreur)
+      }
       setArrosageANoter(null)
 
       // Un geste de trop s'annule : inverse exact, comme sur les Tâches. La
@@ -331,7 +335,10 @@ function CulturesIrriguerContent() {
       // Même client que « Noter » : événement `gleba:irrigation-updated` pour
       // les autres vues, et annulation exacte du geste.
       const resultat = await noterArrosage(culturesIlot.map(c => c.id), null, null, "irriguer")
-      if (!resultat.ok) throw new Error(resultat.erreur)
+      if (!resultat.ok) {
+        if (resultat.perimee) void relire.current(true)
+        throw new Error(resultat.erreur)
+      }
 
       notifierEnregistrement({
         titre: "Îlot arrosé",

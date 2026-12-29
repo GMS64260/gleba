@@ -868,10 +868,9 @@ export default function EditITPPage() {
                       <FormItem>
                         <FormLabel>Espacement plants (cm)</FormLabel>
                         <FormControl>
-                          <ChampNombre
+                          <ChampNombre entier
                             min={1}
                             max={200}
-                            step="any"
                             placeholder="Sur le rang"
                             {...field}
                             value={field.value ?? ""}

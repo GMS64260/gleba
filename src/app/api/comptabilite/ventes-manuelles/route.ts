@@ -19,7 +19,7 @@ import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
 import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { Prisma } from '@prisma/client'
-import { createVenteManuelleSchema, refusTotal, updateVenteManuelleSchema } from '@/lib/validations/vente-manuelle'
+import { schemaCreationVenteManuelle, refusTotal, updateVenteManuelleSchema } from '@/lib/validations/vente-manuelle'
 import { invalidateKpi } from '@/lib/kpi'
 import { accorderCredit, REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
 import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
@@ -32,7 +32,8 @@ import {
   exigerClientDuCompte,
 } from '@/lib/comptabilite/ensure-client'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
-import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { arrondiDevise } from '@/lib/comptabilite/arrondi'
+import { deviseDeLaVente } from '@/lib/comptabilite/montant-exigible'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 export async function GET(request: NextRequest) {
@@ -102,10 +103,11 @@ async function creer(request: NextRequest) {
 
   try {
     const body = await request.json()
-    const parsed = createVenteManuelleSchema.safeParse(body)
+    const devise = await deviseDeLaVente(session.user.id)
+    const parsed = schemaCreationVenteManuelle(devise).safeParse(body)
     if (!parsed.success) {
       return NextResponse.json(
-        { error: refusTotal(body?.quantite, body?.prixUnitaire, Number(body?.montant)) ?? 'Données invalides', details: parsed.error.flatten() },
+        { error: refusTotal(body?.quantite, body?.prixUnitaire, Number(body?.montant), devise) ?? 'Données invalides', details: parsed.error.flatten() },
         { status: 400 }
       )
     }
@@ -200,13 +202,14 @@ function mesureSousVerrou(
   courante: { quantite: number | null; prixUnitaire: number | null; montant: number },
   envoyes: ReadonlySet<string>,
   demande: { quantite?: number | null; unite?: string | null; prixUnitaire?: number | null; montant?: number },
+  devise: string | null,
 ) {
   const quantite = envoyes.has('quantite') ? demande.quantite ?? null : courante.quantite
   let prixUnitaire = envoyes.has('prixUnitaire') ? demande.prixUnitaire ?? null : courante.prixUnitaire
   const montant = envoyes.has('montant') ? demande.montant! : courante.montant
-  if (['quantite', 'prixUnitaire', 'montant'].some((c) => envoyes.has(c)) && quantite && prixUnitaire != null && arrondiEuros(quantite * prixUnitaire) !== arrondiEuros(montant)) {
+  if (['quantite', 'prixUnitaire', 'montant'].some((c) => envoyes.has(c)) && quantite && prixUnitaire != null && arrondiDevise(quantite * prixUnitaire, devise) !== arrondiDevise(montant, devise)) {
     if (envoyes.has('prixUnitaire')) {
-      const refus = refusTotal(quantite, prixUnitaire, montant)
+      const refus = refusTotal(quantite, prixUnitaire, montant, devise)
       if (refus) throw new ErreurReglement(refus, 400)
     } else prixUnitaire = montant / quantite
   }
@@ -297,7 +300,8 @@ export async function PATCH(request: NextRequest) {
     }
     if (updates.notes !== undefined) updateData.notes = updates.notes
     if (updates.description !== undefined) updateData.description = updates.description
-    if (updates.montant !== undefined) updateData.montant = updates.montant
+    const devise = monnaieVente(existing, await deviseDeLaVente(session.user.id))
+    if (updates.montant !== undefined) updateData.montant = updates.montantHT == null && updates.montantTVA == null ? arrondiDevise(updates.montant, devise) : updates.montant
     if (envoyes.has('tauxTVA') && updates.tauxTVA !== undefined) {
       updateData.tauxTVA = updates.tauxTVA
       // Si on modifie le taux manuellement, on ne considère plus la TVA comme inférée.
@@ -316,7 +320,7 @@ export async function PATCH(request: NextRequest) {
     // ventilation fausse. Ventilation fournie contrôlée au même endroit (COM-02).
     const vente = await enregistrerReglementVente(session.user.id, existing, (courante) => accorderCredit({
       ...updateData,
-      ...mesureSousVerrou(courante, envoyes, updates),
+      ...mesureSousVerrou(courante, envoyes, updates, devise),
       ...ventilationSousVerrou(courante, envoyes, updateData, updates, 5.5),
     }, courante))
 

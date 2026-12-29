@@ -13,7 +13,8 @@ export type AnnulationArrosage =
   | { dateEffective: string; avant: Record<number, string | null>; tracesCompletees?: Array<{ id: number; avant: string | null; apres: string }> }
   | { interventionId: number }
 
-type Resultat<T> = ({ ok: true } & T) | { ok: false; erreur: string }
+/** `perimee` : aucune de ces cultures n'est plus en place, la liste affichée est à relire. */
+type Resultat<T> = ({ ok: true } & T) | { ok: false; erreur: string; perimee?: boolean }
 
 function signalerMiseAJour(source: string) {
   // Les autres vues d'arrosage (conseiller, accueil) se rechargent.
@@ -31,7 +32,7 @@ async function envoyer(corps: Record<string, unknown>, erreurParDefaut: string, 
     throw new Error(`${erreurParDefaut} : pas de connexion au serveur.`)
   })
   const reponse = await res.json().catch(() => null)
-  if (!res.ok) throw new Error(reponse?.error || erreurParDefaut)
+  if (!res.ok) throw Object.assign(new Error(reponse?.error || erreurParDefaut), { perimee: reponse?.code === "CULTURE_PLUS_EN_PLACE" })
   return reponse
 }
 
@@ -57,7 +58,10 @@ export async function noterArrosage(
     if (litres) return { ok: true, annulation: { interventionId: r.interventionId } }
     return { ok: true, annulation: { dateEffective: r.dateEffective, avant: r.derniereIrrigationAvant ?? {}, tracesCompletees: r.tracesCompletees ?? [] } }
   } catch (e) {
-    return { ok: false, erreur: e instanceof Error ? e.message : "Impossible de noter l'arrosage" }
+    const perimee = (e as { perimee?: boolean } | null)?.perimee === true
+    // Les listes affichées proposent encore cette culture : elles se relisent.
+    if (perimee) signalerMiseAJour("culture-retiree")
+    return { ok: false, erreur: e instanceof Error ? e.message : "Impossible de noter l'arrosage", ...(perimee ? { perimee } : {}) }
   }
 }
 

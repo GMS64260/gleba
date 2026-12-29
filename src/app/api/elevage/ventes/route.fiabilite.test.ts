@@ -18,7 +18,8 @@ vi.mock('@/lib/auto-compta', () => ({ createVenteFromVenteProduit: m.miroir, del
 vi.mock('@/lib/facture-utils', () => ({ creerFacture: m.creerFacture, annulerFactureLiee: m.annulerFacture }))
 vi.mock('@/lib/comptabilite/projection-reglements', () => ({ enrichirVentesElevageReglements: vi.fn() }))
 vi.mock('@/lib/comptabilite/suivi-ecriture', () => ({ chargerSuiviDesSources: vi.fn(), cleSource: vi.fn() }))
-vi.mock('@/lib/comptabilite/suivi-reglement-source', () => ({ verifierPointageDetaille: m.pointage }))
+vi.mock('@/lib/comptabilite/suivi-reglement-source', () => ({
+  suiviReglementActif: async () => null, verifierPointageDetaille: m.pointage }))
 // Stock promis en ligne : rejoué sur base réelle par `boutique-stock-promis.integration.test.ts`.
 vi.mock('@/lib/boutique/stock-promis', () => ({
   lirePromessesBoutique: m.promesses, controlerPromessesBoutique: vi.fn(), corpsRefusStockPromis: () => null,
@@ -34,6 +35,7 @@ vi.mock('@/lib/elevage/stock-ruche', () => ({
 vi.mock('@/lib/prisma', () => ({ default: {
   animal: { findFirst: m.animalAvant }, venteProduit: { findFirst: m.venteAvant },
   lotFromage: { findFirst: m.lotFromage }, exploitation: { findUnique: async () => ({ devise: 'EUR' }) },
+  venteManuelle: { findMany: async () => [] }, cibleReglement: { findMany: async () => [] },
   $transaction: m.transaction,
 } }))
 

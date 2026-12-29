@@ -55,6 +55,7 @@ vi.mock('@/lib/prisma', () => {
   const db = {
     venteManuelle: table(etat.ventes),
     depenseManuelle: table(etat.depenses),
+    exploitation: { findUnique: async () => ({ devise: 'EUR' }) },
     $queryRaw: async () => [{ id: 1 }],
     $executeRaw: async () => 0,
   }

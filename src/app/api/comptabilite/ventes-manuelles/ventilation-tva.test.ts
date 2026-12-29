@@ -71,6 +71,7 @@ vi.mock('@/lib/prisma', () => {
     venteManuelle: table(etat.ventes),
     depenseManuelle: table(etat.depenses),
     venteProduit: { updateMany: async () => ({ count: 1 }) },
+    exploitation: { findUnique: async () => ({ devise: 'EUR' }) },
     immobilisation: { findMany: async () => [], findFirst: async () => null, count: async () => 0 },
     $queryRaw: async () => [{ id: 1 }],
   }

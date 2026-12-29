@@ -84,7 +84,9 @@ describe("cohabitent", () => {
     expect(cohabitent(culture("A", "Tomate", 20, 30, 10), culture("B", "Laitue", 35, 42))).toBe(true)
     // Ail planté S42, récolté S26 de l'année suivante.
     expect(cohabitent(culture("A", "Ail", 42, 26), culture("B", "Mâche", 45, 50))).toBe(true)
-    expect(cohabitent(radis, culture("B", "Tomate", 20, null))).toBeNull()
+    // Sans récolte connue, une tomate plantée après le départ du radis ne le croise pas (FB-R5U369).
+    expect(cohabitent(radis, culture("B", "Tomate", 20, null))).toBe(false)
+    expect(cohabitent(radis, culture("B", "Tomate", 12, null))).toBeNull()
     expect(cohabitent(radis, culture("B", "Tomate", 12, 30, null))).toBeNull()
   })
 })
@@ -186,6 +188,35 @@ describe("assemblerAssociations", () => {
     )
     expect(lignes[0].cultureEspeceNom).toBe("Tomate ancienne")
     expect(lignes[1].culturesVoisines[0]).toMatchObject({ especeId: "cmx123", especeNom: "Tomate ancienne" })
+  })
+})
+
+// FB-R5U369 : l'ail d'octobre 2027 se récolte en juillet 2028 ; sa récolte n'a pas de semaine en 2027.
+describe("cultures à cheval sur deux années", () => {
+  const ail: CultureVoisinage = { ...culture("B10", "ail", 40, null), dates: { debut: 40, recolte: 80 } }
+
+  it("ne croise pas une voisine partie des mois avant, mais croise celle d'automne", () => {
+    expect(cohabitent(ail, culture("B9", "feve", 5, 20))).toBe(false)
+    expect(cohabitent(culture("B11", "carotte", 15, 26, 4), ail)).toBe(false)
+    expect(cohabitent(ail, culture("B11", "carotte", 34, 46))).toBe(true)
+  })
+
+  it("plantée l'automne d'avant, elle croise le printemps et pas l'automne suivant", () => {
+    const ancien: CultureVoisinage = { ...culture("B10", "ail", null, 27), dates: { debut: -7, recolte: 27 } }
+    expect(cohabitent(ancien, culture("B9", "feve", 5, 20))).toBe(true)
+    expect(cohabitent(ancien, culture("B9", "chou", 34, 45))).toBe(false)
+  })
+
+  it("une vivace en place croise tout ce qui vient après elle, même sa récolte finie", () => {
+    const rhubarbe: CultureVoisinage = { ...culture("B10", "rhubarbe", 12, 20), dates: { debut: 12, recolte: 20 }, sansFin: true }
+    expect(cohabitent(rhubarbe, culture("B9", "ail", 40, 50))).toBe(true)
+    expect(cohabitent(culture("B9", "épinard", 2, 8), rhubarbe)).toBe(false)
+  })
+
+  it("sans fin connue, seule une succession certaine est écartée", () => {
+    const sansFin: CultureVoisinage = { ...culture("B10", "ail", 40, null, null), dates: { debut: 40, recolte: null } }
+    expect(cohabitent(sansFin, culture("B9", "feve", 5, 20))).toBe(false)
+    expect(cohabitent(sansFin, culture("B9", "chou", 41, 45))).toBeNull()
   })
 })
 

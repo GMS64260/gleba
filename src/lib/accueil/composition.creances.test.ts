@@ -100,6 +100,23 @@ describe("composerAujourdhui — créances et cheptel", () => {
     expect(accueil.reperes.comptabilite?.nbRevenusNonPayes).toBe(2)
   })
 
+  it("compte le retard en jours civils, quelle que soit l'heure stockée de l'échéance (FB-AOQO4Y)", async () => {
+    const session = { user: { id: "u1", acteurId: "u1", modulesExploitation: ["comptabilite"] } } as unknown as SessionExploitation
+    mocks.chargerEncoursCompta.mockResolvedValue({
+      creances: { items: [{ id: 2, source: "Facture", montant: 200, emetteurSnapshot: { devise: "EUR" } }], total: 200 },
+      dettes: { total: 0, nombre: 0 },
+    })
+    for (const heure of ["00:00", "12:00"]) {
+      mocks.factureFindMany.mockResolvedValue([
+        { id: 2, numero: "F-2026-0002", statut: "emise", clientNom: "Restaurant", totalTTC: 200, dateEcheance: new Date(`2027-01-15T${heure}:00.000Z`) },
+      ])
+      const accueil = await composerAujourdhui(session, { maintenant: new Date(2027, 0, 16, 9, 0), tuiles: ["tresorerie"] })
+      const relance = accueil.elements.find((e) => e.id === "creance:2")
+      expect([heure, relance?.retardJours, relance?.meta[1]]).toEqual([heure, 1, "échue depuis 1 j"])
+      expect(accueil.optionnelles.tresorerie?.creances[0].retardJours).toBe(1)
+    }
+  })
+
   it("signale une devise historique inconnue sans supposer celle de l’exploitation", async () => {
     mocks.factureFindMany.mockResolvedValue([
       { id: 2, numero: "F-2026-0002", clientNom: "Restaurant", dateEcheance: echue },

@@ -14,7 +14,7 @@ import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { optionsClients, type FicheAChoisir } from '@/lib/comptabilite/rattachement-client'
 import { ChoisirStock, prixHTDuStock, type LotMisDeCote } from './ChoisirStock'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
-import { cleArticle, type ArticleStockCommercial, type TypeStockCommercial } from '@/lib/commercial/stock-types'
+import { blocageDeLigne, cleArticle, type ArticleStockCommercial, type TypeStockCommercial } from '@/lib/commercial/stock-types'
 import { mentionPrixUnitaireTTC, prixDansUnChamp } from '@/lib/comptabilite/prix-unitaire'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import type { CommandeVue } from '@/lib/commandes/service'
@@ -54,6 +54,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   const clientCommande = deCommande ? (commande ?? initial?.commandeClient)?.clientId ?? null : null
   // Fiche désactivée après la commande : absente de la liste, sans un mot.
   const clientDesactive = !charge && !erreur && clientCommande && !clients.some((c) => c.id === clientCommande) ? (commande ?? initial?.commandeClient)?.clientNom ?? null : null
+  const [stocks, setStocks] = React.useState<ArticleStockCommercial[]>([])
   const verrou = React.useRef(false)
   const [sauve, setSauve] = React.useState(false)
   // Jour de Paris, celui que le serveur compare aux pièces (D312). Une pièce est
@@ -110,6 +111,8 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   async function soumettre(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (verrou.current) return
+    const bloquee = lignes.findIndex((l) => blocageDeLigne(l, stocks))
+    if (bloquee >= 0) { setErreur(`Ligne ${bloquee + 1} : ce produit est bloqué à la date de la livraison. Retirez-la du document.`); return }
     const f = new FormData(event.currentTarget)
     const texte = (k: string) => String(f.get(k) || '').trim()
     const contenu = {
@@ -145,7 +148,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
     <div><Label htmlFor="doc-adresse">Adresse de livraison</Label><Textarea id="doc-adresse" name="adresseLivraison" maxLength={500} value={adresseLivraison} onChange={(e) => setAdresseLivraison(e.target.value)} placeholder="Laisser vide pour reprendre l’adresse de la fiche client" /></div>
     {sansTaxe && <p className="rounded-md bg-amber-50 p-3 text-sm">TVA à 0 % : régime de l’exploitation ou exonération de la fiche client. Les prix HT saisis restent les prix à payer.</p>}
     {!charge && !sansTaxe && tauxAChoisir && <p role="note" className="rounded-md bg-amber-50 p-3 text-sm">Ce document avait été établi sans TVA. Vos ventes y sont maintenant soumises : choisissez le taux de chaque ligne, il s’ajoute à vos prix hors taxes.</p>}
-    {!charge && <ChoisirStock dateEffet={dateLivraison || dateBrouillon} onChoisir={ajouterStock} preselection={preselection} misDeCote={misDeCote} commandeId={commande?.id ?? initial?.commandeClient?.id} />}
+    {!charge && <ChoisirStock dateEffet={dateLivraison || dateBrouillon} onChoisir={ajouterStock} onStocks={setStocks} preselection={preselection} misDeCote={misDeCote} commandeId={commande?.id ?? initial?.commandeClient?.id} />}
     <p className="text-sm text-muted-foreground">{type === 'devis' ? 'Les quantités restent disponibles jusqu’à la livraison ou la facturation directe du devis.' : 'Les produits liés au stock seront déduits lorsque vous confirmerez la livraison.'} Les lignes libres restent possibles pour les prestations et produits sans stock suivi.</p>
     <div className="space-y-3">{lignes.map((l, index) => <fieldset key={l.cle} className="grid gap-3 rounded-lg border bg-slate-50 p-3 sm:grid-cols-6">
       <legend className="px-1 text-sm font-medium">Ligne {index + 1}{l.articleStockId ? ' · Liée au stock' : ' · Ligne libre'}</legend>
@@ -154,7 +157,8 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
       <div><Label htmlFor={`${l.cle}-unite`}>Unité *</Label><Input id={`${l.cle}-unite`} name={`${l.cle}-unite`} required readOnly={!!l.articleStockId} maxLength={20} value={l.unite} onChange={(e) => changerLigne(l.cle, 'unite', e.target.value)} /></div>
       <div className="sm:col-span-2"><Label htmlFor={`${l.cle}-prixUnitaire`}>Prix unitaire HT *</Label><ChampDecimal id={`${l.cle}-prixUnitaire`} name={`${l.cle}-prixUnitaire`} required value={l.prixUnitaire} onValeur={(v) => changerLigne(l.cle, 'prixUnitaire', v)} aria-describedby={mentionTTC(l) ? `${l.cle}-prix-ttc` : undefined} />{mentionTTC(l) && <p id={`${l.cle}-prix-ttc`} className="mt-1 text-xs text-muted-foreground">{mentionTTC(l)}</p>}</div>
       <div><Label htmlFor={`${l.cle}-tauxTVA`}>TVA</Label><SelectNatif id={`${l.cle}-tauxTVA`} name={`${l.cle}-tauxTVA`} required value={sansTaxe ? '0' : l.tauxTVA} onChange={(e) => changerLigne(l.cle, 'tauxTVA', e.target.value)}>{!sansTaxe && l.tauxTVA === '' && <option value="">Choisir un taux</option>}{[0, 2.1, 5.5, 10, 20].map((t) => <option key={t} value={t}>{t.toLocaleString('fr-FR')} %</option>)}</SelectNatif></div>
-      <div className="flex items-end"><Button type="button" variant="ghost" disabled={lignes.length === 1} onClick={() => setLignes((ls) => ls.filter((v) => v.cle !== l.cle))} aria-label={`Retirer la ligne ${index + 1}`}>Retirer</Button></div>
+      <div className="flex items-end"><Button type="button" variant="ghost" disabled={lignes.length === 1 && !l.articleStockId} onClick={() => setLignes((ls) => ls.length > 1 ? ls.filter((v) => v.cle !== l.cle) : [nouvelleLigne()])} aria-label={`Retirer la ligne ${index + 1}`}>Retirer</Button></div>
+      {blocageDeLigne(l, stocks) && <p role="alert" className="text-sm text-red-700 sm:col-span-6">Produit bloqué, ce document ne peut pas être enregistré avec lui. {blocageDeLigne(l, stocks)}</p>}
       {l.articleStockId && <div className="sm:col-span-6"><Button type="button" variant="ghost" size="sm" onClick={() => setLignes((ls) => ls.map((v) => v.cle === l.cle ? { ...v, articleStockType: null, articleStockId: null } : v))}>Passer en ligne libre (sans sortie de stock)</Button></div>}
       {deCommande && !l.articleStockId && l.description && <p className="text-sm text-amber-800 sm:col-span-6">Cette ligne ne sortira rien de votre stock. Pour la relier, ajoutez ce produit avec « Ajouter depuis mes stocks » : il prendra sa place.</p>}
     </fieldset>)}</div>

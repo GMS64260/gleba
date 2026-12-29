@@ -39,6 +39,14 @@ export type CultureVoisinage = {
   semaineRecolte: number | null
   /** Durée de la récolte en semaines d'après l'itinéraire ; `null` si inconnue. */
   semainesRecolte: number | null
+  /**
+   * Dates enregistrées, en semaines comptées depuis la semaine 1 de l'année
+   * affichée : 80 pour une récolte de juillet suivant, -6 pour une plantation de
+   * novembre dernier. Les semaines ci-dessus, bornées à l'année, perdent ces dates.
+   */
+  dates?: { debut: number | null; recolte: number | null }
+  /** Vivace en place : la récolte finie, la plante reste. */
+  sansFin?: boolean
 }
 
 /** Culture d'une autre saison encore en place : voisine possible, jamais une ligne de l'écran. */
@@ -122,14 +130,21 @@ export function distancePlanches(a: Point[], b: Point[]): number {
 /**
  * Semaines d'occupation [début, fin] d'une culture prévue : de la plantation
  * (ou du semis direct) à la fin de la récolte. Une récolte dont la semaine
- * précède le début déborde sur l'année suivante. `null` quand une borne manque.
+ * précède le début déborde sur l'année suivante, et une vivace en place n'a pas
+ * de fin. `null` quand une borne manque.
  */
 export function periodeOccupation(c: CultureVoisinage): [number, number] | null {
-  const debut = c.semainePlantation ?? c.semaineSemis
-  if (debut == null || c.semaineRecolte == null || c.semainesRecolte == null) return null
+  const debut = debutDe(c)
+  if (debut == null) return null
+  if (c.sansFin) return [debut, Infinity]
+  if (c.semainesRecolte == null) return null
+  if (c.dates?.recolte != null) return c.dates.recolte >= debut ? [debut, c.dates.recolte + c.semainesRecolte] : null
+  if (c.semaineRecolte == null) return null
   const recolte = c.semaineRecolte >= debut ? c.semaineRecolte : c.semaineRecolte + 52
   return [debut, recolte + c.semainesRecolte]
 }
+
+const debutDe = (c: CultureVoisinage) => c.dates?.debut ?? c.semainePlantation ?? c.semaineSemis
 
 /**
  * Durée de récolte à retenir pour l'occupation, en semaines.
@@ -163,13 +178,16 @@ export function semainesRecolteEffectives(
 
 /**
  * Deux cultures sont-elles sur le terrain en même temps ? `null` quand une des
- * périodes est inconnue : l'appelant choisit la prudence.
+ * périodes est inconnue : l'appelant choisit la prudence. Sans fin connue, une
+ * culture qui commence après le départ de l'autre ne la croise pas pour autant.
  */
 export function cohabitent(a: CultureVoisinage, b: CultureVoisinage): boolean | null {
   const pa = periodeOccupation(a)
   const pb = periodeOccupation(b)
-  if (!pa || !pb) return null
-  return pa[0] <= pb[1] && pb[0] <= pa[1]
+  if (pa && pb) return pa[0] <= pb[1] && pb[0] <= pa[1]
+  const [da, db] = [debutDe(a), debutDe(b)]
+  if ((pa && db != null && db > pa[1]) || (pb && da != null && da > pb[1])) return false
+  return null
 }
 
 /**

@@ -581,10 +581,9 @@ export default function NewITPPage() {
                     <FormItem>
                       <FormLabel>Espacement (cm)</FormLabel>
                       <FormControl>
-                        <ChampNombre
+                        <ChampNombre entier
                           min={1}
                           max={200}
-                          step="any"
                           placeholder="Entre plants"
                           {...field}
                           value={field.value ?? ""}

@@ -26,7 +26,9 @@ export const baseITPSchema = z.object({
   dureePepiniere: z.number().int().min(0).max(365).nullable().optional(),
   dureeCulture: z.number().int().min(0).max(365).nullable().optional(),
   nbRangs: z.number().int().min(1).max(20).nullable().optional(),
-  espacement: z.number().min(1).max(200).nullable().optional(), // cm entre plants
+  // cm entre plants. Entier, comme sur la culture qui le reprend : 27,5 y devenait 28,
+  // et la commande de plants partait sur un autre nombre que l'itinéraire (FB-H5C4XZ).
+  espacement: z.number().int("L'espacement se note en centimètres entiers, sans décimale").min(1).max(200).nullable().optional(),
   notes: z.string().max(5000).nullable().optional(),
   // Champs métier complémentaires
   typePlanche: z.string().max(50).nullable().optional(),

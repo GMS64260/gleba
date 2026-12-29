@@ -120,6 +120,12 @@ export function planAmortissement(bien: BienDurable): AnneeAmortie[] {
   })
 }
 
+/** Première année où le bien écrit dans les comptes : son usure, ou sa sortie. Un terrain gardé n'écrit rien. */
+export function premiereAnneeEcrite(bien: BienDurable): number | null {
+  const usure = planAmortissement(bien).find((a) => a.dotation > 0)?.annee ?? null
+  return usure ?? (bien.cedeLe ? Number(bien.cedeLe.slice(0, 4)) : null)
+}
+
 /** Sortie du bien : ce qu'il valait encore, et l'écart avec le prix reçu (hors taxe). */
 export function resultatSortie(bien: BienDurable, prix: number) {
   const net = bien.cedeLe ? bien.base - amortiAu(bien, bien.cedeLe) : 0

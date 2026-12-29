@@ -11,6 +11,9 @@ import prisma from '@/lib/prisma'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { anneesAClore, type BilanLu, type Controle, type ResumeCloture, type SoldeCompte, type StatutCloture } from './cloture'
 import type { TvaPeriode } from '@/lib/kpi/tva'
+import { premiereAnneeEcrite } from './amortissements'
+import { FAMILLE_ESPECES } from './banque/familles-virement'
+import { chargerBiens } from './immobilisations.server'
 import { ErreurReglement } from './monnaie'
 
 type Tx = Prisma.TransactionClient
@@ -34,15 +37,37 @@ function resumer(c: LigneListe): ResumeCloture {
   }
 }
 
-/** Premier exercice où la ferme a une vente, une dépense ou une facture. */
+/** Mouvements de banque écrits sans pièce : versements Stripe réels, dépôts et retraits d'espèces, virements entre comptes. */
+const MOUVEMENTS_SANS_PIECE: Prisma.OperationBancaireWhereInput[] = [
+  { famille: { in: ['payout', 'payout_cancel', 'payout_failure'] }, compte: { connexionStripe: { modeTest: false } } },
+  { famille: FAMILLE_ESPECES }, { virementsSortants: { some: {} } }, { virementsEntrants: { some: {} } },
+]
+
+/**
+ * Premier exercice qui porte une écriture : une pièce, un règlement, mais aussi l'usure d'un bien,
+ * un prêt, une variation de stock ou un mouvement de banque, qui entrent seuls au fichier des
+ * écritures. Sans eux, une année sans vente ni achat ne se proposait pas à la clôture (FB-65RVWU).
+ * Un bien compte à sa première usure ou à sa sortie : un terrain gardé, ou une machine pas
+ * encore en service, n'écrit rien. Un prêt repris compte dès le lendemain de sa reprise ; le premier
+ * inventaire sert d'ouverture, la variation naît du deuxième.
+ */
 async function premiereAnnee(userId: string): Promise<number> {
-  const [vente, depense, facture] = await Promise.all([
+  const [vente, depense, facture, reglement, operation, biens, pret, pretRepris, inventaire] = await Promise.all([
     prisma.venteManuelle.aggregate({ where: { userId }, _min: { date: true } }),
     prisma.depenseManuelle.aggregate({ where: { userId, comptable: true }, _min: { date: true } }),
     prisma.facture.aggregate({ where: { userId, statut: { in: ['emise', 'payee'] } }, _min: { date: true } }),
+    prisma.reglement.aggregate({ where: { userId, annuleLe: null }, _min: { date: true } }),
+    prisma.operationBancaire.aggregate({ where: { userId, statut: 'comptabilisee', OR: MOUVEMENTS_SANS_PIECE }, _min: { date: true } }),
+    chargerBiens(userId),
+    prisma.emprunt.aggregate({ where: { userId, repriseAu: null }, _min: { dateDeblocage: true } }),
+    prisma.emprunt.aggregate({ where: { userId }, _min: { repriseAu: true } }),
+    prisma.inventaireStock.findFirst({ where: { userId, statut: 'valide' }, orderBy: { date: 'asc' }, skip: 1, select: { date: true } }),
   ])
-  const dates = [vente._min.date, depense._min.date, facture._min.date].filter((d) => d !== null)
-  return dates.length ? Math.max(2000, Number(jourCivilStocke(new Date(Math.min(...dates.map(Number))))!.slice(0, 4))) : anneeCourante()
+  const lendemain = (d: Date | null) => d && new Date(d.getTime() + 86_400_000)
+  const dates = [vente._min.date, depense._min.date, facture._min.date, reglement._min.date, operation._min.date,
+    pret._min.dateDeblocage, lendemain(pretRepris._min.repriseAu), inventaire?.date ?? null].filter((d) => d !== null)
+  const annees = [...dates.map((d) => Number(jourCivilStocke(d)!.slice(0, 4))), ...biens.map(premiereAnneeEcrite).filter((a) => a !== null)]
+  return annees.length ? Math.max(2000, Math.min(...annees)) : anneeCourante()
 }
 
 export async function lireClotures(userId: string): Promise<{ clotures: ResumeCloture[]; aClore: number[] }> {

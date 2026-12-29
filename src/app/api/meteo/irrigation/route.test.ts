@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const m = vi.hoisted(() => ({ cultures: vi.fn(), parcelle: vi.fn(), meteo: vi.fn(), cacheSet: vi.fn() }))
-vi.mock('@/lib/prisma', () => ({ default: { culture: { findMany: m.cultures }, parcelleGeo: { findFirst: m.parcelle } } }))
+vi.mock('@/lib/prisma', () => ({ default: { culture: { findMany: m.cultures, aggregate: async () => ({ _count: { _all: 1 }, _max: { updatedAt: null } }) }, parcelleGeo: { findFirst: m.parcelle } } }))
 vi.mock('@/lib/auth-utils', () => ({
   requireAuthApi: async () => ({ error: null, session: { user: { id: 'ferme-synthetique' } } }),
   getUserId: (s: { user: { id: string } }) => s.user.id,

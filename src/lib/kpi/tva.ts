@@ -35,6 +35,7 @@ import { REGIME_A_L_ENCAISSEMENT, tvaALEncaissement, tvaExigible, type LigneTaxe
 import { lireHistoriqueOption, optionDebitsAu } from '@/lib/comptabilite/option-debits'
 import { chargerHistoriqueRegimeTva, collecteTvaAu, jourParisIso, periodesEntre, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
 import { chargerVentesExonerees } from '@/lib/comptabilite/tva-vente'
+import { chargerVentesRendues } from '@/lib/comptabilite/ventes-rendues'
 import { tauxDepensePresume } from '@/lib/comptabilite/ecriture-derivee'
 import { estMaterielImmobilise } from '@/lib/comptabilite/plan-comptable-agricole'
 import { ventilationEcritureFec, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
@@ -332,6 +333,9 @@ export async function computeTvaPeriode(
     if (!(v.prixTotal > 0)) continue
     addBrute('ventesElevage', 'vente_produit', v.id, v.tauxTVA ?? 5.5, v.prixTotal, v.date, v.paye)
   }
+  // Rendue après paiement : sa TVA, déjà déclarée, se reprend le jour de l'annulation (FB-0GSK8S).
+  if (parEncaissement) aLEncaissement.push(...await chargerVentesRendues(prisma, userId, LIBELLES_SOURCES.ventesElevage ?? 'Vente',
+    (date) => tvaALEncaissement(regimeTvaAu(historiqueTva, date, regimeCourant), optionAu(date))))
   for (const r of recoltesPotager) {
     const ttc = r.prixTotal || r.quantite * (r.prixKg || 0)
     if (ttc > 0) addBrute('recoltesPotager', 'recolte', r.id, exonerees.has(cleSource('recolte', r.id)) ? 0 : 5.5, ttc, r.dateVente ?? r.date)

@@ -25,7 +25,8 @@ import { ErreurVerger } from './erreur'
 import { controlerPromessesBoutique, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
 import { prixFruitApi, dateRecolteApi } from './creation-recolte'
 import { montantVenteFruit, tarifVenteFruit } from './montant-vente'
-import { arrondiEuros } from '@/lib/comptabilite/arrondi'
+import { arrondiDevise, totalDeVente } from '@/lib/comptabilite/arrondi'
+import { deviseDeLaVente } from '@/lib/comptabilite/montant-exigible'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { libellesVenteBois } from './production-bois'
 import { verdictDarFruit } from './dar'
@@ -128,11 +129,14 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const indisponible = statut === 'vendu' ? indisponibiliteLotVerger(courant, dateVente!) : null
     if (indisponible === 'avant_production') throw new ErreurVerger('Ce lot n’existait pas à la date de vente. Corrigez la date ou attendez sa production.', 409, 'dateVente')
     if (indisponible === 'perime') throw new ErreurVerger('Ce lot est périmé à la date de vente. Vérifiez sa date ou enregistrez sa perte.', 409)
-    const montant = fruit
-      ? totalSaisi ?? (prixKgSaisi !== undefined ? fruit.quantite * (prixKgSaisi ?? 0) : montantVenteFruit(fruit))
-      : totalSaisi ?? bois!.prixVente ?? 0
-    const total = arrondiEuros(montant)
-    const tarifKg = fruit ? tarifVenteFruit(fruit.quantite, total, prixKgSaisi ?? fruit.prixKg) : null
+    // Au franc en francs Pacifique, comme les autres ventes (FB-GVJI13), sauf une vente
+    // déjà enregistrée dont le prix ne change pas : corriger sa note ne touche pas son montant.
+    const prixInchange = courant.statut === 'vendu' && totalSaisi == null && prixKgSaisi === undefined
+    const devise = statut === 'vendu' && !prixInchange ? await deviseDeLaVente(userId, courant.statut === 'vendu' ? { sourceType, id, factureId: courant.factureId } : null) : null
+    const total = fruit && (totalSaisi != null || prixKgSaisi !== undefined)
+      ? totalDeVente(fruit.quantite, totalSaisi, prixKgSaisi, devise)
+      : arrondiDevise(totalSaisi ?? (fruit ? montantVenteFruit(fruit) : bois!.prixVente ?? 0), devise)
+    const tarifKg = !fruit ? null : prixInchange && fruit.prixKg ? fruit.prixKg : tarifVenteFruit(fruit.quantite, total, prixKgSaisi ?? fruit.prixKg, devise)
     if (statut === 'vendu' && (!Number.isFinite(total) || total <= 0)) throw new ErreurVerger('Le montant de la vente doit être supérieur à zéro.', 400, 'prixTotal')
     const historique = courant.statut === 'vendu' ? await tx.venteManuelle.findFirst({
       where: { userId, auto: true, sourceType, sourceId: id }, select: { paye: true, modeReglement: true, montant: true },
