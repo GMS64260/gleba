@@ -61,7 +61,7 @@ export const PAGES: readonly PagePublique[] = [
     theme: "ferme",
     priorite: 0.9,
     maj: MAJ,
-    proches: ["/comparatif-logiciels-maraichage", "/logiciel-micro-ferme", "/planification-maraichage", "/logiciel-elevage"],
+    proches: ["/comparatif-logiciels-maraichage", "/logiciel-micro-ferme", "/logiciel-comptabilite-agricole", "/planification-maraichage", "/logiciel-elevage"],
   },
   {
     href: "/plan-de-ferme",
