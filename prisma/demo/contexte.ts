@@ -145,6 +145,8 @@ export type Contexte = {
   parcelles: Record<string, string>
   /** Planches par nom (A1…C4). */
   planches: Record<string, string>
+  /** Objets nommés du plan, par nom (Chèvrerie, Poulailler…). */
+  objets: Record<string, number>
   /** Clients par clé courte (restaurant, epicerie, cantine…). */
   clients: Record<string, { id: number; nom: string }>
   /** Sorties utiles d'un module à un autre (lots de stock, factures à émettre…). */

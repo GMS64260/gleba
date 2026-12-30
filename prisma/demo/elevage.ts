@@ -163,7 +163,7 @@ export async function seedElevage(ctx: Contexte): Promise<void> {
   // ══ CHÈVRES ════════════════════════════════════════════════════════════════
   const lotChevres = await creerLot(ctx, {
     especeAnimaleId: "chevre_alpine", nom: "Troupeau laitier", dateArrivee: jour(Y - 6, 5, 1, 9), quantiteInitiale: 12,
-    provenance: "Constitution du troupeau par achats de chevrettes (GAEC des Brandes, 79999012)", parcelleGeoId: P,
+    provenance: "Constitution du troupeau par achats de chevrettes (GAEC des Brandes, 79999012)", parcelleGeoId: P, batimentId: ctx.objets["Chèvrerie"],
     notes: "Chèvres Alpines en lactation, conduite en deux groupes de mise-bas (février et septembre).",
   })
   const saisons = construireSaisons()
@@ -584,7 +584,8 @@ export async function seedElevage(ctx: Contexte): Promise<void> {
   // ══ POULES MARANS ═════════════════════════════════════════════════════════
   const lotPoules = await creerLot(ctx, {
     especeAnimaleId: "poule_marans", nom: "Pondeuses Marans", dateArrivee: jour(Y - 2, 9, 18, 9), quantiteInitiale: 32,
-    provenance: "Couvoir de la Sèvre (fictif) — poulettes de 18 semaines", parcelleGeoId: P, notes: "Parcours herbeux autour du poulailler.",
+    provenance: "Couvoir de la Sèvre (fictif) — poulettes de 18 semaines", parcelleGeoId: P, batimentId: ctx.objets["Poulailler"],
+    notes: "Parcours herbeux autour du poulailler.",
   })
   await prisma.lotAnimaux.update({ where: { id: lotPoules.id }, data: { quantiteActuelle: 30, notes: "Parcours herbeux autour du poulailler. Deux pertes (renard) l'hiver dernier." } })
   const pontes: Array<{ userId: string; lotId: number; date: Date; quantite: number; casses: number; sales: number }> = []

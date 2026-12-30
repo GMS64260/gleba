@@ -389,6 +389,7 @@ Relations d’un modèle conservé vers un modèle effacé, lues dans le schéma
 | `LigneCommandeBoutique.produit` | `ProduitBoutique` | SetNull | la référence serait mise à nul |
 | `LigneCommandeBoutique.produitUnite` | `ProduitBoutique` | NoAction | l’effacement serait refusé par la base |
 | `LigneVenteManuelle.recolte` | `Recolte` | SetNull | la référence serait mise à nul |
+| `LotAnimaux.batiment` | `ObjetJardin` | SetNull | la référence serait mise à nul |
 | `LotAnimaux.parcelleGeo` | `ParcelleGeo` | SetNull | la référence serait mise à nul |
 | `MouvementStockCommercial.bois` | `ProductionBois` | NoAction | l’effacement serait refusé par la base |
 | `MouvementStockCommercial.fromage` | `LotFromage` | NoAction | l’effacement serait refusé par la base |

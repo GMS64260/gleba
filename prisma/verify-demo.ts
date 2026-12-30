@@ -236,6 +236,9 @@ async function sectionMaraichage({ userId, Y }: Ctx) {
 async function sectionElevage({ userId }: Ctx) {
   const n = await prisma.animal.count({ where: { userId } })
   avertir("Élevage : animaux présents", n > 0, `${n}`)
+  const loges = await prisma.lotAnimaux.findMany({ where: { userId, batiment: { userId } }, select: { nom: true, batiment: { select: { nom: true } } } })
+  const ou = loges.map((l) => `${l.nom} → ${l.batiment?.nom}`).sort()
+  check("Élevage : lots logés dans leur bâtiment", ou.join() === "Pondeuses Marans → Poulailler,Troupeau laitier → Chèvrerie", ou.join(", "))
 }
 
 const SECTIONS: Array<[string, (c: Ctx, routes: Routes) => Promise<void>]> = [

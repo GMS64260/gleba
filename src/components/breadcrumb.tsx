@@ -42,6 +42,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   cueillette: "Où cueillir",
   elevage: "Élevage",
   animaux: "Animaux",
+  batiments: "Bâtiments",
   // QA cmv5jxvcy (2026-10-12) — « Economie » sans accent dans le fil d'Ariane :
   // tout segment absent de cette table est capitalisé tel quel, donc chaque
   // route au nom accentué doit y figurer.

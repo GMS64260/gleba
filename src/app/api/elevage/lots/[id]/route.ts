@@ -31,7 +31,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     const lot = await prisma.lotAnimaux.findFirst({
       where: { id, userId: session.user.id },
       include: {
-        especeAnimale: { select: { id: true, nom: true, type: true, couleur: true } },
+        especeAnimale: { select: { id: true, nom: true, type: true, couleur: true, production: true, productions: true, categorieReglementaire: true } },
         parcelleGeo: { select: { id: true, nom: true } },
         animaux: {
           orderBy: [{ statut: 'asc' }, { identifiant: 'asc' }],

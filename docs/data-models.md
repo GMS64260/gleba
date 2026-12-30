@@ -227,6 +227,7 @@ Animaux individuels.
 
 ### LotAnimaux (`lots_animaux`)
 Lots/troupeaux.
+- **FK** : especeAnimaleId, parcelleGeoId, batimentId → ObjetJardin (bâtiment du plan où loge le lot ; remis à nul si l'objet est supprimé)
 - **Champs** : nom, dateArrivee, quantiteInitiale/Actuelle, statut (actif/reforme/termine)
 
 ### ProductionOeuf (`production_oeufs`)

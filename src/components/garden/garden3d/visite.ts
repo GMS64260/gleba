@@ -8,8 +8,11 @@
 
 import { abriPlanche } from "@/lib/jardin/abris-plan"
 import { typeObjet } from "@/lib/jardin/objets-plan"
+import { estOuvrable, typeOuvrage } from "@/lib/jardin/ouvrages-plan"
 import { entreReculs } from "./cadrage"
 import type { Garden3DData, Objet3D, Planche3D } from "./types"
+
+export { estOuvrable, typeOuvrage }
 
 /** Ouvrage montré en coupe, et ce qu'en fait la caméra. */
 export interface Visite {
@@ -19,20 +22,6 @@ export interface Visite {
   planche?: string | null
   /** La caméra s'y rend, ou revient d'où elle venait quand tout se referme. Sinon elle ne bouge pas. */
   trajet: boolean
-}
-
-/** Un objet « autre » prend la forme que son nom annonce : un abri à outils n'est pas une palette. */
-export function typeOuvrage({ type, nom }: { type: string; nom?: string | null }) {
-  if (type !== "autre" || !nom) return type
-  const n = nom.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-  if (/\bruche/.test(n)) return "ruche"
-  return /\b(abris?|cabanes?|cabanons?|chalet|remise|atelier|garage|hangar|grange|poulailler|chevrerie|bergerie|etable|ecurie|clapier)\b/.test(n) ? "batiment" : type
-}
-
-/** Objet assez grand pour qu'on y entre. */
-export function estOuvrable(o: Objet3D) {
-  const type = typeOuvrage(o), large = Math.min(o.largeur, o.longueur)
-  return type === "chassis" ? large > 0.3 : (type === "batiment" || type === "serre" || type === "tunnel") && large >= 0.75
 }
 
 export type Point3 = readonly [x: number, y: number, z: number]

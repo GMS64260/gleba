@@ -213,6 +213,12 @@ export function peuventSeReproduire(especeA: string | null | undefined, especeB:
   return FAMILLES_REPRODUCTION.some((famille) => famille.includes(a) && famille.includes(b))
 }
 
+/** Espèce commune d'une chèvre, d'un bouc et d'un chevreau ; un profil personnel non reconnu reste à part. */
+export function familleEspece(especeAnimaleId: string): string {
+  const base = especeBaseId(especeAnimaleId)
+  return FAMILLES_REPRODUCTION.find((famille) => famille.includes(base))?.[0] ?? base
+}
+
 export function especeBaseLabel(especeAnimaleId: string): string {
   // Le repli court est de l'affichage ; il ne sert pas à identifier un groupe.
   const tete = especeAnimaleId.split("_")[0] || especeAnimaleId

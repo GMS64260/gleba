@@ -2,7 +2,8 @@
 import { act, cleanup, renderHook } from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest"
 import type { Objet3D, Planche3D } from "@/components/garden/garden3d/types"
-import { nommerOuvrage, useVisite3D } from "./use-visite-3d"
+import { nommerOuvrage } from "@/lib/jardin/ouvrages-plan"
+import { useVisite3D } from "./use-visite-3d"
 
 const objet = (o: Partial<Objet3D>): Objet3D => ({ id: 1, nom: null, type: "serre", largeur: 8, longueur: 12, posX: 0, posY: 0, rotation2D: 0, couleur: null, ...o })
 const planche = (id: string, posX: number, type: string | null = null): Planche3D => ({ id, nom: id, largeur: 1, longueur: 10, posX, posY: 1, rotation2D: 0, type, cultures: [] })
@@ -55,5 +56,14 @@ describe("visite des ouvrages en coupe", () => {
     v.faire(({ entrer }) => entrer(HANGAR))
     v.devenir([SERRE])
     expect(v.lire().ouvert).toBeNull()
+  })
+
+  it("part de l'ouvrage qu'une adresse demande, une fois le plan lu", () => {
+    const { result, rerender } = renderHook((objets: Objet3D[] | undefined) => useVisite3D(objets, 2), { initialProps: undefined as Objet3D[] | undefined })
+    expect(result.current).toMatchObject({ visite: { objet: 2, trajet: true }, ouvert: null })
+    rerender([SERRE, HANGAR])
+    expect(result.current.ouvert).toBe(HANGAR)
+    act(() => result.current.refermer())
+    expect(result.current).toMatchObject({ visite: { objet: null, trajet: true }, ouvert: null })
   })
 })

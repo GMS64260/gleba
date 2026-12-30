@@ -43,6 +43,8 @@ export const ajouterJours = (d: Date, n: number) => new Date(d.getTime() + n * J
 export async function creerLot(ctx: Contexte, d: {
   especeAnimaleId: string; nom: string; dateArrivee: Date; quantiteInitiale: number
   provenance: string | null; prixAchatTotal?: number | null; notes?: string | null; parcelleGeoId?: string | null
+  /** Bâtiment du plan où loge le lot. */
+  batimentId?: number | null
 }) {
   return prisma.$transaction(async (tx) => {
     await verrouillerReglements(tx, ctx.userId)
@@ -51,6 +53,7 @@ export async function creerLot(ctx: Contexte, d: {
         userId: ctx.userId, especeAnimaleId: d.especeAnimaleId, nom: d.nom, dateArrivee: d.dateArrivee,
         quantiteInitiale: d.quantiteInitiale, quantiteActuelle: d.quantiteInitiale, provenance: d.provenance,
         prixAchatTotal: d.prixAchatTotal ?? null, statut: "actif", notes: d.notes ?? null, parcelleGeoId: d.parcelleGeoId ?? null,
+        batimentId: d.batimentId ?? null,
       },
     })
     if (created.parcelleGeoId) {

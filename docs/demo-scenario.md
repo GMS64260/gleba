@@ -85,6 +85,11 @@ d'eau, compost, mare, hangar et chambre froide, clôture, chèvrerie,
 poulailler, rucher. Aucun fond de plan : le rendu par défaut (herbe, grille)
 reste propre et n'expose aucune photo aérienne réelle.
 
+La chèvrerie (8 × 12 m) loge le « Troupeau laitier », le poulailler
+(3 × 2,5 m) les « Pondeuses Marans » : ouverts en coupe dans la vue 3D, ils
+montrent leurs animaux. Les brebis restent au pré, sans bâtiment, pour que la
+page Bâtiments montre aussi un lot à loger.
+
 ---
 
 ## Maraîchage (`prisma/demo/maraichage.ts`)
@@ -164,6 +169,7 @@ bancaire avec opérations rapprochées. Marge annuelle visée : 30 à 40 %.
 | 6 | Aucun jalon fait dans le futur, aucune vente ni dépense datée après aujourd'hui |
 | 7 | Aucun nom de test, aucun identifiant réel (SIREN, téléphone, courriel) |
 | 8 | Préférence `modesElevage` = compagnie, équin, NAC |
+| 9 | Chèvres logées dans la chèvrerie, pondeuses dans le poulailler |
 
 ---
 

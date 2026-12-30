@@ -36,6 +36,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { AppHeader } from "@/components/shell/AppHeader"
 import { libelleEspeceAnimale } from "@/lib/elevage/espece-base"
+import { estLotApicole } from "@/lib/elevage/produits-ruche"
+import { BatimentLot } from "@/components/elevage/BatimentLot"
 import { ComposerLotDialog } from "@/components/elevage/ComposerLotDialog"
 import { EffectifLot } from "@/components/elevage/EffectifLot"
 
@@ -65,7 +67,7 @@ interface LotDetail {
   prixAchatTotal: number | null
   prixAchatParAnimal: number | null
   notes: string | null
-  especeAnimale: { id: string; nom: string; type: string; couleur: string | null }
+  especeAnimale: { id: string; nom: string; type: string; couleur: string | null; production: string; productions: string[]; categorieReglementaire: string | null }
   parcelleGeo: { id: string; nom: string } | null
   animaux: AnimalLite[]
   mouvementsEconomiques: Array<{
@@ -215,6 +217,9 @@ export default function LotDetailPage() {
                 {lot.notes && <p className="text-muted-foreground italic">{lot.notes}</p>}
               </CardContent>
             </Card>
+
+            {/* Des ruches se posent sur une parcelle, pas dans un bâtiment. */}
+            {lot.statut === "actif" && !estLotApicole(lot) && <BatimentLot lotId={lot.id} nom={lot.nom || `Lot #${lot.id}`} version={version} />}
 
             <EffectifLot lotId={lot.id} nom={lot.nom || `Lot #${lot.id}`} actif={lot.statut === "actif"} version={version} onChange={() => setVersion((v) => v + 1)} />
 

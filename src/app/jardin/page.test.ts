@@ -715,6 +715,47 @@ describe("Plan 2D : parcelle d'un objet", () => {
   })
 })
 
+describe("Plan 2D : bâtiment à dessiner, demandé par l'élevage", () => {
+  const envois = () => fetchMock.mock.calls.filter(([url, options]) => String(url).startsWith("/api/objets-jardin") && options?.method === "POST").map(([, options]) => JSON.parse(String(options!.body)))
+
+  it("ouvre la fenêtre sur ce type, une seule fois", async () => {
+    window.history.replaceState(null, "", `/jardin?annee=${N}&parcelle=a&ajouter=batiment`)
+    const page = render(React.createElement(JardinPage))
+    const fenetre = await screen.findByRole("dialog")
+    expect((within(fenetre).getAllByRole("combobox")[0] as HTMLSelectElement).value).toBe("batiment")
+    expect(window.location.search).toBe(`?annee=${N}&parcelle=a`)
+    fireEvent.change(within(fenetre).getByLabelText(/^Nom/), { target: { value: "Chèvrerie fictive" } })
+    fireEvent.click(within(fenetre).getByRole("button", { name: "Créer" }))
+    await waitFor(() => expect(envois()).toHaveLength(1))
+    expect(envois()[0]).toMatchObject({ type: "batiment", nom: "Chèvrerie fictive", parcelleGeoId: "a" })
+    // Revenir sur la page ne rouvre pas la fenêtre.
+    page.unmount()
+    render(React.createElement(JardinPage))
+    await screen.findByTestId("plan")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("prend la seule parcelle du compte, même lue après l'ouverture", async () => {
+    window.history.replaceState(null, "", "/jardin?parcelle=all&ajouter=batiment")
+    const carte = differee<Response>()
+    fetchMock.mockImplementation(async (url, options) => String(url) === "/api/carte" ? carte.promise : repondre(url, options))
+    render(React.createElement(JardinPage))
+    const fenetre = await screen.findByRole("dialog")
+    await act(async () => carte.resolve(Response.json([{ id: "seule", nom: "Parcelle seule", usage: "culture", geometry: "", _count: { planches: 1 } }])))
+    fireEvent.click(within(fenetre).getByRole("button", { name: "Créer" }))
+    await waitFor(() => expect(envois()).toHaveLength(1))
+    expect(envois()[0]).toMatchObject({ type: "batiment", parcelleGeoId: "seule" })
+  })
+
+  it("en consultation, n'ouvre rien", async () => {
+    contexte.peutEcrire = false
+    window.history.replaceState(null, "", `/jardin?annee=${N}&parcelle=a&ajouter=batiment`)
+    render(React.createElement(JardinPage))
+    await waitFor(() => expect(cultureAffichee()).toContain(`Culture ferme-a ${N}`))
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+})
+
 describe("Plan 2D : place d'une nouvelle planche", () => {
   /** Crée une planche de 0,8 × `longueur` m sur la parcelle A et rend sa position envoyée. */
   async function creer(existantes: { posX: number; posY: number; longueur: number }[], longueur: string) {

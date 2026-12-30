@@ -30,7 +30,7 @@ export async function seedFerme(base: { userId: string; clone: boolean }) {
   const actif = (nom: string) => filtre.length === 0 || filtre.includes(nom)
   console.log(`▶ Ferme du Bois Joli — campagne ${Y}, jour de référence ${AUJ.toISOString().slice(0, 10)}${filtre.length ? ` — modules : ${filtre.join(", ")}` : ""}`)
 
-  const ctx: Contexte = { ...base, exploitationId: "", parcelles: {}, planches: {}, clients: {}, partage: {} }
+  const ctx: Contexte = { ...base, exploitationId: "", parcelles: {}, planches: {}, objets: {}, clients: {}, partage: {} }
   await seedIdentite(ctx)
   await seedTerrain(ctx)
   for (const m of MODULES) {

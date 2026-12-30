@@ -20,6 +20,7 @@ import { FicheArrosage } from "@/components/garden/arrosage/FicheArrosage"
 import { AnnonceArrosage, nommer, PastilleArrosage, ResumeArrosage } from "@/components/garden/arrosage/ResumeArrosage"
 import { FriseTemps } from "@/components/garden/frise/FriseTemps"
 import { ProchainEvenement } from "@/components/garden/frise/ProchainEvenement"
+import { FicheBatiment } from "@/components/garden/garden3d/FicheBatiment"
 import { FichePlanche } from "@/components/garden/garden3d/FichePlanche"
 import { GardeFocus } from "@/components/garden/garden3d/GardeFocus"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -30,18 +31,20 @@ import { useChargementPlanification } from "@/hooks/use-annee-planification"
 import { useAdressePlan } from "@/hooks/use-adresse-plan"
 import { arrosageEnfonce, useArrosagePlan, type EtatArrosage } from "@/hooks/use-arrosage-plan"
 import { useCouchesPlan } from "@/hooks/use-couches-plan"
+import { useElevageBatiments } from "@/hooks/use-elevage-batiments"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { useFond3D } from "@/hooks/use-fond-3d"
 import { useGardenLayers } from "@/hooks/use-garden-layers"
 import { useLecturePlan } from "@/hooks/use-lecture-plan"
-import { nommerOuvrage, useVisite3D } from "@/hooks/use-visite-3d"
+import { useVisite3D } from "@/hooks/use-visite-3d"
 import { projeterGpsSurPlan } from "@/lib/gps-plan-utils"
 import { evenementContact, evenementsDeLaCampagne, type JourPlan } from "@/lib/jardin/evenements-plan"
 import { decalageSemaines } from "@/lib/jardin/frise"
 import { placerPlanches } from "@/lib/jardin/grille-planches"
 import { culturesIncertaines, direSansCulture } from "@/lib/jardin/occupation-planche"
+import { nommerOuvrage } from "@/lib/jardin/ouvrages-plan"
 import { phraseEtatEau } from "@/lib/jardin/phrases-eau"
-import { ANNEE_PLAN_MAX, lienPlan2D, lireArrosagePlan, lireDatePlan, urlPlan3D } from "@/lib/jardin/url-plan"
+import { ANNEE_PLAN_MAX, lienPlan2D, lireArrosagePlan, lireBatimentPlan, lireDatePlan, urlPlan3D } from "@/lib/jardin/url-plan"
 import { jourLocalISO } from "@/lib/jour-civil"
 import { decalerJoursCivils, ecartJoursCivils, rangJourAnnee } from "@/lib/dates/jours-civils"
 
@@ -71,10 +74,22 @@ function Jardin3DContent() {
   // « all » : toutes les parcelles, comme en 2D (FB-USFJJD).
   const parcelle = searchParams.get("parcelle")
   const parcelleId = parcelle && parcelle !== "all" ? parcelle : null
-  return <PlanDate key={parcelleId} parcelleId={parcelleId} dateInitiale={searchParams.get("date")} arrosageAdresse={lireArrosagePlan(searchParams)} />
+  return (
+    <PlanDate
+      key={parcelleId} parcelleId={parcelleId} dateInitiale={searchParams.get("date")}
+      arrosageAdresse={lireArrosagePlan(searchParams)} batimentAdresse={lireBatimentPlan(searchParams)}
+    />
+  )
 }
 
-function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: string | null; dateInitiale: string | null; arrosageAdresse: boolean }) {
+interface PlanDateProps {
+  parcelleId: string | null
+  dateInitiale: string | null
+  arrosageAdresse: boolean
+  batimentAdresse: number | null
+}
+
+function PlanDate({ parcelleId, dateInitiale, arrosageAdresse, batimentAdresse }: PlanDateProps) {
   const { couches, sessionExpiree, nonChargees, enLecture: couchesEnLecture, relireEchecs } = useCouchesPlan(parcelleId)
   const { fond, fond3D, pret: fondPret, echec: fondEnEchec, enLecture: fondEnLecture, recharger: rechargerFond } = useFond3D(parcelleId)
   const [autoRotate, setAutoRotate] = React.useState(false)
@@ -95,12 +110,14 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
   /** Jour rejoint par « Prochain événement » : ses planches sont repérées sur le plan. */
   const [repere, setRepere] = React.useState<JourPlan | null>(null)
   const [historiqueRepere, setHistoriqueRepere] = React.useState(false)
+  // L'adresse suit ensuite le bâtiment ouvert : seule sa première valeur est une demande.
+  const [batimentDemande] = React.useState(batimentAdresse)
   const cadre = React.useRef<HTMLDivElement>(null)
   const retourRef = React.useRef<HTMLAnchorElement>(null)
   const outilsRef = React.useRef<HTMLButtonElement>(null)
   const choixPlancheRef = React.useRef<HTMLButtonElement>(null)
   const titreFicheRef = React.useRef<HTMLHeadingElement>(null)
-  const plancheChoisie = React.useRef(false)
+  const ficheChoisie = React.useRef(false)
 
   // Date d'ancrage (aujourd'hui) + date affichée (frise)
   const [today, setToday] = React.useState(relireJour)
@@ -143,14 +160,6 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
     const lues = Array.isArray(campagne.resultat) ? campagne.resultat : planchesNues
     return lues && placerPlanches(lues).planches
   }, [campagne.resultat, planchesNues])
-
-  const nonCharges = [...nonChargees, ...(fondEnEchec ? ["fond de plan"] : [])]
-  const relectureEnCours = couchesEnLecture || fondEnLecture
-  function reessayer() {
-    rendreFocus()
-    relireEchecs()
-    if (fondEnEchec) void rechargerFond()
-  }
 
   // Données dérivées à la date affichée (croissance des cultures + envergure des arbres)
   const data: Garden3DData | null = React.useMemo(() => {
@@ -209,7 +218,24 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
   const plancheSource = React.useMemo(
     () => planchesAnnee?.find(p => p.id === selectedPlancheId) ?? null, [planchesAnnee, selectedPlancheId])
 
-  const { visite, ouvrages, ouvert: ouvrageOuvert, entrer, montrer, refermer } = useVisite3D(data?.objets)
+  const { visite, ouvrages, ouvert: ouvrageOuvert, entrer, montrer, refermer } = useVisite3D(data?.objets, batimentDemande)
+  const { elevage, echec: elevageEnEchec, enAttente: elevageAttendu, relire: relireElevage } = useElevageBatiments(ouvrages.length > 0, jourLocalISO(today))
+  const batimentOuvert = elevage?.batiments.find(b => b.id === ouvrageOuvert?.id)
+  /** Le bâtiment ouvert, quand des lots y logent. Leur fiche s'efface devant celle d'une planche choisie. */
+  const batimentHabite = !selectedPlanche && batimentOuvert?.lots.length ? batimentOuvert : null
+  const ficheOuverte = !!selectedPlanche || !!batimentHabite
+  /** Bâtiment vide, quand des lots en attendent un. */
+  const aLoger = peutEcrire && batimentOuvert?.type === "batiment" && !batimentOuvert.lots.length && !!elevage?.sansBatiment.length
+
+  const nonCharges = [...nonChargees, ...(fondEnEchec ? ["fond de plan"] : []), ...(elevageEnEchec ? ["animaux des bâtiments"] : [])]
+  const relectureEnCours = couchesEnLecture || fondEnLecture
+  function reessayer() {
+    rendreFocus()
+    relireEchecs()
+    if (fondEnEchec) void rechargerFond()
+    if (elevageEnEchec) void relireElevage()
+  }
+
   /** Place que les outils, la frise et la fiche laissent à la scène. */
   const lireZone = React.useCallback(() => {
     const toile = cadre.current?.querySelector("canvas")
@@ -237,7 +263,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
   })
   // Pendant la lecture, une étape sur cinq : une page rechargée reprend à quelques semaines près.
   const adresseAEcrire = !lecture.active || Math.floor(offsetDays / 7) % 5 === 0
-  useAdressePlan(adresseAEcrire ? { jour: jourAffiche, aujourdhui: estAujourdhui, arrosage: arrosageDemande } : null)
+  useAdressePlan(adresseAEcrire ? { jour: jourAffiche, aujourdhui: estAujourdhui, arrosage: arrosageDemande, batiment: visite?.objet ?? null } : null)
 
   const arrosage = useArrosagePlan({
     // La lecture traverse la date du jour sans s'y arrêter : ni conseil demandé, ni gouttes le temps d'une étape.
@@ -374,7 +400,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
           setOutilsOuverts(false)
           outilsRef.current?.focus()
         }}
-        className={`pointer-events-none absolute inset-x-3 top-3 flex flex-col [&>*]:relative [&>*]:z-10 [@media(max-height:500px)]:inset-x-1 [@media(max-height:500px)]:top-1 [@media(max-height:500px)]:flex-row [@media(max-height:500px)]:flex-wrap [@media(max-height:500px)]:items-start [@media(max-height:500px)]:gap-1 ${selectedPlanche ? `md:mr-[min(24rem,50%)] ${reglagesOuverts ? "[@media(max-height:500px)]:mr-0" : "[@media(max-height:500px)]:mr-[min(24rem,50%)]"}` : ""}`}
+        className={`pointer-events-none absolute inset-x-3 top-3 flex flex-col [&>*]:relative [&>*]:z-10 [@media(max-height:500px)]:inset-x-1 [@media(max-height:500px)]:top-1 [@media(max-height:500px)]:flex-row [@media(max-height:500px)]:flex-wrap [@media(max-height:500px)]:items-start [@media(max-height:500px)]:gap-1 ${ficheOuverte ? `md:mr-[min(24rem,50%)] ${reglagesOuverts ? "[@media(max-height:500px)]:mr-0" : "[@media(max-height:500px)]:mr-[min(24rem,50%)]"}` : ""}`}
       >
       <div className="flex flex-wrap items-center justify-between gap-2 [@media(max-height:500px)]:gap-1">
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 [@media(max-height:500px)]:gap-1">
@@ -399,10 +425,10 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
             <Select value={selectedPlanche?.id ?? (ouvrageOuvert ? CHOIX_OUVRAGE + ouvrageOuvert.id : "")}
               onValueChange={id => {
                 const ouvrage = ouvrages.find(o => CHOIX_OUVRAGE + o.id === id)
-                if (ouvrage) return visiter(ouvrage)
-                if (!id) return
-                plancheChoisie.current = true
-                choisirPlanche(id)
+                if (!ouvrage && !id) return
+                ficheChoisie.current = true
+                if (ouvrage) visiter(ouvrage)
+                else choisirPlanche(id)
               }}>
               <SelectTrigger ref={choixPlancheRef} id="choix-planche-3d"
                 aria-label={ouvrages.length === 0 ? "Choisir une planche pour ouvrir sa fiche" : planchesAuChoix.length ? "Choisir une planche ou un bâtiment" : "Choisir un bâtiment"}
@@ -413,11 +439,11 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
               </SelectTrigger>
               <SelectContent className="motion-reduce:!animate-none" onCloseAutoFocus={event => {
                 // Après un choix, le focus va à la fiche ouverte et non au sélecteur (FB-XB5GV5).
-                if (plancheChoisie.current && titreFicheRef.current) {
+                if (ficheChoisie.current && titreFicheRef.current) {
                   event.preventDefault()
                   titreFicheRef.current.focus()
                 }
-                plancheChoisie.current = false
+                ficheChoisie.current = false
               }}>
                 {planchesAuChoix.map(p => (
                   <SelectItem key={p.id} value={p.id} className="min-h-11">
@@ -476,9 +502,11 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
       </div>
       <div role="status" className={message}>
         {sceneOuverte && ouvrageOuvert && (
-          <p className={pastille}>
+          // La fiche du bâtiment porte déjà son nom et de quoi le refermer.
+          <p className={batimentHabite ? "sr-only" : pastille}>
             <span>Vue en coupe&nbsp;: {nommerOuvrage(ouvrageOuvert)}</span>
-            <button type="button" className={lien} onClick={refermer}>Refermer</button>
+            {aLoger && <Link href="/elevage/batiments" className={`${lien} inline-flex items-center`}>Y loger un lot</Link>}
+            {!batimentHabite && <button type="button" className={lien} onClick={refermer}>Refermer</button>}
           </p>
         )}
       </div>
@@ -497,7 +525,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
       </div>
       {sceneOuverte && etatCampagne !== "echec" && (
         // Dépliée, au-dessus de la fiche et de la frise. Au téléphone, « Revenir à aujourd'hui » passerait sous la fiche.
-        <div className={`${message} ${arrosageOuvert && eau ? "!z-30" : ""} ${selectedPlanche && arrosageMontre.etat === "autre-jour" ? "hidden md:flex [@media(max-height:500px)]:flex" : ""}`}>
+        <div className={`${message} ${arrosageOuvert && eau ? "!z-30" : ""} ${ficheOuverte && arrosageMontre.etat === "autre-jour" ? "hidden md:flex [@media(max-height:500px)]:flex" : ""}`}>
           <PastilleArrosage
             etat={arrosageMontre} ouverte={arrosageOuvert} onOuvrir={setArrosageOuvert}
             onChoisir={id => ouvrirFiche(id)} onAujourdhui={() => allerAu(0)} avecArbres={data.arbres.length > 0}
@@ -506,7 +534,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
       )}
       {sceneOuverte && historique && (
         // Sur un petit écran, la fiche ouverte le dit pour sa planche.
-        <div className={`${message} ${selectedPlanche ? "hidden md:flex [@media(max-height:500px)]:hidden" : ""}`}>
+        <div className={`${message} ${ficheOuverte ? "hidden md:flex [@media(max-height:500px)]:hidden" : ""}`}>
           <p className={pastille}>
             <span>
               {historique}
@@ -592,7 +620,8 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
               data={data} fond={fond3D} autoRotate={autoRotate} showLabels={showLabels}
               heureSolaire={heureSolaire} voirContacts={(selectedPlanche?.cultures.length ?? 0) > 1}
               selectedPlancheId={selectedPlancheId} onSelectPlanche={planche => choisirPlanche(planche.id, false, true)}
-              visite={visite} onVisite={visiter} zoneLibre={lireZone}
+              // Demandé par l'adresse, un bâtiment attend ses lots : la caméra se cadre à côté de leur fiche.
+              visite={elevageAttendu && batimentDemande !== null && visite?.objet === batimentDemande ? null : visite} onVisite={visiter} zoneLibre={lireZone}
               reperees={reperees} direPlancheNue={direPlancheNue}
               eau={eau} bandeaux={BANDEAUX_PLAN} onIndisponible={() => setSans3D(true)}
             />
@@ -608,7 +637,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
 
           <div className="pointer-events-none absolute inset-0 z-20 flex flex-col-reverse gap-2 pb-3 [@media(max-height:500px)]:pb-1">
             {/* Laisser à droite la place de la bulle d'assistance, à gauche celle de l'avis sur grand écran. */}
-            <div data-panneau="" className={`pointer-events-none flex shrink-0 justify-center pl-3 pr-[80px] lg:pl-[76px] ${selectedPlanche ? `${reglagesOuverts ? "" : "max-md:[--place-haut:8rem]"} md:mr-[min(24rem,50%)] md:pr-3 [@media(max-height:500px)]:mr-0 [@media(max-height:500px)]:pr-[80px]` : ""}`}>
+            <div data-panneau="" className={`pointer-events-none flex shrink-0 justify-center pl-3 pr-[80px] lg:pl-[76px] ${ficheOuverte ? `${reglagesOuverts ? "" : "max-md:[--place-haut:8rem]"} md:mr-[min(24rem,50%)] md:pr-3 [@media(max-height:500px)]:mr-0 [@media(max-height:500px)]:pr-[80px]` : ""}`}>
               <FriseTemps
                 date={dateAffichee} aujourdhui={today} hemisphere={couches?.saisons ?? null}
                 lecture={lecture} campagne={etatCampagne} remarque={historique}
@@ -646,6 +675,12 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
                   />
                 }
                 sansCumul7j={!!eau?.get(selectedPlanche.id)?.pluie}
+              />
+            )}
+            {batimentHabite && (
+              <FicheBatiment
+                key={batimentHabite.id} batiment={batimentHabite} titreRef={titreFicheRef}
+                autreJour={estAujourdhui ? null : jourAffiche} effacee={reglagesOuverts} onFermer={refermer}
               />
             )}
           </div>

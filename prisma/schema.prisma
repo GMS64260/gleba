@@ -1711,9 +1711,11 @@ model ObjetJardin {
   createdAt     DateTime     @default(now()) @map("created_at")
 
 
-  capteurs Capteur[]
+  capteurs    Capteur[]
+  /// Lots d'animaux logés dans ce bâtiment.
+  lotsAnimaux LotAnimaux[]
   /// Version de fiche (`src/lib/api/version-fiche.ts`).
-  version Int @default(0)
+  version     Int          @default(0)
 
   @@index([userId])
   @@map("objets_jardin")
@@ -2791,6 +2793,10 @@ model LotAnimaux {
   notes            String?       @map("notes")
   parcelleGeoId    String?       @map("parcelle_geo_id")
   parcelleGeo      ParcelleGeo?  @relation(fields: [parcelleGeoId], references: [id], onDelete: SetNull)
+  /// Bâtiment, serre ou tunnel du plan où loge le lot. Indépendant de sa parcelle :
+  /// un troupeau au pré garde sa chèvrerie.
+  batimentId       Int?          @map("batiment_id")
+  batiment         ObjetJardin?  @relation(fields: [batimentId], references: [id], onDelete: SetNull)
   createdAt        DateTime      @default(now()) @map("created_at")
   updatedAt        DateTime      @updatedAt @map("updated_at")
 
@@ -2818,6 +2824,7 @@ model LotAnimaux {
   @@index([userId])
   @@index([especeAnimaleId])
   @@index([statut])
+  @@index([batimentId])
   @@map("lots_animaux")
   affectationsEconomiques AffectationElevage[]
 }

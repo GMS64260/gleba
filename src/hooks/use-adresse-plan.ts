@@ -22,6 +22,7 @@ export function useAdressePlan(vue: VuePlan | null, immediat = false) {
   const jour = vue?.jour ?? null
   const aujourdhui = vue?.aujourdhui ?? false
   const arrosage = vue?.arrosage ?? false
+  const batiment = vue?.batiment
   const suivi = React.useRef<"jamais" | "actif" | "suspendu">("jamais")
   React.useEffect(() => {
     if (jour === null) {
@@ -31,7 +32,7 @@ export function useAdressePlan(vue: VuePlan | null, immediat = false) {
     const reprise = suivi.current === "suspendu"
     suivi.current = "actif"
     const ecrire = () => {
-      const recherche = rechercheDuPlan(window.location.search, { jour, aujourdhui, arrosage })
+      const recherche = rechercheDuPlan(window.location.search, { jour, aujourdhui, arrosage, batiment })
       if (recherche !== null) window.history.replaceState(null, "", window.location.pathname + recherche)
     }
     if (immediat || reprise) {
@@ -40,5 +41,5 @@ export function useAdressePlan(vue: VuePlan | null, immediat = false) {
     }
     const minuteur = setTimeout(ecrire, PAUSE_ADRESSE_MS)
     return () => clearTimeout(minuteur)
-  }, [jour, aujourdhui, arrosage, immediat])
+  }, [jour, aujourdhui, arrosage, batiment, immediat])
 }
