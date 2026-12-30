@@ -274,8 +274,8 @@ export function tailler(modele: Modele, { longueur, epaisseur, hauteur, bouts, g
   // Les rameaux sont couchés sur les faces : vus en enfilade, ils doivent rester pleins.
   preparerMateriau(limbes, false)
   limbes.vertexColors = true
-  // Le jaune d'automne a passé : la feuille sèche tire sur le beige, plus grise et plus bleue.
-  if (marcescent) limbes.color.setRGB(0.74, 0.66, 1.75)
+  // Le jaune d'automne a passé : la feuille sèche est d'un brun terne, qui de loin ne doit pas rappeler la brique.
+  if (marcescent) limbes.color.setRGB(0.43, 0.45, 1.55)
 
   // L'intérieur d'une haie est plein de bois et d'ombre : rien ne se voit au travers.
   const marge = min(0.15, 0.3 * epaisseur)
@@ -284,6 +284,6 @@ export function tailler(modele: Modele, { longueur, epaisseur, hauteur, bouts, g
   coeur.translate((x0 + x1) / 2, (hauteur - marge) / 2, 0)
   return [
     { geometry, material: limbes },
-    { geometry: coeur, material: new THREE.MeshStandardMaterial({ name: "Bois • cœur de haie", color: marcescent ? "#2a1e14" : "#1c2811", roughness: 1 }) },
+    { geometry: coeur, material: new THREE.MeshStandardMaterial({ name: "Bois • cœur de haie", color: marcescent ? "#17120d" : "#1c2811", roughness: 1 }) },
   ]
 }

@@ -409,7 +409,7 @@ export function modeleHaie(catalogue: Catalogue3D | undefined, semaine: number, 
   }
   if (saison < 2 && !persistant) {
     const sec = en(6)
-    return sec && { ...sec, garniture: saison ? 0.5 : 0.75, marcescent: true }
+    return sec && { ...sec, garniture: saison ? 0.6 : 0.9, marcescent: true }
   }
   const vert = saison === 6 ? en(6) : saison === 2 || saison === 3 ? en(3) : feuillageHaie(catalogue, espece) ?? en(4, 5, 3)
   return vert && { ...vert, garniture: saison === 2 ? 0.9 : 1, marcescent: false }
