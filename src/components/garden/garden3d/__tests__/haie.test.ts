@@ -137,6 +137,10 @@ describe("haie taillée dans un modèle", () => {
     expect(triangles(hiver)).toBeLessThan(0.7 * triangles(ete))
     const teinte = (p: typeof ete) => (p[0].material as THREE.MeshStandardMaterial).color.getHexString()
     expect(teinte(hiver)).not.toBe(teinte(ete))
+    // Le rouge des feuilles d'automne n'est pas renforcé : de loin, la haie passerait pour un mur de briques.
+    const { r, g, b } = (hiver[0].material as THREE.MeshStandardMaterial).color
+    expect(r).toBeLessThanOrEqual(g)
+    expect(b).toBeGreaterThan(g)
     expect(essai.parts[1].material).not.toBe(ete[0].material)
     expect((essai.parts[1].material as THREE.MeshStandardMaterial).color.getHexString()).toBe("ffffff")
   })

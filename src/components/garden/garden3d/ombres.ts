@@ -3,6 +3,24 @@ import * as THREE from "three"
 /** Hauteur des arbres et des bâtiments, au-delà de laquelle une ombre peut manquer. */
 const HAUTEUR = 14
 
+/** Temps laissé entre deux dessins des ombres (ms), selon que la vue bouge ou est posée sur un jardin qui change. */
+const RYTHME = { mouvement: 400, pose: 90 }
+/** Écart de soleil (radians) qui se voit : l'heure qu'on fait glisser est suivie à chaque image. */
+const ECART = 0.01
+
+/** Dit, image après image, s'il est temps de redessiner toutes les ombres. */
+export function creerRythme() {
+  let dernier = -Infinity
+  const pose = new THREE.Vector3()
+  return (soleil: THREE.Vector3, immobile: boolean, maintenant: number) => {
+    const attendre = maintenant - dernier <= (immobile ? RYTHME.pose : RYTHME.mouvement)
+    if (attendre && pose.distanceTo(soleil) <= ECART) return false
+    dernier = maintenant
+    pose.copy(soleil)
+    return true
+  }
+}
+
 export interface Cadre {
   centre: THREE.Vector3
   /** Côté du carré de sol couvert, en mètres. */

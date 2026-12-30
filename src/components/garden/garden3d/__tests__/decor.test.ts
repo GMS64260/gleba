@@ -7,7 +7,7 @@ import { ambiance, avecNuages, calculerCiel, cielPour, clarte } from "../ciel"
 import { ecartEmprise, emprises } from "../emprises"
 import { semer } from "../Herbe"
 import { ETAPES, etapeRive, mare } from "../Mare"
-import { cadreProche, poserOmbre } from "../ombres"
+import { cadreProche, creerRythme, poserOmbre } from "../ombres"
 import { directionSoleil } from "../soleil"
 import { matierePrairie, pre } from "../prairie"
 import { atmosphere } from "../voute"
@@ -72,6 +72,18 @@ describe("ciel", () => {
 })
 
 describe("ombres du soleil", () => {
+  it("laissent passer quelques images quand l’année défile, mais suivent l’heure qu’on fait glisser", () => {
+    const refaire = creerRythme(), midi = new THREE.Vector3(0, 1, 0), lendemain = new THREE.Vector3(0, 1, 0.004).normalize()
+    expect(refaire(midi, true, 1000)).toBe(true)
+    expect([1016, 1033, 1050, 1090].map(t => refaire(lendemain, true, t))).toEqual([false, false, false, false])
+    expect(refaire(lendemain, true, 1091)).toBe(true)
+    const uneHeureApres = new THREE.Vector3(0.26, 0.97, 0).normalize()
+    expect(refaire(uneHeureApres, true, 1095)).toBe(true)
+    // Vue en mouvement : le jardin ne change pas, les ombres attendent davantage.
+    expect([1200, 1495].map(t => refaire(uneHeureApres, false, t))).toEqual([false, false])
+    expect(refaire(uneHeureApres, false, 1496)).toBe(true)
+  })
+
   const vue = (x: number, y: number, z: number) => {
     const c = new THREE.PerspectiveCamera(42, 1.6, 0.05, 3000)
     c.position.set(x, y, z)
