@@ -13,17 +13,17 @@ import * as React from "react"
 import * as THREE from "three"
 
 import Garden3DScene from "@/components/garden/garden3d/Garden3DScene"
-import { directionSoleil } from "@/components/garden/garden3d/soleil"
 import type { Garden3DData, Planche3D } from "@/components/garden/garden3d/types"
+import { useGarnie } from "@/components/garden/garden3d/Vegetation"
 import { fermeAuJour } from "@/lib/vitrine/ferme-demo"
 
+import { reculEcranEtroit } from "@/components/garden/garden3d/cadrage"
 import { adoucir, EXPOSITION, interpolerCadrage, type Cadrage } from "./cadrages"
-import { Decor } from "./Decor"
 
 type LireCamera = React.MutableRefObject<(() => Cadrage | null) | null>
 
 /** Relit le point de vue courant, y compris après une rotation à la main. */
-function Sonde({ lecture }: { lecture: LireCamera }) {
+function Sonde({ lecture, reculMax }: { lecture: LireCamera; reculMax?: number }) {
   const camera = useThree((s) => s.camera)
   const taille = useThree((s) => s.size)
   const repere = React.useRef<THREE.Group>(null)
@@ -36,44 +36,51 @@ function Sonde({ lecture }: { lecture: LireCamera }) {
       const portee = direction.y < -0.03 ? Math.min(camera.position.y / -direction.y, 160) : 40
       const cible = camera.position.clone().addScaledVector(direction, portee)
       // La scène recule la caméra sur un écran étroit : lire le recul d'origine.
-      const etroit = Math.max(1, Math.min(1.72, 0.8 / (taille.width / taille.height)))
+      const etroit = reculEcranEtroit(taille.width / taille.height, reculMax)
       const recul = camera.position.clone().sub(cible).divideScalar(etroit)
-      return { x: cible.x - origine.x, z: cible.z - origine.z, hauteur: Math.max(0, cible.y), recul: [recul.x, recul.y, recul.z] }
+      return { x: cible.x - origine.x, z: cible.z - origine.z, hauteur: Math.max(0, cible.y), recul: [recul.x, recul.y, recul.z], reculMax }
     }
     return () => {
       lecture.current = null
     }
-  }, [camera, taille, lecture])
+  }, [camera, taille, lecture, reculMax])
   return <group ref={repere} />
 }
 
+/** Au-delà (ms), montrer la ferme quand même : les derniers plants arriveront sous les yeux du visiteur. */
+const LIMITE = 12_000
+/** Une fois toutes les plantes en place, temps laissé (ms) aux versions détaillées des plus proches. */
+const DETAILS = 2500
+
 /**
  * La scène ne redessine qu'à la demande, à chaque modèle reçu : elle est prête
- * quand son dessin ne change plus. Au-delà de huit secondes, on la montre quand
- * même, les derniers plants arriveront sous les yeux du visiteur.
+ * quand toutes les plantes en vue sont là et que son dessin ne change plus.
  */
 function Lumiere({ onPret }: { onPret: () => void }) {
   const gl = useThree((s) => s.gl)
+  const garnie = useGarnie()
   // À chaque image : la scène de l'application remet son exposition à chaque rendu.
   useFrame((etat) => { etat.gl.toneMappingExposure = EXPOSITION })
   React.useEffect(() => {
     const debut = performance.now()
     let triangles = -1
-    let depuis = debut
+    let change = debut
+    let complete = Infinity
     const minuterie = window.setInterval(() => {
       const maintenant = performance.now()
       if (gl.info.render.triangles !== triangles) {
         triangles = gl.info.render.triangles
-        depuis = maintenant
-        return
+        change = maintenant
       }
-      if ((triangles > 0 && maintenant - depuis > 500) || maintenant - debut > 8000) {
+      complete = garnie() ? Math.min(complete, maintenant) : Infinity
+      const prete = maintenant - Math.max(complete, change) > 500 || maintenant - complete > DETAILS
+      if ((triangles > 0 && prete) || maintenant - debut > LIMITE) {
         window.clearInterval(minuterie)
         onPret()
       }
     }, 100)
     return () => window.clearInterval(minuterie)
-  }, [gl, onPret])
+  }, [gl, garnie, onPret])
   return null
 }
 
@@ -139,21 +146,19 @@ export default function SceneFerme({ jour, heure, cible, noms, selection, sansMo
   }, [cible, sansMouvement])
 
   const choisir = React.useCallback((p: Planche3D) => onSelection(p.id), [onSelection])
-  const semaine = data.semaine ?? 28
-  const soleil = directionSoleil(semaine, heure, 46.5, data.jourAnnee)[1]
 
   return (
     <Garden3DScene
       data={data}
+      paysage
       heureSolaire={heure}
       cadrage={cadrage}
       showLabels={noms}
       selectedPlancheId={selection}
       onSelectPlanche={choisir}
     >
-      <Decor semaine={semaine} soleil={soleil} points={512} />
       <Lumiere onPret={onPret} />
-      <Sonde lecture={lecture} />
+      <Sonde lecture={lecture} reculMax={cadrage.reculMax} />
     </Garden3DScene>
   )
 }

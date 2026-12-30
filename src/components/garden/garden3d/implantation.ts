@@ -38,6 +38,8 @@ export function implantation(p: Planche3D, budget = 160) {
           culture: c,
           ...port,
           croissance: Math.max(1, Math.round(t * 25)) / 25,
+          /** Emprise moyenne d'un pied à cette date, en mètres. */
+          emprise: diametre * taille,
           instances,
         }
       })

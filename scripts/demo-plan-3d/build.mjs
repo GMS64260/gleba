@@ -8,17 +8,19 @@ import { createHash } from "node:crypto"
 const destination = process.argv[2]
 if (!destination) throw Error("Préciser le dossier de sortie")
 const web = path.join(destination, "web")
-const terrain = path.join(web, "textures")
-fs.mkdirSync(terrain, { recursive: true })
-const image = (file) => "data:image/jpeg;base64," + fs.readFileSync(file).toString("base64")
+const types = { ".jpg": "image/jpeg", ".webp": "image/webp" }
+const image = (file) => "data:" + types[path.extname(file)] + ";base64," + fs.readFileSync(file).toString("base64")
 const local = {},
   reseau = {}
-for (const nom of fs.readdirSync("public/models/terrain").filter((n) => n.endsWith(".jpg"))) {
-  const source = "public/models/terrain/" + nom
-  const url = "/models/terrain/" + nom
-  fs.copyFileSync(source, path.join(terrain, nom))
-  local[url] = image(source)
-  reseau[url] = "./textures/" + nom
+for (const dossier of ["terrain", "ciel", "bati"]) {
+  fs.mkdirSync(path.join(web, "textures", dossier), { recursive: true })
+  for (const nom of fs.readdirSync("public/models/" + dossier).filter((n) => types[path.extname(n)])) {
+    const source = "public/models/" + dossier + "/" + nom
+    const url = "/models/" + dossier + "/" + nom
+    fs.copyFileSync(source, path.join(web, "textures", dossier, nom))
+    local[url] = image(source)
+    reseau[url] = "./textures/" + dossier + "/" + nom
+  }
 }
 esbuild
   .build({

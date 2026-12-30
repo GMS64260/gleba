@@ -365,6 +365,7 @@ Ce logiciel est distribué sous **licence AGPL-3.0**.
 - ⚠️ **Obligation de partager les modifications** (même en SaaS)
 - ⚠️ **Attribution requise** : "Powered by Gleba" visible dans l'interface
 - ⚠️ Même licence AGPL-3.0 pour versions dérivées
+- 🌱 Modèles 3D de plantes, servis à part : **CC BY 4.0**, réutilisables en citant le projet Gleba
 
 Voir [LICENSE](LICENSE) et [COPYRIGHT.md](COPYRIGHT.md) pour tous les détails.
 
