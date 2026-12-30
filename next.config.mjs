@@ -74,6 +74,8 @@ const nextConfig = {
       { source: '/jardin/carte', has: [{ type: 'query', key: 'usage', value: 'elevage' }], destination: '/elevage?tab=carte', permanent: false },
       // Cluster SEO jardin fusionné dans la page potager.
       { source: '/logiciel-jardin', destination: '/logiciel-potager', permanent: true },
+      // Première image de partage, remplacée le 2026-12-30 : les anciens partages la demandent encore.
+      { source: '/og-image.png', destination: '/og-gleba.jpg', permanent: true },
       // Premier film, remplacé le 2026-12-25 : ses fichiers sont connus des moteurs et des partages.
       ...['mp4', 'webp', 'jpg', 'fr.vtt'].map((type) => ({
         source: `/videos/un-matin-a-la-ferme.${type}`, destination: `/videos/une-journee-a-la-ferme.${type}`, permanent: true,

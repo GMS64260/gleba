@@ -19,6 +19,7 @@ import { DroitEcriture, GardePageSaisie } from "@/components/exploitation/DroitE
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { PushRegister } from "@/components/notifications/push-register";
 import { CoquilleV2 } from "@/components/accueil/CoquilleV2";
+import { OG_IMAGE } from "@/lib/seo/og";
 import { GuidageNavigationProvider } from "@/components/shell/GuidageNavigation";
 
 
@@ -76,28 +77,18 @@ export const metadata: Metadata = {
   creator: "Guillaume Gomes",
   publisher: "Gleba",
   metadataBase: new URL("https://gleba.fr"),
+  // Ni titre, ni description, ni adresse : une page sans bloc Open Graph
+  // (glossaire, licence, pages légales) se partageait sous ceux de l'accueil.
+  // Next reprend alors le titre et la description de la page.
   openGraph: {
-    title: "Gleba, le carnet libre des micro-fermes",
-    description: "Chaque matin, ce qu'il y a à faire, planche par planche : maraîchage, verger, élevage, météo de la parcelle et plan de la ferme dans un même dossier.",
-    url: "https://gleba.fr",
     siteName: "Gleba",
     locale: "fr_FR",
     type: "website",
-    images: [
-      {
-        url: "/og-image.png",
-        width: 1200,
-        height: 630,
-        alt: "Gleba, le carnet libre des micro-fermes : l'écran Aujourd'hui",
-      },
-    ],
+    images: [OG_IMAGE],
   },
-  twitter: {
-    card: "summary_large_image",
-    title: "Gleba, le carnet libre des micro-fermes",
-    description: "Maraîchage, verger, élevage et traçabilité dans un même carnet, hébergé pour vous ou auto-hébergeable.",
-    images: ["/og-image.png"],
-  },
+  // Rien que la forme de la carte : un titre ou une image écrits ici
+  // s'imposeraient à toutes les pages. Sans eux, X reprend ceux d'Open Graph.
+  twitter: { card: "summary_large_image" },
   robots: {
     index: true,
     follow: true,

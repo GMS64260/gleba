@@ -112,13 +112,16 @@ export const titreCalendrier = (calendrier: CalendrierFiche) => `Quand ${enumere
  * Titre d'onglet : ce que la fiche contient vraiment, dans les mots de la
  * recherche. `semisDate` : un itinéraire de la fiche donne la semaine de semis,
  * même quand le calendrier ne connaît que la plantation (tomate, poireau).
+ * Avec « | Gleba », Google coupe au-delà de 60 signes : un nom long se passe des variétés.
  */
 export function titreFiche(nom: string, calendrier: CalendrierFiche | null, varietes: number, semisDate = false) {
   if (!calendrier && varietes === 0) return `${nom} : fiche de culture`
   const contenu: string[] = calendrier ? [...calendrier.gestes] : ["culture", "besoins"]
   if (calendrier?.type === "culture" && semisDate && !contenu.includes("semis")) contenu.unshift("semis")
-  if (varietes > 0) contenu.push("variétés")
-  return `${nom} : ${enumerer(contenu)}`
+  const titre = `${nom} : ${enumerer(contenu)}`
+  if (varietes === 0) return titre
+  const complet = `${nom} : ${enumerer([...contenu, "variétés"])}`
+  return complet.length > 52 ? titre : complet
 }
 
 /** Sans calendrier, la fiche se présente par son nom latin et sa famille botanique, ce que l'on cherche alors. */

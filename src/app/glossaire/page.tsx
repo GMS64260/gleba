@@ -6,8 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { listGlossaireEntries } from "@/lib/glossaire"
 
 export const metadata = {
-  title: "Glossaire agricole",
-  description: "Définitions des principaux termes agricoles et comptables utilisés dans Gleba.",
+  title: "Glossaire agricole : ITP, DAR, AMM, BRF, PAC",
+  description: "Itinéraire technique, délai avant récolte, AMM, bois raméal fragmenté, BDNI, MAEC : les sigles et les termes de la ferme expliqués en une ou deux phrases.",
   alternates: { canonical: "https://gleba.fr/glossaire" },
 }
 

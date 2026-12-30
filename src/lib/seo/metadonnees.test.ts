@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest"
 import type { Metadata } from "next"
-
+import { readFile } from "node:fs/promises"
+import { OG_IMAGE, OG_PLAN_3D } from "./og"
 
 /**
  * Garde-fous SEO des pages publiques (constats du 2026-10-10 sur gleba.fr) :
@@ -64,6 +65,21 @@ function verifier(chemin: string, m: Metadata) {
 }
 
 describe("métadonnées des pages publiques", () => {
+  it("laisse X reprendre le titre et l'image de chaque page", async () => {
+    // Un titre posé sur la carte du layout s'imposait à 248 pages sur 253 (audit du 2026-12-30).
+    const source = await readFile("src/app/layout.tsx", "utf8")
+    expect(source).toContain('twitter: { card: "summary_large_image" },')
+    const og = source.slice(source.indexOf("  openGraph: {"), source.indexOf("  twitter:"))
+    expect(og).toContain("images: [OG_IMAGE]")
+    expect(og).not.toMatch(/title:|description:|url:/)
+  })
+
+  it.each([OG_IMAGE, OG_PLAN_3D])("sert l'image de partage $url à ses vraies dimensions", async ({ url, width, height }) => {
+    const { default: sharp } = await import("sharp")
+    const image = await sharp(`public${new URL(url).pathname}`).metadata()
+    expect([image.width, image.height, image.format]).toEqual([width, height, "jpeg"])
+  })
+
   it("trouve les pages du groupe (marketing)", () => {
     // Plancher, pas un compte exact : une page ajoutée est couverte d'office.
     expect(Object.keys(pagesMetier).length).toBeGreaterThanOrEqual(21)

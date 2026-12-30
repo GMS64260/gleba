@@ -15,13 +15,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Dates éditoriales réelles : ne pas annoncer artificiellement une mise à
   // jour à chaque génération du sitemap.
   const marketingUpdatedAt = new Date("2026-08-01");
+  const accueilUpdatedAt = new Date("2026-12-30");
   // Fiches refaites avec leur calendrier et leur planche de stades.
   const referentielUpdatedAt = new Date("2026-12-25");
   // Pages principales
   const corePages: MetadataRoute.Sitemap = [
     {
       url: baseUrl,
-      lastModified: filmMatin.publication,
+      lastModified: accueilUpdatedAt,
       changeFrequency: "weekly",
       priority: 1.0,
     },
@@ -61,7 +62,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: page.priorite,
     })),
     { url: `${baseUrl}/tarifs`, lastModified: new Date("2026-11-08"), changeFrequency: "monthly", priority: 0.7 },
-    { url: `${baseUrl}/glossaire`, lastModified: new Date("2026-10-10"), changeFrequency: "monthly", priority: 0.5 },
+    { url: `${baseUrl}/glossaire`, lastModified: new Date("2026-12-30"), changeFrequency: "monthly", priority: 0.5 },
     { url: `${baseUrl}/licence`, lastModified: new Date("2026-11-09"), changeFrequency: "yearly", priority: 0.3 },
   ];
 
