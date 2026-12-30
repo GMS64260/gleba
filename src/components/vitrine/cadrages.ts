@@ -28,6 +28,9 @@ export const VUES = {
   verger: { titre: "Verger", cadrage: { x: 15, z: 11, hauteur: 1.2, recul: [-0.4, 4.6, 20] } },
 } satisfies Record<NomVue, Vue>
 
+/** Point de vue du film de l'accueil (`annee.mjs`) : la visite ouverte depuis la bannière part de là. */
+export const CADRAGE_BANNIERE: Cadrage = { x: 43, z: 13, hauteur: 3.2, recul: [21, 6, 31] }
+
 /** Où s'arrête la visite. Sans cadrage, la caméra suit la scène jusqu'à l'ouvrage ouvert. */
 export interface Arret {
   cadrage: Cadrage | null

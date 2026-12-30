@@ -56,7 +56,8 @@ function MarketingNav() {
     <header data-marketing-navigation className="relative z-40 border-b border-lin bg-craie px-4 sm:px-6">
       <nav aria-label="Navigation principale" className="mx-auto flex max-w-6xl items-center justify-between gap-3 py-3">
         <Link href="/" aria-label="Gleba, accueil" className={`shrink-0 rounded-md ${FOCUS}`}>
-          <Marque />
+          {/* Sous 360 px, le mot seul : avec le dessin, le bouton du menu sortait de l'écran. */}
+          <Marque className="max-[359px]:[&_img]:hidden" />
         </Link>
         <ul className="hidden items-center gap-1 lg:flex">
           {MENU.map(([href, label]) => (

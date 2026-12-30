@@ -122,27 +122,26 @@ function LiensAtelier({ pages }: { pages: string[] }) {
 export function HomeLanding() {
   return (
     <>
-      <section aria-labelledby="titre-accueil" className="px-4 pt-10 sm:px-6 sm:pt-12 lg:pt-14">
-        <div className="mx-auto grid max-w-6xl items-end gap-x-14 gap-y-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
+      <section aria-labelledby="titre-accueil" className="pt-10 sm:pt-12 lg:pt-14">
+        <div className="relative z-10 mx-auto grid max-w-[75rem] items-end gap-x-14 gap-y-6 px-4 sm:px-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
           <h1 id="titre-accueil" className={TITRE_PAGE}>
             Votre <span className="whitespace-nowrap">micro-ferme,</span> du plan de culture à la récolte
           </h1>
           <div>
             <p className="max-w-[58ch] text-[17px] leading-relaxed text-encre sm:text-lg">
               Gleba est un logiciel de gestion de ferme gratuit et libre, pour le maraîchage, le verger et l&apos;élevage. Vous
-              dessinez vos planches, vous posez vos cultures, et chaque matin il vous dit ce qu&apos;il y a à semer, à planter et à
-              récolter.
+              dessinez vos planches, vous posez vos cultures, la ferme pousse en 3D sous vos yeux, et chaque matin il vous dit ce
+              qu&apos;il y a à semer, à planter et à récolter.
             </p>
-            <div className="mt-6">
+            {/* La note passe devant le ciel du film : en encre, elle se lit à toutes les saisons. */}
+            <div className="mt-6 [&_p]:text-encre">
               <Actions />
             </div>
           </div>
         </div>
-        {/* La ferme déborde de la grille : c'est elle qu'on vient voir. */}
-        <div className="-mx-4 mt-9 max-w-[82rem] sm:mx-auto sm:mt-11">
-          <AnneeFerme />
-        </div>
-        <div className="mx-auto max-w-6xl">
+        {/* La ferme prend toute la largeur : c'est elle qu'on vient voir. */}
+        <AnneeFerme />
+        <div className="mx-auto max-w-[75rem] px-4 sm:px-6">
           <p className="mt-3 max-w-3xl text-[15px] leading-relaxed text-ardoise">
             Une année à la Ferme du Bois Joli, notre ferme de démonstration&nbsp;: {CHIFFRES.planches} planches, {CHIFFRES.arbres} arbres et{" "}
             {CHIFFRES.cultures} cultures saisies dans Gleba. Elle est fictive. Le ciel et les coteaux sont un décor ajouté pour cette
