@@ -10,7 +10,8 @@ import dynamic from "next/dynamic"
 import * as React from "react"
 
 import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
-import type { Garden3DData, Garden3DFond, Planche3D } from "./types"
+import type { Garden3DData, Garden3DFond, Objet3D, Planche3D } from "./types"
+import type { Visite, Zone } from "./visite"
 import { webglDisponible } from "./webgl"
 
 const Garden3DScene = dynamic(() => import("./Garden3DScene"), { ssr: false, loading: () => null })
@@ -42,6 +43,12 @@ export interface Garden3DViewProps {
   /** Survol d'une planche nue : ce que la date affichée permet d'en dire. */
   direPlancheNue?: (plancheId: string) => string
   onSelectPlanche?: (planche: Planche3D) => void
+  /** Serre, tunnel ou bâtiment montré en coupe. */
+  visite?: Visite | null
+  /** Clic sur une serre, un tunnel ou un bâtiment, ailleurs que sur ses planches. */
+  onVisite?: (objet: Objet3D) => void
+  /** Ce que les panneaux posés sur la scène en laissent voir, lu quand la caméra part. */
+  zoneLibre?: () => Zone
   bandeaux?: number
   /** Appelé quand l'appareil ne peut pas dessiner la scène (FB-RDWXH6). */
   onIndisponible?: () => void
@@ -63,4 +70,4 @@ export function Garden3DView({ onIndisponible, ...props }: Garden3DViewProps) {
   )
 }
 
-export type { Garden3DData, Garden3DFond, Planche3D, Culture3D } from "./types"
+export type { Garden3DData, Garden3DFond, Objet3D, Planche3D, Culture3D } from "./types"

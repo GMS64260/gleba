@@ -14,7 +14,8 @@ const local = {},
   reseau = {}
 for (const dossier of ["terrain", "ciel", "bati"]) {
   fs.mkdirSync(path.join(web, "textures", dossier), { recursive: true })
-  for (const nom of fs.readdirSync("public/models/" + dossier).filter((n) => types[path.extname(n)])) {
+  // Aucun bâtiment dans ces jardins : la paille de leurs intérieurs reste dehors.
+  for (const nom of fs.readdirSync("public/models/" + dossier).filter((n) => types[path.extname(n)] && !n.startsWith("paille-"))) {
     const source = "public/models/" + dossier + "/" + nom
     const url = "/models/" + dossier + "/" + nom
     fs.copyFileSync(source, path.join(web, "textures", dossier, nom))

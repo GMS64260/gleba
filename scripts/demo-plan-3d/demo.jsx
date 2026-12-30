@@ -28,6 +28,7 @@ import App from "../../src/components/garden/garden3d/Garden3DScene"
 import { contacts, implantation } from "../../src/components/garden/garden3d/implantation"
 import { periodeVariete3D, useCatalogue3D, varietes3D } from "../../src/components/garden/garden3d/modeles"
 import { saisonArbre } from "../../src/components/garden/garden3d/saisons"
+import { visiteDePlanche } from "../../src/components/garden/garden3d/visite"
 import { decalerJoursCivils, ecartJoursCivils, rangJourAnnee } from "../../src/lib/dates/jours-civils"
 import { semaineVersDate } from "../../src/lib/cultures/dates-itp"
 import { jourLocalISO } from "../../src/lib/jour-civil"
@@ -228,6 +229,12 @@ function Vue() {
     () => ({ x, z, hauteur, recul: [dx, dy, dz], version }),
     [x, z, hauteur, dx, dy, dz, version],
   )
+  // La planche sous tunnel se montre abri ouvert ; la page place elle-même la caméra.
+  const visite = React.useMemo(() => {
+    const p = reference.planches.find((p) => p.id === planche)
+    const abri = p && visiteDePlanche(p, reference.objets)
+    return abri ? { ...abri, trajet: false } : null
+  }, [reference, planche])
   React.useEffect(() => {
     const timer = setInterval(
       () => actualiser((avant) => (jourLocalISO(avant) !== jourLocalISO(new Date()) ? midi(new Date()) : avant)),
@@ -360,6 +367,7 @@ function Vue() {
           paysage
           heureSolaire={heure}
           cadrage={cadrage}
+          visite={visite}
           voirContacts={mixte && analyse}
           onReady={pret}
         >

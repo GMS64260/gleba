@@ -55,7 +55,7 @@ function rendreCarte() {
   ])
   const html = renderToStaticMarkup(React.createElement(Jardin3DPage))
   expect(html).toContain("Année suivante")
-  const carte = html.match(/<div class="([^"]*)"><section aria-label="Frise de l&#x27;année" class="([^"]*)">/)
+  const carte = html.match(/<div data-panneau="" class="([^"]*)"><section aria-label="Frise de l&#x27;année" class="([^"]*)">/)
   expect(carte).not.toBeNull()
   return { conteneur: carte![1].split(" "), panneau: carte![2].split(" ") }
 }

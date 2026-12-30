@@ -15,16 +15,17 @@ import { useSearchParams } from "next/navigation"
 import { ArrowLeft, Droplets, RotateCw, SlidersHorizontal, Tags } from "lucide-react"
 
 import { envergureArbreADate } from "@/lib/plan-croissance"
-import { Garden3DView, type Garden3DData, type Planche3D } from "@/components/garden/garden3d"
+import { Garden3DView, type Garden3DData, type Objet3D, type Planche3D } from "@/components/garden/garden3d"
 import { FicheArrosage } from "@/components/garden/arrosage/FicheArrosage"
 import { AnnonceArrosage, nommer, PastilleArrosage, ResumeArrosage } from "@/components/garden/arrosage/ResumeArrosage"
 import { FriseTemps } from "@/components/garden/frise/FriseTemps"
 import { ProchainEvenement } from "@/components/garden/frise/ProchainEvenement"
 import { FichePlanche } from "@/components/garden/garden3d/FichePlanche"
 import { GardeFocus } from "@/components/garden/garden3d/GardeFocus"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { budgetPlants } from "@/components/garden/garden3d/implantation"
 import { projeterPlanche, premierContact } from "@/components/garden/garden3d/projection"
+import { VUE_ENTIERE, zoneLibre } from "@/components/garden/garden3d/visite"
 import { useChargementPlanification } from "@/hooks/use-annee-planification"
 import { useAdressePlan } from "@/hooks/use-adresse-plan"
 import { arrosageEnfonce, useArrosagePlan, type EtatArrosage } from "@/hooks/use-arrosage-plan"
@@ -33,6 +34,7 @@ import { useExploitation } from "@/hooks/use-exploitation"
 import { useFond3D } from "@/hooks/use-fond-3d"
 import { useGardenLayers } from "@/hooks/use-garden-layers"
 import { useLecturePlan } from "@/hooks/use-lecture-plan"
+import { nommerOuvrage, useVisite3D } from "@/hooks/use-visite-3d"
 import { projeterGpsSurPlan } from "@/lib/gps-plan-utils"
 import { evenementContact, evenementsDeLaCampagne, type JourPlan } from "@/lib/jardin/evenements-plan"
 import { decalageSemaines } from "@/lib/jardin/frise"
@@ -45,6 +47,9 @@ import { decalerJoursCivils, ecartJoursCivils, rangJourAnnee } from "@/lib/dates
 
 /** Hauteur (px) des bandeaux haut et bas de la scène quand tout est replié. */
 const BANDEAUX_PLAN = 116
+
+/** Valeur d'un ouvrage dans la liste des planches. */
+const CHOIX_OUVRAGE = "ouvrage:"
 
 /** Aujourd'hui à midi. Rend `avant` tel quel tant que le jour n'a pas changé. */
 function relireJour(avant?: Date): Date {
@@ -204,6 +209,13 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
   const plancheSource = React.useMemo(
     () => planchesAnnee?.find(p => p.id === selectedPlancheId) ?? null, [planchesAnnee, selectedPlancheId])
 
+  const { visite, ouvrages, ouvert: ouvrageOuvert, entrer, montrer, refermer } = useVisite3D(data?.objets)
+  /** Place que les outils, la frise et la fiche laissent à la scène. */
+  const lireZone = React.useCallback(() => {
+    const toile = cadre.current?.querySelector("canvas")
+    const panneaux = [...cadre.current?.querySelectorAll("[data-panneau]") ?? []]
+    return toile ? zoneLibre(toile.getBoundingClientRect(), panneaux.map(p => p.getBoundingClientRect())) : VUE_ENTIERE
+  }, [])
   // Vide = rien dans le jardin, à aucune date. Un jardin dont le seul arbre
   // n'est pas encore planté à la date choisie garde sa scène et sa frise :
   // sans elle, impossible de revenir à aujourd'hui sans recharger.
@@ -293,11 +305,36 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
     setAutoRotate(false)
     lecture.lire()
   }
-  function choisirPlanche(id: string, reduite = false) {
+  function choisirPlanche(id: string, reduite = false, surPlace = false) {
     lecture.arreter()
     setSelectedPlancheId(id)
     setFicheReduite(reduite)
+    const planche = planchesAnnee?.find(p => p.id === id)
+    if (planche) montrer(planche, surPlace)
     // Sur un petit écran, la fiche prend leur place.
+    setOutilsOuverts(false)
+    setReglagesOuverts(false)
+  }
+  /** La fiche fermée, une serre reste ouverte sur ses autres planches ; l'abri d'une seule planche se referme avec elle. */
+  function fermerFiche() {
+    setSelectedPlancheId(null)
+    if (visite?.planche && visite.objet === null) refermer()
+  }
+  // Échap ferme d'abord la fiche, puis la vue en coupe, où que soit le focus.
+  const surEchap = React.useRef(() => {})
+  surEchap.current = selectedPlanche ? fermerFiche : refermer
+  const enCoupe = ouvrageOuvert !== null
+  React.useEffect(() => {
+    if (!enCoupe) return
+    const touche = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) surEchap.current() }
+    window.addEventListener("keydown", touche)
+    return () => window.removeEventListener("keydown", touche)
+  }, [enCoupe])
+  function visiter(ouvrage: Objet3D) {
+    lecture.arreter()
+    entrer(ouvrage)
+    // La fiche d'une planche restée ailleurs cacherait la moitié de l'ouvrage.
+    setSelectedPlancheId(null)
     setOutilsOuverts(false)
     setReglagesOuverts(false)
   }
@@ -329,9 +366,11 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
     <div ref={cadre} className="relative flex min-h-0 min-w-0 w-full flex-col overflow-hidden bg-gradient-to-b from-sky-100 to-emerald-50 [&:fullscreen]:!h-[100dvh] [@media(max-width:1023px)]:-mb-4 [@media(max-width:479px)_and_(max-height:300px)]:min-h-[20rem] [@media(max-width:479px)_and_(max-height:300px)]:[&_:is(a,button,input,select)]:scroll-mb-[calc(var(--navigation-basse-h,0px)+4px)] [&_:is(a,button,input,select)]:scroll-mt-[calc(max(3.25rem,var(--app-header-visible-h,0px))+4px)]" style={{ height: "calc(100dvh - var(--app-header-h, 0px) - var(--navigation-basse-h, 0px))" }}>
       {/* Outils et messages du haut, à côté de la fiche ouverte. */}
       <div
+        data-panneau=""
         onKeyDown={event => {
           // La liste des planches, ouverte, se ferme d'abord elle-même.
           if (event.key !== "Escape" || event.defaultPrevented || !outilsOuverts) return
+          event.preventDefault()
           setOutilsOuverts(false)
           outilsRef.current?.focus()
         }}
@@ -356,17 +395,20 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
             <SlidersHorizontal className="h-4 w-4" />
             Outils
           </button>
-          {sceneOuverte && planchesAuChoix.length > 0 && (
-            <Select value={selectedPlanche?.id ?? ""}
+          {sceneOuverte && planchesAuChoix.length + ouvrages.length > 0 && (
+            <Select value={selectedPlanche?.id ?? (ouvrageOuvert ? CHOIX_OUVRAGE + ouvrageOuvert.id : "")}
               onValueChange={id => {
+                const ouvrage = ouvrages.find(o => CHOIX_OUVRAGE + o.id === id)
+                if (ouvrage) return visiter(ouvrage)
                 if (!id) return
                 plancheChoisie.current = true
                 choisirPlanche(id)
               }}>
-              <SelectTrigger ref={choixPlancheRef} id="choix-planche-3d" aria-label="Choisir une planche pour ouvrir sa fiche"
-                className={`${btn} h-11 w-auto max-w-[12rem] border-0 ${eteint} focus:ring-2 focus:ring-emerald-700 data-[placeholder]:text-gray-700 ${repli}`}>
-                <SelectValue placeholder="Choisir une planche">
-                  {selectedPlanche && nommerPlanche(selectedPlanche)}
+              <SelectTrigger ref={choixPlancheRef} id="choix-planche-3d"
+                aria-label={ouvrages.length === 0 ? "Choisir une planche pour ouvrir sa fiche" : planchesAuChoix.length ? "Choisir une planche ou un bâtiment" : "Choisir un bâtiment"}
+                className={`${btn} h-11 w-auto max-w-[12rem] border-0 [&>span]:block [&>span]:truncate ${eteint} focus:ring-2 focus:ring-emerald-700 data-[placeholder]:text-gray-700 ${repli}`}>
+                <SelectValue placeholder={planchesAuChoix.length ? "Choisir une planche" : "Choisir un bâtiment"}>
+                  {selectedPlanche ? nommerPlanche(selectedPlanche) : ouvrageOuvert && nommerOuvrage(ouvrageOuvert)}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent className="motion-reduce:!animate-none" onCloseAutoFocus={event => {
@@ -383,6 +425,14 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
                     {etatEau(p.id) && ` · ${etatEau(p.id)}`}
                   </SelectItem>
                 ))}
+                {ouvrages.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Serres et bâtiments</SelectLabel>
+                    {ouvrages.map(o => (
+                      <SelectItem key={o.id} value={CHOIX_OUVRAGE + o.id} className="min-h-11">{nommerOuvrage(o)}</SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
               </SelectContent>
             </Select>
           )}
@@ -423,6 +473,14 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
           </button>
           </>}
         </div>
+      </div>
+      <div role="status" className={message}>
+        {sceneOuverte && ouvrageOuvert && (
+          <p className={pastille}>
+            <span>Vue en coupe&nbsp;: {nommerOuvrage(ouvrageOuvert)}</span>
+            <button type="button" className={lien} onClick={refermer}>Refermer</button>
+          </p>
+        )}
       </div>
       <AnnonceArrosage etat={arrosageMontre} />
       <div role="status" className={message}>
@@ -533,7 +591,8 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
             <Garden3DView
               data={data} fond={fond3D} autoRotate={autoRotate} showLabels={showLabels}
               heureSolaire={heureSolaire} voirContacts={(selectedPlanche?.cultures.length ?? 0) > 1}
-              selectedPlancheId={selectedPlancheId} onSelectPlanche={planche => choisirPlanche(planche.id)}
+              selectedPlancheId={selectedPlancheId} onSelectPlanche={planche => choisirPlanche(planche.id, false, true)}
+              visite={visite} onVisite={visiter} zoneLibre={lireZone}
               reperees={reperees} direPlancheNue={direPlancheNue}
               eau={eau} bandeaux={BANDEAUX_PLAN} onIndisponible={() => setSans3D(true)}
             />
@@ -549,7 +608,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
 
           <div className="pointer-events-none absolute inset-0 z-20 flex flex-col-reverse gap-2 pb-3 [@media(max-height:500px)]:pb-1">
             {/* Laisser à droite la place de la bulle d'assistance, à gauche celle de l'avis sur grand écran. */}
-            <div className={`pointer-events-none flex shrink-0 justify-center pl-3 pr-[80px] lg:pl-[76px] ${selectedPlanche ? `${reglagesOuverts ? "" : "max-md:[--place-haut:8rem]"} md:mr-[min(24rem,50%)] md:pr-3 [@media(max-height:500px)]:mr-0 [@media(max-height:500px)]:pr-[80px]` : ""}`}>
+            <div data-panneau="" className={`pointer-events-none flex shrink-0 justify-center pl-3 pr-[80px] lg:pl-[76px] ${selectedPlanche ? `${reglagesOuverts ? "" : "max-md:[--place-haut:8rem]"} md:mr-[min(24rem,50%)] md:pr-3 [@media(max-height:500px)]:mr-0 [@media(max-height:500px)]:pr-[80px]` : ""}`}>
               <FriseTemps
                 date={dateAffichee} aujourdhui={today} hemisphere={couches?.saisons ?? null}
                 lecture={lecture} campagne={etatCampagne} remarque={historique}
@@ -579,7 +638,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse }: { parcelleId: s
               <FichePlanche
                 key={selectedPlanche.id} planche={selectedPlanche} source={plancheSource} titreRef={titreFicheRef}
                 campagne={etatCampagne} annee={annee} date={dateAffichee} aujourdhui={today}
-                contact={contact} onDate={allerAuJour} onFermer={() => setSelectedPlancheId(null)} effacee={reglagesOuverts} reduite={ficheReduite}
+                contact={contact} onDate={allerAuJour} onFermer={fermerFiche} effacee={reglagesOuverts} reduite={ficheReduite}
                 arrosage={
                   <FicheArrosage
                     etat={arrosageMontre} plancheId={selectedPlanche.id} peutEcrire={peutEcrire}

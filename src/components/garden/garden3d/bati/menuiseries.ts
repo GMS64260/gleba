@@ -55,14 +55,14 @@ export function vitre(a: Atelier, l: number, h: number, x: number, y: number, dx
   a.face("verre", coins.map(([u, v]) => [u, v, z] as const), coins.map(([u, v]) => [u - l / 2, v] as const), [l, h, a.alea(0.85, 1.1)], n)
 }
 
-/** Fenêtre à petits bois, vitres légèrement déréglées pour que chacune reflète autre chose. */
-export function fenetre(a: Atelier, l: number, h: number, teinte: Teinte) {
+/** Fenêtre à petits bois, vitres légèrement déréglées pour que chacune reflète autre chose. Vue de dedans, elle s'en passe. */
+export function fenetre(a: Atelier, l: number, h: number, teinte: Teinte, vitree = true) {
   if (l < 0.16 || h < 0.16) return
   const s = Math.min(0.055, l * 0.12)
   dormant(a, l, h, teinte, s, true)
   const nx = compter(l - 2 * s, 0.3, 1, 8) + (l > 0.5 && l < 0.62 ? 1 : 0), ny = compter(h - 2 * s, 0.34, 1, 6), v = 0.026
   const px = (l - 2 * s) / nx, py = (h - 2 * s) / ny
-  for (let i = 0; i < nx; i++) {
+  if (vitree) for (let i = 0; i < nx; i++) {
     for (let j = 0; j < ny; j++) {
       vitre(a, l, h, s + i * px, s + j * py, px, py, -0.018)
     }

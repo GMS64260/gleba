@@ -1,4 +1,5 @@
-import { Atelier, compter, borner, nuance, repere, type Point } from "./atelier"
+import { Atelier, compter, borner, ENTIERE, nuance, repere, type Point } from "./atelier"
+import { EST, faitage as FAITAGE, OUEST, versant } from "./coupe"
 import { teinter, type Teinte } from "./matieres"
 
 export interface Toiture {
@@ -16,6 +17,8 @@ export interface Toiture {
   gouttiere?: boolean
   /** Triangles accordés aux tuiles. */
   budget?: number
+  /** Hauteur où la coupe arrête les murs : le haut d'un rang de leur parement. */
+  arase?: number
 }
 
 const EPAISSEUR = 0.07
@@ -32,10 +35,10 @@ const FORMES = { 6: [0, 1, 2, 3, 4, 5, 6], 4: [0, 2, 3, 4, 6], 3: [0, 2, 4, 6], 
 export function couvrir(a: Atelier, t: Toiture) {
   const { X, Z, H, pente, debord, rive, genre } = t
   const cos = Math.cos(pente), sin = Math.sin(pente), larg = 2 * (Z + rive), R = (X + debord) / cos
-  a.volume = { X, Z, H, tan: Math.tan(pente) }
+  a.volume = { X, Z, H, tan: Math.tan(pente), debord, toits: [{ x: 0, demi: X }], arase: t.arase ?? 0.35, plein: true }
   if (R < 0.01 || larg < 0.01) return
   const ep = genre === "tuile" ? EPAISSEUR : 0.045
-  for (const s of [1, -1]) {
+  for (const s of [1, -1]) a.pan(versant(s), () => {
     a.dans(repere([s * (X + debord), H - debord * Math.tan(pente), s * (Z + rive)], [0, 0, -s], [-s * cos, sin, 0]), () => {
       // Voliges vues du dessous : elles ferment aussi le volume pour les ombres.
       a.plan("bois", [[0, 0, 0], [0, R, 0], [larg, R, 0], [larg, 0, 0]], { teinte: nuance(t.boiserie, 0.5) })
@@ -50,9 +53,9 @@ export function couvrir(a: Atelier, t: Toiture) {
       }
       a.barre("bois", [0, -0.012, ep / 2 - 0.045], [larg, -0.012, ep / 2 - 0.045], Math.min(0.12, R * 0.4), 0.022, { teinte: [t.boiserie[0] * 0.74, t.boiserie[1] * 0.64, t.boiserie[2] * 0.68], vers: [0, -1, 0] })
     })
-  }
+  })
   pannes(a, t)
-  faitage(a, t, ep)
+  a.pan(FAITAGE(), () => faitage(a, t, ep))
   if (t.gouttiere) for (const s of [1, -1]) gouttiere(a, t, s)
 }
 
@@ -164,16 +167,21 @@ function chevrons(a: Atelier, larg: number, R: number, avance: number, rive: num
   }
 }
 
-/** Abouts de pannes sous le débord des pignons. */
-function pannes(a: Atelier, { X, Z, H, pente, rive, boiserie }: Toiture) {
-  if (rive < 0.06) return
+/** Pannes d'un toit : axe et milieu de chacune sous les voliges, et leur section. */
+export function charpente({ X, H, pente }: Pick<Toiture, "X" | "H" | "pente">) {
   const n = X < 0.7 ? 0 : X < 2.4 ? 1 : X < 5 ? 2 : 3, tan = Math.tan(pente), xs = [0]
   for (let i = 1; i <= n; i++) xs.push(X * i / n - (i === n ? 0.07 : 0), -X * i / n + (i === n ? 0.07 : 0))
   const l = Math.min(0.11, X * 0.12), h = Math.min(0.16, X * 0.16)
-  for (const x of xs) {
-    const y = H + (X - Math.abs(x)) * tan - h / 2 - (x ? 0.03 : 0.07)
+  return { l, h, pannes: xs.map(x => ({ x, y: H + (X - Math.abs(x)) * tan - h / 2 - (x ? 0.03 : 0.07), pan: x ? versant(Math.sign(x)) : FAITAGE() })) }
+}
+
+/** Abouts de pannes sous le débord des pignons. */
+function pannes(a: Atelier, t: Toiture) {
+  const { Z, rive, boiserie } = t, { l, h, pannes } = charpente(t)
+  if (rive < 0.06) return
+  for (const { x, y, pan } of pannes) a.pan(pan, () => {
     for (const s of [1, -1]) a.barre("bois", [x, y, s * (Z - 0.05)], [x, y, s * (Z + rive - 0.045)], l, h, { teinte: nuance(boiserie, 0.68), vers: [0, 1, 0] })
-  }
+  }, ENTIERE)
 }
 
 function faitage(a: Atelier, { X, Z, H, pente, rive, genre, teinte }: Toiture, ep: number) {
@@ -227,8 +235,15 @@ function faitage(a: Atelier, { X, Z, H, pente, rive, genre, teinte }: Toiture, e
 }
 
 /** Gouttière demi-ronde en zinc, crochets et descente ramenée contre le mur. */
-function gouttiere(a: Atelier, { X, Z, H, pente, debord, rive }: Toiture, s: number) {
-  const r = 0.062, x = s * (X + debord + r * 0.85), y = H - debord * Math.tan(pente) + 0.012, z0 = Z + rive - 0.01, long = 2 * z0
+function gouttiere(a: Atelier, t: Toiture, s: number) {
+  a.pan(versant(s), () => cheneau(a, t, s))
+  a.pan(s > 0 ? EST : OUEST, () => descente(a, t, s), ENTIERE)
+}
+
+const RAYON = 0.062
+
+function cheneau(a: Atelier, { X, Z, H, pente, debord, rive }: Toiture, s: number) {
+  const r = RAYON, x = s * (X + debord + r * 0.85), y = H - debord * Math.tan(pente) + 0.012, z0 = Z + rive - 0.01, long = 2 * z0
   const arc = (k: number): [number, number] => [-r * Math.cos(k * Math.PI / 8), -r * Math.sin(k * Math.PI / 8)], section = Array.from({ length: 9 }, (_, k) => arc(k))
   const a0: Point = [x, y, z0], a1: Point = [x, y - 0.012, -z0]
   a.profil("zinc", section, a1, a0, [0, 1, 0], { teinte: nuance(ZINC, 0.62), lisse: true })
@@ -243,7 +258,11 @@ function gouttiere(a: Atelier, { X, Z, H, pente, debord, rive }: Toiture, s: num
     const z = z0 - 0.04 - (long - 0.08) * i / n
     a.barre("zinc", [x - s * r, y + 0.015, z], [x + s * r, y + 0.004, z], 0.022, 0.004, { teinte: nuance(ZINC, 0.8), vers: [0, 1, 0] })
   }
-  // Descente à l'angle, avec ses coudes, ses colliers et son dauphin.
+}
+
+/** Descente à l'angle, avec ses coudes, ses colliers et son dauphin. */
+function descente(a: Atelier, { X, Z, H, pente, debord }: Toiture, s: number) {
+  const r = RAYON, x = s * (X + debord + r * 0.85), y = H - debord * Math.tan(pente) + 0.012
   const mur = s * (X + 0.05), z = Z - Math.min(0.16, Z * 0.3), pied = Math.min(0.1, H * 0.1), haut = y - r
   const ligne: Point[] = [[x, haut + 0.02, z], [x, haut - 0.07, z], [x - s * 0.02, haut - 0.12, z], [mur + s * 0.02, haut - 0.12 - Math.abs(x - mur) * 0.75, z], [mur, haut - 0.18 - Math.abs(x - mur) * 0.75, z], [mur, pied + 0.12, z], [mur + s * 0.015, pied + 0.04, z], [mur + s * 0.05, pied, z]]
   if (ligne[4][1] > pied + 0.3) {

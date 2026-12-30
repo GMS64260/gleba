@@ -14,14 +14,6 @@ export interface Ouvrage extends Emprise {
   raccord?: Raccord
 }
 
-/** Un objet « autre » prend la forme que son nom annonce : un abri à outils n'est pas une palette. */
-export function typeOuvrage({ type, nom }: { type: string; nom?: string | null }) {
-  if (type !== "autre" || !nom) return type
-  const n = nom.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-  if (/\bruche/.test(n)) return "ruche"
-  return /\b(abris?|cabanes?|cabanons?|chalet|remise|atelier|garage|hangar|grange|poulailler|chevrerie|bergerie|etable|ecurie|clapier)\b/.test(n) ? "batiment" : type
-}
-
 /** Dessine un ouvrage centré sur l'origine, `l` selon x et `p` selon z, en mètres. */
 export function construire({ type, id, l, p, couleur, raccord = LIBRE }: Ouvrage): Lots {
   const a = new Atelier(id), emprise = { l, p, couleur }, hauteur = typeObjet(type).hauteur3D, X = l / 2, Z = p / 2

@@ -175,13 +175,13 @@ function croisements(haut: (x: number) => number, y: number, x0: number, x1: num
   return r
 }
 
-/** Chaîne d'angle : pierres longues et courtes alternées, à cheval sur deux murs. */
-export function chainer(a: Atelier, x: number, z: number, sx: number, sz: number, bas: number, haut: number, teinte: Teinte, relief = 0.012) {
+/** Chaîne d'angle : pierres longues et courtes alternées, à cheval sur deux murs, sans dépasser leur épaisseur. */
+export function chainer(a: Atelier, x: number, z: number, sx: number, sz: number, bas: number, haut: number, teinte: Teinte, epaisseur: number) {
   const n = compter(haut - bas, 0.31, 1, 26), h = (haut - bas) / n
   for (let i = 0; i < n; i++) {
-    const long = a.alea(0.36, 0.5), court = a.alea(0.2, 0.27), lx = i % 2 ? long : court, lz = i % 2 ? court : long
+    const long = a.alea(0.36, 0.5), court = Math.min(epaisseur - 0.01, a.alea(0.2, 0.27)), lx = i % 2 ? long : court, lz = i % 2 ? court : long
     const y = bas + (i + 0.5) * h, centre: Point = [x - sx * lx / 2, y, z - sz * lz / 2]
-    a.bloc("enduit", centre, [lx, h - 0.012, lz], { teinte: nuance(teinte, a.alea(0.88, 1.08)), biseau: 0.014, gauchi: relief * 0.4, sans: `${sx > 0 ? "-x" : "+x"} ${sz > 0 ? "-z" : "+z"} ${i ? "" : "-y"}` })
+    a.bloc("enduit", centre, [lx, h - 0.012, lz], { teinte: nuance(teinte, a.alea(0.88, 1.08)), biseau: 0.014, gauchi: 0.0048, sans: i ? "" : "-y" })
   }
 }
 

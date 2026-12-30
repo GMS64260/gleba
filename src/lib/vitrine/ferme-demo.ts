@@ -14,7 +14,9 @@ import { getISOWeek } from "date-fns"
 
 import { projeterPlanche } from "@/components/garden/garden3d/projection"
 import type { Arbre3D, Garden3DData, Objet3D, Planche3D } from "@/components/garden/garden3d/types"
+import { estOuvrable, visiteDePlanche } from "@/components/garden/garden3d/visite"
 import { rangJourAnnee } from "@/lib/dates/jours-civils"
+import { labelTypeObjet } from "@/lib/jardin/objets-plan"
 import { nomDuFruit } from "@/lib/verger/nom-fruit"
 
 import instantane from "./ferme-demo.json"
@@ -96,6 +98,23 @@ const objets: Objet3D[] = instantane.objets.map((o, i) => ({
   rotation2D: 0,
   couleur: o.couleur,
 }))
+
+const nombre = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 })
+
+/** Serres et bâtiments où la visite fait entrer. */
+export const OUVRAGES = objets.filter(estOuvrable).map((o) => ({
+  id: o.id,
+  type: o.type,
+  nom: o.nom || labelTypeObjet(o.type),
+  axe: o.posX + o.largeur / 2,
+  dimensions: `${nombre(o.largeur)} × ${nombre(o.longueur)} m`,
+}))
+
+/** Ce qu'il faut ouvrir pour voir une planche ; null en plein champ. */
+export function abriDePlanche(nom: string) {
+  const planche = versPlan.get(nom)
+  return planche ? visiteDePlanche(planche, objets) : null
+}
 
 const arbres: Arbre3D[] = instantane.arbres.map((a, i) => ({
   id: i + 1,
@@ -208,7 +227,6 @@ export function fichePlanche(nom: string, jour: number): FichePlanche | null {
   const source = instantane.planches.find((p) => p.nom === nom)
   if (!plan || !source) return null
   const projetee = projeterPlanche(plan, dateDuJour(jour))
-  const nombre = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 })
   const aVenir = instantane.cultures
     .filter((c) => c.planche === nom)
     .map((c) => ({ c, debut: rang(c.plantation ?? c.semis) }))

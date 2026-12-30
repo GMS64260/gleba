@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 import * as THREE from "three"
 import { poseCopieObjet, TYPES_OBJETS } from "@/lib/jardin/objets-plan"
-import { contient, type Volume } from "../bati/atelier"
+import type { Volume } from "../bati/atelier"
 import { formeBatiment } from "../bati/batiment"
+import { contient } from "../bati/coupe"
 import { colorer, PHOTOS, type NomMatiere } from "../bati/matieres"
-import { construire, typeOuvrage } from "../bati/ouvrages"
+import { construire } from "../bati/ouvrages"
+import { typeOuvrage } from "../visite"
 import { decodeAPart } from "../bati/photos"
 import { raccorder } from "../bati/raccords"
 import type { Objet3D } from "../types"
@@ -165,8 +167,10 @@ describe("vue prise dans un bâtiment", () => {
     expect(l > p ? vu(0, bord, p / 2 - 0.05) : vu(l / 2 - 0.05, bord, 0)).toBe(false)
   })
 
-  it("laisse entrer dans une serre", () => {
-    expect(construire({ type: "serre", id: 1, l: 4, p: 8 })[0].geo.userData.volume).toBeUndefined()
+  it("ne s'efface pas devant l'œil quand on voit à travers : une serre, un tunnel", () => {
+    for (const [type, plein] of [["batiment", true], ["serre", false], ["tunnel", false]] as const) {
+      expect((construire({ type, id: 1, l: 4, p: 8 })[0].geo.userData.volume as Volume).plein, type).toBe(plein)
+    }
   })
 })
 

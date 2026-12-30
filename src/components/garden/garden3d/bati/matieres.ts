@@ -17,11 +17,12 @@ export const PHOTOS = {
   tuile: { metres: [2.3, 2.3], moyenne: [0.2559, 0.1876, 0.1313], relief: 1, repli: "#8a7766" },
   tole: { metres: [3, 3], moyenne: [0.6153, 0.6142, 0.6117], relief: 0, repli: "#cecece" },
   compost: { metres: [1.3, 1.3], moyenne: [0.1738, 0.077, 0.0355], relief: 1.3, repli: "#744d35" },
+  paille: { metres: [0.9, 0.9], moyenne: [0.4495, 0.3186, 0.1179], relief: 1.1, repli: "#b19860" },
 } as const satisfies Record<string, { metres: readonly [number, number]; moyenne: Teinte; relief: number; repli: string }>
 
 export type NomPhoto = keyof typeof PHOTOS
-/** Matières sans photo propre : verre sombre, verre clair, film, métal, grillage, terre et herbe du pied. */
-export type NomMatiere = NomPhoto | "verre" | "vitrage" | "film" | "zinc" | "grillage" | "terre" | "sol" | "herbe"
+/** Matières sans photo propre : verre sombre, verre clair, film, métal, peinture, grillage, terre et herbe du pied. */
+export type NomMatiere = NomPhoto | "verre" | "vitrage" | "film" | "zinc" | "peint" | "grillage" | "terre" | "sol" | "herbe"
 
 export const estPhoto = (nom: NomMatiere): nom is NomPhoto => nom in PHOTOS
 
