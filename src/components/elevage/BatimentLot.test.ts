@@ -100,8 +100,8 @@ describe("bâtiment d'un lot, sur sa fiche", () => {
     batiments = []
     afficher("pre")
     fireEvent.click(await screen.findByRole("button", { name: "Ajouter un bâtiment" }))
-    // La parcelle du lot est connue : elle ne se redemande pas.
-    expect(screen.queryByLabelText("Parcelle")).toBeNull()
+    // Celle du lot est proposée, sans être imposée : un lot au pré peut loger à la ferme.
+    expect(screen.getByLabelText<HTMLSelectElement>("Parcelle").value).toBe("pre")
     expect(screen.getByRole("link", { name: "Le dessiner plutôt sur le plan" }).getAttribute("href")).toBe("/jardin?ajouter=batiment")
     fireEvent.change(screen.getByLabelText(/^Nom/), { target: { value: "Bergerie" } })
     fireEvent.change(screen.getByLabelText("Largeur (m)"), { target: { value: "6" } })

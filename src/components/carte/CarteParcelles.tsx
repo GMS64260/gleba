@@ -31,6 +31,7 @@ import BandeauLocalisationExemple, {
 import ParcellePanel from "@/components/carte/ParcellePanel"
 import { HorsDeLaCarte } from "@/components/carte/HorsDeLaCarte"
 import type { ApresPlacement } from "@/components/carte/PlacerBetes"
+import { SuiviDesSaisies, useSuiviDesSaisies } from "@/hooks/use-suivi-des-saisies"
 import type { LectureElevage } from "@/components/carte/FicheElevageParcelle"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useElevageCarte } from "@/hooks/use-elevage-carte"
@@ -229,8 +230,10 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
     if (didAutoFocus) onFiche.current?.(selectionId)
   }, [didAutoFocus, selectionId])
 
+  // Bêtes cochées ou bâtiment commencé, dans la liste et dans la fiche.
+  const saisieListe = useSuiviDesSaisies(), saisieFiche = useSuiviDesSaisies()
   const onEnAttente = elevage?.onEnAttente
-  const enAttente = aEnregistrer.length > 0 || isEditing || (isCreating && newGeometry !== null)
+  const enAttente = saisieListe.enCours || saisieFiche.enCours || aEnregistrer.length > 0 || isEditing || (isCreating && newGeometry !== null)
   useEffect(() => {
     onEnAttente?.(enAttente)
     return () => onEnAttente?.(false)
@@ -246,8 +249,8 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
   }
 
   // -- Selection --
-  // Une parcelle dessinée mais pas créée n'a pas d'identité où garder sa saisie :
-  // on demande avant de la remplacer.
+  // Une parcelle dessinée mais pas créée n'a pas d'identité où garder sa saisie, et la fiche
+  // refermée oublie les bêtes cochées : on demande avant de les remplacer.
   const quitterCreation = useCallback((ensuite: () => void) => {
     const quitter = () => {
       setIsCreating(false)
@@ -255,20 +258,26 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
       oublierSaisie(NOUVELLE_PARCELLE)
       ensuite()
     }
-    if (!isCreating || !newGeometry) return quitter()
+    const dessinee = isCreating && newGeometry
+    if (!dessinee && !saisieFiche.enCours) return quitter()
     void confirmDialog(
-      "La parcelle que vous venez de dessiner n'est pas enregistrée. L'abandonner ?",
+      dessinee ? "La parcelle que vous venez de dessiner n'est pas enregistrée. L'abandonner ?" : "La saisie commencée dans la fiche n’est pas enregistrée. L’abandonner ?",
       { confirmLabel: "Abandonner", cancelLabel: "Continuer la saisie" },
     ).then((abandon) => { if (abandon) quitter() })
-  }, [isCreating, newGeometry, oublierSaisie])
+  }, [isCreating, newGeometry, oublierSaisie, saisieFiche.enCours])
 
-  const handleSelect = useCallback((parcelle: ParcelleGeoData) => quitterCreation(() => {
-    setSelectionId(parcelle.id)
-    if (!estTelephone()) return
-    setShowList(false)
-    // La fiche monte par-dessus la carte : la parcelle touchée resterait dessous.
-    if (enElevage) cadrer([parcelle], true)
-  }), [cadrer, enElevage, quitterCreation])
+  const handleSelect = useCallback((parcelle: ParcelleGeoData) => {
+    const montrer = () => {
+      setSelectionId(parcelle.id)
+      if (!estTelephone()) return
+      setShowList(false)
+      // La fiche monte par-dessus la carte : la parcelle touchée resterait dessous.
+      if (enElevage) cadrer([parcelle], true)
+    }
+    // Toucher la parcelle déjà ouverte ne lui fait rien perdre.
+    if (parcelle.id === selectionId) montrer()
+    else quitterCreation(montrer)
+  }, [cadrer, enElevage, quitterCreation, selectionId])
 
   // -- Dessin --
   const handleDrawStart = useCallback(() => {
@@ -563,10 +572,9 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
   selectionCourante.current = selectionId
   const handleMovementComplete = useCallback<ApresPlacement>(async (destinationId, titre) => {
     await Promise.all([fetchParcelles(), relireElevage()])
-    setPlacement(false)
     // Une fiche en cours de saisie, ou une autre ouverte pendant l'envoi, reste ouverte.
     // Retirée de la carte, la bête n'a pas de fiche d'arrivée : on reste où l'on est.
-    if (destinationId && selectionCourante.current === selectionId && (!selectionId || !aEnregistrer.includes(selectionId))) {
+    if (destinationId && selectionCourante.current === selectionId && (!selectionId || destinationId === selectionId || !(saisieFiche.enCours || aEnregistrer.includes(selectionId)))) {
       const destination = parcelles.find((p) => p.id === destinationId)
       // L'éleveur suit ses bêtes : la fiche d'arrivée s'ouvre à la place de celle du départ.
       setSelectionId(enElevage && destination ? destination.id : null)
@@ -574,8 +582,8 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
       // Au téléphone, la liste couvrirait la fiche qui s'ouvre.
       if (enElevage && estTelephone()) setShowList(false)
     }
-    toast({ title: titre, description: 'Le nouvel emplacement est enregistré.' })
-  }, [aEnregistrer, cadrer, enElevage, fetchParcelles, parcelles, relireElevage, selectionId, toast])
+    toast({ title: titre, description: destinationId ? 'Le nouvel emplacement est enregistré.' : undefined })
+  }, [aEnregistrer, cadrer, enElevage, fetchParcelles, parcelles, relireElevage, saisieFiche.enCours, selectionId, toast])
 
   // -- Fermer le panel --
   const handleClosePanel = useCallback(() => quitterCreation(() => setSelectionId(null)), [quitterCreation])
@@ -676,8 +684,10 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
         {/* Liste des parcelles (gauche) */}
         {/* D400 — au téléphone la liste couvre toute la carte : pendant
             l'édition d'un tracé, elle s'efface pour laisser les sommets. */}
-        {showList && (
-          <div className={`absolute inset-0 z-40 min-h-0 md:static md:block md:shrink-0${isEditing ? " max-md:hidden" : ""}`}>
+        {/* Une saisie commencée reste montée, cachée : refermer la liste pour voir la carte recochait tout. */}
+        {(showList || saisieListe.enCours) && (
+          <SuiviDesSaisies value={saisieListe.noter}>
+          <div hidden={!showList} className={showList ? `absolute inset-0 z-40 min-h-0 md:static md:block md:shrink-0${isEditing ? " max-md:hidden" : ""}` : undefined}>
             {parcellesNonLues && parcelles.length === 0 ? (
               <div role="alert" className="h-full w-full border-r bg-white p-4 text-sm md:w-64">
                 <p>Impossible de charger vos parcelles. Elles ne sont pas perdues.</p>
@@ -696,6 +706,7 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
             </ParcelleList>
             )}
           </div>
+          </SuiviDesSaisies>
         )}
 
         {/* Zone carte (centre). QA cmvflvsk4 (2026-10-19) : la barre d'outils
@@ -763,6 +774,7 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
             masquée (sans être démontée, la saisie est gardée) pour laisser les
             poignées recevoir le geste ; la barre du haut porte Valider et Annuler. */}
         {isPanelOpen && (
+          <SuiviDesSaisies value={saisieFiche.noter}>
           <div className={`absolute inset-x-0 bottom-0 z-40 min-h-0 md:static md:h-auto md:shrink-0 ${enElevage ? "h-[62%] md:w-auto" : "h-[72%] md:w-80"}${isEditing ? " max-md:hidden" : ""}`}>
             <ParcellePanel
               // Une autre parcelle s'ouvre en haut de sa fiche, pas là où la précédente avait défilé.
@@ -786,6 +798,7 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
               onDeplacerTrace={handleEditMove}
             />
           </div>
+          </SuiviDesSaisies>
         )}
       </div>
     </div>

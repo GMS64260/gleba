@@ -1,6 +1,7 @@
 /** Placer des bêtes sur une parcelle et ajouter un bâtiment, sans passer par le plan : ce que les écrans envoient. */
 import { z } from 'zod'
 
+import { PLACEMENT_MAX } from '@/lib/elevage/placement-max'
 import { TYPES_BATIMENT } from '@/lib/jardin/ouvrages-plan'
 
 /** Identifiant entier d'une ligne PostgreSQL. */
@@ -12,8 +13,8 @@ const cible = z.object({ id, depuis: z.string().min(1).nullable() })
 export const placementSchema = z.object({
   /** Parcelle d'arrivée ; nulle pour retirer de la carte. */
   parcelleId: z.string().min(1).nullable(),
-  lots: z.array(cible).max(500).default([]),
-  animaux: z.array(cible).max(500).default([]),
+  lots: z.array(cible).max(PLACEMENT_MAX).default([]),
+  animaux: z.array(cible).max(PLACEMENT_MAX).default([]),
 }).refine((d) => d.lots.length + d.animaux.length > 0, { message: 'Choisissez au moins un lot ou un animal.' })
 
 const metres = z.number().min(0.3).max(500)

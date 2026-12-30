@@ -25,7 +25,7 @@ export function BatimentLot({ lotId, nom, version, parcelleId }: {
   lotId: number
   nom: string
   version: number
-  /** Parcelle où est le lot : son nouveau bâtiment s'y pose. */
+  /** Parcelle où est le lot, proposée pour son nouveau bâtiment. */
   parcelleId?: string | null
 }) {
   const peutEcrire = usePeutEcrire()
@@ -64,7 +64,7 @@ export function BatimentLot({ lotId, nom, version, parcelleId }: {
           </p>
         )}
         {peutEcrire && saisie === "ajouter" && donnees ? (
-          <AjouterBatiment parcelles={donnees.parcelles} ici={parcelleId} pourLot={{ id: lotId, nom }} onAnnuler={refermer}
+          <AjouterBatiment parcelles={donnees.parcelles} proposee={parcelleId} pourLot={{ id: lotId, nom }} onAnnuler={refermer}
             onAjoute={async () => { await recharger(); refermer() }} />
         ) : peutEcrire && saisie === "choisir" ? (
           <Choix lotId={lotId} nom={nom} batiments={batiments} actuel={actuel?.id ?? null} onAnnuler={refermer} onAjouter={() => setSaisie("ajouter")}

@@ -166,7 +166,7 @@ export function FicheElevageParcelle({ parcelle, parcelles, lecture, onDeplace, 
                       <Link href={`/elevage/animaux/${a.id}`} className="inline-flex min-h-6 items-center text-primary underline underline-offset-2 max-md:min-h-11">{nom}</Link>
                       <span className="block font-normal text-muted-foreground">{a.espece}</span>
                     </h4>
-                    {deplacer({ type: "animal", id: a.id, nom })}
+                    {deplacer({ type: "animal", id: a.id, nom, duLot: a.duLot })}
                     {suivi && <div className="basis-full"><Suivi soins={suivi.soins} attentes={suivi.attentes} /></div>}
                   </li>
                 )

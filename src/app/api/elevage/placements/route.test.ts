@@ -33,6 +33,11 @@ describe('placer des bêtes', () => {
     expect(mocks.placer).not.toHaveBeenCalled()
   })
 
+  it('dit la limite au lieu d’un refus sans cause', async () => {
+    const res = await envoyer(placer, { parcelleId: 'pre', animaux: Array.from({ length: 501 }, (_, i) => ({ id: i + 1, depuis: null })) })
+    expect([res.status, await res.json()]).toEqual([400, { error: '500 lots ou animaux au plus en une fois.' }])
+  })
+
   it('transmet le motif d’un refus, et tait le détail d’une panne', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     mocks.placer.mockRejectedValueOnce(new ErreurMouvementCheptel('La position a changé', 409)).mockRejectedValueOnce(new Error('relation "animaux" fictive'))

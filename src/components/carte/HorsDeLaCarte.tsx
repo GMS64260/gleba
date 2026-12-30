@@ -26,15 +26,22 @@ export function HorsDeLaCarte({ lecture: { donnees, paturage }, parcelles, place
   onPlace: ApresPlacement
 }) {
   const peutEcrire = usePeutEcrire()
+  const bouton = React.useRef<HTMLButtonElement>(null)
+  // Le formulaire refermé emporte le focus : il revient au bouton qui l'a ouvert.
+  const annuler = () => {
+    onPlacer(false)
+    requestAnimationFrame(() => bouton.current?.focus())
+  }
   const lots = donnees ? lotsSansParcelle(donnees) : [], isoles = donnees?.animauxSansParcelle.length ?? 0
   const aSuivre = donnees?.betes.filter((b) => b.sansParcelle) ?? []
   const batiments = donnees?.batiments.filter((b) => b.parcelleGeoId === null) ?? []
   const aPlacer = peutEcrire && lots.length + isoles > 0, saisit = aPlacer && place && parcelles.length > 0
   return (
     <div className="space-y-5 border-t border-lin p-4 pb-20">
-      {saisit && <PlacerBetes elevage={donnees!} parcelles={parcelles} onPlace={onPlace} onAnnuler={() => onPlacer(false)} />}
+      {saisit && <PlacerBetes elevage={donnees!} parcelles={parcelles} onAnnuler={annuler}
+        onPlace={async (...fait) => { await onPlace(...fait); onPlacer(false) }} />}
       {aPlacer && !saisit && (parcelles.length > 0
-        ? <Button type="button" className="min-h-11 w-full" onClick={() => onPlacer(true)}>Placer sur une parcelle</Button>
+        ? <Button ref={bouton} type="button" className="min-h-11 w-full" onClick={() => onPlacer(true)}>Placer sur une parcelle</Button>
         : <p className="text-sm">Dessinez une parcelle, ou importez-la du cadastre : vous pourrez y placer vos bêtes.</p>)}
       {lots.length > 0 && !saisit && (
         <section aria-labelledby="lots-sans-parcelle">

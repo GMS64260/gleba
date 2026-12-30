@@ -338,7 +338,7 @@ export default function ParcellePanel({
                 {parcelle.betail.animaux.map((animal) => (
                   <div key={animal.id} className="rounded-md border p-2 space-y-2">
                     <p className="text-sm font-medium">{nomAnimal(animal)} <span className="font-normal text-muted-foreground">· {animal.espece}</span></p>
-                    <DeplacerCheptel cible={{ type: 'animal', id: animal.id, nom: nomAnimal(animal) }} parcelleId={parcelle.id} parcelles={parcelles} onDeplace={onMovementComplete} />
+                    <DeplacerCheptel cible={{ type: 'animal', id: animal.id, nom: nomAnimal(animal), duLot: animal.duLot }} parcelleId={parcelle.id} parcelles={parcelles} onDeplace={onMovementComplete} />
                   </div>
                 ))}
                 <Link href="/elevage?tab=animaux" className="block text-sm text-amber-700 hover:underline">Voir tous les animaux →</Link>

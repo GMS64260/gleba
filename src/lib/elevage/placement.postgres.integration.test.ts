@@ -7,7 +7,10 @@ const auth = vi.hoisted(() => ({ id: '' }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: async () => ({ error: null, session: { user: { id: auth.id, acteurId: auth.id, name: 'Personne de test', role: 'USER', estProprietaireExploitation: true, peutEcrireExploitation: true } } }) }))
 
 import { GET as lireBatiments, POST as ajouter } from '@/app/api/elevage/batiments/route'
+import { DELETE as supprimerLot } from '@/app/api/elevage/lots/route'
 import { POST as placer } from '@/app/api/elevage/placements/route'
+import { compterTracesAnimal } from '@/lib/elevage/traces-animal'
+import { placerPlanches } from '@/lib/jardin/grille-planches'
 import db from '@/lib/prisma'
 
 const url = process.env.DATABASE_URL
@@ -76,11 +79,45 @@ describe.skipIf(!active)('placer sans dessiner', () => {
     await db.arbre.create({ data: { userId: auth.id, nom: 'Noyer', type: 'fruitier', posX: 200, posY: 200, envergure: 8, parcelleGeoId: verger } })
     const cree = await poster(ajouter, { nom: 'Chèvrerie', type: 'batiment', largeur: 8, longueur: 12, parcelleId: pre, lots: [a] })
     expect(cree).toMatchObject({ statut: 201, data: { nom: 'Chèvrerie', ouvrable: true, parcelleGeoId: pre } })
-    // L'arbre du verger, sur un autre plan, ne l'éloigne pas.
+    // Le verger est loin : le bâtiment reste contre sa parcelle.
     expect(await db.objetJardin.findUniqueOrThrow({ where: { id: cree.data.id } })).toMatchObject({ type: 'batiment', posX: 2, posY: 0, userId: auth.id })
     const { data } = await (await lireBatiments()).json()
     expect(data.batiments.map((b: { nom: string; lots: Array<{ nom: string }> }) => [b.nom, b.lots.map((l) => l.nom)])).toEqual([['Chèvrerie', ['A']]])
     expect(data.parcelles.map((p: { nom: string }) => p.nom)).toEqual(['Pré', 'Verger'])
+  })
+
+  it('deux bâtiments de deux parcelles ne se recouvrent pas : le plan les montre ensemble', async () => {
+    const pre = await parcelle('Pré'), verger = await parcelle('Verger'), grange = { nom: '', type: 'batiment', largeur: 8, longueur: 12 }
+    for (const parcelleId of [pre, verger, null]) expect((await poster(ajouter, { ...grange, parcelleId })).statut).toBe(201)
+    const poses = await db.objetJardin.findMany({ where: { userId: auth.id }, orderBy: { id: 'asc' }, select: { posX: true, posY: true } })
+    expect(poses).toEqual([{ posX: 0, posY: 0 }, { posX: 9, posY: 0 }, { posX: 0, posY: 13 }])
+  })
+
+  it('un bâtiment évite les planches jamais posées, là où le plan les étale', async () => {
+    const pre = await parcelle('Pré')
+    await db.planche.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ nom: `P${i}`, userId: auth.id, largeur: 1.2, longueur: 10, ...(i % 2 ? { parcelleGeoId: pre } : {}) })) })
+    const { data } = await poster(ajouter, { nom: '', type: 'batiment', largeur: 8, longueur: 12, parcelleId: pre })
+    const b = await db.objetJardin.findUniqueOrThrow({ where: { id: data.id } })
+    const planches = await db.planche.findMany({ where: { userId: auth.id }, orderBy: { nom: 'asc' } })
+    for (const vue of [planches, planches.filter((p) => p.parcelleGeoId === pre)]) {
+      for (const p of placerPlanches(vue).planches) expect(b.posX >= p.posX + 1.2 || b.posY >= p.posY + 10 || b.posX + 8 <= p.posX || b.posY + 12 <= p.posY).toBe(true)
+    }
+  })
+
+  it('un lot ou un animal créé par erreur, puis placé, se supprime encore ; déplacé, non', async () => {
+    const pre = await parcelle('Pré'), verger = await parcelle('Verger'), a = await lot('A'), b = await lot('B'), isolee = await bete('Isolée')
+    expect((await poster(placer, { parcelleId: pre, lots: [{ id: a, depuis: null }, { id: b, depuis: null }], animaux: [{ id: isolee, depuis: null }] })).statut).toBe(201)
+    expect((await poster(placer, { parcelleId: verger, lots: [{ id: b, depuis: pre }] })).statut).toBe(201)
+    const supprimer = async (id: number) => (await supprimerLot(new NextRequest(`http://localhost/api/elevage/lots?id=${id}`, { method: 'DELETE' }))).status
+    expect([await supprimer(a), await supprimer(b)]).toEqual([200, 409])
+    expect((await compterTracesAnimal(db, isolee, auth.id)).mouvements).toBe(0)
+  })
+
+  it('un déplacement déjà noté pour plus tard se dit avec le nom et la date', async () => {
+    const pre = await parcelle('Pré'), verger = await parcelle('Verger'), isolee = await bete('Isolée')
+    await db.mouvementCheptel.create({ data: { userId: auth.id, animalId: isolee, parcelleApresId: verger, date: new Date('2090-01-12T10:00:00Z') } })
+    const refus = await poster(placer, { parcelleId: pre, animaux: [{ id: isolee, depuis: null }] })
+    expect(refus).toEqual({ statut: 409, error: 'Isolée a déjà un déplacement noté pour le 12 janvier 2090 : rien n’a été enregistré. Décochez cet animal, et placez-le après cette date.' })
   })
 
   it('rien ne se crée avec la parcelle ou le lot d’une autre ferme', async () => {

@@ -6,11 +6,13 @@ import * as React from "react"
 import Link from "next/link"
 
 import { ChoixCheptel, type LigneCheptel } from "@/components/elevage/ChoixCheptel"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { Button } from "@/components/ui/button"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { SelectNatif } from "@/components/ui/select-natif"
+import { useSignalerSaisie } from "@/hooks/use-suivi-des-saisies"
 import { useToast } from "@/hooks/use-toast"
 import type { BatimentDeLaCarte } from "@/lib/elevage/batiments"
 import { envoyerBatiment } from "@/lib/elevage/envoyer-placement"
@@ -22,10 +24,12 @@ import { lireNombreSaisi } from "@/lib/saisie/nombre"
 const SANS_PARCELLE = "aucune"
 const champ = "h-11 text-base sm:text-sm"
 
-export function AjouterBatiment({ parcelles, ici, pourLot, lots = [], onAjoute, onAnnuler }: {
+export function AjouterBatiment({ parcelles, ici, proposee, pourLot, lots = [], onAjoute, onAnnuler }: {
   parcelles: ReadonlyArray<{ id: string; nom: string }>
-  /** Parcelle où le poser, quand on part de sa fiche ou de celle d'un lot qui y est. */
+  /** Parcelle où le poser, quand on part de sa fiche. */
   ici?: string | null
+  /** Parcelle proposée d'avance, à confirmer : un lot au pré peut loger ailleurs. */
+  proposee?: string | null
   /** Le lot dont on vient : il y loge. */
   pourLot?: { id: number; nom: string }
   /** Lots à qui proposer d'y loger. */
@@ -34,11 +38,14 @@ export function AjouterBatiment({ parcelles, ici, pourLot, lots = [], onAjoute, 
   onAnnuler: () => void
 }) {
   const { toast } = useToast()
+  const peutEcrire = usePeutEcrire()
   const id = React.useId()
   const premier = React.useRef<HTMLInputElement>(null)
   const [saisie, setSaisie] = React.useState({ nom: "", type: TYPES_BATIMENT[0] as (typeof TYPES_BATIMENT)[number], largeur: "", longueur: "" })
-  const [parcelle, setParcelle] = React.useState(ici ?? (parcelles.length === 1 ? parcelles[0].id : parcelles.length === 0 ? SANS_PARCELLE : ""))
+  const [parcelle, setParcelle] = React.useState(ici ?? parcelles.find((p) => p.id === proposee)?.id ?? (parcelles.length === 1 ? parcelles[0].id : parcelles.length === 0 ? SANS_PARCELLE : ""))
   const [loges, setLoges] = React.useState<Set<number>>(() => new Set())
+  const [modifiee, setModifiee] = React.useState(false)
+  useSignalerSaisie(modifiee)
   const [erreur, setErreur] = React.useState("")
   const [envoi, setEnvoi] = React.useState(false)
   React.useEffect(() => premier.current?.focus(), [])
@@ -68,8 +75,9 @@ export function AjouterBatiment({ parcelles, ici, pourLot, lots = [], onAjoute, 
     await onAjoute(batiment)
   }
 
+  if (!peutEcrire) return null
   return (
-    <form noValidate aria-labelledby={`${id}-titre`} onSubmit={ajouter} onChange={() => setErreur("")} className="max-w-md space-y-4">
+    <form noValidate aria-labelledby={`${id}-titre`} onSubmit={ajouter} onChange={() => { setErreur(""); setModifiee(true) }} className="max-w-md space-y-4">
       <h3 id={`${id}-titre`} className="font-medium">Ajouter un bâtiment</h3>
       <div>
         <Label htmlFor={`${id}-nom`}>Nom <span className="font-normal text-muted-foreground">(facultatif)</span></Label>

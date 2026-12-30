@@ -264,15 +264,29 @@ describe("carte de l'éleveur", () => {
     parcelles = [parcelles[1]]
     await ouvrir("pre")
     const f = await waitFor(() => fiche("Grand Pré"))
-    fireEvent.click(await within(f).findByRole("button", { name: /^Déplacer Laitières/ }))
+    fireEvent.click(await within(f).findByRole("button", { name: "Déplacer Laitières ou retirer de la parcelle" }))
+    expect(within(f).getByText("Pour changer de parcelle, dessinez d’abord celle d’arrivée.")).toBeTruthy()
     expect(within(screen.getByLabelText("Parcelle de destination")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choisir une parcelle", "Aucune parcelle"])
     fireEvent.change(screen.getByLabelText("Parcelle de destination"), { target: { value: "retirer" } })
     expect(within(f).getByText("Ce lot ne sera plus sur la carte.")).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Retirer le lot" }))
     expect(await within(f).findByText("Aucune bête sur cette parcelle.")).toBeTruthy()
     expect(envois).toEqual([{ parcelleId: null, lots: [{ id: 10, depuis: "pre" }] }])
-    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Lot retiré de la parcelle" }))
+    expect(toast).toHaveBeenCalledWith({ title: "Lot retiré de la parcelle", description: undefined })
     expect(fiche("Grand Pré")).toBe(f)
+  })
+
+  it("une bête placée à part de son lot y retourne : elle ne quitte pas la carte", async () => {
+    const animaux = [{ id: 20, nom: "Noisette", identifiant: null, espece: "Chèvre", duLot: true }]
+    parcelles = [parcelles[1], parcelle("infirmerie", "Infirmerie", 9, [], { betail: { totalTetes: 1, ruches: 0, animauxIndividuels: 1, animaux, lots: [], parEspece: [] } })]
+    await ouvrir("infirmerie")
+    const f = await waitFor(() => fiche("Infirmerie"))
+    fireEvent.click(await within(f).findByRole("button", { name: "Déplacer Noisette vers une autre parcelle" }))
+    fireEvent.change(within(f).getByLabelText("Parcelle de destination"), { target: { value: "retirer" } })
+    expect(within(f).getByText("Cet animal sera de nouveau compté avec son lot.")).toBeTruthy()
+    fireEvent.click(within(f).getByRole("button", { name: "Remettre au lot" }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Animal remis avec son lot" })))
+    expect(envois).toEqual([{ parcelleId: null, animaux: [{ id: 20, depuis: "infirmerie" }] }])
   })
 })
 
@@ -343,6 +357,68 @@ describe("placer ses bêtes et ses bâtiments sans dessiner", () => {
     expect((await within(saisie).findByRole("alert")).textContent).toBe(refus)
     expect(within(saisie).getByRole<HTMLInputElement>("checkbox", { name: /Boucs/ }).checked).toBe(false)
     expect(toast).not.toHaveBeenCalled()
+  })
+
+  it("refermer la liste pour voir la carte garde les choix", async () => {
+    vide()
+    ecran(true)
+    await ouvrir()
+    fireEvent.click(await screen.findByRole("button", { name: "Placer 2 lots et 1 animal isolé" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: /Boucs/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Fermer la liste" }))
+    expect(screen.queryByRole("form")).toBeNull()
+    expect(onEnAttente).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByRole("button", { name: "Liste" }))
+    fireEvent.click(screen.getByRole("button", { name: "Placer 1 lot et 1 animal isolé" }))
+    await waitFor(() => expect(fiche("Grand Pré")).toBeTruthy())
+    expect(envois).toEqual([{ parcelleId: "pre", lots: [{ id: 11, depuis: null }], animaux: [{ id: 40, depuis: null }] }])
+    await waitFor(() => expect(onEnAttente).toHaveBeenLastCalledWith(false))
+  })
+
+  it("annuler rend le focus au bouton de la liste", async () => {
+    vide()
+    await ouvrir()
+    fireEvent.click(await screen.findByRole("button", { name: "Placer sur une parcelle" }))
+    fireEvent.click(within(screen.getByRole("form")).getByRole("button", { name: "Annuler" }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Placer sur une parcelle" })))
+  })
+
+  it("quitter une fiche où des bêtes sont cochées se confirme ; déplacer un lot ne ferme pas la saisie de la liste", async () => {
+    elevage = { ...elevage, lots: [...elevage.lots, lot(11, "Chevrettes")] }
+    await ouvrir("verger")
+    const f = await waitFor(() => fiche("Verger"))
+    fireEvent.click(await within(f).findByRole("button", { name: "Placer des bêtes ici" }))
+    fireEvent.click(within(f).getByRole("checkbox", { name: /Laitières/ }))
+    confirmer.mockResolvedValue(false)
+    fireEvent.click(screen.getByRole("button", { name: "Grand Pré" }))
+    await waitFor(() => expect(confirmer).toHaveBeenCalledTimes(1))
+    expect(within(fiche("Verger")).getByRole<HTMLInputElement>("checkbox", { name: /Laitières/ }).checked).toBe(true)
+    // La parcelle déjà ouverte ne fait rien perdre : pas de question.
+    fireEvent.click(screen.getByRole("button", { name: "Verger" }))
+    expect(confirmer).toHaveBeenCalledTimes(1)
+    confirmer.mockResolvedValue(true)
+    fireEvent.click(screen.getByRole("button", { name: "Grand Pré" }))
+    const pre = await waitFor(() => fiche("Grand Pré"))
+
+    fireEvent.click(screen.getByRole("button", { name: "Placer 1 lot" }))
+    fireEvent.change(within(screen.getByRole("form", { name: "Où sont ces bêtes ?" })).getByLabelText("Parcelle"), { target: { value: "potager" } })
+    fireEvent.click(within(pre).getByRole("button", { name: "Déplacer Laitières vers une autre parcelle" }))
+    fireEvent.change(within(pre).getByLabelText("Parcelle de destination"), { target: { value: "verger" } })
+    fireEvent.click(within(pre).getByRole("button", { name: "Déplacer le lot" }))
+    await waitFor(() => expect(fiche("Verger")).toBeTruthy())
+    expect(within(screen.getByRole("form", { name: "Où sont ces bêtes ?" })).getByLabelText<HTMLSelectElement>("Parcelle").value).toBe("potager")
+  })
+
+  it("au-delà de 500 bêtes, coche ce qui part en une fois et le dit", async () => {
+    parcelles = [parcelle("pre", "Grand Pré", 5)]
+    elevage = { lots: [], betes: [], batiments: [], animauxSansParcelle: isoles(501) }
+    await ouvrir()
+    fireEvent.click(await screen.findByRole("button", { name: "Placer 501 animaux" }))
+    const saisie = screen.getByRole("form")
+    fireEvent.click(within(saisie).getByRole("button", { name: "Tout cocher" }))
+    fireEvent.click(within(saisie).getByRole("button", { name: "Placer 501 animaux" }))
+    expect(within(saisie).getByRole("alert").textContent).toMatch(/^500 lots ou animaux au plus/)
+    expect(envois).toEqual([])
   })
 
   it("un bâtiment s'ajoute depuis la fiche de sa parcelle, avec le lot qui y loge", async () => {

@@ -21,7 +21,8 @@ export interface BetailParcelle {
   totalTetes: number
   ruches?: number
   animauxIndividuels: number
-  animaux: Array<{ id: number; nom: string | null; identifiant: string | null; espece: string }>
+  /** `duLot` : elle est dans un lot en cours, placée à part. */
+  animaux: Array<{ id: number; nom: string | null; identifiant: string | null; espece: string; duLot?: boolean }>
   /** `presentes` : sans les bêtes du lot placées elles-mêmes sur une parcelle. */
   lots: Array<{ id: number; nom: string | null; espece: string; quantiteActuelle: number; presentes?: number; rucher?: boolean }>
   parEspece: Array<{ espece: string; count: number }>
