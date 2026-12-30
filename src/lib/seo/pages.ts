@@ -39,7 +39,7 @@ export const PAGES: readonly PagePublique[] = [
   {
     href: "/logiciel-micro-ferme",
     titre: "Logiciel pour micro-ferme",
-    resume: "Planches, arbres, animaux et ventes dans un seul carnet.",
+    resume: "Planches, arbres, animaux et ventes au même endroit.",
     theme: "ferme",
     priorite: 1,
     maj: MAJ,

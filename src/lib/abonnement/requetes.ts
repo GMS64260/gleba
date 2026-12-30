@@ -5,7 +5,7 @@ const MARAICHAGE = /^(maraichage|cultures|planches|planification|recoltes|irriga
 const VERGER = /^(arbres|verger)(\/|$)/
 const COMPTE = /^(abonnement|account|auth|oauth|user\/(preferences|delete-data|applications)|exploitation|cookie-consent|avis|signalements|evolutions|feedback|referentiel|communaute|admin|notifications\/push)(\/|$)/
 const COMMUN = /^(especes|varietes|familles|destinations|accueil|aujourdhui|dashboard|capteurs|carte|jardin|objets-jardin|objets|parcelles|search|stocks|taches|sol|lunaire|tracabilite|upload|onboarding|import|import-test-data|export|notifications|public|desabonnement)(\/|$)/
-/** Facturation du carnet gratuit ; le reste de `comptabilite` relève de la gestion (Complet). */
+/** Facturation de la formule gratuite ; le reste de `comptabilite` relève de la gestion (Complet). */
 const FACTURATION = /^comptabilite\/(clients|clotures|documents|envois|factures|fournisseurs|impayees|reglements|ventes-manuelles)(\/|$)/
 /** Pages applicatives soumises au garde de page ; chacune doit avoir une capacité connue. */
 export const PAGES_PROTEGEES = /^\/(maraichage|verger|elevage|comptabilite|meteo|jardin|interventions|taches|dashboard|aujourdhui)(\/|$)/

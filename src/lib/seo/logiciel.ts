@@ -26,7 +26,7 @@ export const jsonLdSoftware = {
       price: 0,
       priceCurrency: "EUR",
       url: "https://gleba.fr/tarifs",
-      description: "Carnet gratuit, sans période d'essai : jardin et maraîchage, verger, élevage, plan du terrain, stocks, traçabilité et facturation.",
+      description: "Formule gratuite, sans période d'essai : jardin et maraîchage, verger, élevage, plan du terrain, stocks, traçabilité et facturation.",
     },
     {
       "@type": "Offer",
@@ -34,7 +34,7 @@ export const jsonLdSoftware = {
       price: FORMULES.complet.prix,
       priceCurrency: "EUR",
       url: "https://gleba.fr/tarifs",
-      description: "12 € HT par mois et par exploitation : assistant IA, météo, boutique en ligne et gestion en plus du carnet gratuit. Trois mois d’essai sans carte bancaire.",
+      description: "12 € HT par mois et par exploitation : assistant IA, météo, boutique en ligne et gestion en plus de la formule gratuite. Trois mois d’essai sans carte bancaire.",
       priceSpecification: { "@type": "UnitPriceSpecification", price: FORMULES.complet.prix, priceCurrency: "EUR", billingDuration: "P1M", valueAddedTaxIncluded: false },
     },
   ],

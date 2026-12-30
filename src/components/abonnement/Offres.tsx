@@ -6,7 +6,7 @@ export function Offres({ compacte = false }: { compacte?: boolean }) {
   const complet = FORMULES.complet
   return <section id="tarifs" aria-labelledby="titre-offres" className="scroll-mt-24">
     <h2 id="titre-offres" className="font-display text-3xl font-medium tracking-tight text-foret">Gratuit pour tenir la ferme, Complet quand il vous fait gagner du temps.</h2>
-    <p className="mt-3 max-w-2xl text-base leading-7 text-ardoise">Tenez toute votre ferme gratuitement. À l’inscription, vous essayez Complet pendant {MOIS_ESSAI} mois, sans carte bancaire. Ensuite, votre carnet reste gratuit si vous ne souscrivez pas.</p>
+    <p className="mt-3 max-w-2xl text-base leading-7 text-ardoise">Tenez toute votre ferme gratuitement. À l’inscription, vous essayez Complet pendant {MOIS_ESSAI} mois, sans carte bancaire. Ensuite, vous gardez la formule gratuite si vous ne souscrivez pas.</p>
     <div className="mt-8 grid overflow-hidden rounded-xl border border-lin bg-craie md:grid-cols-2">
       <article className="p-6 sm:p-8">
         <h3 className="font-display text-2xl font-medium text-foret">{GRATUIT.nom}</h3>

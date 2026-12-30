@@ -9,7 +9,7 @@ export interface EtatAbonnement {
   payeJusquau: Date | null
   graceJusquau: Date | null
 }
-/** `gratuit` : carnet gratuit après l'essai ; `a-demarrer` : essai pas encore ouvert, carnet gratuit en attendant. */
+/** `gratuit` : formule gratuite après l'essai ; `a-demarrer` : essai pas encore ouvert, formule gratuite en attendant. */
 export type EtatAcces = "libre" | "gratuit-vie" | "a-demarrer" | "essai" | "actif" | "grace" | "gratuit"
 export interface AccesService {
   etat: EtatAcces
@@ -19,7 +19,7 @@ export interface AccesService {
   ia: boolean
   meteo: boolean
   boutique: boolean
-  /** Clients, devis/BL, factures, règlements : compris dans le carnet gratuit. */
+  /** Clients, devis/BL, factures, règlements : compris dans la formule gratuite. */
   facturation: boolean
   /** Tableau de bord, dépenses, banque, TVA, bilan, coûts : offre Complet. */
   gestion: boolean
@@ -39,7 +39,7 @@ export function finEssai(debut: Date): Date {
 export function accesComplet(etat: EtatAcces, limite: Date | null = null): AccesService {
   return { etat, formule: "complet", ateliers: [...ATELIERS], ecriture: true, ia: true, meteo: true, boutique: true, facturation: true, gestion: true, essaiFin: etat === "essai" ? limite?.toISOString() ?? null : null, valideJusquau: limite?.toISOString() ?? null }
 }
-/** Le carnet gratuit garde tous les ateliers et la facturation ; aucune donnée n'est retirée. */
+/** La formule gratuite garde tous les ateliers et la facturation ; aucune donnée n'est retirée. */
 export function accesGratuit(etat: "gratuit" | "a-demarrer", essaiFin: Date | null = null): AccesService {
   return { etat, formule: null, ateliers: [...ATELIERS], ecriture: true, ia: false, meteo: false, boutique: false, facturation: true, gestion: false, essaiFin: essaiFin?.toISOString() ?? null, valideJusquau: null }
 }

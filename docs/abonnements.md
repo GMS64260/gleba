@@ -6,7 +6,7 @@ menus organisent l'affichage ; elles n'accordent aucun droit commercial.
 
 ## Catalogue et comptes existants
 
-- Carnet gratuit, sans limite de durée : tous les ateliers (`maraichage`,
+- Formule gratuite, sans limite de durée : tous les ateliers (`maraichage`,
   `verger`, `elevage`), outils communs du terrain, stocks, traçabilité et
   facturation (capacité `facturation` : `comptabilite/{clients,documents,envois,
   factures,fournisseurs,impayees,reglements,ventes-manuelles}`).
@@ -14,7 +14,7 @@ menus organisent l'affichage ; elles n'accordent aucun droit commercial.
   `boutique` et `gestion` (tout le reste de `comptabilite` : tableau de bord,
   dépenses, banque, TVA, bilan, coûts de production, stocks valorisés).
 - Essai de Complet : trois mois calendaires, sans carte, dès la première
-  connexion, puis retour au carnet gratuit. Aucun passage automatique au payant.
+  connexion, puis retour à la formule gratuite. Aucun passage automatique au payant.
   Un nouvel essai ne peut pas être obtenu en se reconnectant, en important un
   compte ou en vidant ses données métier.
 - Les comptes créés avant ou à `2026-11-08T20:32:07.000Z` gardent Complet
@@ -24,7 +24,7 @@ menus organisent l'affichage ; elles n'accordent aucun droit commercial.
 
 Les droits sont ceux de l'exploitation visitée. Seul son propriétaire peut
 souscrire ou résilier ; une consultation admin ne peut pas le faire. Après
-l'essai ou un abonnement, le compte revient au carnet gratuit : rien n'est
+l'essai ou un abonnement, le compte revient à la formule gratuite : rien n'est
 supprimé, les données de gestion restent exportables (`export`,
 `comptabilite/export`, PDF/UBL/Factur-X en lecture). Les liens de suivi
 des commandes déjà passées restent accessibles à leurs destinataires.

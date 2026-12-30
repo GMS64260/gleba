@@ -20,7 +20,7 @@ describe("droits du service hébergé", () => {
   it("préserve les instances auto-hébergées sans activation commerciale", () => {
     expect(calculerAcces(nouveau, null, maintenant, false).etat).toBe("libre")
   })
-  it("le carnet gratuit garde tous les ateliers et la facturation, sans les services de Complet", () => {
+  it("la formule gratuite garde tous les ateliers et la facturation, sans les services de Complet", () => {
     for (const acces of [calculerAcces(nouveau, null, maintenant), calculerAcces(nouveau, etat(), maintenant)]) {
       expect(["a-demarrer", "gratuit"]).toContain(acces.etat)
       for (const c of GRATUITES) expect(aCapacite(acces, c)).toBe(true)
@@ -35,7 +35,7 @@ describe("droits du service hébergé", () => {
   it("une formule inconnue ne donne aucun service payant", () => {
     expect(calculerAcces(nouveau, etat({ formule: "essentiel", statut: "active", payeJusquau: new Date("2027-04-01") }), maintenant).gestion).toBe(false)
   })
-  it("conserve une période réglée après résiliation, puis revient au carnet gratuit", () => {
+  it("conserve une période réglée après résiliation, puis revient à la formule gratuite", () => {
     const a = etat({ formule: "complet", statut: "canceled", payeJusquau: new Date("2027-04-01") })
     expect(calculerAcces(nouveau, a, maintenant).etat).toBe("actif")
     const apres = calculerAcces(nouveau, a, new Date("2027-04-01"))
@@ -63,7 +63,7 @@ describe("contrôle serveur des chemins", () => {
     for (const p of ["/api/chat", "/api/mcp", "/api/meteo", "/api/agroclimat/gel", "/api/boutique", "/meteo", "/comptabilite", "/api/comptabilite/stats", "/api/comptabilite/banque", "/api/comptabilite/tva", "/api/comptabilite/depenses-manuelles", "/comptabilite/banque"]) expect(operationPermise(gratuit, p, "GET")).toBe(false)
     expect(operationPermise(gratuit, "/api/comptabilite/banque", "POST")).toBe(false)
   })
-  it("garde tous les ateliers et la facturation dans le carnet gratuit", () => {
+  it("garde tous les ateliers et la facturation dans la formule gratuite", () => {
     for (const p of ["/api/cultures", "/api/arbres/17", "/api/elevage/animaux", "/api/comptabilite/factures", "/api/comptabilite/documents", "/api/comptabilite/clients", "/api/comptabilite/reglements", "/api/comptabilite/ventes-manuelles", "/api/account/import"]) expect(operationPermise(gratuit, p, "POST")).toBe(true)
     // L'onglet Impayées fait partie de la page Factures : sa route s'ouvre avec elle.
     for (const p of ["/comptabilite/factures", "/api/comptabilite/impayees", "/comptabilite/clients", "/comptabilite/fournisseurs"]) expect(operationPermise(gratuit, p, "GET")).toBe(true)
@@ -86,7 +86,7 @@ describe("contrôle serveur des chemins", () => {
 })
 describe("pages protégées", () => {
   const pages = PAGES_PROTEGEES.source.match(/\(([^)]+)\)/)![1].split("|")
-  it.each(pages)("/%s a une capacité connue et reste ouverte au carnet gratuit si c’est un atelier ou une page commune", page => {
+  it.each(pages)("/%s a une capacité connue et reste ouverte à la formule gratuite si c’est un atelier ou une page commune", page => {
     expect(capaciteDuChemin("/" + page)).not.toBe("inconnu")
   })
   it("l’accueil Aujourd’hui est ouvert à tous les accès", () => {

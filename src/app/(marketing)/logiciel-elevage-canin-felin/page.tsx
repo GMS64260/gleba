@@ -87,7 +87,7 @@ export default function Page() {
       limits="Il ne transmet rien à I-CAD, au LOF ou au LOOF, ne délivre pas de pedigree officiel et ne suit pas les chaleurs. Le registre des entrées et sorties et le registre de santé demandés aux éleveurs de chiens et de chats restent à tenir à part."
       appel={{ titre: "Commencez par vos reproducteurs", texte: "Créez deux fiches, notez un mariage, puis la portée. Le carnet d'élevage est gratuit." }}
       faqs={[
-        { question: "Existe-t-il un logiciel d'élevage canin gratuit ?", answer: "Oui. Le mode Chiens et chats de Gleba fait partie du carnet gratuit : fiches, portées, santé, réservations et documents PDF, sans période d'essai." },
+        { question: "Existe-t-il un logiciel d'élevage canin gratuit ?", answer: "Oui. Le mode Chiens et chats de Gleba fait partie de la formule gratuite : fiches, portées, santé, réservations et documents PDF, sans période d'essai." },
         { question: "Peut-on gérer des chiens et des chats ensemble ?", answer: "Oui. Les deux espèces coexistent avec des catalogues de races séparés et les mêmes fonctions." },
         { question: "Chaque chiot ou chaton a-t-il sa fiche ?", answer: "Oui. La naissance décrit chaque petit, et ceux qui vivent reçoivent leur propre fiche, reliée à leur mère. Le père se choisit ensuite sur la fiche." },
         { question: "Le pedigree généré est-il officiel ?", answer: "Non. C'est un document interne sur trois générations. Seuls la Société Centrale Canine et le LOOF délivrent un pedigree officiel." },

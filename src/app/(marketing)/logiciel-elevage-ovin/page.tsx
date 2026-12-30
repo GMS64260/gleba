@@ -24,7 +24,7 @@ export default function Page() {
             soins, pâturage. Vous retrouvez une bête par son numéro, et le registre d&apos;élevage sort en PDF.
           </p>
           <p>
-            Le carnet est gratuit, sans limite d&apos;effectif. La ferme de démonstration a une quinzaine de brebis
+            La formule gratuite n&apos;a pas de limite d&apos;effectif. La ferme de démonstration a une quinzaine de brebis
             Solognotes, avec leur lutte et leurs agnelages&nbsp;; elle se visite sans compte.
           </p>
         </>

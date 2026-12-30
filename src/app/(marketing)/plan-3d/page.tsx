@@ -31,7 +31,7 @@ const USAGES = [
 ].map((cellules) => ({ cle: cellules[0], cellules }));
 
 const FAQS = [
-  { question: "Le plan de ferme en 3D est-il gratuit ?", answer: "Oui. Le plan, la vue en 3D et le suivi des cultures font partie du carnet gratuit de Gleba, sans carte bancaire." },
+  { question: "Le plan de ferme en 3D est-il gratuit ?", answer: "Oui. Le plan, la vue en 3D et le suivi des cultures font partie de la formule gratuite de Gleba, sans carte bancaire." },
   { question: "Faut-il installer un logiciel ?", answer: "Non. La 3D s'affiche dans le navigateur, sur ordinateur comme sur un téléphone récent. L'appareil doit accepter WebGL 2, ce que font les navigateurs à jour." },
   { question: "Peut-on faire le plan de son potager en 3D ?", answer: "Oui. Vous dessinez les planches à plat, à leurs vraies dimensions, puis vous passez en 3D. Un potager de trois planches s'affiche aussi bien qu'une ferme." },
   { question: "Quelles plantes sont dessinées en 3D ?", answer: "Environ 250 espèces : légumes, aromatiques, fleurs, engrais verts, fruitiers, petits fruits, arbres de haie et arbres forestiers, avec plusieurs stades de croissance. Plus de 280 variétés ont aussi leur propre dessin. Une espèce absente du catalogue prend une forme simplifiée." },

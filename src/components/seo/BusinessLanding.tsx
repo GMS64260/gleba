@@ -56,7 +56,7 @@ export function BusinessLanding({
   demo,
   appel = {
     titre: "Commencez par une planche, un arbre ou un animal",
-    texte: "Le carnet s'ouvre vide et se remplit à votre rythme. Pour voir une ferme déjà en route, entrez dans la démonstration : elle est fictive, complète, et ouverte sans inscription.",
+    texte: "Le compte s'ouvre vide et se remplit à votre rythme. Pour voir une ferme déjà en route, entrez dans la démonstration : elle est fictive, complète, et ouverte sans inscription.",
   },
   faqs,
 }: Props) {

@@ -114,7 +114,7 @@ export default function Page() {
         { title: "Sortir les papiers", description: "Registre complet, registre sanitaire, inventaire ou carnet de saillies : le PDF reprend vos saisies, à relire puis à imprimer." },
       ]}
       limits="Il ne transmet rien aux bases nationales : pour les bovins, les ovins et les caprins, il prépare les éléments d'une déclaration que vous faites vous-même. Il ne se connecte ni aux robots de traite, ni aux automates de bâtiment, et ne suit pas les chaleurs."
-      appel={{ titre: "Commencez par dix animaux", texte: "Entrez un lot ou quelques bêtes, notez une semaine de soins, puis regardez le registre qui en sort. Le carnet est gratuit." }}
+      appel={{ titre: "Commencez par dix animaux", texte: "Entrez un lot ou quelques bêtes, notez une semaine de soins, puis regardez le registre qui en sort. C'est compris dans la formule gratuite." }}
       faqs={[
         { question: "Existe-t-il un logiciel de gestion d'élevage gratuit ?", answer: "Oui. Le carnet d'élevage de Gleba est gratuit, sans période d'essai : animaux, lots, soins, reproduction, productions et registres. Le code est libre (AGPL-3.0). La formule Complet, payante, ajoute l'assistant IA, la météo, la boutique en ligne et la gestion financière." },
         { question: "Quelles espèces peut-on gérer ?", answer: "Bovins, ovins, caprins, porcins, volailles, lapins, équidés, chiens, chats, abeilles et de nombreux NAC. Choisir l'atelier Chiens et chats, Équins ou NAC masque les écrans de production et de pâturage. Le pedigree se trouve dans les ateliers Chiens et chats et Équins." },

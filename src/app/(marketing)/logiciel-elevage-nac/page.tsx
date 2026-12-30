@@ -81,7 +81,7 @@ export default function Page() {
         { title: "Décrire les petits", description: "Chacun reçoit sa fiche, reliée à sa mère, et garde son historique. Vous y ajoutez le père." },
       ]}
       limits="Il ne vérifie pas les autorisations de détention, ne tient pas le registre des espèces protégées (CITES, i-FAP), ne produit aucun certificat et ne pilote pas d'incubateur. Si vous vendez vos animaux à titre commercial, le registre de santé demandé par l'arrêté du 19 juin 2025 reste à tenir à part, comme le registre des entrées et sorties pour les furets."
-      appel={{ titre: "Commencez par un couple", texte: "Deux rongeurs, une date, et la naissance attendue s'affiche. Le carnet est gratuit." }}
+      appel={{ titre: "Commencez par un couple", texte: "Deux rongeurs, une date, et la naissance attendue s'affiche. C'est compris dans la formule gratuite." }}
       faqs={[
         { question: "Quels NAC peut-on suivre ?", answer: "Furet, lapin nain, cochon d'Inde, hamster, rat, souris, gerbille, chinchilla, octodon, cochon nain, perruches, perroquets, canaris, diamants mandarins, tortues terrestres, geckos, pogonas, serpents et axolotls sont dans le catalogue. Vous pouvez ajouter une espèce." },
         { question: "Peut-on suivre les pontes d'un reptile ou d'un oiseau ?", answer: "En partie. Vous notez l'éclosion, avec une ligne par petit. En revanche, Gleba n'enregistre pas la mise en couple des oiseaux, des reptiles et des axolotls du catalogue, et ne calcule pas leur date d'éclosion." },

@@ -135,7 +135,7 @@ export default function Page() {
               L&apos;assistant et la connexion d&apos;une application font partie de la formule Complet,
               à {FORMULES.complet.prix}&nbsp;€ HT par mois, avec la météo, la boutique et la gestion. Elle
               s&apos;essaie {MOIS_ESSAI} mois sans carte bancaire. Le reste du{" "}
-              <Link href="/logiciel-micro-ferme">carnet de ferme</Link> est gratuit.
+              <Link href="/logiciel-micro-ferme">logiciel de micro-ferme</Link> est gratuit.
             </p>
           ),
         },
@@ -156,7 +156,7 @@ export default function Page() {
         { title: "Confirmer", description: "La récolte entre dans le carnet et dans le stock. Une erreur se corrige sur la fiche." },
       ]}
       limits="Il peut se tromper, avec aplomb. Vérifiez une dose, un délai ou une règle avant d'agir, et appelez le vétérinaire pour une bête malade. Il a besoin du réseau."
-      appel={{ titre: "Essayez avec une vraie phrase", texte: `Créez votre carnet : la formule Complet y est ouverte ${MOIS_ESSAI} mois, sans carte bancaire. Dictez votre prochaine récolte.` }}
+      appel={{ titre: "Essayez avec une vraie phrase", texte: `Créez votre compte : la formule Complet y est ouverte ${MOIS_ESSAI} mois, sans carte bancaire. Dictez votre prochaine récolte.` }}
       faqs={[
         { question: "Existe-t-il une IA pour l'agriculture ?", answer: "Il en existe plusieurs, de l'analyse d'images satellite au pilotage de tracteurs. Celle de Gleba sert au carnet de ferme : noter en parlant et retrouver une information dans ses propres données." },
         { question: "L'assistant peut-il modifier mes données tout seul ?", answer: "Non. En mode Normal, il propose et attend votre confirmation. Le mode Extra analyse sans rien modifier. Une suppression confirmée peut être définitive : relisez avant d'accepter." },

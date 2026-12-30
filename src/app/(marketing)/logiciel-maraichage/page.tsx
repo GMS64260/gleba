@@ -48,7 +48,7 @@ export default function Page() {
         },
         {
           titre: "Gratuit, et ce qui ne l'est pas",
-          chapeau: "Le suivi maraîcher est dans le carnet gratuit, sans limite de planches ni de durée. La météo et le conseil d'arrosage, affiché jusque sur le plan, demandent la formule Complet.",
+          chapeau: "Le suivi maraîcher est dans la formule gratuite, sans limite de planches ni de durée. La météo et le conseil d'arrosage, affiché jusque sur le plan, demandent la formule Complet.",
           mise: "large",
           contenu: <Formules />,
         },
@@ -69,7 +69,7 @@ export default function Page() {
         { title: "Installer Gleba sur le téléphone", description: "Le lendemain matin, la liste du jour vous attend." },
       ]}
       limits="Il ne pilote pas de tracteur, n'importe pas la déclaration PAC et ne garantit pas vos rendements : les récoltes prévues partent d'un rendement par espèce, que vous pouvez corriger. Les séries échelonnées se créent une par une."
-      appel={{ titre: "Préparez la saison qui vient", texte: "Le carnet est gratuit, sans carte bancaire. Vous pouvez exporter vos données et partir quand vous voulez." }}
+      appel={{ titre: "Préparez la saison qui vient", texte: "C'est gratuit, sans carte bancaire. Vous pouvez exporter vos données et partir quand vous voulez." }}
       faqs={[
         { question: "Quel est le meilleur logiciel de maraîchage gratuit ?", answer: "Cela dépend de votre ferme. Gleba convient si vous avez plusieurs ateliers et voulez un outil libre. D'autres sont plus poussés sur la planification seule. Notre comparatif donne les prix et les limites de chacun, sources à l'appui." },
         { question: "Gleba convient-il à une installation en maraîchage ?", answer: "Oui. Vous pouvez dessiner la ferme et bâtir le plan de culture avant d'avoir planté quoi que ce soit, puis garder le même dossier une fois installé." },
