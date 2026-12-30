@@ -15,6 +15,7 @@ import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EchecChargement } from "@/components/verger/EchecChargement"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
+import { lienCarteElevage } from "@/lib/carte/vue-elevage"
 import { direTetes, type ElevageDesBatiments } from "@/lib/elevage/batiments"
 import { LIEN_AJOUT_BATIMENT, lienBatiment3D } from "@/lib/jardin/url-plan"
 
@@ -28,7 +29,7 @@ export default function BatimentsPage() {
       <AppHeader current="elevage" />
       <main className="mx-auto max-w-6xl space-y-6 p-3 sm:p-6">
         <div>
-          <Button asChild variant="ghost" size="sm"><Link href="/elevage"><ArrowLeft className="mr-1 h-4 w-4" />Élevage</Link></Button>
+          <Button asChild variant="ghost" size="sm"><Link href={lienCarteElevage()}><ArrowLeft className="mr-1 h-4 w-4" />Carte</Link></Button>
           <h1 className="text-2xl font-bold">Bâtiments</h1>
           <p className="text-sm text-muted-foreground">Où loge chaque lot, la place par tête, les soins à faire et les délais d’attente.</p>
         </div>

@@ -70,6 +70,8 @@ const nextConfig = {
     return [
       // Roadmap GitHub historique → Community Voice (roadmap communautaire)
       { source: '/roadmap', destination: '/communaute?tab=roadmap', permanent: true },
+      // La carte de l'éleveur est devenue un onglet d'Élevage (2026-12-30). Provisoire : `/jardin/carte` reste une page.
+      { source: '/jardin/carte', has: [{ type: 'query', key: 'usage', value: 'elevage' }], destination: '/elevage?tab=carte', permanent: false },
       // Cluster SEO jardin fusionné dans la page potager.
       { source: '/logiciel-jardin', destination: '/logiciel-potager', permanent: true },
       // Premier film, remplacé le 2026-12-25 : ses fichiers sont connus des moteurs et des partages.

@@ -18,53 +18,97 @@ import { estLotApicole } from '@/lib/elevage/produits-ruche'
 import { STATUT_ACTIF } from '@/lib/elevage/sortie-animal'
 import { estBatiment, estOuvrable, nommerOuvrage, typeOuvrage } from '@/lib/jardin/ouvrages-plan'
 
-type Suivi = { soins: SoinLot[]; attentes: AttenteLot[] }
+export type Suivi = { soins: SoinLot[]; attentes: AttenteLot[] }
 
-/** Soins à faire et délais d'attente en cours, par lot : ceux du lot et ceux de ses bêtes. */
-async function chargerSuivi(userId: string, maintenant: Date): Promise<Map<number, Suivi>> {
+/** Un membre du lot, et depuis quand : un traitement donné au lot avant son arrivée ne le concerne pas. */
+export type Bete = { id: number; lotId: number | null; dateArrivee: Date | null; dateNaissance: Date | null }
+
+/**
+ * Soins à faire et délais d'attente en cours. `lots` : ceux du lot et de toutes ses bêtes, où
+ * qu'elles soient, car leur lait part dans le même tank. `deLaBete` : les siens et ceux donnés à
+ * tout son lot, comme sur sa fiche.
+ */
+export async function chargerSuivi(userId: string, maintenant: Date): Promise<{ lots: Map<number, Suivi>; deLaBete: (b: Bete) => Suivi }> {
   const [soins, attentes] = await Promise.all([
     chargerSoinsAttendus(userId, { horizonJours: HORIZON_SOINS_A_PLANIFIER_J, maintenant }),
     chargerAttentesConsolidees(userId, maintenant),
   ])
-  const betes = new Set<number>()
-  for (const s of soins) if (s.animalId != null) betes.add(s.animalId)
-  for (const { cible } of attentes) if (cible.type === 'animal' && cible.id != null) betes.add(cible.id)
-  const lotDe = new Map(betes.size === 0 ? [] : (await prisma.animal.findMany({
-    where: { userId, id: { in: [...betes] } }, select: { id: true, lotId: true },
+  const visees = new Set<number>()
+  for (const s of soins) if (s.animalId != null) visees.add(s.animalId)
+  for (const { cible } of attentes) if (cible.type === 'animal' && cible.id != null) visees.add(cible.id)
+  const lotDe = new Map(visees.size === 0 ? [] : (await prisma.animal.findMany({
+    where: { userId, id: { in: [...visees] } }, select: { id: true, lotId: true },
   })).map((a) => [a.id, a.lotId]))
 
-  const suivis = new Map<number, Suivi>()
-  const duLot = (lotId: number | null | undefined) => {
-    if (lotId == null) return null
-    const suivi = suivis.get(lotId) ?? { soins: [], attentes: [] }
-    suivis.set(lotId, suivi)
+  const lots = new Map<number, Suivi>(), betes = new Map<number, Suivi>(), aToutLeLot = new Map<number, Suivi>()
+  const derniereInjection = new Map(attentes.map((a) => [a.key, a.derniereInjection]))
+  const dans = (suivis: Map<number, Suivi>, id: number | null | undefined) => {
+    if (id == null) return null
+    const suivi = suivis.get(id) ?? { soins: [], attentes: [] }
+    suivis.set(id, suivi)
     return suivi
   }
+  /** Tous ceux que ce soin concerne : la bête et son lot, ou le lot et chacun de ses membres. */
+  const concernes = (animalId: number | null, lotId: number | null) =>
+    animalId != null ? [dans(betes, animalId), dans(lots, lotDe.get(animalId))] : [dans(lots, lotId), dans(aToutLeLot, lotId)]
   for (const s of [...soins].sort((a, b) => (a.echeance.joursRestants ?? 0) - (b.echeance.joursRestants ?? 0))) {
-    duLot(s.animalId == null ? s.lotId : lotDe.get(s.animalId))?.soins.push({
-      id: s.echeance.id, libelle: s.libelle, cible: s.animalId == null ? null : s.cible, joursRestants: s.echeance.joursRestants ?? 0,
-    })
+    const soin = { id: s.echeance.id, libelle: s.libelle, cible: s.animalId == null ? null : s.cible, joursRestants: s.echeance.joursRestants ?? 0 }
+    for (const suivi of concernes(s.animalId, s.lotId)) suivi?.soins.push(soin)
   }
   const jour = (fin: Date | null) => remiseVente(fin)?.toISOString() ?? null
   for (const a of attentes) {
     const { type, id, nom, label } = a.cible
-    duLot(type === 'lot' ? id : type === 'animal' && id != null ? lotDe.get(id) : null)?.attentes.push({
+    const attente = {
       id: a.key, cible: type === 'lot' ? null : nom && nom !== label ? `${nom} · ${label}` : label, traitement: a.traitement,
       lait: jour(a.finAttenteLait), oeufs: jour(a.finAttenteOeufs), viande: jour(a.finAttenteViande),
-    })
+    }
+    for (const suivi of concernes(type === 'animal' ? id : null, type === 'lot' ? id : null)) suivi?.attentes.push(attente)
   }
-  return suivis
+  const deLaBete = ({ id, lotId, dateArrivee, dateNaissance }: Bete): Suivi => {
+    const sien = betes.get(id), duLot = lotId == null ? undefined : aToutLeLot.get(lotId), depuis = dateArrivee ?? dateNaissance
+    return {
+      soins: [...(sien?.soins ?? []), ...(duLot?.soins ?? []).map((s) => ({ ...s, cible: 'tout le lot' }))].sort((a, b) => a.joursRestants - b.joursRestants),
+      // Arrivée le jour même du traitement : elle a pu le recevoir, on le lui compte.
+      attentes: [...(sien?.attentes ?? []), ...(duLot?.attentes.filter((a) => !depuis || derniereInjection.get(a.id)!.getTime() + 86_400_000 > depuis.getTime()) ?? [])],
+    }
+  }
+  return { lots, deLaBete }
 }
+
+/** Ce qu'il faut lire d'un lot pour `resumerLot`. */
+export const CHAMPS_LOT = {
+  id: true, nom: true, quantiteInitiale: true, quantiteActuelle: true, batimentId: true,
+  especeAnimale: { select: { id: true, nom: true, production: true, filiere: true } },
+} as const
+
+type LotLu = {
+  id: number; nom: string | null; quantiteActuelle: number
+  especeAnimale: { id: string; nom: string; filiere: string }
+}
+
+export const resumerLot = (l: LotLu, effectifs: Awaited<ReturnType<typeof reconstituerEffectifsLots>>) => ({
+  id: l.id,
+  nom: nomLot(l),
+  espece: libelleEspeceAnimale(l.especeAnimale),
+  famille: familleEspece(l.especeAnimale.id),
+  tetes: effectifs.get(l.id)?.effectifCalcule ?? l.quantiteActuelle,
+})
+
+/** Le suivi tel qu'on l'affiche : un chien n'a pas de délai d'attente, ce qui ne se lit pas « aucun ». */
+export const suiviSelonFiliere = (suivi: Suivi | undefined, filiere: string) => ({
+  soins: suivi?.soins ?? [],
+  attentes: capacites(coerceFiliere(filiere)).delaisAttente ? suivi?.attentes ?? [] : null,
+})
+
+export const decrireBatiment = (o: { id: number; nom: string | null; type: string; largeur: number; longueur: number }) =>
+  ({ id: o.id, nom: nommerOuvrage(o), type: typeOuvrage(o), largeur: o.largeur, longueur: o.longueur, ouvrable: estOuvrable(o) })
 
 export async function chargerElevageDesBatiments(userId: string, maintenant = new Date()): Promise<ElevageDesBatiments> {
   const [objets, lotsLus, animauxHorsLot] = await Promise.all([
     prisma.objetJardin.findMany({ where: { userId }, select: { id: true, nom: true, type: true, largeur: true, longueur: true } }),
     prisma.lotAnimaux.findMany({
       where: { userId, statut: 'actif' },
-      select: {
-        id: true, nom: true, quantiteInitiale: true, quantiteActuelle: true, batimentId: true,
-        especeAnimale: { select: { id: true, nom: true, production: true, filiere: true } },
-      },
+      select: CHAMPS_LOT,
       orderBy: { id: 'asc' },
     }),
     // Comme le stock de cheptel : une bête restée active dans un lot terminé n'est dans aucun lot présent.
@@ -74,26 +118,17 @@ export async function chargerElevageDesBatiments(userId: string, maintenant = ne
   const lots = lotsLus.filter((l) => !estLotApicole(l))
   const [effectifs, suivis] = await Promise.all([
     reconstituerEffectifsLots(userId, lots),
-    lots.some((l) => l.batimentId != null) ? chargerSuivi(userId, maintenant) : new Map<number, Suivi>(),
+    lots.some((l) => l.batimentId != null) ? chargerSuivi(userId, maintenant).then((s) => s.lots) : new Map<number, Suivi>(),
   ])
-  const resumer = (l: (typeof lots)[number]) => ({
-    id: l.id,
-    nom: nomLot(l),
-    espece: libelleEspeceAnimale(l.especeAnimale),
-    famille: familleEspece(l.especeAnimale.id),
-    tetes: effectifs.get(l.id)?.effectifCalcule ?? l.quantiteActuelle,
-  })
-  const loges = (batimentId: number) => lots.filter((l) => l.batimentId === batimentId).map((l) => {
-    const { soins = [], attentes = [] } = suivis.get(l.id) ?? {}
-    return { ...resumer(l), soins, attentes: capacites(coerceFiliere(l.especeAnimale.filiere)).delaisAttente ? attentes : null }
-  })
+  const loges = (batimentId: number) => lots.filter((l) => l.batimentId === batimentId)
+    .map((l) => ({ ...resumerLot(l, effectifs), ...suiviSelonFiliere(suivis.get(l.id), l.especeAnimale.filiere) }))
   return {
     batiments: objets
-      .map((o) => ({ id: o.id, nom: nommerOuvrage(o), type: typeOuvrage(o), largeur: o.largeur, longueur: o.longueur, ouvrable: estOuvrable(o), lots: loges(o.id) }))
+      .map((o) => ({ ...decrireBatiment(o), lots: loges(o.id) }))
       // Un bâtiment devenu autre chose sur le plan reste listé tant qu'un lot y est noté.
       .filter((b) => b.lots.length > 0 || estBatiment(b))
       .sort((a, b) => a.nom.localeCompare(b.nom, 'fr', { numeric: true })),
-    sansBatiment: lots.filter((l) => l.batimentId == null).map(resumer).filter((l) => l.tetes > 0),
+    sansBatiment: lots.filter((l) => l.batimentId == null).map((l) => resumerLot(l, effectifs)).filter((l) => l.tetes > 0),
     animauxHorsLot,
   }
 }

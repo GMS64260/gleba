@@ -54,4 +54,17 @@ describe('GET /api/carte — bétail par parcelle', () => {
       { espece: 'Chèvre', count: 3 },
     ])
   })
+
+  it('compte les ruches à part : elles ne sont pas des têtes', async () => {
+    mocks.lotFindMany.mockResolvedValue([
+      { id: 1, nom: 'Rucher', parcelleGeoId: 'p1', quantiteInitiale: 12, quantiteActuelle: 12, especeAnimale: { id: 'abeille_ruche', nom: 'Abeille', production: 'miel' } },
+      { id: 2, nom: 'Chèvres', parcelleGeoId: 'p1', quantiteInitiale: 5, quantiteActuelle: 5, especeAnimale: { id: 'chevre_alpine', nom: 'Chèvre', production: 'lait' } },
+    ])
+    mocks.animalFindMany.mockResolvedValue([{ id: 1, nom: 'Blanchette', identifiant: null, parcelleGeoId: 'p2', lotId: 2, especeAnimale: { nom: 'Chèvre' } }])
+    mocks.reconstituerEffectifsLots.mockResolvedValue(new Map())
+    const [{ betail }] = await (await GET()).json()
+    expect([betail.totalTetes, betail.ruches, betail.parEspece]).toEqual([4, 12, [{ espece: 'Chèvre', count: 4 }]])
+    // Blanchette est placée ailleurs : le lot n'a plus que quatre bêtes ici.
+    expect(betail.lots.map((l: { presentes: number; rucher: boolean }) => [l.presentes, l.rucher])).toEqual([[12, true], [4, false]])
+  })
 })

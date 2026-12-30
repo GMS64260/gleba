@@ -1,5 +1,6 @@
 "use client"
 
+import { lienCarteElevage } from "@/lib/carte/vue-elevage"
 import { jourAffiche } from "@/lib/jour-civil"
 import { useDevise } from "@/hooks/use-devise"
 import { formatNombre, formatMontantDevise } from "@/lib/format-utils"
@@ -187,7 +188,7 @@ export default function LotDetailPage() {
                         </span>
                       )}
                       {lot.parcelleGeo && (
-                        <Link href={`/jardin/carte?parcelle=${lot.parcelleGeo.id}`} className="flex items-center gap-1 text-amber-700 hover:underline">
+                        <Link href={lienCarteElevage(lot.parcelleGeo.id)} className="flex items-center gap-1 text-amber-700 hover:underline">
                           <MapIcon className="h-3 w-3" />
                           {lot.parcelleGeo.nom}
                         </Link>
