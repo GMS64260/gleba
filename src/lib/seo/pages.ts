@@ -43,7 +43,16 @@ export const PAGES: readonly PagePublique[] = [
     theme: "ferme",
     priorite: 1,
     maj: MAJ,
-    proches: ["/plan-3d", "/logiciel-maraichage", "/logiciel-elevage", "/logiciel-agricole-gratuit", "/logiciel-permaculture", "/assistant-ia-agricole"],
+    proches: ["/plan-3d", "/logiciel-maraichage", "/logiciel-elevage", "/logiciel-comptabilite-agricole", "/logiciel-agricole-gratuit", "/logiciel-permaculture", "/assistant-ia-agricole"],
+  },
+  {
+    href: "/logiciel-comptabilite-agricole",
+    titre: "Comptabilité de la ferme",
+    resume: "Devis, factures, dépenses, banque et TVA, à partir de ce que vous notez.",
+    theme: "ferme",
+    priorite: 0.9,
+    maj: "2026-12-30",
+    proches: ["/logiciel-micro-ferme", "/logiciel-agricole-gratuit", "/logiciel-maraichage", "/logiciel-elevage"],
   },
   {
     href: "/logiciel-agricole-gratuit",
@@ -52,7 +61,7 @@ export const PAGES: readonly PagePublique[] = [
     theme: "ferme",
     priorite: 0.9,
     maj: MAJ,
-    proches: ["/comparatif-logiciels-maraichage", "/logiciel-micro-ferme", "/planification-maraichage", "/logiciel-elevage"],
+    proches: ["/comparatif-logiciels-maraichage", "/logiciel-micro-ferme", "/logiciel-comptabilite-agricole", "/planification-maraichage", "/logiciel-elevage"],
   },
   {
     href: "/plan-de-ferme",
