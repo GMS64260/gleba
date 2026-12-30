@@ -1,218 +1,197 @@
 import * as React from "react"
+import { useLoader, useThree } from "@react-three/fiber"
 import * as THREE from "three"
+import { matierePrairie, pre } from "./prairie"
+import { usePhotosHerbe } from "./Sol"
+import { Ressource } from "./Ressource"
+import { AIR, appareilLeger, atmosphere, BRUME, CIEL } from "./voute"
 
-const tour = Math.PI * 2
+const TOUR = Math.PI * 2
 
-// Le décor de la démonstration reste stable quand on déplace le curseur.
-function generateur(graine: number) {
-  let n = graine
-  return () => {
-    n = (Math.imul(n, 1664525) + 1013904223) >>> 0
-    return n / 4294967296
-  }
+/** Rayon du jardin, au-delà duquel le pays commence. */
+const bord = (size: number) => size * 0.72 + 38
+
+/** Pli de terrain, sans dimension : somme d'ondes entières, qui se referme sur le tour. */
+const onde = (a: number, k: number, phase: number) => Math.sin(k * a + phase)
+
+/** Altitude du pays en mètres. Plat autour du jardin, coteaux doux au-delà. */
+function altitude(a: number, r: number, depart: number) {
+  const d = r - depart
+  const montee = Math.min(1, Math.max(0, d / 900))
+  const plis = 0.52 + 0.2 * onde(a, 2, 0.7) + 0.17 * onde(a, 3, 2.1 + d / 700) + 0.11 * onde(a, 7, d / 260)
+  const proche = Math.min(1, Math.max(0, d / 120))
+  return -0.7 + 1.1 * proche + (3.2 * onde(a, 5, d / 95) + 2.4 * onde(a, 3, 1 + d / 60)) * Math.min(1, Math.max(0, (d - 40) / 220)) * 0.6
+    + 92 * montee ** 1.5 * plis
 }
 
-/** Crêtes à différentes profondeurs. Le pied du premier coteau passe sous le pré. */
-function coteaux(automne: boolean) {
-  const rand = generateur(53)
-  const n = 240
-  const geo = new THREE.PlaneGeometry(1, 1, n, 24)
-  const pos = geo.attributes.position
-  const tons: number[] = []
-  const lande = new THREE.Color(automne ? "#a79657" : "#899d55")
-  const foret = new THREE.Color("#355744")
-  const brume = new THREE.Color("#738fa1")
-  const ton = new THREE.Color()
-  for (let j = 0; j <= 24; j++) {
-    const plan = Math.floor(j / 8)
-    const phase = plan * 17
-    for (let i = 0; i <= n; i++) {
-      const t = (i % n) * tour / n
-      const r = 2.09 + j * 0.111 + 0.11 * Math.sin(4 * t) + 0.13 * Math.sin(2 * t + 0.3)
-      const relief = 0.29 + plan * 0.17 + 0.105 * Math.sin(3 * t + phase)
-        + 0.064 * Math.cos(7 * t - phase) + 0.028 * Math.cos(17 * t + phase)
-        + 0.028 * Math.sin(27 * t) + 0.018 * Math.sin(53 * t + phase) + (i % n ? rand() : 0.5) * 0.031
-      const pente = Math.sin(Math.PI * (j % 8) / 8)
-      const y = -0.038 + plan * 0.083 + relief * pente
-      pos.setXYZ(j * (n + 1) + i, r * Math.cos(t), y, r * Math.sin(t))
-      const clairiere = 0.38 + 0.26 * Math.cos(6 * t + j * 0.42) + 0.18 * Math.sin(t * 21 - j) + rand() * 0.17
-      ton.lerpColors(foret, lande, clairiere).lerp(brume, 0.21 + plan * 0.27)
-      tons.push(ton.r, ton.g, ton.b)
-    }
-  }
-  geo.setAttribute("color", new THREE.Float32BufferAttribute(tons, 3))
-  geo.computeVertexNormals()
-  return geo
-}
-
-/** Quatre silhouettes ramifiées en une texture. Les ramures persistent en hiver. */
-function ramures(saison: number) {
-  const canvas = document.createElement("canvas")
-  canvas.width = 1024
-  canvas.height = 384
-  const ctx = canvas.getContext("2d")!
-  const pousse = [0, 0.12, 0.45, 0.78, 1, 1, 0.88][saison] ?? 1
-  for (let i = 0; i < 4; i++) {
-    const rand = generateur(i * 181 + 34)
-    const feuille = generateur(i * 71 + 424)
-    ctx.save()
-    ctx.beginPath()
-    ctx.rect(i * 256, 0, 256, 384)
-    ctx.clip()
-    ctx.translate(128 + i * 256, 384)
-    ctx.scale(0.82, 1)
-    ctx.lineCap = "round"
-    function branche(x: number, y: number, longueur: number, angle: number, ordre: number) {
-      const bx = x + Math.sin(angle) * longueur
-      const by = y - Math.cos(angle) * longueur
-      ctx.strokeStyle = "#ba947b"
-      ctx.lineWidth = 0.75 + ordre * ordre * 0.27
-      ctx.beginPath()
-      ctx.moveTo(x, y)
-      ctx.lineTo(bx, by)
-      ctx.stroke()
-      if (ordre > 0) {
-        for (const sens of [-1, 0, 1]) {
-          const a = angle * 0.69 + sens * (0.32 + rand() * 0.68) + (rand() - 0.5) * 0.41
-          branche(bx, by, longueur * (0.64 + rand() * 0.19 - Math.abs(sens) * 0.14), a, ordre - 1)
-        }
-      } else {
-        const valeur = 0.52 - by * 0.0012 + feuille() * 0.23
-        for (let j = 0; j < 42; j++) {
-          const a = feuille() * tour, r = Math.sqrt(feuille()) * 20
-          const v = Math.floor((0.63 + feuille() * 0.39) * valeur * 255)
-          const rayon = (1.2 + feuille() * 3.2) * pousse
-          if (rayon < 0.2) continue
-          ctx.fillStyle = `rgb(${v},${v},${v})`
-          ctx.beginPath()
-          ctx.arc(bx + r * Math.cos(a), by + r * Math.sin(a), rayon, 0, tour)
-          ctx.fill()
-        }
-      }
-    }
-    branche(0, 4, 97, 0.08 * (rand() - 0.5), 5)
-    ctx.restore()
-  }
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.colorSpace = THREE.SRGBColorSpace
-  return texture
-}
-
-function bosquets(saison: number) {
-  const rand = generateur(92)
-  const positions: number[] = [], couleurs: number[] = [], uv: number[] = [], indices: number[] = []
-  const sol: number[] = [], ombres: number[] = []
-  const vert = new THREE.Color(saison === 6 ? "#945634" : "#386145")
-  const or = new THREE.Color(saison === 6 ? "#e4a442" : "#92ad52")
-  const ton = new THREE.Color()
-  for (let i = 0; i < 35; i++) {
-    const centre = rand() * tour
-    const rayon = 1.26 + rand() * 0.32
-    const taille = 0.14 + rand() * 0.35
-    for (let j = 0; j < 13; j++) {
-      const a = centre + (rand() - 0.5) * 0.58
-      const r = rayon + rand() * 0.23
-      const x = Math.cos(a) * r, z = Math.sin(a) * r
-      const h = taille * (0.33 + 0.81 * rand())
-      const largeur = h * (0.48 + rand() * 0.71)
-      ton.lerpColors(vert, or, rand() ** 2).multiplyScalar(0.82 + rand() * 0.4)
-      // Trois pans croisés décalés pour garder du volume quand on tourne.
-      for (let k = 0; k < 3; k++) {
-        const s = positions.length / 3
-        const u = Math.floor(rand() * 4) * 0.25
-        const angle = k * Math.PI / 3 + a
-        const dx = Math.cos(angle) * largeur / 2, dz = Math.sin(angle) * largeur / 2
-        for (const v of [0, 1]) {
-          for (const signe of [-1, 1]) {
-            positions.push(x + signe * dx + dz * v * 0.14, h * v, z + signe * dz - dx * v * 0.14)
-            uv.push(u + (signe === 1 ? 0.248 : 0.002), v)
-            const f = v ? 1.17 : 0.52
-            couleurs.push(ton.r * f, ton.g * f, ton.b * f)
-          }
-        }
-        indices.push(s, s + 1, s + 2, s + 1, s + 3, s + 2)
-      }
-      // Ombre de contact hors de la zone couverte par la carte d'ombres du jardin.
-      for (let k = 0; k < 9; k++) {
-        sol.push(x, 0.0005, z)
-        ombres.push(0, 0.014, 0.012, 0.57)
-        for (const t of [k * tour / 9, (k + 1) * tour / 9]) {
-          sol.push(x + largeur * 0.69 * Math.cos(t), 0.0005, z + largeur * 0.6 * Math.sin(t))
-          ombres.push(0, 0.014, 0.012, 0)
-        }
+function terrain(size: number) {
+  const depart = bord(size), secteurs = 168, rangs = 46
+  const positions: number[] = [], indices: number[] = []
+  for (let j = 0; j <= rangs; j++) {
+    const r = depart - 6 + 2700 * (j / rangs) ** 2.6
+    for (let i = 0; i <= secteurs; i++) {
+      const a = (i % secteurs) * TOUR / secteurs
+      positions.push(r * Math.cos(a), altitude(a, r, depart), r * Math.sin(a))
+      if (j && i) {
+        const u = j * (secteurs + 1) + i
+        indices.push(u - secteurs - 2, u, u - 1, u - secteurs - 2, u - secteurs - 1, u)
       }
     }
   }
-  const arbres = new THREE.BufferGeometry()
-  arbres.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
-  arbres.setAttribute("color", new THREE.Float32BufferAttribute(couleurs, 3))
-  arbres.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2))
-  arbres.setIndex(indices)
-  const contact = new THREE.BufferGeometry()
-  contact.setAttribute("position", new THREE.Float32BufferAttribute(sol, 3))
-  contact.setAttribute("color", new THREE.Float32BufferAttribute(ombres, 4))
-  return { arbres, contact }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
+  // La photo se lit en coordonnées du monde ; la carte de relief attend quand même des UV.
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(positions.filter((_, i) => i % 3 !== 1).map(v => v / 1.4), 2))
+  g.setIndex(indices)
+  g.computeVertexNormals()
+  return g
 }
 
-function fleurs(saison: number) {
-  const rand = generateur(51)
-  const positions: number[] = [], couleurs: number[] = []
-  const sec = saison < 2 || saison === 6
-  const vert = new THREE.Color(sec ? "#a89155" : "#809737")
-  const or = new THREE.Color(sec ? "#bea262" : "#bec568")
-  const ton = new THREE.Color()
-  const petales = ["#fff7dd", "#f7ba36", "#e7d8ff", "#db553a"].map(c => new THREE.Color(c))
-  for (let i = 0; i < 210; i++) {
-    const a = rand() * tour, r = 1.028 + rand() * 0.62 + 0.26 * Math.sin(a * 4) ** 2
-    const teinte = petales[i % 4]
-    const hauteur = rand() * 0.019 + 0.005
-    for (let j = 0; j < 54; j++) {
-      const b = a + (rand() - 0.5) * 0.28
-      const d = r + (rand() - 0.5) * 0.18
-      const x = d * Math.cos(b), z = d * Math.sin(b)
-      const h = hauteur * (rand() * 0.66 + 0.47)
-      ton.lerpColors(vert, or, rand() * 0.75)
-      for (let k = 0; k < 4; k++) {
-        const t = 2.4 * k + b
-        const dx = Math.cos(t) * 0.00165, dz = Math.sin(t) * 0.00165
-        positions.push(x - dx, 0, z - dz, x + dx, 0, z + dz, x + 3 * dz, h * (1 - k * 0.14), z - 3 * dx)
-        couleurs.push(0.045, 0.063, 0.008, 0.064, 0.09, 0.012, ton.r, ton.g, ton.b)
+/** Longueur d'une photo de lisière, en hauteurs d'arbre. */
+const LONGUEUR = 14.4
+
+interface Rideau { distance: number; hauteur: number; graine: number; ouvert: number }
+
+/** Du bosquet voisin aux haies du coteau. `ouvert` : part des trouées qui laissent voir plus loin. */
+const RIDEAUX: Rideau[] = [
+  { distance: 780, hauteur: 15, graine: 5.1, ouvert: 0.15 },
+  { distance: 470, hauteur: 15, graine: 1.7, ouvert: 0.3 },
+  { distance: 265, hauteur: 16, graine: 3.9, ouvert: 0.36 },
+  { distance: 128, hauteur: 17, graine: 0.4, ouvert: 0.4 },
+  { distance: 58, hauteur: 16, graine: 2.6, ouvert: 0.5 },
+  { distance: 44, hauteur: 15, graine: 4.4, ouvert: 0.62 },
+]
+
+/** Bandes d'arbres photographiés, debout sur le relief, de la plus lointaine à la plus proche. */
+function rideaux(size: number) {
+  const depart = bord(size)
+  const positions: number[] = [], normales: number[] = [], uv: number[] = [], pieds: number[] = [], indices: number[] = []
+  for (const { distance, hauteur, graine, ouvert } of RIDEAUX) {
+    const rayon = depart + distance
+    const pans = 220
+    const tours = Math.max(1, Math.round(TOUR * rayon / (hauteur * LONGUEUR)))
+    const s = positions.length / 3
+    for (let i = 0; i <= pans; i++) {
+      const a = (i % pans) * TOUR / pans
+      const r = rayon * (1 + 0.05 * onde(a, 3, graine) + 0.025 * onde(a, 8, graine * 3))
+      // Une trouée s'ouvre en descendant peu à peu, comme une haie qui devient buisson.
+      const creux = 0.5 + 0.28 * onde(a, 2, graine * 5) + 0.22 * onde(a, 5, graine * 2)
+      const plein = THREE.MathUtils.smoothstep(creux, ouvert - 0.2, ouvert + 0.12)
+      const h = hauteur * (0.02 + 0.98 * plein) * (0.88 + 0.12 * onde(a, 4, graine * 7))
+      const x = r * Math.cos(a), z = r * Math.sin(a), y = altitude(a, r, depart) - 0.25 - 0.4 * (1 - plein)
+      for (const v of [0, 1]) {
+        positions.push(x, y + v * h, z)
+        normales.push(-Math.cos(a), 0, -Math.sin(a))
+        uv.push((graine % 2 < 1 ? 1 : -1) * (i / pans * tours + graine), v)
+        pieds.push(x, y, z)
       }
-      if (!sec && j % (saison === 2 ? 3 : 7) === 0) {
-        const s = 0.0028
-        positions.push(x, h, z, x + s * 2, h + s, z - s * 2, x + s, h + s, z - s * 4)
-        for (let k = 0; k < 3; k++) couleurs.push(teinte.r, teinte.g, teinte.b)
-      }
+      if (i) indices.push(s + 2 * i - 2, s + 2 * i, s + 2 * i - 1, s + 2 * i - 1, s + 2 * i, s + 2 * i + 1)
     }
   }
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
-  geo.setAttribute("color", new THREE.Float32BufferAttribute(couleurs, 3))
-  return geo
+  const g = new THREE.BufferGeometry()
+  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(normales, 3))
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2))
+  g.setIndex(indices)
+  return g
 }
 
+const SOMMET = /* glsl */`
+#include <common>
+varying vec2 vUv;
+varying vec3 vVersPoint;
+varying vec3 vVersJardin;
+varying vec3 vBrume;
+${CIEL}${BRUME}
+void main() {
+	vUv = uv;
+	vec4 monde = modelMatrix * vec4( position, 1.0 );
+	vVersPoint = monde.xyz - cameraPosition;
+	vBrume = brumeVers( vVersPoint );
+	vVersJardin = normal;
+	gl_Position = projectionMatrix * viewMatrix * monde;
+}
+`
+
+const FRAGMENT = /* glsl */`
+#include <common>
+#include <dithering_pars_fragment>
+uniform sampler2D uArbres;
+uniform vec3 uPlein, uVoute, uTeinte, uCielSoleil;
+varying vec2 vUv;
+varying vec3 vVersPoint;
+varying vec3 vVersJardin;
+varying vec3 vBrume;
+${AIR}
+void main() {
+	vec4 photo = texture2D( uArbres, vUv );
+	if ( photo.a < 0.01 ) discard;
+	vec3 couleur = photo.rgb * uTeinte;
+	// Un houppier est rond : sa face tournée vers le jardin, un peu vers le ciel.
+	// La clarté de la photo dit quelles feuilles sortent de la masse.
+	float relief = clamp( dot( photo.rgb, vec3( 3.5, 7.0, 1.5 ) ), 0.0, 1.0 );
+	vec3 n = normalize( vVersJardin + vec3( 0.0, 0.35 + 0.5 * relief, 0.0 ) );
+	float face = dot( n, uCielSoleil );
+	float jour = smoothstep( - 0.25, 1.0, face ) * ( 0.75 + 0.75 * relief );
+	// À contre-jour, seules les feuilles minces du bord laissent passer la lumière.
+	float travers = max( 0.0, - dot( normalize( vVersJardin ), uCielSoleil ) ) * ( 1.0 - photo.a * 0.75 ) * 1.2;
+	couleur *= uPlein * ( 0.95 * jour + travers ) + uVoute * ( 0.55 + 0.45 * vUv.y + 0.35 * relief );
+	gl_FragColor = vec4( mix( couleur, vBrume, epaisseurAir( length( vVersPoint ) ) ), photo.a );
+	#include <tonemapping_fragment>
+	#include <colorspace_fragment>
+	#include <dithering_fragment>
+}
+`
+
+/** Photo de lisière et teinte par saison : les jeunes feuilles sont plus claires et plus jaunes. */
+const PHOTOS = ["hiver", "hiver", "ete", "ete", "ete", "ete", "automne"]
+const TEINTES = [[1, 1, 1], [1.05, 1.02, 0.95], [1.4, 1.5, 0.95], [1.15, 1.25, 0.9], [1, 1, 1], [1.06, 1, 0.92], [1, 1, 1]]
+
+function Lisiere({ size, saison }: { size: number; saison: number }) {
+  const scene = useThree(s => s.scene)
+  const photo = useLoader(THREE.TextureLoader, `/models/ciel/lisiere-${PHOTOS[saison] ?? "ete"}.webp`)
+  const geo = React.useMemo(() => rideaux(size), [size])
+  const matiere = React.useMemo(() => {
+    photo.colorSpace = THREE.SRGBColorSpace
+    photo.wrapS = THREE.RepeatWrapping
+    photo.anisotropy = 4
+    const { uCielDiffus, uCielMie, uCielSoleil, uPlein, uVoute } = atmosphere(scene)
+    return new THREE.ShaderMaterial({
+      uniforms: { uCielDiffus, uCielMie, uCielSoleil, uPlein, uVoute, uArbres: { value: photo }, uTeinte: { value: new THREE.Vector3(...TEINTES[saison] ?? [1, 1, 1]) } },
+      vertexShader: SOMMET, fragmentShader: FRAGMENT,
+      side: THREE.DoubleSide, transparent: true, depthWrite: false, dithering: true, forceSinglePass: true,
+    })
+  }, [photo, scene, saison])
+  React.useEffect(() => () => geo.dispose(), [geo])
+  React.useEffect(() => () => matiere.dispose(), [matiere])
+  // Une seule saison sur la carte graphique : l'image reste en cache et y retourne au besoin.
+  React.useEffect(() => () => photo.dispose(), [photo])
+  return <mesh geometry={geo} material={matiere} renderOrder={-10} frustumCulled={false} />
+}
+
+function Coteaux({ geo }: { geo: THREE.BufferGeometry }) {
+  const scene = useThree(s => s.scene)
+  const photos = usePhotosHerbe()
+  const leger = useThree(s => appareilLeger(s.gl, s.size.width, s.size.height))
+  const matiere = React.useMemo(() => matierePrairie(atmosphere(scene), pre(scene), leger, photos), [scene, leger, photos])
+  React.useEffect(() => () => matiere.dispose(), [matiere])
+  return <mesh geometry={geo} material={matiere} />
+}
+
+/** Le pays autour du jardin : prés vallonnés, bosquets et haies, en mètres. */
 export function Paysage({ size, saison }: { size: number; saison: number }) {
-  const relief = React.useMemo(() => coteaux(saison === 6), [saison])
-  const bois = React.useMemo(() => bosquets(saison), [saison])
-  const branches = React.useMemo(() => ramures(saison), [saison])
-  const pre = React.useMemo(() => fleurs(saison), [saison])
-  React.useEffect(() => () => {
-    relief.dispose()
-    bois.arbres.dispose()
-    bois.contact.dispose()
-    branches.dispose()
-    pre.dispose()
-  }, [relief, bois, branches, pre])
+  const geo = React.useMemo(() => terrain(size), [size])
+  React.useEffect(() => () => geo.dispose(), [geo])
+  const scene = useThree(s => s.scene)
+  React.useLayoutEffect(() => {
+    const { uLisiere } = atmosphere(scene)
+    uLisiere.value = 13 / (bord(size) + 60)
+    return () => { uLisiere.value = 0 }
+  }, [scene, size])
   return (
-    <group scale={size}>
-      <mesh geometry={relief}><meshLambertMaterial vertexColors side={THREE.DoubleSide} /></mesh>
-      <mesh geometry={bois.arbres}>
-        <meshBasicMaterial vertexColors map={branches} side={THREE.DoubleSide} alphaTest={0.35} />
-      </mesh>
-      <mesh geometry={bois.contact}>
-        <meshBasicMaterial vertexColors transparent depthWrite={false} side={THREE.DoubleSide} forceSinglePass />
-      </mesh>
-      <mesh geometry={pre}><meshBasicMaterial vertexColors side={THREE.DoubleSide} /></mesh>
-    </group>
+    <>
+      <Ressource fallback={null}><Coteaux geo={geo} /></Ressource>
+      <Ressource fallback={null}><Lisiere size={size} saison={saison} /></Ressource>
+    </>
   )
 }

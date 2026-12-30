@@ -82,6 +82,28 @@ DELETE FROM double_authentifications
 
 Le Caddyfile (situé dans `/etc/caddy/Caddyfile`) configure le reverse proxy HTTPS vers le port 3000.
 
+## Modèles 3D de plantes
+
+La vue 3D lit ses modèles de plantes sur le même domaine, sous `/dl/plan-3d/modeles/` : un index
+`catalogue.json` et un fichier GLB par étape de pousse. Ils pèsent environ 2 Go et ne sont ni dans
+le dépôt, ni dans l'image Docker. Sans eux, la vue 3D fonctionne avec des formes simplifiées.
+
+Pour les installer, télécharger les archives de la
+[page des versions](https://github.com/GMS64260/gleba/releases), les décompresser toutes dans
+le même dossier, puis servir ce dossier. Avec Caddy, pour `/srv/gleba/dl/plan-3d/modeles/` :
+
+```
+handle /dl/* {
+	root * /srv/gleba
+	file_server
+}
+```
+
+Le nom d'un modèle est l'empreinte de son contenu : une nouvelle version ajoute des fichiers sans
+en remplacer. Déposer les modèles d'abord, et `catalogue.json` en dernier.
+
+Ces modèles sont sous licence CC BY 4.0, distincte de celle du code (voir [COPYRIGHT.md](../COPYRIGHT.md)).
+
 ## Vérification post-déploiement
 
 ```bash

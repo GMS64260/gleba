@@ -9,7 +9,7 @@ const PALIERS = 5
 export const palierFletrissement = (force: number) => Math.round(borner(force) * PALIERS) / PALIERS
 
 /** Premier sommet de l'organe (feuille, tige, fruit) auquel appartient chaque sommet. */
-function organes(index: ArrayLike<number>, n: number): Int32Array {
+export function organes(index: ArrayLike<number>, n: number): Int32Array {
   const racine = new Int32Array(n).map((_, i) => i)
   const trouver = (i: number) => {
     while (racine[i] !== i) i = racine[i] = racine[racine[i]]
@@ -89,7 +89,9 @@ const vec3 = (c: number[]) => `vec3( ${c.map(v => v.toFixed(2)).join(", ")} )`
  * est aussi plus mate.
  */
 export function fanerMateriau(materiau: Material) {
-  materiau.onBeforeCompile = shader => {
+  const avant = materiau.onBeforeCompile, cle = materiau.customProgramCacheKey()
+  materiau.onBeforeCompile = (shader, renderer) => {
+    avant.call(materiau, shader, renderer)
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float fane;\nvarying float vFane;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFane = fane;")
@@ -103,7 +105,7 @@ fanee = mix( fanee, clarte * ${vec3(PAILLE)}, 0.85 * clamp( ( vFane - 0.3 ) / 0.
 diffuseColor.rgb = mix( diffuseColor.rgb, fanee, verdure );`)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 1.0, 0.7 * vFane * verdure );")
   }
-  materiau.customProgramCacheKey = () => "feuillage-fane"
+  materiau.customProgramCacheKey = () => cle + "/fane"
 }
 
 /**

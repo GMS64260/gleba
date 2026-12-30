@@ -6,9 +6,11 @@ import { GERCES, gerces } from "./Gerces"
 export type AspectTerre = Pick<AspectEau, "secheresse" | "humidite">
 
 /** Côté de la photo de terre, en mètres. */
-export const METRES_TERRE = 1.3
+export const METRES_TERRE = 1.7
 /** Teinte de la terre d'une planche, avec ou sans l'état d'eau. */
-export const TEINTE_PLANCHE = "#c6b0a4"
+export const TEINTE_PLANCHE = "#ece6e0"
+/** Moyenne de la photo de terre, une fois teintée : la couleur de secours (sRGB). */
+const TERRE_FRAICHE = "#504132"
 /** Terre poudreuse d'une fin d'été (sRGB). */
 const CROUTE = "#ab9072"
 
@@ -20,7 +22,7 @@ const adoucir = (depart: number, arrivee: number, v: number) => {
 /** Couleur unie quand la photo de terre n'a pas pu être chargée. */
 export function terreUnie({ secheresse, humidite }: AspectTerre) {
   return {
-    color: new THREE.Color("#66432f").lerp(new THREE.Color(CROUTE), 0.85 * adoucir(0.08, 0.92, secheresse)).multiplyScalar(1 - 0.42 * humidite),
+    color: new THREE.Color(TERRE_FRAICHE).lerp(new THREE.Color(CROUTE), 0.85 * adoucir(0.08, 0.92, secheresse)).multiplyScalar(1 - 0.42 * humidite),
     roughness: 1 - 0.5 * humidite,
   }
 }
@@ -56,7 +58,22 @@ float fissure = max(
   ( 1.0 - smoothstep( 0.06, 0.24, plaque.g ) ) * petites * 0.6
 );
 diffuseColor.rgb *= 1.0 - 0.75 * fissure;
-diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.56, 0.58, 0.64 ), humide );
+diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.54, 0.525, 0.52 ), humide );
+`
+
+// À hauteur d'homme, la photo s'étire : on lui superpose sa propre trame, bien
+// plus serrée, pour retrouver le grain des miettes de terre.
+const GRAIN = /* glsl */`
+float pres = 1.0 - smoothstep( 1.5, 9.0, length( vViewPosition ) );
+float miettes = dot( texture2D( map, vMapUv * 4.7 + 0.31 ).rgb, vec3( 0.3, 0.6, 0.1 ) ) / 0.0731;
+diffuseColor.rgb *= mix( 1.0, 0.35 + 0.65 * min( miettes, 2.2 ), 0.75 * pres );
+`
+
+const RELIEF_FIN = /* glsl */`
+vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+mapN.xy *= 0.8;
+mapN.xy += ( texture2D( normalMap, vNormalMapUv * 4.7 + 0.31 ).xy * 2.0 - 1.0 ) * 0.75 * pres;
+normal = normalize( tbn * mapN );
 `
 
 const RUGOSITE = /* glsl */`
@@ -78,12 +95,24 @@ const CONSTANTES = {
   CARREAUX: (METRES_TERRE / GERCES.metres).toFixed(5),
   PIXELS_GERCES: GERCES.pixels.toFixed(1),
   // Clarté moyenne de la terre fraîche : sépare le grain de la photo de sa couleur.
-  CLARTE_TERRE: "0.055",
+  CLARTE_TERRE: "0.059",
+}
+
+/** Terre fraîche ordinaire, calque « Arrosage » éteint. */
+function creerOrdinaire(map: THREE.Texture, normalMap: THREE.Texture) {
+  const materiau = new THREE.MeshStandardMaterial({ map, normalMap, color: TEINTE_PLANCHE, roughness: 1, envMapIntensity: 0.3, vertexColors: true })
+  materiau.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <color_fragment>", "#include <color_fragment>\n" + GRAIN)
+      .replace("#include <normal_fragment_maps>", RELIEF_FIN)
+  }
+  materiau.customProgramCacheKey = () => "terre"
+  return materiau
 }
 
 /** Un seul programme pour toutes les terres : seuls deux réglages changent. */
 function creerMateriau(map: THREE.Texture, normalMap: THREE.Texture, texture: THREE.Texture, { secheresse, humidite }: AspectTerre) {
-  const materiau = new THREE.MeshStandardMaterial({ map, normalMap, color: TEINTE_PLANCHE, roughness: 0.96, vertexColors: true })
+  const materiau = new THREE.MeshStandardMaterial({ map, normalMap, color: TEINTE_PLANCHE, roughness: 1, envMapIntensity: 0.3 + 0.7 * humidite, vertexColors: true })
   Object.assign(materiau.defines!, CONSTANTES)
   const reglages = {
     uGerces: { value: texture }, uSec: { value: secheresse }, uHumide: { value: humidite },
@@ -93,9 +122,9 @@ function creerMateriau(map: THREE.Texture, normalMap: THREE.Texture, texture: TH
     Object.assign(shader.uniforms, reglages)
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\n" + DECLARATIONS)
-      .replace("#include <color_fragment>", "#include <color_fragment>\n" + COULEUR)
+      .replace("#include <color_fragment>", "#include <color_fragment>\n" + GRAIN + COULEUR)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + RUGOSITE)
-      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + RELIEF)
+      .replace("#include <normal_fragment_maps>", RELIEF_FIN + RELIEF)
   }
   materiau.customProgramCacheKey = () => "terre-eau"
   return materiau
@@ -103,10 +132,13 @@ function creerMateriau(map: THREE.Texture, normalMap: THREE.Texture, texture: TH
 
 function creerSols() {
   let texture: THREE.Texture | undefined
+  let ordinaire: THREE.MeshStandardMaterial | undefined
   const materiaux = new Map<string, THREE.MeshStandardMaterial>()
   return {
     /** Deux planches au même état partagent leur matériau. */
-    obtenir(map: THREE.Texture, normalMap: THREE.Texture, { secheresse, humidite }: AspectTerre) {
+    obtenir(map: THREE.Texture, normalMap: THREE.Texture, aspect?: AspectTerre | null) {
+      if (!aspect) return ordinaire ??= creerOrdinaire(map, normalMap)
+      const { secheresse, humidite } = aspect
       const palier = { secheresse: Math.round(secheresse * 25) / 25, humidite: Math.round(humidite * 10) / 10 }
       const cle = `${palier.secheresse}/${palier.humidite}`
       let materiau = materiaux.get(cle)
@@ -119,20 +151,23 @@ function creerSols() {
     liberer() {
       materiaux.forEach(m => m.dispose())
       materiaux.clear()
+      ordinaire?.dispose()
+      ordinaire = undefined
       texture?.dispose()
+      texture = undefined
     },
   }
 }
 
 const Sols = React.createContext<ReturnType<typeof creerSols> | null>(null)
 
-/** Matériaux de terre de la scène, libérés à la sortie. Rien n'est créé tant que le calque « Arrosage » est éteint. */
+/** Matériaux de terre de la scène, libérés à la sortie. La carte des gerces n'est peinte que si le calque « Arrosage » s'allume. */
 export function SolsVivants({ children }: React.PropsWithChildren) {
   const sols = React.useMemo(creerSols, [])
   React.useEffect(() => () => sols.liberer(), [sols])
   return <Sols.Provider value={sols}>{children}</Sols.Provider>
 }
 
-export function useTerreEau(map: THREE.Texture, normalMap: THREE.Texture, aspect: AspectTerre) {
+export function useTerreEau(map: THREE.Texture, normalMap: THREE.Texture, aspect?: AspectTerre | null) {
   return React.useContext(Sols)!.obtenir(map, normalMap, aspect)
 }

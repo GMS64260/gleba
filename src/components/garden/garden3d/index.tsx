@@ -13,17 +13,19 @@ import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
 import type { Garden3DData, Garden3DFond, Planche3D } from "./types"
 import { webglDisponible } from "./webgl"
 
-const Garden3DScene = dynamic(() => import("./Garden3DScene"), {
-  ssr: false,
-  loading: () => (
-    <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-sky-100 to-emerald-50">
+const Garden3DScene = dynamic(() => import("./Garden3DScene"), { ssr: false, loading: () => null })
+
+/** Reste derrière la scène, transparente, jusqu'à sa première image. */
+function Attente() {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-sky-100 to-emerald-50">
       <div className="flex flex-col items-center gap-3 text-emerald-700">
         <div className="h-8 w-8 rounded-full border-2 border-emerald-300 border-t-emerald-600 motion-safe:animate-spin" />
         <p className="text-sm font-medium">Chargement de la vue 3D…</p>
       </div>
     </div>
-  ),
-})
+  )
+}
 
 export interface Garden3DViewProps {
   data: Garden3DData
@@ -47,14 +49,16 @@ export interface Garden3DViewProps {
 
 export function Garden3DView({ onIndisponible, ...props }: Garden3DViewProps) {
   const [disponible, setDisponible] = React.useState(false)
+  const [dessinee, setDessinee] = React.useState(false)
   const prevenir = React.useRef(onIndisponible)
   React.useEffect(() => {
     if (webglDisponible()) setDisponible(true)
     else prevenir.current?.()
   }, [])
   return (
-    <div className="h-full w-full">
-      {disponible && <Garden3DScene {...props} />}
+    <div className="relative h-full w-full">
+      {disponible && !dessinee && <Attente />}
+      {disponible && <div className="relative h-full w-full"><Garden3DScene {...props} onReady={() => setDessinee(true)} /></div>}
     </div>
   )
 }

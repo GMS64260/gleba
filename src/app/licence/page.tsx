@@ -29,6 +29,18 @@ export default function LicencePage() {
             redistribution du logiciel. Toute version modifiée mise à disposition
             via un réseau doit également proposer son code source sous la même licence.
           </p>
+          <p>
+            Les modèles 3D de plantes sont distribués à part, sous{" "}
+            <a
+              href="https://creativecommons.org/licenses/by/4.0/deed.fr"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-emerald-700 underline"
+            >
+              licence CC BY 4.0
+            </a>
+            {" "}: vous pouvez les réutiliser et les modifier, même pour un usage commercial, en citant le projet Gleba.
+          </p>
           <div className="flex flex-wrap gap-3">
             <Button asChild>
               <a

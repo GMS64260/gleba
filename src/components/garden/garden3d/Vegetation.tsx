@@ -1,72 +1,131 @@
 import * as React from "react"
-import { useFrame } from "@react-three/fiber"
+import { useFrame, useThree } from "@react-three/fiber"
 import * as THREE from "three"
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js"
 
 import { saisonArbre } from "./saisons"
 import { nervures } from "./Nervures"
 import { arbre } from "./verger"
-import { placerHaie } from "./haie"
+import { decouperHaie, placerHaie, tailler, type Troncon } from "./haie"
 import { plante } from "./botanique"
 import { fletrir, palierFletrissement } from "./fletrissement"
-import { creerCacheGlb, InstancedGltf, type GltfInstance } from "./GltfModels"
-import { modeleArbre, periodeVariete3D, type Catalogue3D } from "./modeles"
+import { creerCacheGlb, type GltfInstance } from "./GltfModels"
+import { Lot, Regie, type Forme, type Plantation } from "./lots"
+import { estJeune, modeleArbre, modeleHaie, nommerArbre, periodeVariete3D, stadesVoisinsArbre, type Catalogue3D, type Modele3D } from "./modeles"
 import { rnd } from "./procedural"
+import { Rendu } from "./Rendu"
 import type { Arbre3D } from "./types"
-import { Ressource } from "./Ressource"
+
+/** Téléphone ou tablette : moins de mémoire, une carte graphique plus lente et un écran plus petit. */
+const mobile = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches
+/** Un téléphone n'a ni la mémoire ni les pixels qui justifient les images d'origine ; une tablette, si. */
+const petitEcran = () => mobile() && (Math.min(screen.width, screen.height) < 600 || ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4)
+const economiserDonnees = () => (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true
 
 // Géométries partagées à l'échelle de la scène, indépendantes de la date.
 // La sortie de la vue 3D libère les buffers, même après de nombreux zooms.
-function creerCatalogue() {
+function creerFormes() {
   const geometries = new Map<string, THREE.BufferGeometry>()
   const texture = nervures()
-  const glb = creerCacheGlb()
   const actives = new Map<THREE.BufferGeometry, number>()
+  const matiere = (relief: boolean) => new THREE.MeshStandardMaterial({
+    name: "Locale", side: THREE.DoubleSide, vertexColors: true, roughness: 0.76,
+    ...(relief && { map: texture.map, bumpMap: texture.map, bumpScale: 0.003, roughnessMap: texture.roughnessMap }),
+  })
+  const matieres = [matiere(false), matiere(true)]
+
+  // Ne pas conserver les dizaines de stades parcourus par le curseur.
+  function purger() {
+    if (geometries.size <= 72) return
+    for (const [cle, geo] of geometries) {
+      if (!actives.has(geo)) {
+        geometries.delete(cle)
+        geo.dispose()
+      }
+      if (geometries.size <= 56) break
+    }
+  }
+
   return {
-    texture,
-    glb,
-    obtenir(cle: string, creer: () => THREE.BufferGeometry) {
-      let g = geometries.get(cle)
-      if (!g) {
-        g = creer()
-        geometries.set(cle, g)
-      }
-      return g
-    },
-    // Ne pas conserver les dizaines de stades parcourus par le curseur.
-    utiliser(g: THREE.BufferGeometry) {
-      actives.set(g, (actives.get(g) ?? 0) + 1)
-      return () => {
-        const restant = (actives.get(g) ?? 1) - 1
-        if (restant) actives.set(g, restant)
-        else actives.delete(g)
-      }
-    },
-    purger() {
-      if (geometries.size > 72) {
-        for (const [cle, geo] of geometries) {
-          if (!actives.has(geo)) {
-            geometries.delete(cle)
-            geo.dispose()
+    obtenir(cle: string, creer: () => THREE.BufferGeometry): Forme {
+      let geometry = geometries.get(cle)
+      if (!geometry) geometries.set(cle, geometry = creer())
+      const g = geometry
+      return {
+        cle,
+        parts: [{ geometry: g, material: matieres[g.hasAttribute("uv") ? 1 : 0] }],
+        tenir() {
+          actives.set(g, (actives.get(g) ?? 0) + 1)
+          return () => {
+            const restant = (actives.get(g) ?? 1) - 1
+            if (restant) actives.set(g, restant)
+            else actives.delete(g)
+            purger()
           }
-          if (geometries.size <= 56) break
-        }
+        },
       }
     },
     liberer() {
-      glb.liberer()
       geometries.forEach(g => g.dispose())
+      geometries.clear()
+      matieres.forEach(m => m.dispose())
       texture.map.dispose()
       texture.roughnessMap.dispose()
     },
   }
 }
 
-const Catalogue = React.createContext<ReturnType<typeof creerCatalogue> | null>(null)
+interface Serre {
+  formes: ReturnType<typeof creerFormes>
+  cache: ReturnType<typeof creerCacheGlb>
+  regie: Regie
+}
 
-export function Pepiniere({ children }: React.PropsWithChildren) {
-  const catalogue = React.useMemo(creerCatalogue, [])
-  React.useEffect(() => () => catalogue.liberer(), [catalogue])
-  return <Catalogue.Provider value={catalogue}>{children}</Catalogue.Provider>
+const Contexte = React.createContext<Serre | null>(null)
+/** Ce que les haies du plan ont besoin de savoir de la date et du catalogue. */
+const Saison = React.createContext<{ catalogue?: Catalogue3D; semaine: number }>({ semaine: 24 })
+
+/** Règle le détail des plantes juste avant chaque image, une fois la caméra placée. */
+function Regisseur({ regie }: { regie: Regie }) {
+  const invalidate = useThree(state => state.invalidate)
+  React.useEffect(() => regie.brancher(invalidate), [regie, invalidate])
+  useFrame(({ camera, size }) => regie.image(camera, size.height), -0.5)
+  return null
+}
+
+export function Pepiniere({ children, catalogue, semaine = 24 }: React.PropsWithChildren<{ catalogue?: Catalogue3D; semaine?: number }>) {
+  const serre = React.useMemo<Serre>(() => {
+    const petit = mobile()
+    const cache = creerCacheGlb(petit ? { simultanes: 4, reserve: 60e6, alleger: petitEcran() } : {})
+    return { formes: creerFormes(), cache, regie: new Regie(cache, petit ? 350_000 : 1_200_000, economiserDonnees() ? 0 : petit ? 8 : 30) }
+  }, [])
+  React.useEffect(() => () => {
+    serre.cache.liberer()
+    serre.formes.liberer()
+  }, [serre])
+  const saison = React.useMemo(() => ({ catalogue, semaine }), [catalogue, semaine])
+  return (
+    <Contexte.Provider value={serre}>
+      <Regisseur regie={serre.regie} />
+      <Rendu regie={serre.regie} />
+      <Saison.Provider value={saison}>{children}</Saison.Provider>
+    </Contexte.Provider>
+  )
+}
+
+/** Pour savoir, à tout instant, si les plantes visibles sont toutes là. */
+export function useGarnie(): () => boolean {
+  const { regie } = React.useContext(Contexte)!
+  return React.useCallback(() => regie.garnie(), [regie])
+}
+
+/** Un lot suit son plan sur place : ses objets survivent aux changements de date. */
+function LotPlante({ plan }: { plan: Plantation }) {
+  const { regie } = React.useContext(Contexte)!
+  const [lot] = React.useState(() => new Lot())
+  React.useLayoutEffect(() => lot.definir(plan), [lot, plan])
+  React.useEffect(() => regie.ajouter(lot), [regie, lot])
+  return <primitive object={lot.groupe} />
 }
 
 interface LotProps {
@@ -78,112 +137,86 @@ interface LotProps {
   espece?: string
   varianteArbre?: number
   baseY?: number
-  url?: string
-  rapport?: number
+  /** Modèle du catalogue ; la forme locale sert en attendant et à défaut. */
+  modele3D?: Modele3D
+  /** Versions légères des stades voisins, chargées d'avance. */
+  voisins?: string[]
   hauteur?: number
   /** Manque d'eau visible sur le feuillage : 0 (port normal) à 1. Cultures seulement. */
   fletrissement?: number
 }
 
-/** Un seul appel de dessin par lot. Les deux niveaux utilisent les mêmes poses. */
-export function Vegetation({ modele, instances, croissance = 1, fructification = true, saison = 5, espece = "", varianteArbre, baseY = 0, url, rapport, hauteur = 1, fletrissement = 0 }: LotProps) {
-  const groupe = React.useRef<THREE.Group>(null)
-  const [detail, setDetail] = React.useState(false)
-  const ligneux = varianteArbre !== undefined
-  const limites = React.useMemo(() => {
-    const boite = new THREE.Box3()
-    let diametre = 0
-    for (const p of instances) {
-      boite.expandByPoint(new THREE.Vector3(p.x, baseY, p.z))
-      diametre = Math.max(diametre, p.size)
-    }
-    const volume = boite.clone().expandByScalar(diametre)
-    volume.max.y += diametre * 3
-    return { boite, volume, diametre, oeil: new THREE.Vector3(), champ: new THREE.Frustum(), vue: new THREE.Matrix4() }
-  }, [instances, baseY])
-
-  useFrame(({ camera, size }) => {
-    if (!groupe.current) return
-    const { boite, volume, diametre, oeil, champ, vue } = limites
-    groupe.current.worldToLocal(oeil.copy(camera.position))
-    // Hystérésis autour de la taille apparente pour éviter le va-et-vient.
-    const pixels = diametre * size.height / Math.max(0.01, boite.distanceToPoint(oeil))
-    const seuil = ligneux ? 65 : 26
-    // Les lots très denses (ex. semis, longues haies) passent en détail
-    // de plus près pour limiter le coût du zoom.
-    const densite = Math.sqrt(Math.max(1, instances.length / (ligneux ? 10 : 55)))
-    // Ne pas télécharger les modèles situés derrière la caméra lors du zoom.
-    vue.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(groupe.current.matrixWorld)
-    const proche = pixels > seuil * densite * (detail ? 0.82 : 1) && champ.setFromProjectionMatrix(vue).intersectsBox(volume)
-    if (proche !== detail) setDetail(proche)
-  })
-
-  const catalogue = React.useContext(Catalogue)!
+/** Des pieds au même stade. Tous les niveaux de détail utilisent les mêmes poses. */
+export function Vegetation({ modele, instances, croissance = 1, fructification = true, saison = 5, espece = "", varianteArbre, baseY = 0, modele3D, voisins, hauteur = 1, fletrissement = 0 }: LotProps) {
+  const { formes } = React.useContext(Contexte)!
+  const attente = React.useContext(Saison).catalogue === undefined
   const fletri = palierFletrissement(fletrissement)
-  const geometrie = catalogue.obtenir([modele, croissance, fructification, varianteArbre, detail, saison, espece, fletri].join("/"), () =>
-    ligneux ? arbre(modele, varianteArbre, detail, saison, espece) : fletrir(plante(modele, croissance, detail, fructification), fletri))
-
-  React.useLayoutEffect(() => catalogue.utiliser(geometrie), [catalogue, geometrie])
-  React.useEffect(() => catalogue.purger(), [catalogue, geometrie])
-  const mesh = React.useMemo(() => {
-    const texture = geometrie.hasAttribute("uv") ? catalogue.texture : null
-    const mat = new THREE.MeshStandardMaterial({
-      side: THREE.DoubleSide, vertexColors: true, roughness: 0.76,
-      map: texture?.map ?? null, bumpMap: texture?.map ?? null, bumpScale: 0.003,
-      roughnessMap: texture?.roughnessMap ?? null,
-    })
-    const lot = new THREE.InstancedMesh(geometrie, mat, instances.length)
-    lot.castShadow = lot.receiveShadow = true
-    const m = new THREE.Matrix4(), teinte = new THREE.Color()
-    instances.forEach(({ x, z, size, rotY }, i) => {
-      const v = rnd(rotY * 73)
-      m.makeRotationY(rotY).scale(new THREE.Vector3(size, size * hauteur * (0.9 + v * 0.2), size))
-      m.setPosition(x, baseY, z)
-      lot.setMatrixAt(i, m)
-      lot.setColorAt(i, teinte.setRGB(0.84 + v * 0.32, 0.87 + rnd(rotY) * 0.25, 0.74 + v * 0.42))
-    })
-    return lot
-  }, [instances, geometrie, baseY, hauteur, catalogue])
-  React.useEffect(() => () => { mesh.dispose(); mesh.material.dispose() }, [mesh])
-  const local = <primitive object={mesh} />
-  return (
-    <group ref={groupe}>
-      {url && detail ? (
-        <Ressource key={url} fallback={local}>
-          <InstancedGltf cache={catalogue.glb} url={url} instances={instances} baseY={baseY} rapport={rapport} fletri={fletri} fallback={local} />
-        </Ressource>
-      ) : local}
-    </group>
-  )
+  const plan = React.useMemo<Plantation>(() => {
+    const ligneux = varianteArbre !== undefined
+    return {
+      instances, baseY, ligneux, voisins, fletri, attente, modele: modele3D, hauteurForme: hauteur,
+      // Une liane tient à son fil : elle ne penche pas.
+      regulier: modele === "liane",
+      forme: detail => formes.obtenir([modele, croissance, fructification, varianteArbre, detail, saison, espece, fletri].join("/"), () =>
+        ligneux ? arbre(modele, varianteArbre, detail, saison, espece) : fletrir(plante(modele, croissance, detail, fructification), fletri)),
+    }
+  }, [formes, modele, instances, croissance, fructification, saison, espece, varianteArbre, baseY, modele3D, voisins, hauteur, fletri, attente])
+  return <LotPlante plan={plan} />
 }
 
 export function Verger({ arbres, semaine, catalogue }: { arbres: Arbre3D[]; semaine: number; catalogue?: Catalogue3D }) {
   const lots = React.useMemo(() => {
     const groupes = new Map<string, LotProps>()
-    for (const a of arbres) {
-      const varianteArbre = a.id % 3
+    for (const arbre of arbres) {
+      const a = nommerArbre(catalogue, arbre)
       const periode = a.periodeRecolteVariete ?? periodeVariete3D(catalogue, a.especeId || a.espece, a.variete)
       const { saison, espece } = saisonArbre(semaine, { ...a, periodeRecolteVariete: periode })
-      const profil = modeleArbre(catalogue, a, saison, espece)
-      const rapport = profil ? profil.diametre / profil.diametreAdulte : undefined
-      // Éviter qu’un seul arbre proche ne déclenche le niveau fin sur tout le verger.
-      const cle = [a.type, varianteArbre, saison, espece, profil?.url, rapport, Math.floor(a.posX / 18), Math.floor(a.posY / 18)].join("/")
-      const lot = groupes.get(cle) ?? { modele: a.type, varianteArbre, saison, espece, url: profil?.url, rapport, instances: [] as GltfInstance[] }
+      const modele3D = modeleArbre(catalogue, a, saison, espece)
+      // Trois charpentes locales ; un modèle du catalogue n'en a qu'une.
+      const varianteArbre = modele3D ? 1 : a.id % 3
+      // Le lot garde son nom d'une saison à l'autre : l'ancien stade reste affiché
+      // le temps que le suivant arrive. Les secteurs limitent ce que déclenche un arbre proche.
+      const cle = [a.type, varianteArbre, a.especeId || a.espece, a.variete, a.productif !== false, periode?.semaineRecolte, periode?.dureeRecolte,
+        estJeune(catalogue, a), Math.floor(a.posX / 18), Math.floor(a.posY / 18)].join("/")
+      let lot = groupes.get(cle)
+      if (!lot) groupes.set(cle, lot = { modele: a.type, varianteArbre, saison, espece, modele3D, voisins: stadesVoisinsArbre(catalogue, a, saison, espece), instances: [] })
       lot.instances.push({ x: a.posX, z: a.posY, size: Math.max(0.1, a.envergure), rotY: a.type === "liane" ? 0 : rnd(a.id + 5) * Math.PI * 2 })
-      groupes.set(cle, lot)
     }
     return Array.from(groupes)
   }, [arbres, semaine, catalogue])
   return <>{lots.map(([cle, lot]) => <Vegetation key={cle} {...lot} />)}</>
 }
 
-export function Haie({ largeur, longueur, hauteur }: { largeur: number; longueur: number; hauteur: number }) {
-  const { instances, echelle, hauteurRelative } = React.useMemo(
-    () => placerHaie(largeur, longueur, hauteur), [largeur, longueur, hauteur],
-  )
-  return (
-    <group scale={echelle}>
-      <Vegetation modele="haie" varianteArbre={1} instances={instances} hauteur={hauteurRelative} />
-    </group>
-  )
+/** Forme locale d'un tronçon de haie : quelques arbustes serrés, au diamètre unitaire du lot. */
+function haieLocale({ longueur, epaisseur, hauteur }: Troncon, size: number, detail: boolean) {
+  const { instances, echelle, hauteurRelative } = placerHaie(longueur, epaisseur, hauteur)
+  const arbuste = arbre("haie", 1, detail)
+  const pose = new THREE.Matrix4(), etirer = new THREE.Matrix4().makeScale(echelle[0] / size, echelle[1] / size, echelle[2] / size)
+  const plants = instances.map(({ x, z, size: d, rotY }) => arbuste.clone().applyMatrix4(
+    pose.makeRotationY(rotY).scale(new THREE.Vector3(d, d * hauteurRelative, d)).setPosition(x, 0, z).premultiply(etirer)))
+  const haie = mergeGeometries(plants)
+  for (const g of [arbuste, ...plants]) g.dispose()
+  return haie
+}
+
+/** Haie taillée aux dimensions du plan, avec le feuillage d'une essence du catalogue. */
+export function Haie({ largeur, longueur, hauteur, nom }: { largeur: number; longueur: number; hauteur: number; nom?: string | null }) {
+  const { formes } = React.useContext(Contexte)!
+  const { catalogue, semaine } = React.useContext(Saison)
+  const troncons = React.useMemo(() => decouperHaie(largeur, longueur, hauteur), [largeur, longueur, hauteur])
+  const essence = React.useMemo(() => modeleHaie(catalogue, semaine, nom), [catalogue, semaine, nom])
+  const plans = React.useMemo(() => troncons.map(({ troncon, instances }): Plantation => {
+    const { size } = instances[0], cle = Object.values(troncon).join("/")
+    return {
+      instances, baseY: 0, ligneux: true, regulier: true, attente: catalogue === undefined,
+      // Les premiers catalogues n'ont pas de version légère : la haie de loin se tire du même fichier.
+      modele: essence && { ...essence, loin: essence.loin ?? essence.url, diametre: size, hauteur, reference: size },
+      forme: detail => formes.obtenir(["haie", cle, detail].join("/"), () => haieLocale(troncon, size, detail)),
+      tirage: essence && {
+        cle: ["haie", cle, essence.garniture, essence.marcescent].join("/"), triangles: 4000,
+        faire: (m, proche) => tailler(m, { ...essence, ...troncon }, proche),
+      },
+    }
+  }), [troncons, essence, formes, hauteur, catalogue])
+  return <>{plans.map((plan, i) => <LotPlante key={i} plan={plan} />)}</>
 }
