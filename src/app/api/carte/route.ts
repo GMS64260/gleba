@@ -13,6 +13,7 @@ import { createParcelleSchema } from '@/lib/validations/parcelle'
 import { calculateCentroid, calculateSurfaceHa } from '@/lib/geo-utils'
 import { nomCopieParcelle } from '@/lib/geo-duplication'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { estLotApicole } from '@/lib/elevage/produits-ruche'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 // GET /api/carte - Liste des parcelles de l'utilisateur
@@ -67,11 +68,13 @@ export async function GET() {
     const [lots, animauxIndiv] = await Promise.all([
       prisma.lotAnimaux.findMany({
         where: { userId, parcelleGeoId: { not: null }, statut: 'actif' },
-        select: { id: true, nom: true, parcelleGeoId: true, quantiteInitiale: true, quantiteActuelle: true, especeAnimale: { select: { nom: true } } },
+        select: { id: true, nom: true, parcelleGeoId: true, quantiteInitiale: true, quantiteActuelle: true, especeAnimale: { select: { id: true, nom: true, production: true } } },
+        orderBy: { id: 'asc' },
       }),
       prisma.animal.findMany({
         where: { userId, parcelleGeoId: { not: null }, statut: 'actif' },
         select: { id: true, nom: true, identifiant: true, parcelleGeoId: true, lotId: true, especeAnimale: { select: { nom: true } } },
+        orderBy: { id: 'asc' },
       }),
     ])
 
@@ -87,15 +90,18 @@ export async function GET() {
 
     type Agg = {
       totalTetes: number
+      /** Colonies des ruchers : une ruche n'est pas une tête, elle ne pâture pas. */
+      ruches: number
       animauxIndividuels: number
       animaux: Array<{ id: number; nom: string | null; identifiant: string | null; espece: string }>
-      lots: Array<{ id: number; nom: string | null; espece: string; quantiteActuelle: number }>
+      /** `presentes` : sans les fiches du lot posées elles-mêmes sur une parcelle, comptées à part. */
+      lots: Array<{ id: number; nom: string | null; espece: string; quantiteActuelle: number; presentes: number; rucher: boolean }>
       parEspece: Record<string, number>
     }
     const parParcelle = new Map<string, Agg>()
     const ensure = (pid: string): Agg => {
       let a = parParcelle.get(pid)
-      if (!a) { a = { totalTetes: 0, animauxIndividuels: 0, animaux: [], lots: [], parEspece: {} }; parParcelle.set(pid, a) }
+      if (!a) { a = { totalTetes: 0, ruches: 0, animauxIndividuels: 0, animaux: [], lots: [], parEspece: {} }; parParcelle.set(pid, a) }
       return a
     }
     for (const l of lots) {
@@ -103,7 +109,9 @@ export async function GET() {
       const a = ensure(l.parcelleGeoId)
       const effectif = effectifsLots.get(l.id)?.effectifCalcule ?? l.quantiteActuelle
       const tetesDuLot = Math.max(0, effectif - (fichesCarteParLot.get(l.id) ?? 0))
-      a.lots.push({ id: l.id, nom: l.nom, espece: l.especeAnimale.nom, quantiteActuelle: effectif })
+      const rucher = estLotApicole(l)
+      a.lots.push({ id: l.id, nom: l.nom, espece: l.especeAnimale.nom, quantiteActuelle: effectif, presentes: tetesDuLot, rucher })
+      if (rucher) { a.ruches += tetesDuLot; continue }
       a.totalTetes += tetesDuLot
       a.parEspece[l.especeAnimale.nom] = (a.parEspece[l.especeAnimale.nom] ?? 0) + tetesDuLot
     }
@@ -123,6 +131,7 @@ export async function GET() {
         betail: a
           ? {
               totalTetes: a.totalTetes,
+              ruches: a.ruches,
               animauxIndividuels: a.animauxIndividuels,
               animaux: a.animaux,
               lots: a.lots,

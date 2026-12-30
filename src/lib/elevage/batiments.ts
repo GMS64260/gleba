@@ -61,6 +61,31 @@ export interface ElevageDesBatiments {
   animauxHorsLot: number
 }
 
+/** Un lot présent, vu depuis la carte des parcelles. */
+export interface LotDeLaCarte extends LotLoge {
+  parcelleGeoId: string | null
+  batimentId: number | null
+  /** Têtes qui sont là où est le lot, sans ses bêtes placées elles-mêmes sur une parcelle. */
+  presentes: number
+  /** Des ruches, pas des têtes. */
+  rucher: boolean
+}
+
+export interface BatimentDeLaCarte extends Omit<BatimentElevage, 'lots'> {
+  /** Parcelle où le plan pose ce bâtiment ; nulle s'il n'est rattaché à aucune. */
+  parcelleGeoId: string | null
+}
+
+/** Ce que la carte ajoute aux parcelles pour l'éleveur : qui loge où, ce qu'il y a à soigner. */
+export interface ElevageDeLaCarte {
+  lots: LotDeLaCarte[]
+  /** Bêtes placées elles-mêmes sur une parcelle, ou dans aucun lot présent, quand un soin ou un délai les concerne. */
+  betes: Array<{ id: number; nom: string; sansParcelle: boolean } & Pick<LotLoge, 'soins' | 'attentes'>>
+  batiments: BatimentDeLaCarte[]
+  /** Animaux présents sans parcelle et sans lot actif : la carte ne les montre nulle part. */
+  animauxSansParcelle: number
+}
+
 /**
  * Place dans un bâtiment : son emprise sur le plan, divisée par les têtes.
  * Un constat, pas une norme. Entre plusieurs espèces, la moyenne ne dirait rien
@@ -79,6 +104,11 @@ export function occupation({ largeur, longueur, lots }: {
 }
 
 export const direTetes = (n: number) => `${formatNombre(n)} tête${n > 1 ? 's' : ''}`
+export const direRuches = (n: number) => `${formatNombre(n)} ruche${n > 1 ? 's' : ''}`
+
+/** « 71 têtes », « 12 ruches », « 71 têtes et 12 ruches » ; vide quand il n'y a rien. */
+export const direCheptel = ({ tetes, ruches }: { tetes: number; ruches: number }) =>
+  [tetes > 0 && direTetes(tetes), ruches > 0 && direRuches(ruches)].filter(Boolean).join(' et ')
 
 /** Titre d'un choix dans une liste : deux poulaillers se distinguent par leurs mesures. */
 export function intituleBatiment(b: Pick<BatimentElevage, 'nom' | 'largeur' | 'longueur'>): string {

@@ -4,6 +4,7 @@
  * Onglet Animaux - Animaux individuels + Lots en sous-onglets
  */
 
+import { lienCarteElevage } from "@/lib/carte/vue-elevage"
 import { estAbattable } from "@/lib/elevage/abattage-regles"
 import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { versChampNombre } from "@/lib/saisie/nombre"
@@ -2686,7 +2687,7 @@ function LotsSubTab() {
                     <TableCell>{lot.dateArrivee ? jourAffiche(lot.dateArrivee) : '-'}</TableCell>
                     <TableCell>
                       {lot.parcelleGeo ? (
-                        <Link href={`/jardin/carte?parcelle=${lot.parcelleGeo.id}`} className="inline-flex items-center gap-1 text-amber-700 hover:text-amber-900 hover:underline">
+                        <Link href={lienCarteElevage(lot.parcelleGeo.id)} className="inline-flex items-center gap-1 text-amber-700 hover:text-amber-900 hover:underline">
                           <MapIcon className="h-3 w-3" />
                           {lot.parcelleGeo.nom}
                         </Link>

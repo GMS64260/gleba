@@ -9,6 +9,7 @@ import { useMemo, useCallback } from "react"
 import { GeoJSON, Tooltip, Marker } from "react-leaflet"
 import L, { type Layer, type PathOptions, type LeafletMouseEvent } from "leaflet"
 import type { Feature, Geometry } from "geojson"
+import { direCheptel } from "@/lib/elevage/batiments"
 import { formatNombre } from "@/lib/format-utils"
 
 // Couleur par defaut pour les parcelles sans couleur definie
@@ -16,10 +17,13 @@ const DEFAULT_COULEUR = "#4ade80" // vert Tailwind green-400
 
 /** Bétail présent sur une parcelle (renvoyé par /api/carte). */
 export interface BetailParcelle {
+  /** Sans les ruches, comptées à part. */
   totalTetes: number
+  ruches?: number
   animauxIndividuels: number
   animaux: Array<{ id: number; nom: string | null; identifiant: string | null; espece: string }>
-  lots: Array<{ id: number; nom: string | null; espece: string; quantiteActuelle: number }>
+  /** `presentes` : sans les bêtes du lot placées elles-mêmes sur une parcelle. */
+  lots: Array<{ id: number; nom: string | null; espece: string; quantiteActuelle: number; presentes?: number; rucher?: boolean }>
   parEspece: Array<{ espece: string; count: number }>
 }
 
@@ -40,6 +44,26 @@ export interface ParcelleGeoData {
   centroidLat?: number | null
   centroidLng?: number | null
   betail?: BetailParcelle | null
+  /** Ce qui est rattaché à la parcelle sur le plan. */
+  _count?: { planches: number; arbres: number; lotsAnimaux: number; objetsJardin: number }
+}
+
+/**
+ * Pastille d'effectif, centrée sur la parcelle. `iconSize` absent, Leaflet pose
+ * 12 × 12 px par défaut : le texte débordait d'un petit rond, illisible.
+ */
+export function pastilleCheptel(nom: string, effectif: string): L.DivIcon {
+  const cadre = document.createElement("div")
+  // Marge transparente : une cible qu'on touche du doigt.
+  cadre.className = "absolute -translate-x-1/2 -translate-y-1/2 p-2.5"
+  const pastille = document.createElement("span")
+  pastille.className = "block whitespace-nowrap rounded-full border-2 border-craie bg-ocre px-2.5 py-0.5 text-xs font-semibold tabular-nums text-white shadow-md"
+  pastille.textContent = effectif
+  const lecture = document.createElement("span")
+  lecture.className = "sr-only"
+  lecture.textContent = `${nom} : `
+  cadre.append(lecture, pastille)
+  return L.divIcon({ className: "", html: cadre, iconSize: undefined, iconAnchor: [0, 0] })
 }
 
 interface ParcelleLayerProps {
@@ -132,23 +156,12 @@ function ParcelleFeature({
     [onSelect, parcelle]
   )
 
-  // Bétail présent : résumé pour le survol + pastille d'effectif au centroïde.
+  // Bétail présent : résumé pour le survol + pastille d'effectif au centroïde,
+  // affichée en permanence pour « voir son bétail » sans survoler (2026-07-21).
   const betail = parcelle.betail
-  const hasBetail = !!betail && betail.totalTetes > 0
-  const betailResume = hasBetail
-    ? betail!.parEspece.map((e) => `${e.count} ${e.espece}`).join(", ")
-    : ""
-
-  // Pastille (divIcon) affichée en permanence sur les parcelles avec bétail,
-  // pour « voir son bétail » d'un coup d'œil sans survoler (cartographie 2026-07-21).
-  const betailIcon = useMemo(() => {
-    if (!hasBetail) return null
-    return L.divIcon({
-      className: "",
-      html: `<div style="background:#d97706;color:#fff;border:2px solid #fff;border-radius:9999px;padding:1px 8px;font-size:12px;font-weight:700;line-height:1.4;box-shadow:0 1px 3px rgba(0,0,0,.4);white-space:nowrap;">${betail!.totalTetes} têtes</div>`,
-      iconAnchor: [0, 0],
-    })
-  }, [hasBetail, betail])
+  const effectif = betail ? direCheptel({ tetes: betail.totalTetes, ruches: betail.ruches ?? 0 }) : ""
+  const betailResume = betail?.parEspece.map((e) => `${e.count} ${e.espece}`).join(", ") ?? ""
+  const betailIcon = useMemo(() => (effectif ? pastilleCheptel(parcelle.nom, effectif) : null), [effectif, parcelle.nom])
 
   if (!feature) return null
 
@@ -158,7 +171,8 @@ function ParcelleFeature({
   const tooltipContent =
     parcelle.nom +
     (parcelle.surface ? ` - ${formatNombre(parcelle.surface, 2)} ha` : "") +
-    (hasBetail ? ` · ${betail!.totalTetes} têtes (${betailResume})` : "")
+    (effectif ? ` · ${effectif}` : "") +
+    (betailResume ? ` (${betailResume})` : "")
 
   const hasCentroid =
     typeof parcelle.centroidLat === "number" && typeof parcelle.centroidLng === "number"
@@ -173,13 +187,13 @@ function ParcelleFeature({
       >
         <Tooltip sticky>{tooltipContent}</Tooltip>
       </GeoJSON>
-      {hasBetail && hasCentroid && betailIcon && (
+      {hasCentroid && betailIcon && (
         <Marker
           position={[parcelle.centroidLat!, parcelle.centroidLng!]}
           icon={betailIcon}
           eventHandlers={{ click: () => onSelect?.(parcelle) }}
         >
-          <Tooltip direction="top">{`${parcelle.nom} · ${betailResume}`}</Tooltip>
+          <Tooltip direction="top">{`${parcelle.nom} · ${betailResume || effectif}`}</Tooltip>
         </Marker>
       )}
     </>

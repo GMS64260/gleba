@@ -6,6 +6,7 @@
 
 import * as React from "react"
 import { PageEntete, ConteneurPage } from "@/components/shell/PageEntete"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useSession } from "next-auth/react"
@@ -23,7 +24,7 @@ import {
   CalendarDays,
   Dna,
   HeartPulse,
-  Leaf,
+  Loader2,
   Milk,
   PawPrint,
   Shapes,
@@ -33,7 +34,6 @@ import {
   ClipboardCheck,
   Euro,
   MoreHorizontal,
-  Warehouse,
 } from "lucide-react"
 import { ChatPanel } from "@/components/chat/ChatPanel"
 import { CalendrierTab } from "@/components/elevage/CalendrierTab"
@@ -47,16 +47,24 @@ import { RacesTab } from "@/components/elevage/RacesTab"
 import { ReproductionTab } from "@/components/elevage/ReproductionTab"
 import { TourElevage } from "@/components/tours/tour-elevage"
 import { PremiersPasBanner } from "@/components/premiers-pas-banner"
+import { confirmDialog } from "@/lib/global-dialog"
 import { getAvailableYears } from "@/components/year-selector"
 import { useElevageModes } from "@/hooks/use-elevage-modes"
 import { FILIERE_LABELS, type Filiere } from "@/lib/elevage/filiere"
 import { capacites } from "@/lib/elevage/filiere-ui"
 import { FiliereProvider, type FiliereSelection } from "@/lib/elevage/filiere-context"
 
+// Leaflet ne se charge que si l'onglet s'ouvre, et jamais côté serveur.
+const CarteParcelles = dynamic(() => import("@/components/carte/CarteParcelles"), {
+  ssr: false,
+  loading: () => <div className="flex flex-1 items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground motion-reduce:animate-none" aria-label="Chargement de la carte" /></div>,
+})
+
 const TABS = [
   { id: "calendrier", label: "Calendrier", icon: CalendarDays, shortLabel: "Calendrier" },
   { id: "dashboard", label: "Dashboard & Soins", icon: HeartPulse, shortLabel: "Dashboard" },
   { id: "animaux", label: "Animaux & Lots", icon: PawPrint, shortLabel: "Animaux" },
+  { id: "carte", label: "Carte", icon: MapIcon, shortLabel: "Carte" },
   { id: "production", label: "Production", icon: Milk, shortLabel: "Production" },
   { id: "reproduction", label: "Reproduction", icon: Baby, shortLabel: "Repro." },
   { id: "alimentation", label: "Alimentation & Soins", icon: Wheat, shortLabel: "Soins" },
@@ -190,10 +198,26 @@ function ElevageDashboardInner() {
   // est un no-op silencieux en build de production après chargement à froid
   // (même piège que le verger, cmsbu12hb) : la barre d'onglets ne naviguait
   // plus. Passage par updateDashboardSearchParams (History API intégrée).
-  const handleTabChange = React.useCallback((tab: TabId) => {
+  const carteEnAttente = React.useRef(false)
+  const surCarte = activeTab === "carte"
+  const handleTabChange = React.useCallback(async (tab: TabId) => {
+    // Déjà sur la carte : la fiche ouverte et sa place dans l'adresse restent.
+    if (surCarte && tab === "carte") return
+    if (carteEnAttente.current && !(await confirmDialog(
+      "Une saisie de la carte n’est pas enregistrée. La quitter ?",
+      { confirmLabel: "Quitter sans enregistrer", cancelLabel: "Continuer la saisie" },
+    ))) return
     setTabOptimiste(tab)
     updateDashboardSearchParams(parametresOnglet(tab), "push")
+  }, [surCarte])
+
+  // La fiche ouverte sur la carte entre dans l'adresse : revenir d'un lot ou de la 3D la retrouve.
+  const noterFiche = React.useCallback((parcelleId: string | null) => {
+    const params = parametresOnglet("carte")
+    if (parcelleId) params.set("parcelle", parcelleId)
+    updateDashboardSearchParams(params, "replace")
   }, [])
+  const carteElevage = React.useMemo(() => ({ paturage: !hideRente, onFiche: noterFiche, onEnAttente: (enAttente: boolean) => { carteEnAttente.current = enAttente } }), [hideRente, noterFiche])
 
   if (!session) {
     return (
@@ -204,7 +228,11 @@ function ElevageDashboardInner() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 aurora-bg-subtle">
+    // La carte remplit ce qui reste de l'écran : une page qui défile et une carte qui se glisse se disputeraient le doigt.
+    <div
+      className={`bg-slate-50 aurora-bg-subtle ${surCarte ? "-mb-4 flex min-h-[34rem] flex-col lg:mb-0" : "min-h-screen"}`}
+      style={surCarte ? { height: "calc(100dvh - var(--app-header-h, 0px) - var(--navigation-basse-h, 0px))" } : undefined}
+    >
       <div className="fixed inset-0 dot-grid opacity-40 pointer-events-none" aria-hidden="true" />
       {/* Assistant IA */}
       {showChat && (
@@ -247,27 +275,13 @@ function ElevageDashboardInner() {
                   <DropdownMenuItem asChild>
                     <Link href="/elevage/inventaire"><Archive className="h-4 w-4 mr-2 text-amber-600" />Inventaire</Link>
                   </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link href="/elevage/batiments"><Warehouse className="h-4 w-4 mr-2 text-amber-600" />Bâtiments</Link>
-                  </DropdownMenuItem>
-                  {/* Pâturage (UGB/fourrage) et Économie de rente sans objet pour
-                      un atelier compagnie/équin/NAC — masqués (2026-07-25). */}
-                  {!hideRente && (
-                    <DropdownMenuItem asChild>
-                      <Link href="/elevage/paturage"><Leaf className="h-4 w-4 mr-2 text-green-600" />Pâturage</Link>
-                    </DropdownMenuItem>
-                  )}
+                  {/* Bâtiments, Pâturage et Parcelles s'ouvrent depuis l'onglet Carte. Économie de
+                      rente sans objet pour un atelier compagnie/équin/NAC : masquée (2026-07-25). */}
                   {!hideRente && (
                     <DropdownMenuItem asChild>
                       <Link href="/elevage/economie"><Euro className="h-4 w-4 mr-2 text-blue-600" />Économie</Link>
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem asChild>
-                    <Link href="/jardin/carte?usage=elevage"><MapIcon className="h-4 w-4 mr-2 text-amber-600" />Carte</Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link href="/parcelles"><MapIcon className="h-4 w-4 mr-2 text-purple-600" />Parcelles</Link>
-                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => setShowChat((v) => !v)}>
                     <Bot className="h-4 w-4 mr-2 text-amber-600" />Assistant IA
                   </DropdownMenuItem>
@@ -303,7 +317,8 @@ function ElevageDashboardInner() {
           Rangée dédiée sous les onglets — n'apparaît QUE si un mode optionnel
           est actif ; masquée pour un éleveur 100 % rente (UX inchangée). Scope
           tout le module en dessous via FiliereProvider. */}
-      {showFiliereSelector && (
+      {/* La carte montre toutes les bêtes de la ferme : le choix d'un atelier n'y changerait rien. */}
+      {showFiliereSelector && !surCarte && (
         <div className="border-b bg-white/70 backdrop-blur-sm">
           <div className="mx-auto flex w-full max-w-[1600px] items-center gap-1.5 overflow-x-auto px-4 py-1.5 lg:px-6">
             <span className="mr-1 inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
@@ -334,8 +349,13 @@ function ElevageDashboardInner() {
 
       {/* POSTREVIEW Sprint 6 — Tour Shepherd.js Élevage */}
       <TourElevage />
+      {surCarte && (
+        <main className="relative flex min-h-0 flex-1 flex-col">
+          <CarteParcelles parcelleDemandee={searchParams.get("parcelle")} elevage={carteElevage} />
+        </main>
+      )}
       {/* Contenu de l'onglet actif */}
-      <ConteneurPage className="space-y-4 py-6">
+      {!surCarte && <ConteneurPage className="space-y-4 py-6">
         <FiliereProvider value={selectedFiliere}>
         {activeTab === "calendrier" && <PremiersPasBanner module="elevage" />}
         {activeTab === "calendrier" && <CalendrierTab />}
@@ -357,12 +377,12 @@ function ElevageDashboardInner() {
         {activeTab === "especes" && <EspecesTab />}
         {activeTab === "races" && <RacesTab />}
         </FiliereProvider>
-      </ConteneurPage>
+      </ConteneurPage>}
 
       {/* Footer */}
-      <footer className="border-t mt-8 py-4 text-center text-sm text-slate-500">
+      {!surCarte && <footer className="border-t mt-8 py-4 text-center text-sm text-slate-500">
         <p>Gleba v1.1.0</p>
-      </footer>
+      </footer>}
     </div>
   )
 }

@@ -46,27 +46,33 @@ function Attente({ attente }: { attente: AttenteLot }) {
   )
 }
 
-function Lot({ lot }: { lot: LotLoge }) {
-  const attentes = lot.attentes ?? []
+/** Nom du lot, qui mène à sa fiche, espèce et effectif. */
+export function EnteteLot({ lot, effectif = direTetes(lot.tetes) }: { lot: Pick<LotLoge, "id" | "nom" | "espece" | "tetes">; effectif?: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <h3 className="min-w-0 break-words font-medium">
+        <Link href={`/elevage/lots/${lot.id}`} className="inline-flex min-h-6 items-center text-primary underline underline-offset-2 max-md:min-h-11">{lot.nom}</Link>
+        <span className="font-normal text-muted-foreground"> · {lot.espece}</span>
+      </h3>
+      <span className="shrink-0 tabular-nums">{effectif}</span>
+    </div>
+  )
+}
+
+/** Soins à faire et délais d'attente d'un lot ou d'une bête. `rien` : ce qui se dit quand rien n'est noté. */
+export function Suivi({ soins, attentes, rien }: Pick<LotLoge, "soins" | "attentes"> & { rien?: string }) {
   const enveloppe = (bouton: React.ReactNode) => <li className="pt-1">{bouton}</li>
   return (
-    <li className="space-y-2 py-4 first:pt-0 last:pb-0">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="min-w-0 break-words font-medium">
-          <Link href={`/elevage/lots/${lot.id}`} className="inline-flex min-h-6 items-center text-primary underline underline-offset-2 max-md:min-h-11">{lot.nom}</Link>
-          <span className="font-normal text-muted-foreground"> · {lot.espece}</span>
-        </h3>
-        <span className="shrink-0 tabular-nums">{direTetes(lot.tetes)}</span>
-      </div>
-      {lot.soins.length > 0 && (
+    <>
+      {soins.length > 0 && (
         <div className="text-sm">
           <h4 className="font-medium">Soins à faire</h4>
           <ul>
-            <ListeRepliable elements={lot.soins} limite={4} nom="soins" enveloppe={enveloppe}>{(s) => <Soin key={s.id} soin={s} />}</ListeRepliable>
+            <ListeRepliable elements={soins} limite={4} nom="soins" enveloppe={enveloppe}>{(s) => <Soin key={s.id} soin={s} />}</ListeRepliable>
           </ul>
         </div>
       )}
-      {attentes.length > 0 && (
+      {attentes && attentes.length > 0 && (
         <div className="text-sm">
           <h4 className="font-medium">Délais d’attente : remise en vente le</h4>
           <ul>
@@ -74,11 +80,20 @@ function Lot({ lot }: { lot: LotLoge }) {
           </ul>
         </div>
       )}
-      {lot.soins.length + attentes.length === 0 && (
+      {rien && soins.length + (attentes?.length ?? 0) === 0 && (
         <p className="text-sm text-muted-foreground">
-          Rien de noté pour ce lot : aucun soin à faire d’ici {HORIZON_SOINS_A_PLANIFIER_J} jours{lot.attentes && ", aucun délai d’attente"}.
+          {rien} : aucun soin à faire d’ici {HORIZON_SOINS_A_PLANIFIER_J} jours{attentes && ", aucun délai d’attente"}.
         </p>
       )}
+    </>
+  )
+}
+
+function Lot({ lot }: { lot: LotLoge }) {
+  return (
+    <li className="space-y-2 py-4 first:pt-0 last:pb-0">
+      <EnteteLot lot={lot} />
+      <Suivi soins={lot.soins} attentes={lot.attentes} rien="Rien de noté pour ce lot" />
     </li>
   )
 }

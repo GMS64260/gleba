@@ -4,21 +4,9 @@ import { Crosshair, Map } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { formatNombre } from "@/lib/format-utils"
-
-interface ParcelleGeoData {
-  id: string
-  nom: string
-  geometry: string
-  surface?: number | null
-  commune?: string | null
-  section?: string | null
-  numero?: string | null
-  usage?: string | null
-  couleur?: string | null
-  notes?: string | null
-  typeSol?: string | null
-}
+import { formatSurface } from '@/components/parcelles/parcelle-constants'
+import type { ParcelleGeoData } from './ParcelleLayer'
+import { direCheptel } from '@/lib/elevage/batiments'
 
 interface ParcelleListProps {
   parcelles: ParcelleGeoData[]
@@ -28,6 +16,8 @@ interface ParcelleListProps {
   /** Parcelles dont la fiche porte une saisie pas encore enregistrée. */
   aEnregistrer?: readonly string[]
   className?: string
+  /** Sous les parcelles, dans la même zone de défilement. */
+  children?: React.ReactNode
 }
 
 // Labels lisibles pour les usages
@@ -51,13 +41,8 @@ export default function ParcelleList({
   onFlyTo,
   aEnregistrer = [],
   className = '',
+  children,
 }: ParcelleListProps) {
-  // Formater la surface en hectares
-  const formatSurface = (surface: number | null | undefined): string => {
-    if (surface == null) return '--'
-    return `${formatNombre(surface, 2)} ha`
-  }
-
   return (
     <div className={`w-64 bg-white shadow-lg h-full flex flex-col border-r ${className}`}>
       {/* En-tete */}
@@ -81,6 +66,7 @@ export default function ParcelleList({
           ) : (
             parcelles.map((parcelle) => {
               const isSelected = parcelle.id === selectedId
+              const effectif = parcelle.betail ? direCheptel({ tetes: parcelle.betail.totalTetes, ruches: parcelle.betail.ruches ?? 0 }) : ''
               return (
                 <Card
                   key={parcelle.id}
@@ -109,15 +95,17 @@ export default function ParcelleList({
                         </button>
                       </div>
 
+                      {effectif && <p className="ml-5 mt-1 text-sm font-medium tabular-nums">{effectif}</p>}
+
                       {/* Surface */}
                       <p className="text-xs text-muted-foreground mt-1 ml-5">
-                        {formatSurface(parcelle.surface)}
+                        {formatSurface(parcelle.surface ?? null)}
                       </p>
 
                       {/* Usage */}
                       {parcelle.usage && (
                         <p className="text-xs text-muted-foreground ml-5">
-                          {USAGE_LABELS[parcelle.usage] ?? parcelle.usage}
+                          {parcelle.usage.split(',').map((u) => USAGE_LABELS[u.trim()] ?? u.trim()).join(', ')}
                         </p>
                       )}
                       {aEnregistrer.includes(parcelle.id) && (
@@ -129,7 +117,7 @@ export default function ParcelleList({
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-7 w-7 flex-shrink-0"
+                      className="h-7 w-7 flex-shrink-0 max-md:h-11 max-md:w-11"
                       onClick={(e) => {
                         e.stopPropagation()
                         onFlyTo(parcelle)
@@ -145,6 +133,7 @@ export default function ParcelleList({
             })
           )}
         </div>
+        {children}
       </ScrollArea>
     </div>
   )

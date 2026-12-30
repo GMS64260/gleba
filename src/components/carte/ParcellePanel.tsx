@@ -1,11 +1,10 @@
 "use client"
 
-import { jourLocalISO } from '@/lib/jour-civil'
 import { lectureRatee } from '@/hooks/use-listes-de-choix'
 import { formatSurface as formatSurfaceParcelle } from '@/components/parcelles/parcelle-constants'
-import { useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { X, Save, Trash2, Camera, Loader2, ExternalLink, MoveRight, Copy } from 'lucide-react'
+import { X, Save, Trash2, Camera, Loader2, ExternalLink, Copy, ChevronDown, Move, Pencil } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -26,28 +25,13 @@ import {
 // Options de type de sol partagées avec le formulaire /parcelles.
 import { TYPE_SOL_OPTIONS } from '@/components/parcelles/parcelle-constants'
 import { champsParcelle, saisieModifiee, type ChampsParcelle } from './brouillon-parcelle'
-import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
-
-interface ParcelleGeoData {
-  id: string
-  nom: string
-  geometry: string
-  surface?: number | null
-  commune?: string | null
-  section?: string | null
-  numero?: string | null
-  usage?: string | null
-  couleur?: string | null
-  notes?: string | null
-  typeSol?: string | null
-  betail?: {
-    totalTetes: number
-    animauxIndividuels: number
-    animaux: Array<{ id: number; nom: string | null; identifiant: string | null; espece: string }>
-    lots: Array<{ id: number; nom: string | null; espece: string; quantiteActuelle: number }>
-    parEspece: Array<{ espece: string; count: number }>
-  } | null
-}
+import { DeplacerCheptel, type CibleDeplacement } from './DeplacerCheptel'
+import { FicheElevageParcelle, type LectureElevage } from './FicheElevageParcelle'
+import type { ParcelleGeoData } from './ParcelleLayer'
+import { direEffectif } from '@/lib/carte/vue-elevage'
+import { direCheptel } from '@/lib/elevage/batiments'
+import { nomAnimal, nomLot } from '@/lib/elevage/cible'
+import { usePeutEcrire, ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 
 interface ParcellePanelProps {
   parcelle: ParcelleGeoData | null
@@ -64,7 +48,12 @@ interface ParcellePanelProps {
   onDuplicate?: (id: string) => void
   onClose: () => void
   parcelles: Array<{ id: string; nom: string }>
-  onMovementComplete: (destinationId: string) => void | Promise<void>
+  onMovementComplete: (destinationId: string, type: CibleDeplacement['type']) => void | Promise<void>
+  /** Vue de l'éleveur : les animaux d'abord, les champs de la parcelle repliés dessous. */
+  elevage?: LectureElevage
+  /** Outils de tracé, dans la fiche de l'éleveur : dans la barre de la carte, « Déplacer » se lirait « déplacer mes bêtes ». */
+  onModifierTrace?: () => void
+  onDeplacerTrace?: () => void
 }
 
 // Options pour le champ usage
@@ -77,6 +66,34 @@ const USAGE_OPTIONS = [
   { value: 'autre', label: 'Autre' },
 ]
 
+
+/** Les champs de la parcelle, repliés sous les animaux. Une saisie en attente les garde ouverts : elle resterait sinon invisible. */
+function ChampsReplies({ ouverts, children }: { ouverts: boolean; children: ReactNode }) {
+  const [deplies, setDeplies] = useState(ouverts)
+  const contenu = useId()
+  const peutEcrire = usePeutEcrire()
+  // Une saisie effacée à la main ne replie pas la section sous les doigts.
+  useEffect(() => { if (ouverts) setDeplies(true) }, [ouverts])
+  const visibles = deplies || ouverts
+  return (
+    <div className="border-t border-lin">
+      <h3>
+        <button
+          type="button"
+          aria-expanded={visibles}
+          aria-controls={contenu}
+          disabled={ouverts}
+          onClick={() => setDeplies(!deplies)}
+          className="flex min-h-12 w-full items-center justify-between gap-3 px-4 text-left font-medium hover:bg-lin-doux focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span>{peutEcrire ? 'Modifier la parcelle' : 'Détails de la parcelle'}<span className="block text-sm font-normal text-muted-foreground">{peutEcrire && 'Tracé, '}{peutEcrire ? 'nom' : 'Nom'}, usage, sol, couleur, notes</span></span>
+          {!ouverts && <ChevronDown className={`h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none ${visibles ? 'rotate-180' : ''}`} aria-hidden />}
+        </button>
+      </h3>
+      <div id={contenu} hidden={!visibles}>{children}</div>
+    </div>
+  )
+}
 
 /**
  * Panneau lateral droit pour afficher et editer les proprietes d'une parcelle.
@@ -96,19 +113,22 @@ export default function ParcellePanel({
   onClose,
   parcelles,
   onMovementComplete,
+  elevage,
+  onModifierTrace,
+  onDeplacerTrace,
 }: ParcellePanelProps) {
+  const peutEcrire = usePeutEcrire()
   const { nom, usages, typeSol, couleur, notes } = { ...champsParcelle(parcelle), ...saisie }
-  const [movingSubject, setMovingSubject] = useState<{ type: 'lot' | 'animal'; id: number } | null>(null)
-  const [destinationId, setDestinationId] = useState('')
-  const [isMoving, setIsMoving] = useState(false)
-  const [movementError, setMovementError] = useState('')
 
   // Determiner si le panneau est visible
   const isVisible = parcelle !== null || (isCreating && newGeometry !== null)
   if (!isVisible) return null
 
   const isEditMode = parcelle !== null
-  const titre = isEditMode ? 'Modifier la parcelle' : 'Nouvelle parcelle'
+  // En création, il n'y a pas encore d'animaux : le formulaire seul, comme sur la carte du jardin.
+  const vueElevage = isEditMode ? elevage : undefined
+  const titre = vueElevage ? parcelle!.nom : isEditMode ? 'Modifier la parcelle' : 'Nouvelle parcelle'
+  const cheptel = direCheptel({ tetes: parcelle?.betail?.totalTetes ?? 0, ruches: parcelle?.betail?.ruches ?? 0 })
 
   // Formater la surface en hectares
   const formatSurface = (surface: number | null | undefined): string => {
@@ -147,49 +167,17 @@ export default function ParcellePanel({
     }
   }
 
-  const handleMoveLot = async () => {
-    if (!parcelle || !movingSubject || !destinationId) return
-    setIsMoving(true)
-    setMovementError('')
-    try {
-      const response = await fetch('/api/elevage/mouvements-cheptel', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          [movingSubject.type === 'lot' ? 'lotId' : 'animalId']: movingSubject.id,
-          parcelleAvantId: parcelle.id,
-          parcelleApresId: destinationId,
-          date: jourLocalISO(new Date()),
-          motif: 'Changement de parcelle depuis la cartographie',
-        }),
-      })
-      if (!response.ok) {
-        const body = await response.json().catch(() => null)
-        throw new Error(body?.error || 'Impossible de déplacer ce lot')
-      }
-      setMovingSubject(null)
-      setDestinationId('')
-      await onMovementComplete(destinationId)
-    } catch (error) {
-      setMovementError(error instanceof Error ? error.message : 'Impossible de déplacer ce lot')
-    } finally {
-      setIsMoving(false)
-    }
-  }
-
-  return (
-    <div className="w-full md:w-80 bg-white shadow-lg h-full overflow-y-auto border-l flex flex-col">
-      {/* En-tete */}
-      <div className="flex items-center justify-between p-4 border-b">
-        <h2 className="text-lg font-semibold text-slate-900">{titre}</h2>
-        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Fermer la fiche" title="Fermer la fiche">
-          <X className="h-4 w-4" />
-        </Button>
-      </div>
-
+  const champs = (
       <ZoneSaisie classeAvis="mx-4 mt-4">
       {/* Contenu du formulaire */}
       <div className="flex-1 p-4 space-y-4">
+        {vueElevage && peutEcrire && (
+          <div className="grid gap-2">
+            <Button type="button" variant="outline" className="min-h-11" onClick={onModifierTrace}><Pencil className="mr-2 h-4 w-4" aria-hidden />Modifier le tracé</Button>
+            <Button type="button" variant="outline" className="min-h-11" onClick={onDeplacerTrace}><Move className="mr-2 h-4 w-4" aria-hidden />Déplacer la parcelle sur la carte</Button>
+          </div>
+        )}
+
         {/* Nom (obligatoire) */}
         <div className="space-y-2">
           <Label htmlFor="parcelle-nom">Nom *</Label>
@@ -308,11 +296,11 @@ export default function ParcellePanel({
           </div>
         )}
 
-        {/* Bétail présent (cartographie élevage 2026-07-21) */}
-        {isEditMode && parcelle?.betail && parcelle.betail.totalTetes > 0 && (
+        {/* Bétail présent (cartographie élevage 2026-07-21). L'éleveur le lit en tête de fiche. */}
+        {!vueElevage && parcelle?.betail && cheptel && (
           <div className="space-y-3 pt-2 border-t">
             <h3 className="text-sm font-medium text-amber-700 uppercase tracking-wide">
-              Bétail présent · {parcelle.betail.totalTetes} têtes
+              Bétail présent · {cheptel}
             </h3>
             <div className="flex flex-wrap gap-1.5">
               {parcelle.betail.parEspece.map((e) => (
@@ -331,42 +319,11 @@ export default function ParcellePanel({
                   <div key={l.id} className="rounded-md border p-2 space-y-2">
                     <div className="flex items-center justify-between gap-2 text-sm">
                       <Link href={`/elevage/lots/${l.id}`} className="min-w-0 truncate hover:underline">
-                        {l.nom || `Lot #${l.id}`}
+                        {nomLot(l)}
                       </Link>
-                      <span className="shrink-0 text-muted-foreground">{l.quantiteActuelle} · {l.espece}</span>
+                      <span className="shrink-0 text-muted-foreground">{direEffectif(l.presentes ?? l.quantiteActuelle, !!l.rucher)} · {l.espece}</span>
                     </div>
-                    {movingSubject?.type === 'lot' && movingSubject.id === l.id ? (
-                      <div className="space-y-2">
-                        <Label htmlFor={`destination-${l.id}`} className="text-xs">Parcelle de destination</Label>
-                        <Select value={destinationId} onValueChange={setDestinationId}>
-                          <SelectTrigger id={`destination-${l.id}`} className="min-h-11">
-                            <SelectValue placeholder="Choisir une parcelle" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {parcelles.filter((p) => p.id !== parcelle.id).map((p) => (
-                              <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs text-muted-foreground">
-                          Confirmer déplacera tout le lot vers la parcelle choisie.
-                        </p>
-                        {movementError && <p role="alert" className="text-xs text-red-600">{movementError}</p>}
-                        <div className="grid grid-cols-2 gap-2">
-                          <Button type="button" variant="outline" className="min-h-11" onClick={() => { setMovingSubject(null); setDestinationId(''); setMovementError('') }}>
-                            Annuler
-                          </Button>
-                          <Button type="button" className="min-h-11 bg-amber-600 hover:bg-amber-700" disabled={!destinationId || isMoving} onClick={handleMoveLot}>
-                            {isMoving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Confirmer'}
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <Button type="button" variant="outline" className="w-full min-h-11 border-amber-300 text-amber-800" onClick={() => { setMovingSubject({ type: 'lot', id: l.id }); setMovementError('') }} disabled={parcelles.length < 2}>
-                        <MoveRight className="h-4 w-4 mr-2" />
-                        Déplacer vers une autre parcelle
-                      </Button>
-                    )}
+                    <DeplacerCheptel cible={{ type: 'lot', id: l.id, nom: nomLot(l) }} parcelleId={parcelle.id} parcelles={parcelles} onDeplace={onMovementComplete} />
                   </div>
                 ))}
               </div>
@@ -376,28 +333,8 @@ export default function ParcellePanel({
                 <p className="text-xs text-muted-foreground">Animaux individuels</p>
                 {parcelle.betail.animaux.map((animal) => (
                   <div key={animal.id} className="rounded-md border p-2 space-y-2">
-                    <p className="text-sm font-medium">{animal.nom || animal.identifiant || `Animal #${animal.id}`} <span className="font-normal text-muted-foreground">· {animal.espece}</span></p>
-                    {movingSubject?.type === 'animal' && movingSubject.id === animal.id ? (
-                      <div className="space-y-2">
-                        <Label htmlFor={`destination-animal-${animal.id}`} className="text-xs">Parcelle de destination</Label>
-                        <Select value={destinationId} onValueChange={setDestinationId}>
-                          <SelectTrigger id={`destination-animal-${animal.id}`} className="min-h-11"><SelectValue placeholder="Choisir une parcelle" /></SelectTrigger>
-                          <SelectContent>
-                            {parcelles.filter((p) => p.id !== parcelle.id).map((p) => <SelectItem key={p.id} value={p.id}>{p.nom}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs text-muted-foreground">Confirmer déplacera cet animal vers la parcelle choisie.</p>
-                        {movementError && <p role="alert" className="text-xs text-red-600">{movementError}</p>}
-                        <div className="grid grid-cols-2 gap-2">
-                          <Button type="button" variant="outline" className="min-h-11" onClick={() => { setMovingSubject(null); setDestinationId(''); setMovementError('') }}>Annuler</Button>
-                          <Button type="button" className="min-h-11 bg-amber-600 hover:bg-amber-700" disabled={!destinationId || isMoving} onClick={handleMoveLot}>{isMoving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Confirmer'}</Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <Button type="button" variant="outline" className="w-full min-h-11 border-amber-300 text-amber-800" onClick={() => { setMovingSubject({ type: 'animal', id: animal.id }); setMovementError('') }} disabled={parcelles.length < 2}>
-                        <MoveRight className="h-4 w-4 mr-2" />Déplacer vers une autre parcelle
-                      </Button>
-                    )}
+                    <p className="text-sm font-medium">{nomAnimal(animal)} <span className="font-normal text-muted-foreground">· {animal.espece}</span></p>
+                    <DeplacerCheptel cible={{ type: 'animal', id: animal.id, nom: nomAnimal(animal) }} parcelleId={parcelle.id} parcelles={parcelles} onDeplace={onMovementComplete} />
                   </div>
                 ))}
                 <Link href="/elevage?tab=animaux" className="block text-sm text-amber-700 hover:underline">Voir tous les animaux →</Link>
@@ -454,6 +391,27 @@ export default function ParcellePanel({
       {/* Export satellite vers plan 2D */}
       {isEditMode && parcelle && <SatelliteExport geometry={parcelle.geometry} parcelleId={parcelle.id} />}
       </ZoneSaisie>
+  )
+
+  return (
+    <div className={`w-full md:w-80 ${vueElevage ? 'overscroll-contain pb-20 xl:w-96' : ''} bg-white shadow-lg h-full overflow-y-auto border-l flex flex-col`}>
+      {/* En-tete */}
+      <div className={`flex items-center justify-between p-4 border-b ${vueElevage ? 'sticky top-0 z-10 gap-3 bg-white py-2' : ''}`}>
+        <div className="min-w-0">
+          <h2 className="break-words text-lg font-semibold text-slate-900">{titre}</h2>
+          {vueElevage && <p className="text-sm tabular-nums text-muted-foreground">{[cheptel, parcelle!.surface != null && formatSurface(parcelle!.surface)].filter(Boolean).join(' · ')}</p>}
+        </div>
+        <Button variant="ghost" size="icon" className={vueElevage ? 'h-11 w-11 shrink-0' : undefined} onClick={onClose} aria-label="Fermer la fiche" title="Fermer la fiche">
+          <X className="h-4 w-4" />
+        </Button>
+      </div>
+
+      {vueElevage ? (
+        <>
+          <FicheElevageParcelle key={parcelle!.id} parcelle={parcelle!} parcelles={parcelles} lecture={vueElevage} onDeplace={onMovementComplete} />
+          <ChampsReplies key={`champs-${parcelle!.id}`} ouverts={saisieModifiee(parcelle, saisie)}>{champs}</ChampsReplies>
+        </>
+      ) : champs}
     </div>
   )
 }
