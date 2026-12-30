@@ -220,7 +220,7 @@ export default function LotDetailPage() {
             </Card>
 
             {/* Des ruches se posent sur une parcelle, pas dans un bâtiment. */}
-            {lot.statut === "actif" && !estLotApicole(lot) && <BatimentLot lotId={lot.id} nom={lot.nom || `Lot #${lot.id}`} version={version} />}
+            {lot.statut === "actif" && !estLotApicole(lot) && <BatimentLot lotId={lot.id} nom={lot.nom || `Lot #${lot.id}`} version={version} parcelleId={lot.parcelleGeo?.id} />}
 
             <EffectifLot lotId={lot.id} nom={lot.nom || `Lot #${lot.id}`} actif={lot.statut === "actif"} version={version} onChange={() => setVersion((v) => v + 1)} />
 

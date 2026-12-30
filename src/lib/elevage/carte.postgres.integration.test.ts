@@ -50,7 +50,7 @@ describe.skipIf(!active)('carte de l’éleveur', () => {
     expect(lu.lots.map((l) => [l.nom, l.tetes, l.presentes, l.soins.map((s) => s.joursRestants), l.attentes?.map((a) => a.cible)])).toEqual([['Laitières', 12, 11, [-2, 1, 3], ['Noisette']]])
     // « Placée » n'a rien de noté : elle n'encombre pas la réponse.
     expect(lu.betes.map((b) => [b.id, b.soins.map((s) => s.joursRestants), b.attentes?.map((a) => a.traitement)])).toEqual([[noisette.id, [-2, 1], ['Produit fictif']]])
-    expect(lu.animauxSansParcelle).toBe(1)
+    expect(lu.animauxSansParcelle.map((a) => a.nom)).toEqual(['Errante'])
     expect(await surLaCarte()).toEqual([['Grand Pré', 12, 0, ['Laitières 11']], ['Infirmerie', 1, 0, []]])
   })
 
@@ -68,7 +68,7 @@ describe.skipIf(!active)('carte de l’éleveur', () => {
 
     const lu = await elevage()
     expect(lu.betes.map((b) => [b.id, b.nom, b.sansParcelle, b.attentes?.length])).toEqual([[presente.id, 'Présente', false, 1], [duJour.id, 'Du jour', false, 1], [errante.id, 'Errante', true, 1], [restee.id, 'Restée', true, 1]])
-    expect(lu.animauxSansParcelle).toBe(2)
+    expect(lu.animauxSansParcelle.map((a) => a.nom)).toEqual(['Errante', 'Restée'])
     expect(lu.lots.map((l) => [l.nom, l.attentes?.length])).toEqual([['Laitières', 1]])
   })
 

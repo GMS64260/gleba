@@ -128,6 +128,8 @@
 | POST | `/api/elevage/lots` | Créer lot |
 | PUT | `/api/elevage/lots/[id]/batiment` | Choisir le bâtiment du plan où loge le lot (`batimentId`, ou `null` pour le retirer) |
 | GET | `/api/elevage/batiments` | Bâtiments du plan et lots logés : têtes, soins à faire, délais d'attente ; lots sans bâtiment |
+| POST | `/api/elevage/batiments` | Poser un bâtiment sur le plan par ses mesures, à une place libre, et y loger des lots |
+| POST | `/api/elevage/placements` | Placer des lots et des animaux sur une parcelle (`parcelleId`), ou les en retirer (`null`) : tous, ou aucun |
 | GET | `/api/elevage/carte` | Pour la carte des parcelles : soins et délais de chaque lot présent et des bêtes placées seules, bâtiments du plan, animaux sans parcelle |
 | GET | `/api/elevage/soins` | Lister soins (filtres animal/lot/type/fait) |
 | POST | `/api/elevage/soins` | Créer soin |

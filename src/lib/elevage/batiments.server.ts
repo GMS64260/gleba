@@ -104,7 +104,7 @@ export const decrireBatiment = (o: { id: number; nom: string | null; type: strin
   ({ id: o.id, nom: nommerOuvrage(o), type: typeOuvrage(o), largeur: o.largeur, longueur: o.longueur, ouvrable: estOuvrable(o) })
 
 export async function chargerElevageDesBatiments(userId: string, maintenant = new Date()): Promise<ElevageDesBatiments> {
-  const [objets, lotsLus, animauxHorsLot] = await Promise.all([
+  const [objets, lotsLus, animauxHorsLot, parcelles] = await Promise.all([
     prisma.objetJardin.findMany({ where: { userId }, select: { id: true, nom: true, type: true, largeur: true, longueur: true } }),
     prisma.lotAnimaux.findMany({
       where: { userId, statut: 'actif' },
@@ -113,6 +113,7 @@ export async function chargerElevageDesBatiments(userId: string, maintenant = ne
     }),
     // Comme le stock de cheptel : une bête restée active dans un lot terminé n'est dans aucun lot présent.
     prisma.animal.count({ where: { userId, statut: STATUT_ACTIF, OR: [{ lotId: null }, { lot: { statut: { not: 'actif' } } }] } }),
+    prisma.parcelleGeo.findMany({ where: { userId }, select: { id: true, nom: true }, orderBy: { nom: 'asc' } }),
   ])
   // Des ruches se posent sur une parcelle (Pâturage), pas dans un bâtiment.
   const lots = lotsLus.filter((l) => !estLotApicole(l))
@@ -130,6 +131,7 @@ export async function chargerElevageDesBatiments(userId: string, maintenant = ne
       .sort((a, b) => a.nom.localeCompare(b.nom, 'fr', { numeric: true })),
     sansBatiment: lots.filter((l) => l.batimentId == null).map((l) => resumerLot(l, effectifs)).filter((l) => l.tetes > 0),
     animauxHorsLot,
+    parcelles,
   }
 }
 

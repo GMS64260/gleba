@@ -25,8 +25,9 @@ import {
 // Options de type de sol partagées avec le formulaire /parcelles.
 import { TYPE_SOL_OPTIONS } from '@/components/parcelles/parcelle-constants'
 import { champsParcelle, saisieModifiee, type ChampsParcelle } from './brouillon-parcelle'
-import { DeplacerCheptel, type CibleDeplacement } from './DeplacerCheptel'
+import { DeplacerCheptel } from './DeplacerCheptel'
 import { FicheElevageParcelle, type LectureElevage } from './FicheElevageParcelle'
+import type { ApresPlacement } from './PlacerBetes'
 import type { ParcelleGeoData } from './ParcelleLayer'
 import { direEffectif } from '@/lib/carte/vue-elevage'
 import { direCheptel } from '@/lib/elevage/batiments'
@@ -48,7 +49,9 @@ interface ParcellePanelProps {
   onDuplicate?: (id: string) => void
   onClose: () => void
   parcelles: Array<{ id: string; nom: string }>
-  onMovementComplete: (destinationId: string, type: CibleDeplacement['type']) => void | Promise<void>
+  onMovementComplete: ApresPlacement
+  /** Un bâtiment vient d'être posé sur cette parcelle. */
+  onBatimentAjoute?: () => void | Promise<void>
   /** Vue de l'éleveur : les animaux d'abord, les champs de la parcelle repliés dessous. */
   elevage?: LectureElevage
   /** Outils de tracé, dans la fiche de l'éleveur : dans la barre de la carte, « Déplacer » se lirait « déplacer mes bêtes ». */
@@ -113,6 +116,7 @@ export default function ParcellePanel({
   onClose,
   parcelles,
   onMovementComplete,
+  onBatimentAjoute,
   elevage,
   onModifierTrace,
   onDeplacerTrace,
@@ -334,7 +338,7 @@ export default function ParcellePanel({
                 {parcelle.betail.animaux.map((animal) => (
                   <div key={animal.id} className="rounded-md border p-2 space-y-2">
                     <p className="text-sm font-medium">{nomAnimal(animal)} <span className="font-normal text-muted-foreground">· {animal.espece}</span></p>
-                    <DeplacerCheptel cible={{ type: 'animal', id: animal.id, nom: nomAnimal(animal) }} parcelleId={parcelle.id} parcelles={parcelles} onDeplace={onMovementComplete} />
+                    <DeplacerCheptel cible={{ type: 'animal', id: animal.id, nom: nomAnimal(animal), duLot: animal.duLot }} parcelleId={parcelle.id} parcelles={parcelles} onDeplace={onMovementComplete} />
                   </div>
                 ))}
                 <Link href="/elevage?tab=animaux" className="block text-sm text-amber-700 hover:underline">Voir tous les animaux →</Link>
@@ -394,7 +398,8 @@ export default function ParcellePanel({
   )
 
   return (
-    <div className={`w-full md:w-80 ${vueElevage ? 'overscroll-contain pb-20 xl:w-96' : ''} bg-white shadow-lg h-full overflow-y-auto border-l flex flex-col`}>
+    // `relative` : sans repère ici, les textes pour lecteur d'écran étiraient la carte, qui défilait avec la fiche.
+    <div className={`w-full md:w-80 ${vueElevage ? 'overscroll-contain pb-20 xl:w-96' : ''} relative bg-white shadow-lg h-full overflow-y-auto border-l flex flex-col`}>
       {/* En-tete */}
       <div className={`flex items-center justify-between p-4 border-b ${vueElevage ? 'sticky top-0 z-10 gap-3 bg-white py-2' : ''}`}>
         <div className="min-w-0">
@@ -408,7 +413,7 @@ export default function ParcellePanel({
 
       {vueElevage ? (
         <>
-          <FicheElevageParcelle key={parcelle!.id} parcelle={parcelle!} parcelles={parcelles} lecture={vueElevage} onDeplace={onMovementComplete} />
+          <FicheElevageParcelle key={parcelle!.id} parcelle={parcelle!} parcelles={parcelles} lecture={vueElevage} onDeplace={onMovementComplete} onBatimentAjoute={onBatimentAjoute} />
           <ChampsReplies key={`champs-${parcelle!.id}`} ouverts={saisieModifiee(parcelle, saisie)}>{champs}</ChampsReplies>
         </>
       ) : champs}

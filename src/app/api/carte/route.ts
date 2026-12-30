@@ -73,7 +73,7 @@ export async function GET() {
       }),
       prisma.animal.findMany({
         where: { userId, parcelleGeoId: { not: null }, statut: 'actif' },
-        select: { id: true, nom: true, identifiant: true, parcelleGeoId: true, lotId: true, especeAnimale: { select: { nom: true } } },
+        select: { id: true, nom: true, identifiant: true, parcelleGeoId: true, lotId: true, lot: { select: { statut: true } }, especeAnimale: { select: { nom: true } } },
         orderBy: { id: 'asc' },
       }),
     ])
@@ -93,7 +93,8 @@ export async function GET() {
       /** Colonies des ruchers : une ruche n'est pas une tête, elle ne pâture pas. */
       ruches: number
       animauxIndividuels: number
-      animaux: Array<{ id: number; nom: string | null; identifiant: string | null; espece: string }>
+      /** `duLot` : sans parcelle à elle, la bête se compte de nouveau avec son lot. */
+      animaux: Array<{ id: number; nom: string | null; identifiant: string | null; espece: string; duLot: boolean }>
       /** `presentes` : sans les fiches du lot posées elles-mêmes sur une parcelle, comptées à part. */
       lots: Array<{ id: number; nom: string | null; espece: string; quantiteActuelle: number; presentes: number; rucher: boolean }>
       parEspece: Record<string, number>
@@ -119,7 +120,7 @@ export async function GET() {
       if (!an.parcelleGeoId) continue
       const a = ensure(an.parcelleGeoId)
       a.animauxIndividuels += 1
-      a.animaux.push({ id: an.id, nom: an.nom, identifiant: an.identifiant, espece: an.especeAnimale.nom })
+      a.animaux.push({ id: an.id, nom: an.nom, identifiant: an.identifiant, espece: an.especeAnimale.nom, duLot: an.lot?.statut === 'actif' })
       a.totalTetes += 1
       a.parEspece[an.especeAnimale.nom] = (a.parEspece[an.especeAnimale.nom] ?? 0) + 1
     }

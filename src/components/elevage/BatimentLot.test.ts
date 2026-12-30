@@ -14,17 +14,23 @@ const lot = (id: number, nom: string, tetes: number): LotLoge => ({ id, nom, esp
 const batiment = (id: number, nom: string, lots: LotLoge[] = [], plus: Partial<BatimentElevage> = {}): BatimentElevage =>
   ({ id, nom, type: "batiment", largeur: 8, longueur: 12, ouvrable: true, lots, ...plus })
 const fetchMock = vi.fn<typeof fetch>()
-let batiments: BatimentElevage[], refus: { statut: number; error: string } | null, panne: boolean
+let batiments: BatimentElevage[], refus: { statut: number; error: string } | null, panne: boolean, parcelles: Array<{ id: string; nom: string }>
 
 beforeEach(() => {
   droit.ecrire = true
   droit.toast.mockClear()
   refus = null
   panne = false
+  parcelles = [{ id: "pre", nom: "Grand Pré" }, { id: "verger", nom: "Verger" }]
   batiments = [batiment(1, "Chèvrerie"), batiment(2, "Tunnel du bas", [], { type: "tunnel" })]
   fetchMock.mockReset().mockImplementation(async (_url, init) => {
     if (panne) throw new TypeError("réseau")
-    if (init?.method !== "PUT") return Response.json({ data: { batiments, sansBatiment: [], animauxHorsLot: 0 } })
+    if (init?.method === "POST") {
+      const { nom, largeur, longueur, lots } = JSON.parse(init.body as string)
+      batiments = [...batiments, batiment(9, nom, lots.map((id: number) => lot(id, "Laitières", 12)), { largeur, longueur })]
+      return Response.json({ data: { id: 9, nom } }, { status: 201 })
+    }
+    if (init?.method !== "PUT") return Response.json({ data: { batiments, sansBatiment: [], animauxHorsLot: 0, parcelles } })
     if (refus) return Response.json({ error: refus.error }, { status: refus.statut })
     const { batimentId } = JSON.parse(init.body as string)
     batiments = batiments.map((b) => ({ ...b, lots: [...b.lots.filter((l) => l.id !== 10), ...(b.id === batimentId ? [lot(10, "Laitières", 12)] : [])] }))
@@ -34,7 +40,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-const afficher = () => render(createElement(BatimentLot, { lotId: 10, nom: "Laitières", version: 0 }))
+const afficher = (parcelleId?: string) => render(createElement(BatimentLot, { lotId: 10, nom: "Laitières", version: 0, parcelleId }))
 const envois = () => fetchMock.mock.calls.filter(([, i]) => i?.method === "PUT").map(([url, i]) => [String(url), JSON.parse(i!.body as string)])
 const texte = () => document.body.textContent!.replace(/\u00a0/g, " ")
 const champ = () => screen.getByLabelText<HTMLSelectElement>("Où loge ce lot ?")
@@ -90,11 +96,35 @@ describe("bâtiment d'un lot, sur sa fiche", () => {
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
-  it("sans bâtiment au plan, mène à celui qu'il faut dessiner", async () => {
+  it("sans bâtiment au plan, s'ajoute par ses mesures, là où est le lot, et le lot y loge", async () => {
     batiments = []
+    afficher("pre")
+    fireEvent.click(await screen.findByRole("button", { name: "Ajouter un bâtiment" }))
+    // Celle du lot est proposée, sans être imposée : un lot au pré peut loger à la ferme.
+    expect(screen.getByLabelText<HTMLSelectElement>("Parcelle").value).toBe("pre")
+    expect(screen.getByRole("link", { name: "Le dessiner plutôt sur le plan" }).getAttribute("href")).toBe("/jardin?ajouter=batiment")
+    fireEvent.change(screen.getByLabelText(/^Nom/), { target: { value: "Bergerie" } })
+    fireEvent.change(screen.getByLabelText("Largeur (m)"), { target: { value: "6" } })
+    fireEvent.change(screen.getByLabelText("Longueur (m)"), { target: { value: "8" } })
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter et y loger Laitières" }))
+    await waitFor(() => expect(texte()).toContain("12 têtes sur 48 m² au sol, soit 4 m² par tête"))
+    const [url, init] = fetchMock.mock.calls.find(([, i]) => i?.method === "POST")!
+    expect([url, JSON.parse(init!.body as string)]).toEqual(["/api/elevage/batiments", { nom: "Bergerie", type: "batiment", largeur: 6, longueur: 8, parcelleId: "pre", lots: [10] }])
+  })
+
+  it("s'ajoute aussi quand la liste ne le contient pas, et la saisie survit à une coupure", async () => {
     afficher()
-    expect((await screen.findByRole("link", { name: "Dessiner un bâtiment sur le plan" })).getAttribute("href")).toBe("/jardin?ajouter=batiment")
-    expect(screen.queryByRole("button")).toBeNull()
+    fireEvent.click(await screen.findByRole("button", { name: "Choisir un bâtiment" }))
+    fireEvent.click(screen.getByRole("button", { name: "Il manque un bâtiment ? L’ajouter" }))
+    fireEvent.change(screen.getByLabelText("Largeur (m)"), { target: { value: "3" } })
+    fireEvent.change(screen.getByLabelText("Longueur (m)"), { target: { value: "4" } })
+    fireEvent.change(screen.getByLabelText("Parcelle"), { target: { value: "aucune" } })
+    panne = true
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter et y loger Laitières" }))
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^Pas de connexion/)
+    expect(screen.getByLabelText<HTMLInputElement>("Largeur (m)").value).toBe("3")
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Choisir un bâtiment" })))
   })
 
   it("en consultation, se lit sans se changer", async () => {
@@ -107,7 +137,7 @@ describe("bâtiment d'un lot, sur sa fiche", () => {
     batiments = []
     afficher()
     await waitFor(() => expect(texte()).toContain("Aucun bâtiment sur votre plan"))
-    expect(screen.queryByRole("link", { name: /Dessiner/ })).toBeNull()
+    expect(screen.queryByRole("button")).toBeNull()
   })
 
   it("une lecture en échec ne passe pas pour un plan vide", async () => {

@@ -37,7 +37,7 @@ beforeEach(() => {
       soins: [{ id: "s1", libelle: "Parage onglons", cible: null, joursRestants: -2 }],
       attentes: [{ id: "a1", cible: "Cannelle · FR-1", traitement: "Produit fictif", lait: "2026-06-14T22:00:00.000Z", oeufs: null, viande: null }],
     })]), batiment(2, "Hangar", "batiment"), batiment(3, "Tunnel", "tunnel")],
-    sansBatiment: [lot(11, "Chevrettes", 5)], animauxHorsLot: 0,
+    sansBatiment: [lot(11, "Chevrettes", 5)], animauxHorsLot: 0, parcelles: [],
   }
   reponseElevage = () => Response.json({ data: elevage })
   Element.prototype.scrollIntoView = vi.fn()
