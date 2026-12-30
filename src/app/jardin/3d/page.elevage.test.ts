@@ -140,7 +140,7 @@ describe("bâtiment sans lot", () => {
 describe("ouverte par une adresse", () => {
   it("montre le bâtiment demandé une fois ses animaux lus, et l'adresse le suit", async () => {
     contexte.recherche = "batiment=1"
-    let repondre = (_: Response) => {}
+    let repondre!: (reponse: Response) => void
     reponseElevage = () => new Promise(resolve => { repondre = resolve })
     await ouvrir()
     // La caméra se cadre à côté de la fiche : elle attend de savoir s'il y en a une.
