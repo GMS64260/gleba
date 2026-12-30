@@ -10,12 +10,12 @@ export function Formules() {
   const complet = FORMULES.complet;
   return (
     <Tableau
-      legende="Ce que comprennent le carnet gratuit et la formule Complet"
+      legende="Ce que comprennent la formule gratuite et la formule Complet"
       serre
-      colonnes={["Fonction", "Carnet gratuit", `Complet, ${complet.prix} € HT par mois`]}
+      colonnes={["Fonction", "Formule gratuite", `Complet, ${complet.prix} € HT par mois`]}
       lignes={[
         ...GRATUIT.inclus.map((nom) => ({ cle: nom, cellules: [nom, "Compris", "Compris"] })),
-        // Première ligne de Complet : « Tout le carnet gratuit », déjà dit au-dessus.
+        // Première ligne de Complet : « Toute la formule gratuite », déjà dit au-dessus.
         ...complet.inclus.slice(1).map((nom) => ({ cle: nom, cellules: [nom, "Non", "Compris"] })),
       ]}
       note={

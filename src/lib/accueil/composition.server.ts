@@ -135,7 +135,7 @@ export async function composerAujourdhui(
   const accesService = await chargerAccesService(userId)
   const maraichageActif = modules.includes("maraichage") && accesService.ateliers.includes("maraichage")
   const elevageActif = modules.includes("elevage") && accesService.ateliers.includes("elevage")
-  // Factures à finir ou impayées : carnet gratuit ; repères financiers : gestion (Complet).
+  // Factures à finir ou impayées : formule gratuite ; repères financiers : gestion (Complet).
   const facturationActive = modules.includes("comptabilite") && accesService.facturation
   const comptaActif = modules.includes("comptabilite") && accesService.gestion
   // Devise courante : la devise déclarée, sinon celle du territoire (même

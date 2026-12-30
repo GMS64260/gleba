@@ -90,7 +90,7 @@ export default function Page() {
         { title: "Garder les soins à jour", description: "Un soin prévu apparaît dans l'agenda ; une fois fait, il rejoint l'historique du cheval." },
       ]}
       limits="Il n'est relié ni au SIRE ni à l'IFCE, ne délivre aucun document officiel, ne suit pas les chaleurs et ne calcule pas de ration pour les chevaux. Il ne produit pas non plus le registre d'élevage des équidés."
-      appel={{ titre: "Entrez votre première jument", texte: "Une saillie, une date, et le poulinage attendu s'affiche. Il entre dans l'agenda quand la gestation est confirmée. Le carnet est gratuit." }}
+      appel={{ titre: "Entrez votre première jument", texte: "Une saillie, une date, et le poulinage attendu s'affiche. Il entre dans l'agenda quand la gestation est confirmée. C'est compris dans la formule gratuite." }}
       faqs={[
         { question: "Quel logiciel pour gérer la reproduction des chevaux ?", answer: "Gleba enregistre saillies, inséminations et transferts d'embryon, calcule la date de poulinage à 330 jours, rappelle le diagnostic et relie le poulain à sa mère (l'étalon se choisit sur la fiche). Il est gratuit pour tenir ce carnet." },
         { question: "Quelle est la durée de gestation d'une jument ?", answer: "Environ onze mois. Gleba compte 330 jours pour une jument, 335 pour une ponette et 365 pour une ânesse. La naissance peut arriver plusieurs jours, voire quelques semaines, autour de cette date." },

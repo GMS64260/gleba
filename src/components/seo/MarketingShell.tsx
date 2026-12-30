@@ -167,7 +167,7 @@ function MarketingFooter() {
         </div>
         <div className="mt-12 flex flex-col gap-3 border-t border-lin pt-6 text-sm text-ardoise lg:flex-row lg:items-center lg:justify-between">
           <p>
-            Carnet gratuit, formule Complet à {FORMULES.complet.prix}&nbsp;€&nbsp;HT par mois. Logiciel libre conçu par{" "}
+            Formule gratuite, ou Complet à {FORMULES.complet.prix}&nbsp;€&nbsp;HT par mois. Logiciel libre conçu par{" "}
             <a href="https://synalto.eu/" className={`underline underline-offset-2 hover:text-encre ${FOCUS}`}>
               Synalto
             </a>

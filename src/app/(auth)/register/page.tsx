@@ -16,10 +16,10 @@ export const dynamic = "force-dynamic"
 
 export const metadata: Metadata = {
   title: {
-    absolute: "Créer un compte Gleba · carnet gratuit",
+    absolute: "Créer un compte Gleba · formule gratuite",
   },
   description:
-    "Créez votre carnet de ferme gratuit et essayez Complet (assistant IA, météo, boutique, gestion) pendant trois mois, sans carte bancaire. Ensuite, Complet coûte 12 € HT/mois ; le carnet reste gratuit.",
+    "Créez votre compte gratuit et essayez Complet (assistant IA, météo, boutique, gestion) pendant trois mois, sans carte bancaire. Ensuite, Complet coûte 12 € HT/mois ; la formule gratuite reste ouverte.",
   alternates: {
     canonical: "https://gleba.fr/register",
   },

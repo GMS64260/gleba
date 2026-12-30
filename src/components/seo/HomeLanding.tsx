@@ -93,7 +93,7 @@ const FAQS: FAQItem[] = [
   {
     question: "Gleba remplace-t-il un logiciel de comptabilité ?",
     answer:
-      "Non. Les factures sont dans le carnet gratuit ; les dépenses, la TVA et les coûts de production font partie de Complet. Gleba prépare aussi un export FEC, à faire compléter par votre comptable. Il ne produit pas de liasse fiscale et ne remplace pas un expert-comptable.",
+      "Non. Les factures sont dans la formule gratuite ; les dépenses, la TVA et les coûts de production font partie de Complet. Gleba prépare aussi un export FEC, à faire compléter par votre comptable. Il ne produit pas de liasse fiscale et ne remplace pas un expert-comptable.",
   },
   {
     question: "Mes données sont-elles à moi ?",

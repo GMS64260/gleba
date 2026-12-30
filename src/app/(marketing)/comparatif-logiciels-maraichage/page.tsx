@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 
 const LIGNES = [
   ["Ouvretaferme", "L'offre Essentiel : ventes, factures, boutiques, caisse, stocks, plan de culture", "120 € HT par an pour la comptabilité et la banque, 300 € pour l'offre la plus complète", "Oui, depuis décembre 2026 (AGPL-3.0). Son éditeur en exclut la comptabilité, la banque, la caisse et la facturation électronique"],
-  ["Gleba", "Le carnet : plan, cultures, verger, élevage, registres, stocks, factures", `${FORMULES.complet.prix} € HT par mois pour l'assistant IA, la météo, la boutique et la gestion ; ${MOIS_ESSAI} mois d'essai`, "Oui (AGPL-3.0), sans l'assistant IA ni la boutique en ligne. S'installe avec Docker Compose"],
+  ["Gleba", "Plan, cultures, verger, élevage, registres, stocks, factures", `${FORMULES.complet.prix} € HT par mois pour l'assistant IA, la météo, la boutique et la gestion ; ${MOIS_ESSAI} mois d'essai`, "Oui (AGPL-3.0), sans l'assistant IA ni la boutique en ligne. S'installe avec Docker Compose"],
   ["PermaTechnics", "Tout, jusqu'à 50 ares cultivés et planifiés", "19,95 € HT par mois jusqu'à 1,5 hectare, 34,95 € au-delà, avec engagement d'un an ; un peu moins au paiement annuel", "Non"],
   ["CropMaker", "Tout, sans compte. À vous d'enregistrer un fichier à chaque séance : le serveur efface tout chaque nuit", "Aucun prix", "Non précisé, pas de code public trouvé"],
   ["LiteFarm", "Tout", "Aucun prix", "Oui (GPL-3.0)"],
@@ -195,7 +195,7 @@ export default function Page() {
         { titre: "Code de Gleba", url: "https://github.com/GMS64260/gleba", editeur: "GitHub" },
       ]}
       faqs={[
-        { question: "Quel logiciel de maraîchage est gratuit ?", answer: "Au 25 décembre 2026 : l'offre Essentiel d'Ouvretaferme, le carnet de Gleba, LiteFarm et CropMaker, sans limite de durée annoncée ; PermaTechnics jusqu'à 50 ares ; farmOS si vous l'installez vous-même. Brinjel propose un essai de trente jours, puis une formule payante." },
+        { question: "Quel logiciel de maraîchage est gratuit ?", answer: "Au 25 décembre 2026 : l'offre Essentiel d'Ouvretaferme, la formule gratuite de Gleba, LiteFarm et CropMaker, sans limite de durée annoncée ; PermaTechnics jusqu'à 50 ares ; farmOS si vous l'installez vous-même. Brinjel propose un essai de trente jours, puis une formule payante." },
         { question: "Quel logiciel de maraîchage est open source ?", answer: "Brinjel (AGPL-3.0), Gleba (AGPL-3.0, hors assistant IA et boutique en ligne), farmOS (GPL-2.0), LiteFarm (GPL-3.0) et, depuis décembre 2026, Ouvretaferme (AGPL-3.0, hors comptabilité, caisse, banque et facturation électronique selon son éditeur)." },
         { question: "Qrop existe-t-il encore ?", answer: "Qrop n'évolue plus : son site présente Brinjel comme son successeur." },
         { question: "Quel logiciel pour une ferme avec maraîchage, verger et élevage ?", answer: "Peu d'outils de maraîchage couvrent aussi le verger et l'élevage. Gleba relie les trois ; farmOS et LiteFarm suivent cultures et animaux ; Elzeard couvre l'arboriculture, sans élevage affiché." },

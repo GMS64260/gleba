@@ -41,7 +41,7 @@ export default function Page() {
           </p>
           <p>
             Il s&apos;adresse aux fermes qui traient de quelques bêtes à quelques dizaines et transforment tout ou partie
-            de leur lait. Le carnet est gratuit. La ferme de démonstration montre une année de traites et de fromages&nbsp;;
+            de leur lait. Ce suivi est gratuit. La ferme de démonstration montre une année de traites et de fromages&nbsp;;
             elle se visite sans compte.
           </p>
         </>

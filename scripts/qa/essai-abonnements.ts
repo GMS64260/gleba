@@ -40,7 +40,7 @@ async function main() {
   assert.equal(premier.essaiFin?.toISOString(), second.essaiFin?.toISOString())
   const complet = await chargerAccesService("qa-complet")
   assert.equal(complet.etat, "actif"); assert.equal(complet.ia, true); assert.equal(complet.gestion, true)
-  // Fin d'essai : retour au carnet gratuit, tous les ateliers et la facturation, sans services de Complet.
+  // Fin d'essai : retour à la formule gratuite, tous les ateliers et la facturation, sans services de Complet.
   const expire = await chargerAccesService("qa-expire")
   assert.equal(expire.etat, "gratuit"); assert.equal(expire.ecriture, true); assert.equal(expire.facturation, true)
   assert.deepEqual(expire.ateliers, ["maraichage", "verger", "elevage"])

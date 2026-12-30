@@ -114,7 +114,7 @@ export default function Page() {
       faqs={[
         { question: "Qu'est-ce qu'un carnet de culture ?", answer: "C'est le document qui retrace chaque culture d'une ferme : ce qui a été semé ou planté, où et quand, les travaux et les apports, puis les récoltes. Il sert à relire la saison, à préparer les rotations et à répondre aux demandes de traçabilité." },
         { question: "Quelle différence avec le registre phytosanitaire ?", answer: "Le registre phytosanitaire ne note que les traitements : produit, numéro d'autorisation, dose, surface. Le carnet de culture couvre toute la vie de la culture." },
-        { question: "Existe-t-il un logiciel de suivi de culture gratuit ?", answer: "Oui. Dans Gleba, le suivi des cultures, des planches, des récoltes et des traitements fait partie du carnet gratuit, sans limite de durée et sans carte bancaire." },
+        { question: "Existe-t-il un logiciel de suivi de culture gratuit ?", answer: "Oui. Dans Gleba, le suivi des cultures, des planches, des récoltes et des traitements fait partie de la formule gratuite, sans limite de durée et sans carte bancaire." },
         { question: "Puis-je imprimer mon carnet de culture ?", answer: "Oui. Le registre de culture s'imprime depuis la page Traçabilité ou s'enregistre en PDF. Le registre phytosanitaire a en plus ses propres exports PDF et CSV." },
         { question: "Gleba suffit-il pour la certification bio ?", answer: "Gleba garde les informations de culture, il ne délivre aucune certification. Vérifiez auprès de votre organisme certificateur ce qu'il exige." },
       ]}

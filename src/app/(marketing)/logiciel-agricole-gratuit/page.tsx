@@ -114,12 +114,12 @@ export default function Page() {
           contenu: (
             <>
               <p>
-                Le carnet est gratuit pour toutes les fermes, sans publicité et sans vente de données. La formule Complet, à{" "}
+                La formule gratuite est ouverte à toutes les fermes, sans publicité et sans vente de données. La formule Complet, à{" "}
                 {FORMULES.complet.prix}&nbsp;€ HT par mois, ajoute l&apos;assistant IA, la météo à la parcelle, la boutique en ligne et la
                 gestion&nbsp;: dépenses, banque, TVA et coûts de production. C&apos;est ainsi que le projet se finance.
               </p>
               <p>
-                À la première connexion, Complet est ouvert {MOIS_ESSAI} mois, sans carte bancaire. Ensuite, le carnet gratuit
+                À la première connexion, Complet est ouvert {MOIS_ESSAI} mois, sans carte bancaire. Ensuite, la formule gratuite
                 continue si vous ne souscrivez pas.
               </p>
               <p>

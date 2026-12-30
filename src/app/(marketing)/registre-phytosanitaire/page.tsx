@@ -129,7 +129,7 @@ export default function Page() {
         { title: "Exporter", description: "Choisissez l'année, puis CSV pour un fichier lisible par un programme ou PDF pour le classeur." },
       ]}
       limits="Il ne vérifie pas qu'un produit est autorisé pour votre culture et n'est pas relié à la base officielle E-Phy. Il n'a pas de case pour le code OEPP : la culture sort avec son nom, ce que l'arrêté accepte. Pour une parcelle déclarée à la PAC, notez à part le numéro d'îlot et de parcelle. Une saisie juste reste de votre responsabilité."
-      appel={{ titre: "Notez le prochain traitement dans Gleba", texte: "Le registre est compris dans le carnet gratuit. Vos traitements restent exportables à tout moment." }}
+      appel={{ titre: "Notez le prochain traitement dans Gleba", texte: "Le registre est compris dans la formule gratuite. Vos traitements restent exportables à tout moment." }}
       faqs={[
         { question: "Le registre phytosanitaire est-il obligatoire en bio ?", answer: "Oui, dès que vous utilisez un produit qui a une autorisation de mise sur le marché, comme une bouillie à base de cuivre ou un soufre. L'arrêté demande d'ailleurs d'indiquer si la culture est conduite en bio. Un purin d'ortie ou une décoction de prêle, en revanche, n'a pas de numéro d'autorisation. Vous pouvez les noter quand même : Gleba ne réclame pas ce numéro." },
         { question: "Que veut dire DAR ?", answer: "DAR veut dire délai avant récolte : le nombre de jours entre le dernier traitement et la récolte. Il figure sur l'étiquette. Sans indication, il est de trois jours." },
