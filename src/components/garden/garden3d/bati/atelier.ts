@@ -1,17 +1,40 @@
 import * as THREE from "three"
+import type { Murs } from "./batiment"
 import { PHOTOS, estPhoto, type NomMatiere, type Teinte } from "./matieres"
 
 export type Point = readonly [number, number, number]
 type Uv = readonly [number, number]
-interface Lot { pos: number[]; nor: number[]; uv: number[]; ton: number[]; ids: number[] }
+interface Lot { pos: number[]; nor: number[]; uv: number[]; ton: number[]; ids: number[]; pieces: number[] }
 export type Lots = { nom: NomMatiere; geo: THREE.BufferGeometry }[]
 
-/** Volume fermé d'un bâtiment, centré : murs de demi-côtés X et Z, hauts de H, sous un toit de pente `tan`. */
-export interface Volume { X: number; Z: number; H: number; tan: number; quart: boolean }
-/** Le point, donné dans le repère de l'ouvrage, est-il à l'intérieur ? */
-export function contient({ X, Z, H, tan, quart }: Volume, p: THREE.Vector3) {
-  const x = Math.abs(quart ? p.z : p.x), z = Math.abs(quart ? p.x : p.z)
-  return x < X && z < Z && p.y < H + (X - x) * tan + 0.15
+/**
+ * Ce que la coupe fait d'une pièce qu'elle atteint : la rogner à son bord, l'ôter
+ * tout entière, ou la garder posée sur ce bord pour en montrer l'épaisseur.
+ */
+export const ROGNEE = 0, ENTIERE = 1, TRANCHE = 2
+
+/**
+ * Volume d'un ouvrage où l'on entre, centré, longueur selon z : murs de demi-côtés
+ * X et Z, hauts de H, sous un ou plusieurs toits. La coupe y lit ce qu'elle ouvre.
+ */
+export interface Volume {
+  X: number
+  Z: number
+  H: number
+  /** Pente des toits et leur débord au-delà des murs. */
+  tan: number
+  debord: number
+  /** Axe et demi-largeur de chaque toit. */
+  toits: readonly { x: number; demi: number }[]
+  /** Section d'un tunnel, d'un pied à l'autre : son film tient lieu de murs et de toit. */
+  arche?: readonly (readonly [number, number])[]
+  /** Hauteur où la coupe arrête les murs qu'elle ouvre. */
+  arase: number
+  /** Murs opaques : une vue qui recule dedans par mégarde ne verrait plus le jardin. */
+  plein: boolean
+  /** Bâtiment : ce que son intérieur reprend de ses murs. */
+  murs?: Murs
+  quart: boolean
 }
 
 export const BLANC: Teinte = [1, 1, 1]
@@ -62,8 +85,13 @@ export class Atelier {
   private graine: number
   /** Quart de tour final : l'ouvrage est étudié avec sa longueur selon z, puis tourné si besoin. */
   quart = false
-  /** Volume clos, transmis avec les géométries. */
+  /** Volume où l'on entre, transmis avec les géométries. */
   volume?: Omit<Volume, "quart">
+  /** Pan de l'enveloppe en cours (`coupe.ts`), et façon de le couper ; 0 : ce qui reste toujours en place. */
+  private enCours = 0
+  private facon = ROGNEE
+  /** Lot et premier sommet de la pièce en cours : ses faces se coupent ensemble. */
+  private piece?: { lot: Lot; debut: number }
   /** Salissures et ombre propre selon la position dans l'ouvrage, avant le quart de tour. */
   patine?: (nom: NomMatiere, x: number, y: number, z: number) => Teinte
 
@@ -90,13 +118,60 @@ export class Atelier {
     this.m = avant
   }
 
+  /** Exécute `f` en rattachant ses pièces à un pan de l'enveloppe. */
+  pan(n: number, f: () => void, facon = ROGNEE) {
+    const avant = [this.enCours, this.facon]
+    this.enCours = n
+    this.facon = facon
+    f()
+    ;[this.enCours, this.facon] = avant
+  }
+
+  /**
+   * Exécute `f` en faisant un seul meuble de tout ce qu'il dessine, adossé au mur
+   * `pan` : la coupe l'ôte dès qu'elle en atteint le haut, sans en laisser les pieds.
+   */
+  meuble(pan: number, f: () => void) {
+    const debuts = new Map([...this.lots].map(([nom, lot]) => [nom, lot.pos.length / 3]))
+    this.pan(0, f)
+    const neufs = [...this.lots].map(([nom, lot]) => ({ lot, debut: debuts.get(nom) ?? 0 })).filter(({ lot, debut }) => lot.pos.length / 3 > debut)
+    let haut = -Infinity
+    for (const { lot, debut } of neufs) for (let i = 3 * debut + 1; i < lot.pos.length; i += 3) haut = Math.max(haut, lot.pos[i])
+    for (const { lot, debut } of neufs) {
+      // Un sommet sans face, à la hauteur du meuble, dit la même chose à chaque matière.
+      lot.pos.push(lot.pos[3 * debut], haut, lot.pos[3 * debut + 2])
+      lot.nor.push(0, 1, 0)
+      lot.uv.push(0, 0)
+      lot.ton.push(1, 1, 1, 1)
+      lot.pieces.push(pan, ENTIERE, debut, lot.pos.length / 3)
+    }
+  }
+
+  /** Les faces dessinées de `debuter` à `finir`, d'une même matière, forment une seule pièce. */
+  private debuter(nom: NomMatiere) {
+    if (!this.enCours) return
+    const lot = this.lot(nom)
+    this.piece = { lot, debut: lot.pos.length / 3 }
+  }
+
+  private finir() {
+    if (!this.piece) return
+    const { lot, debut } = this.piece, fin = lot.pos.length / 3
+    this.piece = undefined
+    if (fin > debut) lot.pieces.push(this.enCours, this.facon, debut, fin)
+  }
+
+  private lot(nom: NomMatiere) {
+    let lot = this.lots.get(nom)
+    if (!lot) this.lots.set(nom, lot = { pos: [], nor: [], uv: [], ton: [], ids: [], pieces: [] })
+    return lot
+  }
+
   get triangles() { return [...this.lots.values()].reduce((n, lot) => n + lot.ids.length / 3, 0) }
 
   /** Polygone convexe, sommets dans le sens direct vu de face. */
   face(nom: NomMatiere, points: readonly Point[], uv: readonly Uv[], tons: Teinte | readonly Teinte[], normales?: Point | readonly Point[], alphas?: readonly number[]) {
-    let lot = this.lots.get(nom)
-    if (!lot) this.lots.set(nom, lot = { pos: [], nor: [], uv: [], ton: [], ids: [] })
-    const base = lot.pos.length / 3, e = this.m.elements
+    const lot = this.lot(nom), base = lot.pos.length / 3, e = this.m.elements
     let commune: Point | undefined
     if (!normales) {
       // Deux arêtes issues du sommet le plus éloigné évitent un sommet doublé.
@@ -119,6 +194,7 @@ export class Atelier {
       lot.ton.push(t[0] * s[0], t[1] * s[1], t[2] * s[2], alphas ? alphas[i] : 1)
     }
     for (let i = 2; i < points.length; i++) lot.ids.push(base, base + i - 1, base + i)
+    if (this.enCours && !this.piece) lot.pieces.push(this.enCours, this.facon, base, base + points.length)
   }
 
   /** UV d'une bande de `largeur` : une planche entière du cliché pour le bois, des mètres sinon. */
@@ -134,6 +210,7 @@ export class Atelier {
   barre(nom: NomMatiere, a: Point, b: Point, largeur: number, epaisseur: number, { teinte = BLANC, vers = [0, 0, 1], sans = "", ecart = 0.13 }: PoseBarre = {}) {
     const d = unitaire(moins(b, a)), long = Math.hypot(...moins(b, a))
     if (long < 1e-6 || largeur <= 0 || epaisseur <= 0) return
+    this.debuter(nom)
     let n = pas(vers, d, -scalaire(vers, d))
     if (Math.hypot(...n) < 1e-4) n = Math.abs(d[1]) > 0.9 ? [0, 0, 1] : pas([0, 1, 0], d, -d[1])
     n = unitaire(n)
@@ -158,12 +235,14 @@ export class Atelier {
       this.face(nom, [coin(b, -1, -1), coin(b, -1, 1), coin(b, 1, 1), coin(b, 1, -1)], uv, f)
       this.face(nom, [coin(a, -1, -1), coin(a, 1, -1), coin(a, 1, 1), coin(a, -1, 1)], uv, f)
     }
+    this.finir()
   }
 
   /** Bloc droit aux arêtes abattues et aux coins irréguliers : pierre d'angle, linteau, couvertine. */
   bloc(nom: NomMatiere, centre: Point, taille: Point, { teinte = BLANC, biseau = 0.012, gauchi = 0, sans = "" }: { teinte?: Teinte; biseau?: number; gauchi?: number; sans?: string } = {}) {
     const demi = taille.map(v => v / 2) as unknown as Point
     if (Math.min(...demi) <= 0) return
+    this.debuter(nom)
     const b = Math.min(biseau, ...demi.map(v => v * 0.45)), k = 1 + (this.alea() - 0.5) * 0.24, u0 = this.alea(), v0 = this.alea()
     const ton: Teinte = [teinte[0] * k, teinte[1] * k, teinte[2] * k * (1 + (this.alea() - 0.5) * 0.08)]
     const metres = estPhoto(nom) ? PHOTOS[nom].metres : [1, 1]
@@ -195,6 +274,7 @@ export class Atelier {
         }
       }
     }
+    this.finir()
   }
 
   /**
@@ -204,6 +284,7 @@ export class Atelier {
   tige(nom: NomMatiere, ligne: readonly Point[], rayon: number | readonly number[], pans: number, { teinte = BLANC, bosse = 0, lisse = false, bouts = true, sommet = 0.75 }: { teinte?: Teinte; bosse?: number; lisse?: boolean; bouts?: boolean; sommet?: number } = {}) {
     const n = ligne.length
     if (n < 2) return
+    this.debuter(nom)
     const forme = Array.from({ length: pans }, () => 1 - this.alea() * bosse), tour = this.alea() * Math.PI
     const ton = nuance(teinte, 1 + (this.alea() - 0.5) * 0.24 * (bosse ? 1 : 0.2))
     const metres = nom === "bois" ? [0.9, 2] : estPhoto(nom) ? PHOTOS[nom].metres : [1, 1]
@@ -231,10 +312,12 @@ export class Atelier {
           lisse ? [bas.points[k].dir, bas.points[l].dir, haut.points[l].dir, haut.points[k].dir] : undefined)
       }
     }
-    if (!bouts) return
-    const uv = forme.map((_, k) => [(colonne + 0.5 + 0.3 * Math.cos(k * 2 * Math.PI / pans)) / 8, v0 + 0.04 * Math.sin(k * 2 * Math.PI / pans)] as const)
-    this.face(nom, anneaux[n - 1].points.map(x => x.q), uv, nuance(ton, sommet))
-    this.face(nom, anneaux[0].points.map(x => x.q).reverse(), uv, nuance(ton, sommet))
+    if (bouts) {
+      const uv = forme.map((_, k) => [(colonne + 0.5 + 0.3 * Math.cos(k * 2 * Math.PI / pans)) / 8, v0 + 0.04 * Math.sin(k * 2 * Math.PI / pans)] as const)
+      this.face(nom, anneaux[n - 1].points.map(x => x.q), uv, nuance(ton, sommet))
+      this.face(nom, anneaux[0].points.map(x => x.q).reverse(), uv, nuance(ton, sommet))
+    }
+    this.finir()
   }
 
   /**
@@ -244,6 +327,7 @@ export class Atelier {
   profil(nom: NomMatiere, section: readonly Uv[], a: Point, b: Point, haut: Point, { teinte = BLANC, lisse = false, ton }: { teinte?: Teinte; lisse?: boolean; ton?: (i: number) => Teinte } = {}) {
     const d = unitaire(moins(b, a)), h = unitaire(pas(haut, d, -scalaire(haut, d))), s = vectoriel(d, h), long = Math.hypot(...moins(b, a))
     if (long < 1e-6) return
+    this.debuter(nom)
     const metres = estPhoto(nom) ? PHOTOS[nom].metres : [1, 1], u0 = this.alea(), v0 = this.alea()
     const en = (p: Point, [x, y]: Uv) => pas(pas(p, s, x), h, y)
     const normale = (i: number): Point => {
@@ -264,6 +348,7 @@ export class Atelier {
         [[u, v0], [u + du, v0], [u + du, v0 + long / metres[1]], [u, v0 + long / metres[1]]], [t1, t2, t2, t1], [n1, n2, n2, n1])
       u += du
     }
+    this.finir()
   }
 
   /** Panneau plan : `x` et `y` donnent les mètres de la photo dans le plan local. */
@@ -287,6 +372,7 @@ export class Atelier {
       geo.setAttribute("color", new THREE.Float32BufferAttribute(lot.ton, 4))
       geo.setIndex(lot.ids)
       if (this.volume) geo.userData.volume = { ...this.volume, quart: this.quart } satisfies Volume
+      if (lot.pieces.length) geo.userData.pieces = lot.pieces
       return { nom, geo }
     })
   }

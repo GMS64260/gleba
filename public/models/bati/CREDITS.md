@@ -2,7 +2,8 @@
 
 Photographies et cartes de la vue 3D du jardin (`/jardin/3d`) : bâtiments, serres,
 tunnels, murs, clôtures, bordures, composteurs. Chargées seulement si l'ouvrage est
-présent dans le jardin. Aucune dépendance réseau à l'exécution.
+présent dans le jardin, et celles des intérieurs quand on y entre. Aucune dépendance
+réseau à l'exécution.
 
 | Fichiers | Source | Auteur |
 | --- | --- | --- |
@@ -13,6 +14,7 @@ présent dans le jardin. Aucune dépendance réseau à l'exécution.
 | `tuile-*.webp` | [Roof 09](https://polyhaven.com/a/roof_09) | Rob Tuytel, Poly Haven |
 | `compost-*.webp` | [Dry Decay Leaves](https://polyhaven.com/a/dry_decay_leaves) | Amal Kumar, Poly Haven |
 | `tole-*.webp`, `film-nor.webp`, `grillage.webp` | créées pour Gleba, calculées par le script | Gleba |
+| `paille-*.webp` | créées pour Gleba, 12 500 brins jetés au hasard et calculés avec Blender | Gleba |
 
 - **Licence** : **CC0 1.0 (domaine public)** pour toutes — https://creativecommons.org/publicdomain/zero/1.0/deed.fr
   et https://polyhaven.com/license. Attribution volontaire.

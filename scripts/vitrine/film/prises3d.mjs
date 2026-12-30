@@ -6,7 +6,8 @@
 // ne rend que ces images : une prise se partage entre plusieurs machines.
 import fs from "node:fs"
 import path from "node:path"
-import { adoucir, EXPOSITION, interpolerCadrage, VUES } from "../../../src/components/vitrine/cadrages.ts"
+import { adoucir } from "../../../src/components/garden/garden3d/cadrage.ts"
+import { EXPOSITION, interpolerCadrage, VUES } from "../../../src/components/vitrine/cadrages.ts"
 import { ouvrirPlateau } from "./plateau.mjs"
 import { ecrireDataUrl } from "./studio.mjs"
 

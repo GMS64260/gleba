@@ -1,5 +1,6 @@
 import { Atelier, BLANC, borner, compter, doux, nuance, poser, repere, type Point } from "./atelier"
 import type { Emprise } from "./batiment"
+import { angle, EST, faitage, NORD, OUEST, SUD, versant } from "./coupe"
 import { carreaux, maconner, type Baie, type Paroi } from "./murs"
 import { bourrelet, solAbri } from "./pied"
 import { colorer, teinter, type Teinte } from "./matieres"
@@ -16,7 +17,7 @@ function vitre(a: Atelier, p: readonly Point[], sale: readonly number[] = p.map(
 }
 
 /** Ce que toutes les chapelles d'une serre partagent. */
-interface Cadre { L: number; H: number; ep: number; y0: number; metal: Teinte; travees: number; porte: number; hp: number }
+interface Cadre { L: number; H: number; ep: number; y0: number; metal: Teinte; travees: number; porte: number; hp: number; rang: number }
 
 const PENTE = 0.47, TAN = Math.tan(PENTE)
 
@@ -57,12 +58,14 @@ export function serre(a: Atelier, { l, p, couleur }: Emprise) {
       x = b.x1
     }
   })
-  const travees = compter(L, W < 1.5 ? 0.6 : 0.74, 1, Math.min(56, Math.floor(130 / nb)))
-  for (let i = 0; i < nb; i++) a.dans(poser((i + 0.5) * w - X, 0, 0), () => chapelle(a, w, i > 0, i < nb - 1, { L, H, ep, y0: muret + (maconne ? 0.045 : 0), metal, travees, porte: i === entree ? porte : 0, hp }))
+  const travees = compter(L, W < 1.5 ? 0.6 : 0.74, 1, Math.min(56, Math.floor(130 / nb))), y0 = muret + (maconne ? 0.045 : 0), axes = Array.from({ length: nb }, (_, i) => (i + 0.5) * w - X)
+  // La coupe garde le muret : il dit où s'arrête la serre.
+  a.volume = { X, Z, H, tan: TAN, debord: 0, toits: axes.map(x => ({ x, demi: w / 2 })), arase: y0, plein: false }
+  axes.forEach((x, i) => a.dans(poser(x, 0, 0), () => chapelle(a, w, i > 0, i < nb - 1, { L, H, ep, y0, metal, travees, porte: i === entree ? porte : 0, hp, rang: i })))
 }
 
 /** Une chapelle : ossature, verre, lucarnes, pignons. `ouest` et `est` disent si une autre la prolonge de ce côté. */
-function chapelle(a: Atelier, W: number, ouest: boolean, est: boolean, { L, H, ep, y0, metal, travees, porte, hp }: Cadre) {
+function chapelle(a: Atelier, W: number, ouest: boolean, est: boolean, { L, H, ep, y0, metal, travees, porte, hp, rang }: Cadre) {
   const X = W / 2, Z = L / 2, tan = TAN, cos = Math.cos(PENTE), sin = Math.sin(PENTE), F = H + X * tan, fin = nuance(metal, 0.96)
   const pas = L / travees, n = 0.022, e = Math.min(0.045, W * 0.04), bx = X - ep / 2, bz = Z - ep / 2
   // Les bouts des petits fers sont toujours pris dans une autre pièce.
@@ -79,24 +82,27 @@ function chapelle(a: Atelier, W: number, ouest: boolean, est: boolean, { L, H, e
       for (const t of [1, -1]) barre([X, y0, t * bz], [X, H, t * bz], ep, e, [0, 0, t], metal)
       continue
     }
+    const mur = s > 0 ? EST : OUEST
     for (let i = 0; i <= travees; i++) {
       const z = -bz + 2 * bz * i / travees, bout = i === 0 || i === travees
-      barre([s * bx, y0, z], [s * bx, H, z], bout ? e * 1.3 : n, bout ? e * 1.3 : e, [s, 0, 0])
+      a.pan(bout ? angle(s, i ? 1 : -1) : mur, () => barre([s * bx, y0, z], [s * bx, H, z], bout ? e * 1.3 : n, bout ? e * 1.3 : e, [s, 0, 0]))
     }
-    if (mi) barre([s * bx, mi, -bz], [s * bx, mi, bz], n, e, [s, 0, 0])
-    // Chéneau et pied.
-    barre([s * bx, H, -Z], [s * bx, H, Z], 0.075, 0.06, [s, 0, 0], metal)
-    barre([s * bx, y0 + 0.014, -bz], [s * bx, y0 + 0.014, bz], 0.03, e, [s, 0, 0])
-    for (let i = 0; i < travees; i++) {
-      const za = -bz + 2 * bz * i / travees, zb = -bz + 2 * bz * (i + 1) / travees, [z1, z2] = s > 0 ? [zb, za] : [za, zb]
-      const etages: [number, number, number, number][] = mi ? [[y0, mi, 0.3, 0.12], [mi, H, 0.12, 0.09]] : [[y0, H, 0.28, 0.1]]
-      for (const [ya, yb, sa, sb] of etages) vitre(a, [[s * bx, ya, z1], [s * bx, ya, z2], [s * bx, yb, z2], [s * bx, yb, z1]], [sa, sa, sb, sb])
-    }
+    a.pan(mur, () => {
+      if (mi) barre([s * bx, mi, -bz], [s * bx, mi, bz], n, e, [s, 0, 0])
+      // Chéneau et pied.
+      barre([s * bx, H, -Z], [s * bx, H, Z], 0.075, 0.06, [s, 0, 0], metal)
+      barre([s * bx, y0 + 0.014, -bz], [s * bx, y0 + 0.014, bz], 0.03, e, [s, 0, 0])
+      for (let i = 0; i < travees; i++) {
+        const za = -bz + 2 * bz * i / travees, zb = -bz + 2 * bz * (i + 1) / travees, [z1, z2] = s > 0 ? [zb, za] : [za, zb]
+        const etages: [number, number, number, number][] = mi ? [[y0, mi, 0.3, 0.12], [mi, H, 0.12, 0.09]] : [[y0, H, 0.28, 0.1]]
+        for (const [ya, yb, sa, sb] of etages) vitre(a, [[s * bx, ya, z1], [s * bx, ya, z2], [s * bx, yb, z2], [s * bx, yb, z1]], [sa, sa, sb, sb])
+      }
+    })
   }
 
   // Toit : chevrons, panne, vitres à recouvrement, une lucarne toutes les quatre travées.
   const R = bx / cos, h = Math.min(1.2, R * 0.5)
-  for (const s of [1, -1]) a.dans(repere([s * bx, H + 0.03, s * bz], [0, 0, -s], [-s * cos, sin, 0]), () => {
+  for (const s of [1, -1]) a.pan(versant(s, rang), () => a.dans(repere([s * bx, H + 0.03, s * bz], [0, 0, -s], [-s * cos, sin, 0]), () => {
     const large = 2 * bz
     for (let i = 0; i <= travees; i++) {
       const x = large * i / travees, bout = i === 0 || i === travees
@@ -122,11 +128,11 @@ function chapelle(a: Atelier, W: number, ouest: boolean, est: boolean, { L, H, e
         if (ouvert > 0.1) a.tige("tole", [[(xa + xb) / 2, R - h, 0.01], [(xa + xb) / 2, R - Math.cos(ouvert) * h, 0.02 + Math.sin(ouvert) * h]], 0.006, 5, { teinte: metal, lisse: true })
       }
     }
-  })
-  barre([0, F + 0.035 - ep * 0.2, -Z], [0, F + 0.035 - ep * 0.2, Z], 0.09, 0.055, [0, 1, 0], metal)
+  }))
+  a.pan(faitage(rang), () => barre([0, F + 0.035 - ep * 0.2, -Z], [0, F + 0.035 - ep * 0.2, Z], 0.09, 0.055, [0, 1, 0], metal))
 
   // Pignons.
-  for (const s of [1, -1]) a.dans(repere([-s * X, 0, s * bz], [s, 0, 0], [0, 1, 0]), () => {
+  for (const s of [1, -1]) a.pan(s > 0 ? SUD : NORD, () => a.dans(repere([-s * X, 0, s * bz], [s, 0, 0], [0, 1, 0]), () => {
     const haut = (x: number) => H + tan * (Math.min(x, W - x) - ep / 2) + 0.02, baie: Baie[] = porte && s > 0 ? [{ x0: X - porte / 2, x1: X + porte / 2, y0: -1, y1: hp }] : []
     const m = compter(W, ouest || est ? 1.1 : 0.7, 2, ouest || est ? 10 : 24), colonnes = Array.from({ length: m - 1 }, (_, i) => W * (i + 1) / m).filter(x => baie.every(b => x < b.x0 - 0.12 || x > b.x1 + 0.12))
     const mur: Paroi = { x0: ep / 2, x1: W - ep / 2, bas: y0, haut, cassures: [X], baies: baie }
@@ -149,9 +155,11 @@ function chapelle(a: Atelier, W: number, ouest: boolean, est: boolean, { L, H, e
         for (const [ya, yb] of [[0.46, hp * 0.55 - 0.02], [hp * 0.55 + 0.02, hp - 0.08]]) vitre(a, [[b + t, ya, 0], [b + lv - t, ya, 0], [b + lv - t, yb, 0], [b + t, yb, 0]])
       }
     })
-  })
+  }))
   // Contreventement des travées d'angle.
-  if (L > 5 && H > 1.4) for (const s of [1, -1]) if (!(s > 0 ? est : ouest)) for (const t of [1, -1]) a.tige("tole", [[s * (bx - e), y0 + 0.05, t * bz], [s * (bx - e), H - 0.05, t * (bz - pas * 1.9)]], 0.007, 5, { teinte: metal, lisse: true, bouts: false })
+  if (L > 5 && H > 1.4) for (const s of [1, -1]) if (!(s > 0 ? est : ouest)) a.pan(s > 0 ? EST : OUEST, () => {
+    for (const t of [1, -1]) a.tige("tole", [[s * (bx - e), y0 + 0.05, t * bz], [s * (bx - e), H - 0.05, t * (bz - pas * 1.9)]], 0.007, 5, { teinte: metal, lisse: true, bouts: false })
+  })
 }
 
 /** Demi-section d'un arceau : pied droit puis voûte. `t` va de 0 (gauche) à 1 (droite). */
@@ -199,7 +207,10 @@ export function tunnel(a: Atelier, { l, p }: Emprise) {
       a.tige("zinc", [[-x, yb, z], [x, yb, z]], ep * 0.65, 5, { teinte: galva, lisse: true, bouts: false })
       for (const s of [-1, 1]) a.tige("zinc", [[s * x * 0.28, yb, z], [s * x * 0.42, h - (h - yb) * 0.17, z]], ep * 0.5, 5, { teinte: galva, lisse: true, bouts: false })
     }
-    for (const t of [1, -1]) for (const s of [1, -1]) if (travees > 2) a.tige("zinc", [[s * (r - ep * 3), 0.05, t * Z], [-section[rang(0.23)][0] * s - s * ep * 3, section[rang(0.23)][1], t * (Z - pasZ)]], ep * 0.7, 5, { teinte: galva, lisse: true, bouts: false })
+    // Contreventement : il part avec son pignon, sinon il barre l'entrée de la coupe.
+    if (travees > 2) for (const t of [1, -1]) a.pan(t > 0 ? SUD : NORD, () => {
+      for (const s of [1, -1]) a.tige("zinc", [[s * (r - ep * 3), 0.05, t * Z], [-section[rang(0.23)][0] * s - s * ep * 3, section[rang(0.23)][1], t * (Z - pasZ)]], ep * 0.7, 5, { teinte: galva, lisse: true, bouts: false })
+    })
   }
 
   // Film : il s'appuie sur les arceaux et se creuse entre eux, sans jamais passer sous les lisses.
@@ -214,9 +225,11 @@ export function tunnel(a: Atelier, { l, p }: Emprise) {
       return { p: [x - u * f * libre, y - v * f * libre, z], n: [u, v, df * libre], uv: [u0 + z / 3.1, v0 + long[k] / 3.1], s: 0.26 - 0.14 * doux(0, h * 0.45, y) + (t === 0 ? 0.05 : 0) }
     }))
   }
+  // La coupe n'ôte que le film : les arceaux continuent de dessiner le tunnel.
+  a.volume = { X: r, Z, H: h, tan: 0, debord: 0, toits: [{ x: 0, demi: r }], arche: section, arase: 0, plein: false }
   for (let i = 1; i < grille.length; i++) for (let k = 1; k < section.length; k++) {
     const q = [grille[i - 1][k - 1], grille[i][k - 1], grille[i][k], grille[i - 1][k]]
-    a.face("film", q.map(c => c.p), q.map(c => c.uv), BLANC, q.map(c => c.n), q.map(c => c.s))
+    a.pan(versant(2 * k < section.length ? -1 : 1), () => a.face("film", q.map(c => c.p), q.map(c => c.uv), BLANC, q.map(c => c.n), q.map(c => c.s)))
   }
   pignons(a, section, rive, { r, Z, W, ep, galva })
   for (const s of [1, -1]) bourrelet(a, s * r, -Z, Z, s, marge * 1.25, petit ? 0.05 : 0.09)
@@ -234,26 +247,28 @@ function pignons(a: Atelier, section: [number, number][], rive: [number, number]
   const cassures = section.slice(2, -2).map(q => q[0]), normales = versDehors(rive)
   for (const s of [1, -1]) a.dans(repere([0, 0, s * (Z + 0.004)], [s, 0, 0], [0, 1, 0]), () => {
     const porte = lp > 0.4 && hp > 1, baies: Baie[] = porte ? [{ x0: -lp / 2, x1: lp / 2, y0: -1, y1: hp }] : []
-    const mur: Paroi = { x0: -r, x1: r, bas: 0, haut, cassures, baies }
-    for (const q of carreaux(mur, [], [0.5, 1.4])) {
-      const u = a.alea(0, 0.02)
-      a.face("film", q.map(([x, y]) => [x, y, 0] as const), q.map(([x, y]) => [u + x / 3.3, y / 3.3] as const), BLANC, [0, 0, 1], q.map(([, y]) => 0.26 - 0.13 * doux(0, 0.9, y)))
-    }
-    const tube = (p: Point, q: Point, k = 1) => a.tige("zinc", [p, q], t * k, 6, { teinte: galva, lisse: true, bouts: false })
-    if (porte) {
-      for (const x of [-lp / 2, lp / 2]) tube([x, 0, -t], [x, haut(x), -t])
-      tube([-lp / 2, hp, -t], [lp / 2, hp, -t])
-      const n = lp > 1.3 ? 2 : 1, lv = lp / n
-      for (let k = 0; k < n; k++) {
-        const x0 = -lp / 2 + k * lv + 0.02, x1 = x0 + lv - 0.04, z = 0.03
-        for (const [p, q] of [[[x0, 0.06, z], [x0, hp - 0.03, z]], [[x1, 0.06, z], [x1, hp - 0.03, z]], [[x0, 0.06, z], [x1, 0.06, z]], [[x0, hp - 0.03, z], [x1, hp - 0.03, z]], [[x0, hp * 0.48, z], [x1, hp * 0.48, z]], [[k ? x0 : x1, 0.06, z], [k ? x1 : x0, hp * 0.48, z]]] as [Point, Point][]) tube(p, q, 0.8)
-        // Le film du premier vantail recouvre le jeu qui le sépare du second.
-        const xf = n > 1 && !k ? x1 + 0.045 : x1
-        a.face("film", [[x0, 0.03, z], [xf, 0.03, z], [xf, hp + 0.02, z], [x0, hp + 0.02, z]], [[0.3, 0], [0.3 + lv / 2, 0], [0.3 + lv / 2, hp / 2], [0.3, hp / 2]], BLANC, [0, 0, 1], [0.26, 0.26, 0.14, 0.14])
+    a.pan(s > 0 ? SUD : NORD, () => {
+      const mur: Paroi = { x0: -r, x1: r, bas: 0, haut, cassures, baies }
+      for (const q of carreaux(mur, [], [0.5, 1.4])) {
+        const u = a.alea(0, 0.02)
+        a.face("film", q.map(([x, y]) => [x, y, 0] as const), q.map(([x, y]) => [u + x / 3.3, y / 3.3] as const), BLANC, [0, 0, 1], q.map(([, y]) => 0.26 - 0.13 * doux(0, 0.9, y)))
       }
-    } else if (W > 0.8) tube([0, 0, -t], [0, haut(0), -t])
-    if (W > 4) for (const x of [-r * 0.72, r * 0.72]) tube([x, 0, -t], [x, haut(x), -t])
-    if (W > 4) for (const d of [-1, 1]) tube([d * lp / 2, 1.1, -t], [d * r * 0.985, 1.1, -t], 0.8)
+      const tube = (p: Point, q: Point, k = 1) => a.tige("zinc", [p, q], t * k, 6, { teinte: galva, lisse: true, bouts: false })
+      if (porte) {
+        for (const x of [-lp / 2, lp / 2]) tube([x, 0, -t], [x, haut(x), -t])
+        tube([-lp / 2, hp, -t], [lp / 2, hp, -t])
+        const n = lp > 1.3 ? 2 : 1, lv = lp / n
+        for (let k = 0; k < n; k++) {
+          const x0 = -lp / 2 + k * lv + 0.02, x1 = x0 + lv - 0.04, z = 0.03
+          for (const [p, q] of [[[x0, 0.06, z], [x0, hp - 0.03, z]], [[x1, 0.06, z], [x1, hp - 0.03, z]], [[x0, 0.06, z], [x1, 0.06, z]], [[x0, hp - 0.03, z], [x1, hp - 0.03, z]], [[x0, hp * 0.48, z], [x1, hp * 0.48, z]], [[k ? x0 : x1, 0.06, z], [k ? x1 : x0, hp * 0.48, z]]] as [Point, Point][]) tube(p, q, 0.8)
+          // Le film du premier vantail recouvre le jeu qui le sépare du second.
+          const xf = n > 1 && !k ? x1 + 0.045 : x1
+          a.face("film", [[x0, 0.03, z], [xf, 0.03, z], [xf, hp + 0.02, z], [x0, hp + 0.02, z]], [[0.3, 0], [0.3 + lv / 2, 0], [0.3 + lv / 2, hp / 2], [0.3, hp / 2]], BLANC, [0, 0, 1], [0.26, 0.26, 0.14, 0.14])
+        }
+      } else if (W > 0.8) tube([0, 0, -t], [0, haut(0), -t])
+      if (W > 4) for (const x of [-r * 0.72, r * 0.72]) tube([x, 0, -t], [x, haut(x), -t])
+      if (W > 4) for (const d of [-1, 1]) tube([d * lp / 2, 1.1, -t], [d * r * 0.985, 1.1, -t], 0.8)
+    })
     // Latte qui pince le film sur l'arceau de rive.
     a.tige("zinc", rive.map(([x, y], k) => [x + normales[k][0] * 0.004, Math.max(0, y + normales[k][1] * 0.004), 0.012]), ep * 0.55, 5, { teinte: nuance(galva, 1.1), lisse: true, bouts: false })
   })
@@ -270,6 +285,8 @@ export function chassis(a: Atelier, { l, p }: Emprise) {
   const bas = Math.min(0.3, W * 0.5), haut = double ? Math.min(0.62, bas + W * 0.12) : Math.min(0.56, bas + W * 0.22), e = Math.min(0.032, W * 0.08)
   a.patine = (nom, x, y) => nom === "bois" ? nuance(BLANC, 0.6 + 0.4 * doux(0, 0.2, y)) : BLANC
   const h = (x: number) => double ? haut - (haut - bas) * Math.abs(x) / X : bas + (haut - bas) * (x + X) / W
+  // La coupe n'ôte que les panneaux : le coffre ne cache rien. D'un seul tenant, ils descendent du bord x+.
+  a.volume = { X, Z, H: bas, tan: (haut - bas) / (double ? X : W), debord: 0, toits: [double ? { x: 0, demi: X } : { x: X, demi: W }], arase: haut, plein: false }
   // Coffre : deux planches de haut, pignons rognés selon la pente.
   for (const s of [1, -1]) {
     const H = h(s * X), n = H > 0.36 ? 3 : 2
@@ -284,7 +301,7 @@ export function chassis(a: Atelier, { l, p }: Emprise) {
     for (const t of [1, -1]) a.barre("bois", [s * (X - e - 0.02), 0, t * (Z - e - 0.02)], [s * (X - e - 0.02), h(s * X) - 0.01, t * (Z - e - 0.02)], 0.04, 0.04, { teinte: nuance(bois, 0.8) })
   }
   const n = compter(L, 1.25, 1, 60), large = L / n
-  for (const s of double ? [1, -1] : [-1]) {
+  for (const s of double ? [1, -1] : [-1]) a.pan(versant(s), () => {
     // Vantail articulé en haut, face au bas de pente.
     const pivot: Point = double ? [0, haut + 0.012, 0] : [X, haut + 0.012, 0], bord: Point = double ? [s * X, bas + 0.012, 0] : [-X, bas + 0.012, 0]
     const dx = bord[0] - pivot[0], dy = bord[1] - pivot[1], R = Math.hypot(dx, dy) + Math.min(0.01, W * 0.02), base = Math.atan2(-dy, Math.abs(dx)), sens = Math.sign(dx) || 1
@@ -306,5 +323,5 @@ export function chassis(a: Atelier, { l, p }: Emprise) {
         a.barre("bois", [bord[0] - sens * 0.015, bas - 0.02, z], [x, y, z], 0.03, 0.02, { teinte: nuance(bois, 0.9), vers: [sens, 0, 0] })
       }
     }
-  }
+  })
 }

@@ -92,7 +92,12 @@ export function FichePlanche({
 
   return (
     <aside
-      ref={cadre} aria-label="Fiche de la planche" onKeyDown={event => { if (event.key === "Escape") onFermer() }}
+      ref={cadre} data-panneau="" aria-label="Fiche de la planche" onKeyDown={event => {
+        if (event.key !== "Escape") return
+        // Cette touche ferme la fiche, pas en plus ce qui est ouvert derrière.
+        event.preventDefault()
+        onFermer()
+      }}
       className={`${effacee ? "hidden sm:block [@media(max-height:500px)]:hidden" : ""} pointer-events-auto mx-3 min-h-0 max-h-[38%] overflow-y-auto overflow-x-hidden overscroll-contain rounded-2xl bg-white shadow-2xl md:absolute md:inset-y-0 md:right-0 md:mx-0 md:max-h-none md:w-[min(24rem,50%)] md:scroll-pt-14 md:rounded-none md:border-l [@media(max-height:500px)]:static [@media(max-height:500px)]:ml-auto [@media(max-height:500px)]:mr-1 [@media(max-height:500px)]:mt-1 [@media(max-height:500px)]:max-h-none [@media(max-height:500px)]:w-[min(24rem,50%)] [@media(max-height:500px)]:flex-1 [@media(max-height:500px)]:rounded-xl [@media(max-height:500px)]:border-0 [@media(max-width:479px)_and_(max-height:300px)]:!ml-1 [@media(max-width:479px)_and_(max-height:300px)]:!w-auto`}
     >
       {/* `scroll-pt` de la fiche : une marge sur chaque bouton cacherait à moitié les étapes, dont la liste défile à part. */}

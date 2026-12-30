@@ -13,12 +13,13 @@ import * as React from "react"
 import * as THREE from "three"
 
 import Garden3DScene from "@/components/garden/garden3d/Garden3DScene"
-import type { Garden3DData, Planche3D } from "@/components/garden/garden3d/types"
+import type { Garden3DData, Objet3D, Planche3D } from "@/components/garden/garden3d/types"
 import { useGarnie } from "@/components/garden/garden3d/Vegetation"
+import type { Zone } from "@/components/garden/garden3d/visite"
 import { fermeAuJour } from "@/lib/vitrine/ferme-demo"
 
-import { reculEcranEtroit } from "@/components/garden/garden3d/cadrage"
-import { adoucir, EXPOSITION, interpolerCadrage, type Cadrage } from "./cadrages"
+import { adoucir, reculEcranEtroit } from "@/components/garden/garden3d/cadrage"
+import { EXPOSITION, interpolerCadrage, VUES, type Arret, type Cadrage } from "./cadrages"
 
 type LireCamera = React.MutableRefObject<(() => Cadrage | null) | null>
 
@@ -110,17 +111,20 @@ function fermeAllegee(jour: number): Garden3DData {
 export interface SceneFermeProps {
   jour: number
   heure: number
-  cible: Cadrage
+  arret: Arret
   noms: boolean
   selection: string | null
   sansMouvement: boolean
   onSelection: (planche: string) => void
+  /** Clic sur une serre, un tunnel ou un bâtiment, ailleurs que sur ses planches. */
+  onVisite: (ouvrage: number) => void
+  zoneLibre?: () => Zone
   onPret: () => void
 }
 
-export default function SceneFerme({ jour, heure, cible, noms, selection, sansMouvement, onSelection, onPret }: SceneFermeProps) {
+export default function SceneFerme({ jour, heure, arret, noms, selection, sansMouvement, onSelection, onVisite, zoneLibre, onPret }: SceneFermeProps) {
   const data = React.useMemo(() => fermeAllegee(jour), [jour])
-  const [cadrage, setCadrage] = React.useState<Cadrage>(cible)
+  const [cadrage, setCadrage] = React.useState<Cadrage>(arret.cadrage ?? VUES.ferme.cadrage)
   const lecture: LireCamera = React.useRef(null)
   const premiere = React.useRef(true)
 
@@ -129,6 +133,8 @@ export default function SceneFerme({ jour, heure, cible, noms, selection, sansMo
       premiere.current = false
       return
     }
+    const cible = arret.cadrage
+    if (!cible) return
     const depart = sansMouvement ? null : (lecture.current?.() ?? null)
     if (!depart) {
       setCadrage({ ...cible })
@@ -143,9 +149,10 @@ export default function SceneFerme({ jour, heure, cible, noms, selection, sansMo
     }
     image = requestAnimationFrame(avancer)
     return () => cancelAnimationFrame(image)
-  }, [cible, sansMouvement])
+  }, [arret, sansMouvement])
 
   const choisir = React.useCallback((p: Planche3D) => onSelection(p.id), [onSelection])
+  const entrer = React.useCallback((o: Objet3D) => onVisite(o.id), [onVisite])
 
   return (
     <Garden3DScene
@@ -156,6 +163,9 @@ export default function SceneFerme({ jour, heure, cible, noms, selection, sansMo
       showLabels={noms}
       selectedPlancheId={selection}
       onSelectPlanche={choisir}
+      visite={arret.visite}
+      onVisite={entrer}
+      zoneLibre={zoneLibre}
     >
       <Lumiere onPret={onPret} />
       <Sonde lecture={lecture} reculMax={cadrage.reculMax} />

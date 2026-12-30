@@ -15,12 +15,13 @@ import Link from "next/link";
 import * as React from "react";
 
 import { ArrowsOut, Pause, Play, Sun, X } from "@/lib/phosphor-icons";
+import { VUE_ENTIERE, zoneLibre } from "@/components/garden/garden3d/visite";
 import { webglDisponible } from "@/components/garden/garden3d/webgl";
-import { fichePlanche, JOURS, libelleJour, saisonDuJour, travauxDeLaSemaine } from "@/lib/vitrine/ferme-demo";
+import { abriDePlanche, fichePlanche, JOURS, libelleJour, OUVRAGES, saisonDuJour, travauxDeLaSemaine } from "@/lib/vitrine/ferme-demo";
 import ferme from "@/lib/vitrine/ferme-demo.json";
 import { LIEN_DEMO_3D } from "@/lib/vitrine/films";
 
-import { cadragePlanche, VUES, type Cadrage, type NomVue } from "./cadrages";
+import { cadragePlanche, VUES, type Arret, type NomVue } from "./cadrages";
 
 const Scene = dynamic(() => import("./SceneFerme"), { ssr: false });
 
@@ -28,6 +29,14 @@ const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outli
 const MOIS = ["Janv.", "Févr.", "Mars", "Avril", "Mai", "Juin", "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc."];
 /** Jours écoulés par seconde pendant la lecture : une année en une demi-minute. */
 const VITESSE = 12;
+
+/** Point de vue qui porte le nom d'un ouvrage : la serre, le tunnel. */
+const vueDe = (ouvrage: number) => {
+  const type = OUVRAGES.find((o) => o.id === ouvrage)?.type;
+  return (Object.keys(VUES) as NomVue[]).find((nom) => { const v = VUES[nom]; return "ouvrage" in v && v.ouvrage === type; }) ?? null;
+};
+/** Valeur d'un ouvrage dans la liste des planches. */
+const CHOIX_OUVRAGE = "ouvrage:";
 
 type Etat = "image" | "chargement" | "visite" | "indisponible" | "panne";
 
@@ -70,7 +79,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
   const [jour, setJour] = React.useState(jourInitial);
   const [lecture, setLecture] = React.useState(false);
   const [vue, setVue] = React.useState<NomVue | null>("ferme");
-  const [cible, setCible] = React.useState<Cadrage>(VUES.ferme.cadrage);
+  const [arret, setArret] = React.useState<Arret>({ cadrage: VUES.ferme.cadrage, visite: null });
   const [heure, setHeure] = React.useState(14);
   const [noms, setNoms] = React.useState(false);
   const [selection, setSelection] = React.useState<string | null>(null);
@@ -185,10 +194,22 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
     };
   }, [plein]);
 
+  const entrer = React.useCallback((ouvrage: number) => {
+    setVue(vueDe(ouvrage));
+    setSelection(null);
+    setArret({ cadrage: null, visite: { objet: ouvrage, trajet: true } });
+  }, []);
+
   function allerA(nom: NomVue) {
+    const vue = VUES[nom];
+    if ("ouvrage" in vue) {
+      const ouvrage = OUVRAGES.find((o) => o.type === vue.ouvrage);
+      if (ouvrage) entrer(ouvrage.id);
+      return;
+    }
     setVue(nom);
     setSelection(null);
-    setCible({ ...VUES[nom].cadrage });
+    setArret({ cadrage: { ...vue.cadrage }, visite: null });
   }
 
   const choisirPlanche = React.useCallback((nom: string) => {
@@ -196,11 +217,23 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
     if (!planche) return;
     setSelection(nom);
     setVue(null);
-    setCible(cadragePlanche(planche));
+    // De si près, la caméra regarde les plants : l'abri s'ouvre sans qu'elle recule pour le montrer.
+    const abri = abriDePlanche(nom);
+    const tunnel = OUVRAGES.find((o) => o.id === abri?.objet && o.type === "tunnel");
+    setArret({ cadrage: cadragePlanche(planche, tunnel?.axe), visite: abri && { ...abri, trajet: false } });
+  }, []);
+
+  /** Place que les boutons et le panneau laissent à la ferme. */
+  const lireZone = React.useCallback(() => {
+    const toile = cadre.current?.querySelector("canvas");
+    const panneaux = [...(cadre.current?.querySelectorAll("[data-panneau]") ?? [])];
+    return toile ? zoneLibre(toile.getBoundingClientRect(), panneaux.map((p) => p.getBoundingClientRect())) : VUE_ENTIERE;
   }, []);
 
   const travaux = React.useMemo(() => travauxDeLaSemaine(jour), [jour]);
   const fiche = React.useMemo(() => (selection ? fichePlanche(selection, jour) : null), [selection, jour]);
+  // La serre et le tunnel ont leur bouton ; un autre bâtiment dit son nom.
+  const batiment = !selection && !vue ? OUVRAGES.find((o) => o.id === arret.visite?.objet) : undefined;
   const date = libelleJour(jour);
   const saison = saisonDuJour(jour);
   const enVisite = etat === "visite";
@@ -225,11 +258,13 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
               <Scene
                 jour={jour}
                 heure={heure}
-                cible={cible}
+                arret={arret}
                 noms={noms}
                 selection={selection}
                 sansMouvement={sansMouvement}
                 onSelection={choisirPlanche}
+                onVisite={entrer}
+                zoneLibre={lireZone}
                 onPret={pret}
               />
             </Garde>
@@ -272,7 +307,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
 
         {enVisite && (
           <>
-            <div className="absolute inset-x-3 top-3 flex items-start justify-between gap-3 sm:inset-x-5 sm:top-5">
+            <div data-panneau="" className="absolute inset-x-3 top-3 flex items-start justify-between gap-3 sm:inset-x-5 sm:top-5">
               <div role="group" aria-label="Point de vue" className="flex flex-wrap gap-1.5">
                 {(Object.keys(VUES) as NomVue[]).map((nom) => (
                   <button
@@ -296,7 +331,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
               </button>
             </div>
 
-            <div className="absolute bottom-3 left-3 right-3 max-h-[46%] overflow-y-auto rounded-xl bg-craie p-4 text-encre sm:bottom-5 sm:left-5 sm:right-auto sm:w-[22rem] sm:p-5">
+            <div data-panneau="" className="absolute bottom-3 left-3 right-3 max-h-[46%] overflow-y-auto rounded-xl bg-craie p-4 text-encre sm:bottom-5 sm:left-5 sm:right-auto sm:w-[22rem] sm:p-5">
               {fiche ? (
                 <>
                   <div className="flex items-start justify-between gap-3">
@@ -335,6 +370,16 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
                     </p>
                   )}
                 </>
+              ) : batiment ? (
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-display text-xl font-medium leading-tight">{batiment.nom}</p>
+                    <p className="mt-0.5 text-sm text-ardoise">Vue en coupe, {batiment.dimensions}</p>
+                  </div>
+                  <button type="button" onClick={() => allerA("ferme")} className={`-mr-2 -mt-1 min-h-11 rounded-lg px-2 text-sm font-semibold text-sauge hover:underline ${FOCUS}`}>
+                    Toute la ferme
+                  </button>
+                </div>
               ) : (
                 <>
                   <p className="font-display text-xl font-medium leading-tight">Cette semaine à la ferme</p>
@@ -411,15 +456,23 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
               Noms
             </label>
             <label className="sr-only focus-within:not-sr-only focus-within:flex focus-within:min-h-11 focus-within:items-center focus-within:gap-2">
-              Aller à une planche
+              Aller à <span className="sr-only">une planche ou un bâtiment</span>
               <select
-                value={selection ?? ""}
+                value={selection ?? (arret.visite?.objet ? CHOIX_OUVRAGE + arret.visite.objet : "")}
                 disabled={!enVisite}
-                onChange={(e) => (e.target.value ? choisirPlanche(e.target.value) : allerA("ferme"))}
+                onChange={(e) => {
+                  const choix = e.target.value;
+                  if (choix.startsWith(CHOIX_OUVRAGE)) entrer(Number(choix.slice(CHOIX_OUVRAGE.length)));
+                  else if (choix) choisirPlanche(choix);
+                  else allerA("ferme");
+                }}
                 className="min-h-11 rounded-lg bg-craie px-2 text-encre"
               >
                 <option value="">Toute la ferme</option>
                 {ferme.planches.map((p) => <option key={p.nom} value={p.nom}>{p.nom}, {p.type.toLocaleLowerCase("fr")}</option>)}
+                <optgroup label="Serres et bâtiments">
+                  {OUVRAGES.map((o) => <option key={o.id} value={CHOIX_OUVRAGE + o.id}>{o.nom}</option>)}
+                </optgroup>
               </select>
             </label>
           </div>

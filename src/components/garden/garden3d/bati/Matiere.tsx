@@ -148,6 +148,7 @@ export function Matiere({ nom }: { nom: NomMatiere }) {
     case "grillage": return <Ressource fallback={absente}><Grillage /></Ressource>
     case "sol": return <Ressource fallback={absente}><Sol /></Ressource>
     case "terre": return <Surface nom="terre" nuances />
+    case "peint":
     case "herbe": return <meshLambertMaterial vertexColors side={THREE.DoubleSide} />
   }
 }

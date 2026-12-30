@@ -1,4 +1,5 @@
 import { Atelier, BLANC, borner, compter, doux, nuance, poser, repere } from "./atelier"
+import { angle, EST, NORD, OUEST, SUD } from "./coupe"
 import { barder, chainer, embraser, largeurBaie, maconner, poserClins, type Baie, type Paroi } from "./murs"
 import { coulissante, dormant, fenetre, vantail, vitre, volet } from "./menuiseries"
 import { passage } from "./pied"
@@ -17,8 +18,31 @@ export function formeBatiment(l: number, p: number, tirage: number): FormeBatime
 }
 
 type Genre = "porte" | "portail" | "coulissante" | "fenetre" | "jour" | "trappe" | "volige"
-interface Ouverture extends Baie { genre: Genre; droite?: boolean; volets?: boolean }
-interface Cote { L: number; pignon: boolean; m: ReturnType<typeof repere>; ouvertures: Ouverture[] }
+export interface Ouverture extends Baie { genre: Genre; droite?: boolean; volets?: boolean }
+export interface Cote { pan: number; L: number; pignon: boolean; m: ReturnType<typeof repere>; ouvertures: Ouverture[] }
+
+/** Ce que l'intérieur d'un bâtiment reprend de ses murs (`interieur.ts`). */
+export interface Murs {
+  forme: FormeBatiment
+  cotes: readonly Cote[]
+  /** Épaisseur, depuis le repère de chaque mur. */
+  ep: number
+  /** Soubassement, et retrait du parement extérieur au-dessus de lui. */
+  socle: number
+  nu: number
+  /** Profondeur du plan des menuiseries. */
+  fond: number
+  /** Parement intérieur au-dessus du soubassement. */
+  nom: "bois" | "pierre" | "enduit"
+  teinte: Teinte
+  menuiserie: Teinte
+  porte: Teinte
+  boiserie: Teinte
+  /** Hauteur du sol fini. */
+  sol: number
+  /** Largeur des planches d'angle d'une cabane. */
+  corniere?: number
+}
 
 const COULEURS = {
   boisCabane: ["#8f8778", "#7b5f45", "#94714c", "#66705a", "#6d5a48"],
@@ -27,7 +51,8 @@ const COULEURS = {
   menuiserie: ["#6f8791", "#707b5c", "#8c8f8a", "#763a30", "#6e5139", "#d8d4c6"],
   bac: ["#5b6266", "#56675a", "#7c4d42", "#a9adad"],
 } as const
-const PIERRE_TAILLE = teinter("enduit", "#cdbf9f"), BETON = teinter("enduit", "#a7a49a"), CHENE = teinter("bois", "#6f5a45")
+const CHAUX = teinter("enduit", "#ddd6c6")
+export const PIERRE_TAILLE = teinter("enduit", "#cdbf9f"), BETON = teinter("enduit", "#a7a49a"), CHENE = teinter("bois", "#6f5a45")
 const PIERRES: Teinte[] = [[1.2, 1.17, 1.24], [1.1, 1.06, 1.07], [1.28, 1.21, 1.2]]
 
 /** Baie centrée en `x`, gardée dans le mur. */
@@ -49,14 +74,17 @@ export function batiment(a: Atelier, { l, p, couleur }: Emprise) {
 
 /** Les quatre murs, vus chacun de l'extérieur. */
 function cotes(X: number, Z: number): { est: Cote; ouest: Cote; sud: Cote; nord: Cote } {
-  const cote = (L: number, pignon: boolean, o: [number, number, number], x: [number, number, number]): Cote => ({ L, pignon, m: repere(o, x, [0, 1, 0]), ouvertures: [] })
+  const cote = (pan: number, L: number, pignon: boolean, o: [number, number, number], x: [number, number, number]): Cote => ({ pan, L, pignon, m: repere(o, x, [0, 1, 0]), ouvertures: [] })
   return {
-    est: cote(2 * Z, false, [X, 0, Z], [0, 0, -1]),
-    ouest: cote(2 * Z, false, [-X, 0, -Z], [0, 0, 1]),
-    sud: cote(2 * X, true, [-X, 0, Z], [1, 0, 0]),
-    nord: cote(2 * X, true, [X, 0, -Z], [-1, 0, 0]),
+    est: cote(EST, 2 * Z, false, [X, 0, Z], [0, 0, -1]),
+    ouest: cote(OUEST, 2 * Z, false, [-X, 0, -Z], [0, 0, 1]),
+    sud: cote(SUD, 2 * X, true, [-X, 0, Z], [1, 0, 0]),
+    nord: cote(NORD, 2 * X, true, [X, 0, -Z], [-1, 0, 0]),
   }
 }
+
+/** Dessine un mur dans son repère, à la charge du pan que la coupe retire. */
+const dresser = (a: Atelier, { pan, m }: Cote, f: () => void) => a.pan(pan, () => a.dans(m, f))
 
 function paroi({ L, pignon, ouvertures }: Cote, bas: number, H: number, pente: number, retrait = 0): Paroi {
   const t = pignon ? Math.tan(pente) : 0
@@ -163,7 +191,7 @@ function cabane(a: Atelier, W: number, L: number, couleur?: string | null) {
     const lf = largeurBaie(L > 2.6 ? 0.82 : 0.6, m.L, 0.45)
     if (lf > 0.3) m.ouvertures.push(baie("fenetre", m.L * (L > 2.6 ? 0.5 : 0.52), yf, lf, hf))
   }
-  for (const m of [est, ouest, sud, c.nord]) a.dans(m.m, () => {
+  for (const m of [est, ouest, sud, c.nord]) dresser(a, m, () => {
     // Le bardage s'arrête sur la lisse basse. La porte le coupe jusqu'en bas : pas de bouts de planches sous son seuil.
     const mur = paroi(m, W > 0.5 ? plot + sabot * 0.94 : y0, H, pente)
     mur.baies = mur.baies.map((b, i) => m.ouvertures[i].genre === "porte" ? { ...b, y0: -1 } : b)
@@ -183,7 +211,8 @@ function cabane(a: Atelier, W: number, L: number, couleur?: string | null) {
     const nz = compter(L, 1.5, 1, 14), t = Math.min(0.2, W * 0.12)
     for (let i = 0; i <= nz; i++) for (const s of [-1, 1]) a.bloc("enduit", [s * (X - t / 2 - 0.02), plot / 2, -Z + t / 2 + 0.02 + (L - t - 0.04) * i / nz], [t, plot, t], { teinte: BETON, biseau: 0.01, gauchi: 0.01, sans: "-y" })
   }
-  couvrir(a, toiture(X, Z, H, { pente, genre, teinte, boiserie: cadre, debord: Math.min(0.24, X * 0.3), rive: Math.min(0.2, X * 0.25), budget: 9000 }))
+  couvrir(a, toiture(X, Z, H, { pente, genre, teinte, boiserie: cadre, debord: Math.min(0.24, X * 0.3), rive: Math.min(0.2, X * 0.25), budget: 9000, arase: W > 0.5 ? plot + sabot * 0.94 : y0 }))
+  a.volume!.murs = { forme: "cabane", cotes: [est, ouest, sud, c.nord], ep: 0.05, socle: 0, nu: 0, fond: 0.05, nom: "bois", teinte: nuance(bois, 1.15), menuiserie: cadre, porte, boiserie: cadre, sol: y0 + 0.03, corniere: W > 0.5 ? Math.min(0.085, W * 0.05) : undefined }
 }
 
 const tonTuile = (a: Atelier): Teinte => a.choix([[1.25, 1.06, 0.98], [1.42, 1.08, 0.94], [1.12, 1.02, 0.98], [1.3, 1.14, 1.06]] as const)
@@ -193,6 +222,7 @@ function dependance(a: Atelier, W: number, L: number, couleur?: string | null) {
   const X = W / 2, Z = L / 2, H = 2.3 + borner((W - 2.5) * 0.1, 0, 0.35), pente = a.alea(0.52, 0.64), enduite = a.alea() < 0.5
   const tuile = tonTuile(a), poutre = a.alea() < 0.35, pierre = a.choix(PIERRES), cadre = teinter("bois", a.choix(COULEURS.menuiserie)), socle = enduite ? 0.42 : a.alea(0.62, 0.85)
   const mur = enduite ? colorer("enduit", couleur, a.choix(COULEURS.enduit)) : colorer("bois", couleur, a.choix(COULEURS.boisGrand)), retrait = enduite ? 0.014 : 0.05
+  const ep = enduite ? Math.min(0.5, W * 0.12) : 0.2
   const c = cotes(X, Z), { est, ouest, sud, nord } = c
   patiner(a, X, H, pente)
   const lp = largeurBaie(0.95, W, 0.45), volets = enduite && L > 3.4
@@ -206,7 +236,7 @@ function dependance(a: Atelier, W: number, L: number, couleur?: string | null) {
   if (W > 3.6) for (const m of [sud, nord]) m.ouvertures.push(baie("volige", W / 2, H + 0.12, 0.62, Math.min(0.72, X * Math.tan(pente) - 0.62)))
   // Trappe à volailles d'un petit poulailler bardé.
   if (!enduite && W * L < 20 && L > 2.6) est.ouvertures.push(baie("trappe", 0.62, socle * 0.35, 0.3, 0.38))
-  for (const m of [est, ouest, sud, nord]) a.dans(m.m, () => {
+  for (const m of [est, ouest, sud, nord]) dresser(a, m, () => {
     const bas = paroi(m, 0, socle, 0), haut = paroi(m, socle, H, pente, retrait)
     maconner(a, "pierre", { ...bas, haut: () => socle }, pierre)
     // Larmier du soubassement, coupé aux portes.
@@ -221,15 +251,20 @@ function dependance(a: Atelier, W: number, L: number, couleur?: string | null) {
       ? { nom: "enduit", teinte: mur, fond: 0.17, menuiserie: cadre, porte: cadre, encadre: PIERRE_TAILLE, linteau: poutre ? CHENE : undefined }
       : { nom: "bois", teinte: nuance(mur, 0.8), fond: 0.1, menuiserie: cadre, porte: cadre, bois: true }, -retrait)
   })
-  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-    if (enduite) chainer(a, sx * X, sz * Z, sx, sz, 0, H - 0.02, nuance(PIERRE_TAILLE, 0.88))
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) a.pan(angle(sx, sz), () => {
+    if (enduite) chainer(a, sx * X, sz * Z, sx, sz, 0, H - 0.02, nuance(PIERRE_TAILLE, 0.88), ep)
     else {
-      chainer(a, sx * X, sz * Z, sx, sz, 0, socle + 0.02, PIERRE_TAILLE)
+      chainer(a, sx * X, sz * Z, sx, sz, 0, socle + 0.02, PIERRE_TAILLE, ep)
       const q = 0.13
       a.barre("bois", [sx * (X - q / 2 - 0.03), socle + 0.02, sz * (Z - q / 2 - 0.03)], [sx * (X - q / 2 - 0.03), H + 0.03, sz * (Z - q / 2 - 0.03)], q, q, { teinte: cadre, vers: [sx, 0, 0], sans: "bouts" })
     }
-  }
+  })
   couvrir(a, toiture(X, Z, H, { pente, genre: "tuile", teinte: tuile, boiserie: CHENE, debord: 0.32, rive: enduite ? 0.12 : 0.26, gouttiere: true }))
+  a.volume!.murs = {
+    forme: "dependance", cotes: [est, ouest, sud, nord], socle, menuiserie: cadre, porte: cadre, boiserie: CHENE, sol: 0.03, ep,
+    ...enduite ? { nu: retrait, fond: 0.17 + retrait, nom: "enduit", teinte: CHAUX }
+      : { nu: retrait + 0.02, fond: 0.1 + retrait, nom: "bois", teinte: nuance(mur, 1.2) },
+  }
 }
 
 /** Plus de 60 m², en pierre : grange à grande porte, linteaux de chêne, jours étroits. */
@@ -249,7 +284,7 @@ function grange(a: Atelier, W: number, L: number, couleur?: string | null) {
   rythmer(est, 2.3, 14, etroite, 0.9)
   rythmer(ouest, 2.6, 14, etroite, 0.9)
   rythmer(nord, 2.6, 4, x => baie("jour", x, 1.5, 0.17, 0.78), 0.9)
-  for (const m of [est, ouest, sud, nord]) a.dans(m.m, () => {
+  for (const m of [est, ouest, sud, nord]) dresser(a, m, () => {
     const mur = paroi(m, 0, H, pente, 0.012)
     if (couleur) {
       maconner(a, "pierre", { ...paroi(m, 0, 0.7, 0, 0.012), haut: () => 0.7 }, pierre, -0.012)
@@ -257,8 +292,9 @@ function grange(a: Atelier, W: number, L: number, couleur?: string | null) {
     } else maconner(a, "pierre", mur, pierre, -0.012)
     percer(a, m, { nom, teinte, fond: 0.26, menuiserie: cadre, porte: cadre, linteau: CHENE }, -0.012)
   })
-  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) chainer(a, sx * X, sz * Z, sx, sz, 0, H - 0.02, nuance(PIERRE_TAILLE, 0.84))
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) a.pan(angle(sx, sz), () => chainer(a, sx * X, sz * Z, sx, sz, 0, H - 0.02, nuance(PIERRE_TAILLE, 0.84), 0.5))
   couvrir(a, toiture(X, Z, H, { pente, genre: "tuile", teinte: tuile, boiserie: CHENE, debord: 0.38, rive: 0.13, gouttiere: true, budget: 11_500 }))
+  a.volume!.murs = { forme: "grange", cotes: [est, ouest, sud, nord], ep: 0.5, socle: 0, nu: 0.012, fond: 0.272, nom: "pierre", teinte: nuance(pierre, 1.25), menuiserie: cadre, porte: cadre, boiserie: CHENE, sol: 0.03 }
 }
 
 /** Plus de 60 m², en bois : hangar agricole, bardage vertical et bac acier. */
@@ -275,7 +311,7 @@ function hangar(a: Atelier, W: number, L: number, couleur?: string | null) {
   rythmer(est, 3.4, 9, haute, 0.8)
   rythmer(ouest, 3.4, 9, haute, 0.8)
   if (W > 9) rythmer(nord, 3.6, 5, haute, 0.8)
-  for (const m of [est, ouest, sud, nord]) a.dans(m.m, () => {
+  for (const m of [est, ouest, sud, nord]) dresser(a, m, () => {
     maconner(a, "enduit", { ...paroi(m, 0, socle, 0), haut: () => socle }, BETON)
     let x = 0
     for (const o of [...m.ouvertures.filter(o => o.y0 < socle).sort((u, v) => u.x0 - v.x0), { x0: m.L, x1: m.L }]) {
@@ -287,8 +323,11 @@ function hangar(a: Atelier, W: number, L: number, couleur?: string | null) {
   })
   for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
     const q = 0.17, x = sx * (X - q / 2 - 0.045), z = sz * (Z - q / 2 - 0.045)
-    a.barre("bois", [x, socle, z], [x, H * 0.5, z], q, q, { teinte: cadre, vers: [sx, 0, 0], sans: "bouts", ecart: 0 })
-    a.barre("bois", [x, H * 0.5, z], [x, H + 0.02, z], q, q, { teinte: cadre, vers: [sx, 0, 0], sans: "bouts", ecart: 0 })
+    a.pan(angle(sx, sz), () => {
+      a.barre("bois", [x, socle, z], [x, H * 0.5, z], q, q, { teinte: cadre, vers: [sx, 0, 0], sans: "bouts", ecart: 0 })
+      a.barre("bois", [x, H * 0.5, z], [x, H + 0.02, z], q, q, { teinte: cadre, vers: [sx, 0, 0], sans: "bouts", ecart: 0 })
+    })
   }
-  couvrir(a, toiture(X, Z, H, { pente, genre: "bac", teinte: bac, boiserie: cadre, debord: 0.42, rive: 0.24, gouttiere: true }))
+  couvrir(a, toiture(X, Z, H, { pente, genre: "bac", teinte: bac, boiserie: cadre, debord: 0.42, rive: 0.24, gouttiere: true, arase: socle }))
+  a.volume!.murs = { forme: "hangar", cotes: [est, ouest, sud, nord], ep: 0.2, socle, nu: retrait, fond: 0.06 + retrait - 0.012, nom: "bois", teinte: nuance(mur, 1.1), menuiserie: cadre, porte, boiserie: cadre, sol: 0.03 }
 }

@@ -47,7 +47,7 @@ Rendre les outils de pilotage agricole accessibles aux petites exploitations. Le
 
 ### 🗺️ **Parcelles et cartographie**
 - **Plan 2D** - Planches, arbres et objets aux dimensions réelles sur fond géoréférencé
-- **Vue 3D** - Visualisation du terrain et de la croissance des cultures dans le temps
+- **Vue 3D** - Visualisation du terrain et de la croissance des cultures dans le temps ; serres, tunnels et bâtiments s'ouvrent en coupe
 - **Suivi du sol** - Parcelles, analyses et historique des interventions
 - **Météo** - Conditions, prévisions, alertes et aide à l'irrigation
 
