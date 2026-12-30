@@ -28,11 +28,13 @@ export function MarketingShell({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Les métiers d'abord : c'est par eux qu'un visiteur se reconnaît. */
 const MENU = [
-  ["/plan-3d", "Plan 3D"],
   ["/logiciel-maraichage", "Maraîchage"],
   ["/logiciel-verger", "Verger"],
   ["/logiciel-elevage", "Élevage"],
+  ["/logiciel-comptabilite-agricole", "Comptabilité"],
+  ["/plan-3d", "Plan 3D"],
   ["/referentiel", "Référentiel"],
   ["/tarifs", "Tarifs"],
 ] as const;
@@ -59,7 +61,8 @@ function MarketingNav() {
           {/* Sous 360 px, le mot seul : avec le dessin, le bouton du menu sortait de l'écran. */}
           <Marque className="max-[359px]:[&_img]:hidden" />
         </Link>
-        <ul className="hidden items-center gap-1 lg:flex">
+        {/* Sept entrées tiennent sur une ligne à partir de 1 142 px ; en dessous, le bouton Menu. */}
+        <ul className="hidden items-center gap-1 min-[1160px]:flex">
           {MENU.map(([href, label]) => (
             <li key={href}>
               <Link href={href} className={`inline-flex min-h-11 items-center rounded-lg px-3 text-[15px] font-medium text-encre transition-colors duration-fast hover:bg-sauge-doux hover:text-foret ${FOCUS}`}>
@@ -76,7 +79,7 @@ function MarketingNav() {
             Créer mon compte
           </Link>
           {/* Menu sans script : il fonctionne avant l'hydratation, au clavier et sans JavaScript. */}
-          <details className="group lg:hidden">
+          <details className="group min-[1160px]:hidden">
             <summary className={`flex min-h-11 cursor-pointer list-none items-center rounded-lg border border-lin px-3.5 text-sm font-semibold text-encre [&::-webkit-details-marker]:hidden ${FOCUS}`}>
               <span className="group-open:hidden">Menu</span>
               <span className="hidden group-open:inline">Fermer</span>
