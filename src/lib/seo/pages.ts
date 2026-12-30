@@ -33,7 +33,7 @@ export const PAGES: readonly PagePublique[] = [
     resume: "Une ferme fictive à parcourir, du semis à la récolte.",
     theme: "ferme",
     priorite: 0.95,
-    maj: MAJ,
+    maj: "2026-12-30",
     proches: ["/plan-de-ferme", "/planification-maraichage", "/logiciel-potager", "/logiciel-verger"],
   },
   {

@@ -12,8 +12,9 @@ import { ecrireDataUrl } from "./studio.mjs"
 const [sortie, cadre = "annee"] = process.argv.slice(2)
 // Cadre fixe : seules la lumière, les plantes et la terre bougent.
 const CADRES = {
-  // Au milieu des rangs, au matin.
-  annee: { cadrage: { x: 56.4, z: 17, hauteur: 0.3, recul: [0.6, 2.9, 28.6] }, champ: 42, heure: 10, demiAngle: 0.7, hauteur: 960 },
+  // Bannière de l'accueil : verger, tunnel, serre et planches, au matin, depuis le sud-est.
+  // `reel` : le pays et la lumière de l'application, sans le décor des premiers films.
+  annee: { cadrage: { x: 43, z: 13, hauteur: 3.2, recul: [21, 6, 31] }, champ: 46, heure: 10, demiAngle: 0.8, hauteur: 1080, reel: true },
   // Dans l'allée du grand tunnel, à hauteur d'épaule.
   tunnel: { cadrage: { x: 36.4, z: 27, hauteur: 0.75, recul: [0, 1.05, 14.6] }, champ: 52, heure: 11, demiAngle: 0.9, jours: [60, 304], hauteur: 1080 },
   // Le verger, depuis l'allée du bas.
@@ -29,8 +30,10 @@ const JOURS = 365, PAS = 2
 const semaineDe = (j) => getISOWeek(new Date(ferme.annee, 0, 1 + j, 12))
 
 const CADRAGE = PRISE.cadrage
+/** Celle de la page publique (`EXPOSITION` de cadrages.ts, que Node ne sait pas importer : alias `@/`). */
+const EXPOSITION = 1.15
 /** Exposition : un peu plus ouverte l'hiver, quand le soleil reste bas. */
-const exposition = (j) => 1.5 + 0.12 * Math.cos((2 * Math.PI * (j - 8)) / JOURS)
+const exposition = (j) => (PRISE.reel ? EXPOSITION : 1.5) + (PRISE.reel ? 0.06 : 0.12) * Math.cos((2 * Math.PI * (j - 8)) / JOURS)
 
 // Stade des arbres, semaine par semaine. Même calcul que `saisonArbre`.
 const FLEUR = { Cerisier: 13, Abricotier: 11, Pêcher: 12, Prunier: 13, Poirier: 14, Pommier: 16 }
@@ -47,11 +50,12 @@ function stade(semaine, fleur, debut, fin) {
 // Mêmes paliers que `Decor` : les parcelles des coteaux changent de couleur.
 const PALIERS = [1, 11, 15, 17, 20, 23, 26, 31, 36, 41, 45, 48]
 const dansLeCadre = (a) => {
-  const x = a.x - CADRAGE.x - CADRAGE.recul[0], z = CADRAGE.z + CADRAGE.recul[2] - a.y
-  return z > 0 && Math.abs(Math.atan2(x, z)) < PRISE.demiAngle
+  // Angle entre l'arbre et l'axe de la caméra, qui ne regarde pas toujours plein nord.
+  const [rx, , rz] = CADRAGE.recul, x = a.x - CADRAGE.x - rx, z = a.y - CADRAGE.z - rz
+  return Math.abs(Math.atan2(rx * z - rz * x, -(rx * x + rz * z))) < PRISE.demiAngle
 }
 const palier = (s) => PALIERS.findLastIndex((p) => s >= p)
-const signature = (s) => [palier(s), stade(s, 15), ...ferme.arbres.filter(dansLeCadre).map((a) => stade(s, FLEUR[a.espece] ?? 15, a.recolte[0], a.recolte[0] + a.recolte[1]))].join("|")
+const signature = (s) => [PRISE.reel ? 0 : palier(s), stade(s, 15), ...ferme.arbres.filter(dansLeCadre).map((a) => stade(s, FLEUR[a.espece] ?? 15, a.recolte[0], a.recolte[0] + a.recolte[1]))].join("|")
 const changements = []
 for (let j = 1; j < JOURS; j++) if (signature(semaineDe(j)) !== signature(semaineDe(j - 1))) changements.push(j)
 const DEMI = 4
@@ -76,7 +80,7 @@ for (const j of reste) {
   if (Date.now() > limite) break
   const { semaine, fondu } = vegetation(j)
   const image = await page.evaluate(([v, o]) => window.film.image(v, o), [
-    { jour: j, heure: PRISE.heure, semaine, cadrage: CADRAGE },
+    { jour: j, heure: PRISE.heure, semaine, cadrage: CADRAGE, paysage: !!PRISE.reel, decor: !PRISE.reel },
     { champ: PRISE.champ, exposition: exposition(j), fondu },
   ])
   ecrireDataUrl(fichier(j) + ".part", image)

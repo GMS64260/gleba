@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { OG_IMAGE } from "@/lib/seo/og";
 import { cn } from "@/lib/utils";
 import { Breadcrumb } from "./Breadcrumb";
 import { FAQSection, type FAQItem } from "./FAQSection";
@@ -46,7 +47,7 @@ export function GuideArticle({ breadcrumb, currentPath, title, chapeau, miseAJou
     inLanguage: "fr-FR",
     dateModified: miseAJour,
     mainEntityOfPage: `https://gleba.fr${currentPath}`,
-    image: "https://gleba.fr/og-image.png",
+    image: OG_IMAGE.url,
     author: { "@type": "Organization", name: "Gleba", url: "https://gleba.fr" },
     publisher: { "@type": "Organization", name: "Gleba", logo: { "@type": "ImageObject", url: "https://gleba.fr/icon-512.png" } },
     citation: sources.map((s) => s.url),

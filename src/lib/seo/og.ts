@@ -6,11 +6,20 @@
  * nom du site et la locale (constat sur gleba.fr le 2026-10-10). Chaque page
  * publique étale donc `ogBase` avant ses propres champs.
  */
+// Dessinées par `scripts/vitrine/image-partage.mjs`. Les réseaux gardent une
+// image à son adresse : une image refaite change de nom.
 export const OG_IMAGE = {
-  url: "https://gleba.fr/og-image.png",
+  url: "https://gleba.fr/og-gleba.jpg",
   width: 1200,
   height: 630,
-  alt: "Gleba, le carnet libre des micro-fermes : l'écran Aujourd'hui",
+  alt: "Gleba, votre micro-ferme du plan de culture à la récolte : la ferme de démonstration en 3D, en été",
+} as const;
+
+export const OG_PLAN_3D = {
+  url: "https://gleba.fr/og-plan-3d.jpg",
+  width: 1200,
+  height: 630,
+  alt: "Le plan de ferme en 3D de Gleba : la même ferme en hiver, au printemps, en été et en automne",
 } as const;
 
 export const ogBase = {

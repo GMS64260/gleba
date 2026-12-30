@@ -6,7 +6,7 @@ import { FAQSection } from "@/components/seo/FAQSection";
 import { InternalLinks } from "@/components/seo/InternalLinks";
 import { Appel, Etapes, Faits, LIEN, Prose, Section, Tableau, TITRE_PAGE } from "@/components/seo/blocs";
 import { FermeEn3D } from "@/components/vitrine/FermeEn3D";
-import { ogBase } from "@/lib/seo/og";
+import { OG_PLAN_3D, ogBase } from "@/lib/seo/og";
 import { IMAGE_VISITE, LIEN_DEMO_3D } from "@/lib/vitrine/films";
 
 export const metadata: Metadata = {
@@ -15,6 +15,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "https://gleba.fr/plan-3d" },
   openGraph: {
     ...ogBase,
+    images: [OG_PLAN_3D],
     title: "Une ferme en 3D, du semis à la récolte",
     description: "Faites défiler l'année, touchez une planche, voyez pousser les cultures. Puis dessinez votre ferme.",
     url: "https://gleba.fr/plan-3d",
@@ -33,7 +34,7 @@ const FAQS = [
   { question: "Le plan de ferme en 3D est-il gratuit ?", answer: "Oui. Le plan, la vue en 3D et le suivi des cultures font partie du carnet gratuit de Gleba, sans carte bancaire." },
   { question: "Faut-il installer un logiciel ?", answer: "Non. La 3D s'affiche dans le navigateur, sur ordinateur comme sur un téléphone récent. L'appareil doit accepter WebGL 2, ce que font les navigateurs à jour." },
   { question: "Peut-on faire le plan de son potager en 3D ?", answer: "Oui. Vous dessinez les planches à plat, à leurs vraies dimensions, puis vous passez en 3D. Un potager de trois planches s'affiche aussi bien qu'une ferme." },
-  { question: "Quelles plantes sont dessinées en 3D ?", answer: "Près de deux cents espèces : légumes, fruitiers, petits fruits, arbres de haie et arbres forestiers, avec plusieurs stades de croissance. Une espèce absente du catalogue, comme le thym ou la phacélie, prend un dessin simplifié." },
+  { question: "Quelles plantes sont dessinées en 3D ?", answer: "Environ 250 espèces : légumes, aromatiques, fleurs, engrais verts, fruitiers, petits fruits, arbres de haie et arbres forestiers, avec plusieurs stades de croissance. Plus de 280 variétés ont aussi leur propre dessin. Une espèce absente du catalogue prend une forme simplifiée." },
   { question: "La vue montre-t-elle mes vraies cultures ?", answer: "Oui. Elle lit les cultures posées sur vos planches, avec leur date de semis ou de plantation, leur nombre de rangs et leur espacement. Vous changez une date, le dessin change." },
   { question: "Le relief du terrain est-il représenté ?", answer: "Non. Le terrain est plat dans la vue 3D. Pour une pente ou un ruissellement, il faut un outil de topographie." },
 ];
@@ -101,7 +102,7 @@ export default function Page() {
           items={[
             { title: "N'importe quelle date", description: "Dans l'application, une frise aux couleurs des saisons parcourt l'année : touchez un mois, ou lancez la lecture, semaine par semaine. Les cultures apparaissent, poussent et disparaissent. En remontant le temps, vous retrouvez aussi les cultures terminées dont les dates sont notées." },
             { title: "Le soleil et les ombres", description: "Réglez l'heure : la hauteur du soleil dépend du jour de l'année. On voit ce que la serre ou la haie cache à dix heures." },
-            { title: "Près de deux cents espèces", description: "Du radis au châtaignier, avec la couleur du feuillage, le port et les fruits de chacune." },
+            { title: "Environ 250 espèces", description: "Du radis au châtaignier, avec le port, le feuillage et les fruits de chacune, stade après stade." },
             { title: "Toute l'installation", description: "Serres, tunnels, haies, mares, chemins et bâtiments prennent leur volume à l'endroit où vous les avez dessinés. Touchez une serre ou un bâtiment, il s'ouvre en coupe. Les meubles des bâtiments sont un décor." },
             { title: "La fiche de la planche", description: "Touchez une planche pour lire ses cultures, ses dates et ce qui la suit. Si deux cultures y sont voisines, la fiche estime le jour où leurs feuillages se toucheront." },
             { title: "Les planches qui ont soif", description: "Dans l'application, avec la formule Complet, la terre d'une planche pâlit puis se fend quand elle manque d'eau, et les litres à apporter s'affichent au-dessus. Le calcul vaut pour le jour même, sans les arbres." },

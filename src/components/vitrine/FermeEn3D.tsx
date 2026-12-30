@@ -7,6 +7,10 @@
  * three.js et les modèles ne se chargent qu'au lancement de la visite. Tant
  * qu'elle n'a pas démarré, la page ne montre qu'une image : c'est elle que
  * mesurent les moteurs, et elle suffit sans WebGL.
+ *
+ * Avec `surSortie`, la visite s'ouvre depuis une autre page (la bannière de
+ * l'accueil) : aussitôt en plein écran, du point de vue de cette page, et elle
+ * rend la main en sortant.
  */
 
 import dynamic from "next/dynamic";
@@ -21,7 +25,7 @@ import { abriDePlanche, fichePlanche, JOURS, libelleJour, OUVRAGES, saisonDuJour
 import ferme from "@/lib/vitrine/ferme-demo.json";
 import { LIEN_DEMO_3D } from "@/lib/vitrine/films";
 
-import { cadragePlanche, VUES, type Arret, type NomVue } from "./cadrages";
+import { CADRAGE_BANNIERE, cadragePlanche, VUES, type Arret, type NomVue } from "./cadrages";
 
 const Scene = dynamic(() => import("./SceneFerme"), { ssr: false });
 
@@ -74,16 +78,19 @@ function usePreference(requete: string) {
   return actif;
 }
 
-export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: string }; jourInitial: number }) {
+/** Ce qui se parcourt au clavier dans la visite. */
+const COMMANDES = "a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled)";
+
+export function FermeEn3D({ image, jourInitial, surSortie }: { image: { src: string; alt: string }; jourInitial: number; surSortie?: () => void }) {
   const [etat, setEtat] = React.useState<Etat>("image");
   const [jour, setJour] = React.useState(jourInitial);
   const [lecture, setLecture] = React.useState(false);
   const [vue, setVue] = React.useState<NomVue | null>("ferme");
-  const [arret, setArret] = React.useState<Arret>({ cadrage: VUES.ferme.cadrage, visite: null });
+  const [arret, setArret] = React.useState<Arret>({ cadrage: surSortie ? CADRAGE_BANNIERE : VUES.ferme.cadrage, visite: null });
   const [heure, setHeure] = React.useState(14);
   const [noms, setNoms] = React.useState(false);
   const [selection, setSelection] = React.useState<string | null>(null);
-  const [plein, setPlein] = React.useState(false);
+  const [plein, setPlein] = React.useState(!!surSortie);
   const cadre = React.useRef<HTMLDivElement>(null);
   const boutonLancer = React.useRef<HTMLButtonElement>(null);
   const molette = React.useRef(false);
@@ -98,13 +105,19 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
     setEtat((e) => (e === "image" ? "chargement" : e));
   }, []);
 
-  const pret = React.useCallback(() => setEtat((e) => (e === "chargement" ? "visite" : e)), []);
+  const depuisBanniere = !!surSortie;
+  const pret = React.useCallback(() => {
+    setEtat((e) => (e === "chargement" ? "visite" : e));
+    // La scène a pris la place de l'image : la caméra s'élève pour montrer toute la ferme.
+    if (depuisBanniere) setArret((a) => (a.cadrage === CADRAGE_BANNIERE ? { cadrage: { ...VUES.ferme.cadrage }, visite: null } : a));
+  }, [depuisBanniere]);
 
   const tomberEnPanne = React.useCallback(() => {
-    setPlein(false);
+    // Ouverte depuis la bannière, la visite garde son cadre : le message s'y lit, et la croix en sort.
+    setPlein(depuisBanniere);
     setLecture(false);
     setEtat("panne");
-  }, []);
+  }, [depuisBanniere]);
 
   /**
    * Au doigt, on revient à l'image : une ferme encore active dans la page
@@ -112,6 +125,10 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
    * n'a pas fini de se charger.
    */
   function quitter() {
+    if (surSortie) {
+      surSortie();
+      return;
+    }
     const tactile = window.matchMedia("(pointer: coarse)").matches;
     setPlein(false);
     setLecture(false);
@@ -121,7 +138,12 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
 
   // Sur ordinateur, la visite démarre d'elle-même une fois la page affichée ;
   // sur téléphone ou en économie de données, elle attend un appui.
+  // Depuis la bannière, le visiteur vient de la demander : elle part aussitôt.
   React.useEffect(() => {
+    if (depuisBanniere) {
+      lancer({ plein: true });
+      return;
+    }
     const connexion = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     const leger = connexion?.saveData || /2g|3g/.test(connexion?.effectiveType ?? "");
     if (leger || !window.matchMedia("(min-width: 1024px) and (pointer: fine)").matches) return;
@@ -129,7 +151,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
     const annuler = window.cancelIdleCallback ?? window.clearTimeout;
     const id = attendre(() => lancer(), { timeout: 2500 });
     return () => annuler(id as number);
-  }, [lancer]);
+  }, [lancer, depuisBanniere]);
 
   // Lecture de l'année, suspendue quand la ferme sort de l'écran.
   React.useEffect(() => {
@@ -186,8 +208,18 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
     if (!plein) return;
     const avant = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const touche = (e: KeyboardEvent) => { if (e.key === "Escape") quitter(); };
+    const touche = (e: KeyboardEvent) => {
+      if (e.key === "Escape") quitter();
+      if (e.key !== "Tab") return;
+      // La page est cachée derrière la ferme : la tabulation fait le tour des commandes sans y retourner.
+      const commandes = [...(cadre.current?.querySelectorAll<HTMLElement>(COMMANDES) ?? [])].filter((c) => c.getClientRects().length > 0);
+      const actif = document.activeElement, bord = e.shiftKey ? commandes[0] : commandes.at(-1);
+      if (!commandes.length || (actif !== bord && cadre.current?.contains(actif) && actif !== cadre.current)) return;
+      e.preventDefault();
+      (e.shiftKey ? commandes.at(-1) : commandes[0])?.focus();
+    };
     window.addEventListener("keydown", touche);
+    if (!cadre.current?.contains(document.activeElement)) cadre.current?.focus({ preventScroll: true });
     return () => {
       document.body.style.overflow = avant;
       window.removeEventListener("keydown", touche);
@@ -237,6 +269,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
   const date = libelleJour(jour);
   const saison = saisonDuJour(jour);
   const enVisite = etat === "visite";
+  const quitterDit = depuisBanniere ? "Fermer la visite" : "Quitter le plein écran";
   const lignes = [
     ["Semer", travaux.semis],
     ["Planter", travaux.plantations],
@@ -246,9 +279,11 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
   return (
     <div
       ref={cadre}
-      role="group"
+      role={plein ? "dialog" : "group"}
+      aria-modal={plein || undefined}
+      tabIndex={-1}
       aria-label="Visite de la ferme de démonstration en 3D"
-      className={`isolate flex flex-col overflow-hidden bg-foret text-craie ${plein ? "fixed inset-0 z-[110]" : "relative"}`}
+      className={`isolate flex flex-col overflow-hidden bg-foret text-craie outline-none ${plein ? "fixed inset-0 z-[110]" : "relative"}`}
     >
       <div className={`relative ${plein ? "min-h-0 flex-1" : "aspect-[4/5] sm:aspect-[16/10] lg:aspect-auto lg:h-[min(74svh,760px)]"}`}>
         <Image src={image.src} alt={image.alt} fill priority sizes="100vw" className="object-cover" />
@@ -278,7 +313,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
                 {etat === "indisponible"
                   ? "Cet appareil n'affiche pas la 3D (WebGL 2 absent ou désactivé)."
                   : "La ferme en 3D n'a pas pu se charger. Rechargez la page pour réessayer."}{" "}
-                L&apos;image montre la ferme à la mi-juillet.
+                L&apos;image montre la ferme le {libelleJour(jourInitial)}.
               </p>
             ) : (
               <button
@@ -298,7 +333,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
           <button
             type="button"
             onClick={quitter}
-            aria-label="Quitter le plein écran"
+            aria-label={quitterDit}
             className={`absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-lg bg-craie text-encre hover:bg-sauge-doux sm:right-5 sm:top-5 ${FOCUS}`}
           >
             <X className="h-5 w-5" weight="bold" aria-hidden />
@@ -324,7 +359,7 @@ export function FermeEn3D({ image, jourInitial }: { image: { src: string; alt: s
               <button
                 type="button"
                 onClick={() => (plein ? quitter() : setPlein(true))}
-                aria-label={plein ? "Quitter le plein écran" : "Afficher en plein écran"}
+                aria-label={plein ? quitterDit : "Afficher en plein écran"}
                 className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-craie text-encre hover:bg-sauge-doux ${FOCUS}`}
               >
                 {plein ? <X className="h-5 w-5" weight="bold" aria-hidden /> : <ArrowsOut className="h-5 w-5" weight="bold" aria-hidden />}

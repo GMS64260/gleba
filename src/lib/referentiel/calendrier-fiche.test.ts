@@ -30,6 +30,14 @@ describe("calendrier d'une fiche publique", () => {
     expect(titreFiche("Thym", null, 2)).toBe("Thym : culture, besoins et variétés")
   })
 
+  it("laisse les variétés de côté quand le titre serait coupé dans les résultats de recherche", () => {
+    expect(titreFiche("Oseille de Guinée (roselle)", null, 2)).toBe("Oseille de Guinée (roselle) : culture et besoins")
+    for (const nom of ["Chou brocoli", "Chou de Bruxelles", "Chicorée frisée", "Haricot vert"]) {
+      const titre = titreFiche(nom, { type: "culture", gestes: ["semis", "plantation", "récolte"] } as unknown as Parameters<typeof titreFiche>[1], 3)
+      expect(titre).toBe(`${nom} : semis, plantation et récolte`)
+    }
+  })
+
   it("présente par son nom latin et sa famille une plante sans calendrier", () => {
     const suite = ["2 variétés.", "Besoins, associations et rotation.", "En accès libre, sans compte."]
     expect(descriptionFiche("Thym", null, suite, { latin: "Thymus vulgaris", famille: "Lamiacées" })).toBe(

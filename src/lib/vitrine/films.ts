@@ -5,6 +5,7 @@ export const FILM_ANNEE = {
   paysage: "/videos/annee-a-la-ferme.mp4",
   portrait: "/videos/annee-a-la-ferme-portrait.mp4",
   affiche: "/videos/annee-a-la-ferme.webp",
+  affichePortrait: "/videos/annee-a-la-ferme-portrait.webp",
   /** 14 juillet : jour montré par l'affiche. */
   jourAffiche: 194,
 } as const

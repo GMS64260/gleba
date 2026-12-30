@@ -1,4 +1,5 @@
 import { FORMULES } from "@/lib/abonnement/catalogue"
+import { OG_IMAGE } from "@/lib/seo/og"
 
 export const jsonLdSoftware = {
   "@context": "https://schema.org",
@@ -14,7 +15,7 @@ export const jsonLdSoftware = {
     name: "Guillaume Gomes",
   },
   license: "https://www.gnu.org/licenses/agpl-3.0.html",
-  image: "https://gleba.fr/og-image.png",
+  image: OG_IMAGE.url,
   screenshot: "https://gleba.fr/screenshots/vitrine-plan-bureau.webp",
   inLanguage: "fr-FR",
   isAccessibleForFree: true,

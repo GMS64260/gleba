@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { reculEcranEtroit } from "@/components/garden/garden3d/cadrage"
 import { abriDePlanche, fermeAuJour, OUVRAGES } from "@/lib/vitrine/ferme-demo"
-import { cadragePlanche, interpolerCadrage, VUES, type Cadrage } from "./cadrages"
+import { CADRAGE_BANNIERE, cadragePlanche, interpolerCadrage, VUES, type Cadrage } from "./cadrages"
 
 const ferme = fermeAuJour(194)
 const batiments = ferme.objets.filter(o => o.type === "batiment")
 const vues: [string, Cadrage][] = [
+  ["Bannière de l'accueil", CADRAGE_BANNIERE],
   ...Object.values(VUES).flatMap((v): [string, Cadrage][] => "cadrage" in v ? [[v.titre, v.cadrage]] : []),
   ...ferme.planches.map((p): [string, Cadrage] => [p.nom, cadrer(p)]),
 ]
