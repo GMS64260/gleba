@@ -28,11 +28,12 @@ export default function Page() {
       introduction={
         <>
           <p>
-            Gleba est un logiciel de maraîchage gratuit et libre, pensé pour les petites fermes. Vous dessinez vos planches, vous y
-            posez les cultures, et il vous dit chaque matin ce qui est à semer, à planter et à récolter.
+            Gleba est un logiciel de maraîchage gratuit et libre, pensé pour les petites fermes. Vous préparez l&apos;année
+            planche par planche, vous notez semis et récoltes sur votre téléphone, et la liste du matin dit ce qui est à semer, à
+            planter et à récolter.
           </p>
           <p>
-            Si vous avez aussi des arbres ou des bêtes, ils tiennent dans le même carnet. Les ventes et les factures aussi.
+            Si vous avez aussi des arbres ou des bêtes, ils se suivent au même endroit. Les ventes et les factures aussi.
           </p>
         </>
       }

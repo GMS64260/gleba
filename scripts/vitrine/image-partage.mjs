@@ -2,7 +2,7 @@
 // du film de l'accueil (`film/annee.mjs`) :
 //   node scripts/vitrine/image-partage.mjs <dossier d'images> <dossier de polices>
 // Le dossier de polices contient fraunces-latin.woff2 et geist.woff, comme pour `montage.mjs`.
-// Écrit public/og-gleba.jpg et public/og-plan-3d.jpg. Les réseaux gardent une image à son
+// Écrit public/og-logiciel-micro-ferme.jpg et public/og-plan-3d.jpg. Les réseaux gardent une image à son
 // adresse : si le dessin change, changer aussi le nom (`src/lib/seo/og.ts`).
 import path from "node:path"
 
@@ -29,7 +29,7 @@ const MARQUE = `<div class="marque"><img src="/icon-192.png" alt="">Gleba</div>`
 /** La bannière de l'accueil : la ferme sort du papier sous le titre. */
 const accueil = `
 <div class="ferme" style="top:112px;background-image:url(/images/j194.jpg);-webkit-mask-image:linear-gradient(to bottom,transparent,rgb(0 0 0/.25) 110px,#000 250px)"></div>
-<div class="texte">${MARQUE}<h1>Votre micro-ferme,<br>du plan de culture à la récolte</h1></div>`
+<div class="texte">${MARQUE}<h1>Le logiciel de micro-ferme<br>qui remplace le carnet de notes</h1></div>`
 
 /** Une seule vue, quatre saisons : chaque bande vient du même point de vue. */
 const SAISONS = [["j014", "Janvier"], ["j112", "Avril"], ["j194", "Juillet"], ["j290", "Octobre"]]
@@ -49,7 +49,7 @@ try {
   const page = await nav.newPage({ viewport: { width: 1200, height: 630 } })
   page.on("requestfailed", (r) => { throw new Error(`fichier absent : ${r.url()}`) })
   page.on("response", (r) => { if (r.status() >= 400) throw new Error(`fichier absent : ${r.url()}`) })
-  for (const [nom, corps] of [["og-gleba", accueil], ["og-plan-3d", plan3d]]) {
+  for (const [nom, corps] of [["og-logiciel-micro-ferme", accueil], ["og-plan-3d", plan3d]]) {
     const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><style>${STYLE}</style><body>${corps}</body></html>`
     await page.route(`${origine}/${nom}.html`, (r) => r.fulfill({ contentType: "text/html", body: html }))
     await page.goto(`${origine}/${nom}.html`, { waitUntil: "networkidle" })

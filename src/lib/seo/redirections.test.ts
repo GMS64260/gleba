@@ -1,14 +1,16 @@
 import { existsSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import configuration from "../../../next.config.mjs"
+import { OG_IMAGE } from "./og"
 
 type Redirection = { source: string; destination: string; permanent: boolean }
 
-it("mène l'ancienne image de partage à la nouvelle, qui existe", async () => {
+it.each(["/og-image.png", "/og-gleba.jpg"])("mène l'ancienne image de partage %s à la nouvelle, qui existe", async (ancienne) => {
   const redirections = (await configuration.redirects!()) as Redirection[]
-  expect(redirections.find((x) => x.source === "/og-image.png")).toMatchObject({ destination: "/og-gleba.jpg", permanent: true })
-  expect(existsSync("public/og-gleba.jpg")).toBe(true)
-  expect(existsSync("public/og-image.png")).toBe(false)
+  const nouvelle = new URL(OG_IMAGE.url).pathname
+  expect(redirections.find((x) => x.source === ancienne)).toMatchObject({ destination: nouvelle, permanent: true })
+  expect(existsSync(`public${nouvelle}`)).toBe(true)
+  expect(existsSync(`public${ancienne}`)).toBe(false)
 })
 
 /** Les fichiers du premier film répondaient 404 après son remplacement (constaté en ligne le 2026-12-25). */

@@ -128,7 +128,7 @@ export default function Page() {
         { title: "Récoltes prévues", description: "Les kilos attendus, mois par mois et semaine par semaine, à partir des surfaces et d'un rendement par espèce, que vous pouvez corriger." },
         { title: "Place restante sur la planche", description: "Deux cultures peuvent partager une planche. Quand l'écart entre les rangs est connu, Gleba vérifie que la largeur suffit et prévient si ça ne rentre pas." },
         { title: "Voisinages", description: "Les associations connues, bonnes ou mauvaises, s'affichent entre cultures présentes en même temps sur des planches proches." },
-        { title: "Le plan en 3D", description: <>Avancez la date et regardez la ferme pousser sur le <Link href="/plan-3d" className={LIEN}>plan en 3D</Link>&nbsp;: les planches vides sautent aux yeux.</> },
+        { title: "Le plan en 3D", description: <>Avancez la date sur le <Link href="/plan-3d" className={LIEN}>plan en 3D</Link>&nbsp;: les planches vides sautent aux yeux.</> },
       ]}
       workflowTitle="Une saison dans Gleba"
       workflow={[

@@ -3,10 +3,16 @@
  * Rendue par le serveur ; la navigation et le pied de page viennent de
  * MarketingShell.
  *
- * La page s'ouvre sur la ferme elle-même : une année de la ferme de
- * démonstration, tirée du plan 3D de l'application. Le reste explique, dans
- * l'ordre où un visiteur se le demande : que fait-il le matin, comment
- * dessine-t-on, que devient la saisie, est-ce pour ma ferme, combien ça coûte.
+ * Ce que la page vend (depuis le 2026-12-30) : un logiciel de
+ * travail pour les micro-fermes en maraîchage, verger et élevage, qui remplace
+ * le carnet de notes. La 3D illustre et sert à vérifier un plan ; le texte ne
+ * la présente jamais comme un jeu (« regardez pousser », « sous vos yeux »).
+ * « Carnet » seul désigne celui en papier : ici, on crée un compte.
+ *
+ * L'image de tête est une année de la ferme de démonstration, tirée du plan
+ * 3D de l'application. Le reste explique, dans l'ordre où un visiteur se le
+ * demande : que fait-il le matin, à quoi sert le plan, que devient la saisie,
+ * est-ce pour ma ferme, combien ça coûte.
  *
  * Règle de contenu : chaque affirmation se vérifie dans l'application ou dans
  * la ferme de démonstration. Pas de chiffre d'usage, pas de témoignage, pas de
@@ -63,7 +69,7 @@ const FAQS: FAQItem[] = [
   {
     question: "Gleba, qu'est-ce que c'est ?",
     answer:
-      "Un logiciel de gestion de ferme, libre et gratuit, pensé pour les petites fermes diversifiées et les projets d'installation. Il réunit le plan de culture, le verger, l'élevage, les stocks, les registres et les factures dans un même carnet, sur ordinateur et sur téléphone.",
+      "Un logiciel de gestion de ferme, libre et gratuit, pensé pour les petites fermes diversifiées et les projets d'installation. Il réunit le plan de culture, le verger, l'élevage, les stocks, les registres et les factures au même endroit, sur ordinateur et sur téléphone.",
   },
   {
     question: "Combien coûte Gleba ?",
@@ -125,13 +131,13 @@ export function HomeLanding() {
       <section aria-labelledby="titre-accueil" className="pt-10 sm:pt-12 lg:pt-14">
         <div className="relative z-10 mx-auto grid max-w-[75rem] items-end gap-x-14 gap-y-6 px-4 sm:px-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
           <h1 id="titre-accueil" className={TITRE_PAGE}>
-            Votre <span className="whitespace-nowrap">micro-ferme,</span> du plan de culture à la récolte
+            Le logiciel <span className="whitespace-nowrap">de micro-ferme</span> qui&nbsp;remplace le&nbsp;carnet de&nbsp;notes
           </h1>
           <div>
             <p className="max-w-[58ch] text-[17px] leading-relaxed text-encre sm:text-lg">
               Gleba est un logiciel de gestion de ferme gratuit et libre, pour le maraîchage, le verger et l&apos;élevage. Vous
-              dessinez vos planches, vous posez vos cultures, la ferme pousse en 3D sous vos yeux, et chaque matin il vous dit ce
-              qu&apos;il y a à semer, à planter et à récolter.
+              notez semis, récoltes et soins sur votre téléphone. Les registres se remplissent, et chaque matin la liste du travail
+              à faire est prête.
             </p>
             {/* La note passe devant le ciel du film : en encre, elle se lit à toutes les saisons. */}
             <div className="mt-6 [&_p]:text-encre">
@@ -178,8 +184,8 @@ export function HomeLanding() {
 
       <Section
         fond="craie"
-        titre="Vous dessinez à plat, la ferme se lève en 3D"
-        chapeau="Le plan se trace aux vraies mesures, planche par planche et arbre par arbre. La vue en 3D en découle : mêmes rangs, mêmes espacements, mêmes dates. Faites glisser la barre."
+        titre="Un plan à l'échelle, pour décider avant de planter"
+        chapeau="Vous tracez vos planches, vos arbres et vos bâtiments aux vraies mesures. La vue en 3D en découle, à la date de votre choix : vous y vérifiez l'ombre, les espacements et les planches encore vides. Faites glisser la barre."
       >
         <PlanEtVue
           largeur={1920}
@@ -200,8 +206,8 @@ export function HomeLanding() {
 
       <Section
         fond="craie"
-        titre="De la graine à la facture, le même carnet"
-        chapeau="Une culture posée sur le plan devient une ligne dans le registre, un lot en stock, puis une vente. Vous la saisissez une fois."
+        titre="De la graine à la facture, une seule saisie"
+        chapeau="Une culture posée sur le plan devient une ligne dans le registre, un lot en stock, puis une vente. Rien à recopier d'un cahier à l'autre."
       >
         <div className="grid gap-x-12 gap-y-14 lg:grid-cols-12">
           <div className="lg:col-span-8">
@@ -318,8 +324,8 @@ export function HomeLanding() {
       <FAQSection faqs={FAQS} />
 
       <Appel
-        titre="Commencez par quatre planches"
-        texte="Dessinez-les ce soir, posez vos premières cultures, et regardez-les pousser. Le carnet est gratuit et sans carte bancaire."
+        titre="Commencez par votre journée de demain"
+        texte="Quatre planches, un rang de pommiers ou un lot de poules suffisent. Notez votre travail pendant une semaine, puis voyez si le carnet de notes vous manque. C'est gratuit et sans carte bancaire."
       />
     </>
   );
