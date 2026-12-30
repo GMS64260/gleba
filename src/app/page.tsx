@@ -16,7 +16,7 @@ import { ogBase } from "@/lib/seo/og";
 // l'accueil aux yeux des moteurs (constat du 2026-10-10).
 const TITRE = "Gleba : logiciel de gestion de ferme gratuit et libre";
 const DESCRIPTION =
-  "Planches, arbres, animaux, registres et factures dans un même carnet. Logiciel de gestion de ferme libre et gratuit, à découvrir sur une ferme en 3D.";
+  "Logiciel de gestion pour micro-ferme : maraîchage, verger et élevage. Semis, récoltes, soins, registres et factures, sans carnet de notes. Gratuit et libre.";
 
 export const metadata: Metadata = {
   title: { absolute: TITRE },

@@ -73,7 +73,7 @@ function MarketingNav() {
             Se connecter
           </Link>
           <Link href="/register" className={`${CLASSES_CTA} hidden px-4 sm:inline-flex`}>
-            Créer mon carnet
+            Créer mon compte
           </Link>
           {/* Menu sans script : il fonctionne avant l'hydratation, au clavier et sans JavaScript. */}
           <details className="group lg:hidden">
@@ -92,7 +92,7 @@ function MarketingNav() {
                 ))}
               </ul>
               <Link href="/register" className={`${CLASSES_CTA} mt-4 min-h-12 w-full sm:hidden`}>
-                Créer mon carnet
+                Créer mon compte
               </Link>
             </div>
           </details>
@@ -131,8 +131,7 @@ function MarketingFooter() {
           <div className="max-w-xs sm:col-span-2 lg:col-span-1">
             <Marque />
             <p className="mt-4 text-[15px] leading-relaxed text-ardoise">
-              Le carnet d&apos;exploitation libre des petites fermes&nbsp;: maraîchage, verger, élevage et gestion dans un
-              même dossier.
+              Le logiciel libre des petites fermes&nbsp;: maraîchage, verger, élevage et gestion au même endroit.
             </p>
             <div className="mt-4 flex flex-col items-start text-[15px]">
               <a href="mailto:contact@gleba.fr" className={`inline-flex min-h-11 items-center font-semibold text-sauge hover:underline ${FOCUS}`}>

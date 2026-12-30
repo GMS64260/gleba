@@ -9,10 +9,10 @@
 // Dessinées par `scripts/vitrine/image-partage.mjs`. Les réseaux gardent une
 // image à son adresse : une image refaite change de nom.
 export const OG_IMAGE = {
-  url: "https://gleba.fr/og-gleba.jpg",
+  url: "https://gleba.fr/og-logiciel-micro-ferme.jpg",
   width: 1200,
   height: 630,
-  alt: "Gleba, votre micro-ferme du plan de culture à la récolte : la ferme de démonstration en 3D, en été",
+  alt: "Gleba, le logiciel de micro-ferme qui remplace le carnet de notes : la ferme de démonstration en 3D, en été",
 } as const;
 
 export const OG_PLAN_3D = {

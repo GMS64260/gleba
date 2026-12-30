@@ -239,15 +239,15 @@ export function Actions({ demo = "/login?demo=1", libelleDemo = "Visiter la ferm
     <div>
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         <Link href="/register" className={`${CLASSES_CTA} min-h-12 px-6 text-[15px]`}>
-          Créer mon carnet gratuit
+          Créer mon compte gratuit
         </Link>
         <Link href={demo} className={`${CLASSES_CTA_SECONDAIRE} min-h-12 px-6 text-[15px]`}>
           {libelleDemo}
         </Link>
       </div>
       <p className="mt-3.5 max-w-xl text-[15px] leading-relaxed text-ardoise">
-        Le carnet est gratuit, sans carte bancaire. La formule Complet, à {FORMULES.complet.prix}&nbsp;€&nbsp;HT par mois,
-        s&apos;essaie {MOIS_ESSAI} mois.
+        Le compte est gratuit, sans carte bancaire. La formule Complet, à {FORMULES.complet.prix}&nbsp;€&nbsp;HT par mois,
+        s&apos;essaie {MOIS_ESSAI}&nbsp;mois.
       </p>
     </div>
   );
@@ -258,7 +258,7 @@ export function Appel({
   titre,
   texte,
   href = "/register",
-  libelle = "Créer mon carnet gratuit",
+  libelle = "Créer mon compte gratuit",
   second = { href: "/plan-3d", libelle: "Explorer la ferme en 3D" },
 }: {
   titre: string;
