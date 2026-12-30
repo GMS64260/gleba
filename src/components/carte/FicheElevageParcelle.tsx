@@ -8,12 +8,15 @@ import { Box } from "lucide-react"
 
 import { DeplacerCheptel, type CibleDeplacement } from "@/components/carte/DeplacerCheptel"
 import type { ParcelleGeoData } from "@/components/carte/ParcelleLayer"
+import { PlacerBetes, type ApresPlacement } from "@/components/carte/PlacerBetes"
+import { AjouterBatiment } from "@/components/elevage/AjouterBatiment"
 import { EnteteLot, Suivi } from "@/components/elevage/LotsDuBatiment"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { Button } from "@/components/ui/button"
 import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { EchecChargement } from "@/components/verger/EchecChargement"
-import { direEffectif } from "@/lib/carte/vue-elevage"
+import { useSaisieRepliee } from "@/hooks/use-saisie-repliee"
+import { direEffectif, lotsAPlacer } from "@/lib/carte/vue-elevage"
 import type { ElevageDeLaCarte, LotDeLaCarte } from "@/lib/elevage/batiments"
 import { nomAnimal, nomLot } from "@/lib/elevage/cible"
 import { mesuresOuvrage } from "@/lib/jardin/ouvrages-plan"
@@ -52,13 +55,15 @@ function LotLogeIci({ lot, ici, parcelles }: { lot: LotDeLaCarte; ici: string; p
   )
 }
 
-export function FicheElevageParcelle({ parcelle, parcelles, lecture, onDeplace }: {
+export function FicheElevageParcelle({ parcelle, parcelles, lecture, onDeplace, onBatimentAjoute }: {
   parcelle: ParcelleGeoData
   parcelles: ReadonlyArray<{ id: string; nom: string }>
   lecture: LectureElevage
-  onDeplace: (destinationId: string, type: CibleDeplacement["type"]) => void | Promise<void>
+  onDeplace: ApresPlacement
+  onBatimentAjoute?: () => void | Promise<void>
 }) {
   const peutEcrire = usePeutEcrire()
+  const placement = useSaisieRepliee(), ajout = useSaisieRepliee()
   const { donnees, echec, relire, paturage } = lecture
   const lots = parcelle.betail?.lots ?? [], suiviDe = new Map(donnees?.betes.map((b) => [b.id, b]))
   // Une bête à soigner ou sous délai d'attente ne se cache pas derrière « +3 ».
@@ -68,6 +73,8 @@ export function FicheElevageParcelle({ parcelle, parcelles, lecture, onDeplace }
   const { planches = 0, arbres = 0, objetsJardin = 0 } = parcelle._count ?? {}
   const deplacer = (cible: CibleDeplacement) => <DeplacerCheptel cible={cible} parcelleId={parcelle.id} parcelles={parcelles} onDeplace={onDeplace} court />
   const enTrois = planches + arbres + objetsJardin > 0
+  const aPlacer = donnees ? lotsAPlacer(donnees, parcelle.id).length + donnees.animauxSansParcelle.length : 0
+  const sansBatiment = donnees?.lots.filter((l) => l.parcelleGeoId === parcelle.id && l.batimentId === null && !l.rucher) ?? []
 
   return (
     <div className="space-y-5 p-4">
@@ -84,7 +91,7 @@ export function FicheElevageParcelle({ parcelle, parcelles, lecture, onDeplace }
       {lots.length + animaux.length === 0 && (
         <div className="text-sm">
           <p>Aucune bête sur cette parcelle.</p>
-          {peutEcrire && <Link href="/elevage?tab=animaux&sub=lots" className={lien}>Y placer un lot depuis la liste des lots</Link>}
+          {peutEcrire && donnees && aPlacer === 0 && <Link href="/elevage?tab=animaux&sub=lots" className={lien}>Créer un lot</Link>}
         </div>
       )}
 
@@ -107,6 +114,13 @@ export function FicheElevageParcelle({ parcelle, parcelles, lecture, onDeplace }
         </ul>
       )}
 
+      {peutEcrire && aPlacer > 0 && (placement.ouverte ? (
+        <PlacerBetes elevage={donnees!} parcelles={parcelles} ici={parcelle.id} onAnnuler={placement.fermer}
+          onPlace={async (...fait) => { await onDeplace(...fait); placement.fermer() }} />
+      ) : (
+        <Button ref={placement.bouton} type="button" variant={lots.length + animaux.length === 0 ? "default" : "outline"} className="min-h-11 w-full" onClick={placement.ouvrir}>Placer des bêtes ici</Button>
+      ))}
+
       {batiments.length > 0 && (
         <section aria-labelledby="batiments-parcelle" className={section}>
           <h3 id="batiments-parcelle" className="font-medium">{batiments.length > 1 ? "Bâtiments" : "Bâtiment"}</h3>
@@ -128,6 +142,16 @@ export function FicheElevageParcelle({ parcelle, parcelles, lecture, onDeplace }
           </ul>
         </section>
       )}
+
+      {peutEcrire && donnees && (ajout.ouverte ? (
+        <div className={section}>
+          <AjouterBatiment parcelles={parcelles} ici={parcelle.id} onAnnuler={ajout.fermer}
+            lots={sansBatiment.map((l) => ({ id: l.id, nom: l.nom, detail: direEffectif(l.presentes, false) }))}
+            onAjoute={async () => { await onBatimentAjoute?.(); ajout.fermer() }} />
+        </div>
+      ) : (
+        <Button ref={ajout.bouton} type="button" variant="outline" className="min-h-11 w-full" onClick={ajout.ouvrir}>Ajouter un bâtiment</Button>
+      ))}
 
       {animaux.length > 0 && (
         <section aria-labelledby="animaux-parcelle" className={section}>

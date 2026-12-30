@@ -6,6 +6,8 @@ import type { BatimentElevage, ElevageDesBatiments, LotLoge } from "@/lib/elevag
 
 const droit = vi.hoisted(() => ({ ecrire: true }))
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
+const toast = vi.hoisted(() => vi.fn())
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }))
 vi.mock("@/components/exploitation/ZoneSaisie", () => ({ usePeutEcrire: () => droit.ecrire }))
 
 import BatimentsPage from "./page"
@@ -13,14 +15,21 @@ import BatimentsPage from "./page"
 const lot = (id: number, nom: string, tetes: number, plus: Partial<LotLoge> = {}): LotLoge => ({ id, nom, espece: "Chèvre", famille: "chevre", tetes, soins: [], attentes: [], ...plus })
 const batiment = (id: number, nom: string, lots: LotLoge[] = [], plus: Partial<BatimentElevage> = {}): BatimentElevage =>
   ({ id, nom, type: "batiment", largeur: 8, longueur: 12, ouvrable: true, lots, ...plus })
-let data: ElevageDesBatiments, panne: boolean
+let data: ElevageDesBatiments, panne: boolean, envois: unknown[]
 
 beforeEach(() => {
   droit.ecrire = true
   panne = false
-  data = { batiments: [], sansBatiment: [], animauxHorsLot: 0 }
-  vi.stubGlobal("fetch", vi.fn(async () => {
+  envois = []
+  data = { batiments: [], sansBatiment: [], animauxHorsLot: 0, parcelles: [] }
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
     if (panne) throw new TypeError("réseau")
+    if (init?.method === "POST") {
+      const corps = JSON.parse(init.body as string)
+      envois.push(corps)
+      data = { ...data, batiments: [...data.batiments, batiment(9, corps.nom, data.sansBatiment.filter((l) => corps.lots.includes(l.id)).map((l) => lot(l.id, l.nom, l.tetes)))], sansBatiment: data.sansBatiment.filter((l) => !corps.lots.includes(l.id)) }
+      return Response.json({ data: { id: 9, nom: corps.nom } }, { status: 201 })
+    }
     return Response.json({ data })
   }))
 })
@@ -67,14 +76,15 @@ describe("bâtiments, sans la 3D", () => {
   })
 
   it("compte à part les animaux qui ne sont dans aucun lot actif", async () => {
-    data = { batiments: [batiment(1, "Chèvrerie", [lot(10, "Laitières", 12)])], sansBatiment: [], animauxHorsLot: 3 }
+    data = { batiments: [batiment(1, "Chèvrerie", [lot(10, "Laitières", 12)])], sansBatiment: [], animauxHorsLot: 3, parcelles: [] }
     await ouvrir()
     expect(texte()).toContain("3 animaux ne sont dans aucun lot actif : ils ne sont pas comptés ici.")
   })
 
   it("un plan sans bâtiment, puis une ferme sans lot, disent quoi faire", async () => {
     await ouvrir()
-    expect(screen.getByRole("link", { name: "Dessiner un bâtiment sur le plan" }).getAttribute("href")).toBe("/jardin?ajouter=batiment")
+    expect(texte()).toContain("Ajoutez la chèvrerie, le poulailler ou le tunnel avec ses mesures")
+    expect(screen.getByRole("button", { name: "Ajouter un bâtiment" })).toBeTruthy()
     cleanup()
     data.batiments = [batiment(1, "Chèvrerie")]
     await ouvrir()
@@ -82,12 +92,34 @@ describe("bâtiments, sans la 3D", () => {
     expect(screen.getByRole("link", { name: "Ouvrir les lots" })).toBeTruthy()
   })
 
+  it("un bâtiment s'ajoute par ses mesures, avec les lots qui y logent", async () => {
+    data = { batiments: [], sansBatiment: [lot(11, "Chevrettes", 5), lot(12, "Boucs", 1)], animauxHorsLot: 0, parcelles: [{ id: "pre", nom: "Grand Pré" }, { id: "verger", nom: "Verger" }] }
+    await ouvrir()
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter un bâtiment" }))
+    expect(document.activeElement).toBe(screen.getByLabelText(/^Nom/))
+    fireEvent.change(screen.getByLabelText(/^Nom/), { target: { value: "Chèvrerie" } })
+    const ajouter = () => fireEvent.click(screen.getByRole("button", { name: "Ajouter le bâtiment" }))
+    ajouter()
+    expect(screen.getByRole("alert").textContent).toBe("Indiquez la largeur et la longueur, en mètres.")
+    fireEvent.change(screen.getByLabelText("Largeur (m)"), { target: { value: "2,5" } })
+    fireEvent.change(screen.getByLabelText("Longueur (m)"), { target: { value: "8" } })
+    ajouter()
+    expect(screen.getByRole("alert").textContent).toBe("Choisissez la parcelle du bâtiment.")
+    fireEvent.change(screen.getByLabelText("Parcelle"), { target: { value: "verger" } })
+    fireEvent.click(screen.getByRole("checkbox", { name: /Chevrettes/ }))
+    ajouter()
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Chèvrerie" })).toBeTruthy())
+    expect(envois).toEqual([{ nom: "Chèvrerie", type: "batiment", largeur: 2.5, longueur: 8, parcelleId: "verger", lots: [11] }])
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Bâtiment ajouté : Chèvrerie" }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Ajouter un bâtiment" })))
+  })
+
   it("en consultation, n'invite pas à écrire", async () => {
     droit.ecrire = false
     await ouvrir()
-    expect(screen.queryByRole("link", { name: /Dessiner/ })).toBeNull()
+    expect(screen.queryByRole("button")).toBeNull()
     cleanup()
-    data = { batiments: [batiment(1, "Chèvrerie")], sansBatiment: [lot(11, "Chevrettes", 1)], animauxHorsLot: 0 }
+    data = { batiments: [batiment(1, "Chèvrerie")], sansBatiment: [lot(11, "Chevrettes", 1)], animauxHorsLot: 0, parcelles: [] }
     await ouvrir()
     expect(texte()).not.toContain("Le bâtiment se choisit")
   })

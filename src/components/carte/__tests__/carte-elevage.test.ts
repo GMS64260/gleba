@@ -31,8 +31,9 @@ const lot = (id: number, nom: string, plus: Partial<LotDeLaCarte> = {}): LotDeLa
   ({ id, nom, espece: "Chèvre", famille: "chevre", tetes: 13, presentes: 13, soins: [], attentes: [], parcelleGeoId: null, batimentId: null, rucher: false, ...plus })
 const batiment = (id: number, nom: string, parcelleGeoId: string | null, ouvrable = true) => ({ id, nom, type: "batiment", largeur: 8, longueur: 12, ouvrable, parcelleGeoId })
 
-let parcelles: ReturnType<typeof parcelle>[], elevage: ElevageDeLaCarte, panne: boolean, panneCarte: boolean, envois: Record<string, unknown>[]
+let parcelles: ReturnType<typeof parcelle>[], elevage: ElevageDeLaCarte, panne: boolean, panneCarte: boolean, refus: string | null, envois: Record<string, unknown>[]
 const ecran = (telephone: boolean) => { window.matchMedia = vi.fn((q: string) => ({ matches: q.includes("min-width") ? !telephone : telephone, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never }
+const isoles = (n: number) => Array.from({ length: n }, (_, i) => ({ id: 40 + i, nom: `Isolée ${i + 1}`, espece: "Chèvre" }))
 const onFiche = vi.fn(), onEnAttente = vi.fn()
 const ouvrir = async (parcelleDemandee: string | null = null, paturage = true) => {
   render(createElement(CarteParcelles, { parcelleDemandee, elevage: { paturage, onFiche, onEnAttente } }))
@@ -46,22 +47,30 @@ beforeEach(() => {
   confirmer.mockResolvedValue(true)
   panne = false
   panneCarte = false
+  refus = null
   envois = []
   ecran(false)
   parcelles = [parcelle("potager", "Potager", 1), parcelle("pre", "Grand Pré", 5, [lotSurCarte(10, "Laitières", 13)]), parcelle("verger", "Verger", 9)]
   elevage = {
     lots: [lot(10, "Laitières", { parcelleGeoId: "pre", batimentId: 1, soins: [{ id: "s1", libelle: "Parage", cible: null, joursRestants: -2 }], attentes: [{ id: "a1", cible: null, traitement: "Produit fictif", lait: "2027-01-03T23:00:00.000Z", oeufs: null, viande: null }] })],
-    betes: [], batiments: [batiment(1, "Chèvrerie", "pre")], animauxSansParcelle: 0,
+    betes: [], batiments: [batiment(1, "Chèvrerie", "pre")], animauxSansParcelle: [],
   }
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/carte") return panneCarte ? Response.json({ error: "Panne fictive" }, { status: 500 }) : Response.json(parcelles)
     if (url === "/api/elevage/carte") return panne ? Response.json({ error: "Panne fictive" }, { status: 500 }) : Response.json({ data: elevage })
-    if (url === "/api/elevage/mouvements-cheptel") {
-      envois.push(JSON.parse(String(init!.body)))
-      const l = parcelles[1].betail!.lots
-      parcelles = [parcelles[0], parcelle("pre", "Grand Pré", 5), parcelle("verger", "Verger", 9, l)]
-      elevage = { ...elevage, lots: elevage.lots.map((x) => ({ ...x, parcelleGeoId: "verger" })) }
+    if (url === "/api/elevage/placements") {
+      if (refus) return Response.json({ error: refus }, { status: 409 })
+      const corps = JSON.parse(String(init!.body)), partis = (corps.lots ?? []).map((l: { id: number }) => l.id)
+      envois.push(corps)
+      elevage = { ...elevage, lots: elevage.lots.map((l) => (partis.includes(l.id) ? { ...l, parcelleGeoId: corps.parcelleId } : l)), animauxSansParcelle: elevage.animauxSansParcelle.filter((a) => !(corps.animaux ?? []).some((b: { id: number }) => b.id === a.id)) }
+      parcelles = parcelles.map((p, i) => parcelle(p.id, p.nom, 1 + 4 * i, elevage.lots.filter((l) => l.parcelleGeoId === p.id).map((l) => lotSurCarte(l.id, l.nom, l.presentes))))
       return Response.json({ data: {} }, { status: 201 })
+    }
+    if (url === "/api/elevage/batiments") {
+      const corps = JSON.parse(String(init!.body))
+      envois.push(corps)
+      elevage = { ...elevage, batiments: [...elevage.batiments, batiment(9, corps.nom, corps.parcelleId)], lots: elevage.lots.map((l) => (corps.lots.includes(l.id) ? { ...l, batimentId: 9 } : l)) }
+      return Response.json({ data: { id: 9, nom: corps.nom } }, { status: 201 })
     }
     if (url === "/api/carte/pre" && init?.method === "DELETE") {
       parcelles = [parcelles[0], parcelles[2]]
@@ -140,7 +149,7 @@ describe("carte de l'éleveur", () => {
     fireEvent.change(screen.getByLabelText("Parcelle de destination"), { target: { value: "verger" } })
     fireEvent.click(screen.getByRole("button", { name: "Déplacer le lot" }))
     const f = await waitFor(() => fiche("Verger"))
-    expect(envois).toEqual([expect.objectContaining({ lotId: 10, parcelleAvantId: "pre", parcelleApresId: "verger" })])
+    expect(envois).toEqual([{ parcelleId: "verger", lots: [{ id: 10, depuis: "pre" }] }])
     expect(within(f).getByRole("link", { name: "Laitières" })).toBeTruthy()
     expect(within(f).getByText("Parage")).toBeTruthy()
     expect(f).not.toBe(depart) // une fiche neuve : elle ne garde pas le défilement de la précédente
@@ -152,7 +161,7 @@ describe("carte de l'éleveur", () => {
     await screen.findByText("Parage")
     fireEvent.click(screen.getByRole("button", { name: /Modifier la parcelle/ }))
     fireEvent.click(screen.getByRole("button", { name: "Supprimer" }))
-    expect(await screen.findByText("1 lot sans parcelle")).toBeTruthy()
+    expect(await screen.findByRole("button", { name: "Placer 1 lot" })).toBeTruthy()
     expect(within(screen.getByRole("region", { name: "Bâtiments sans parcelle" })).getByText("Chèvrerie")).toBeTruthy()
   })
 
@@ -174,9 +183,9 @@ describe("carte de l'éleveur", () => {
     const alerte = await screen.findByRole("alert")
     expect(alerte.textContent).toContain("délais d’attente")
     panne = false
-    elevage = { ...elevage, animauxSansParcelle: 2 }
+    elevage = { ...elevage, animauxSansParcelle: isoles(2) }
     fireEvent.click(within(alerte).getByRole("button", { name: "Réessayer" }))
-    expect(await screen.findByText("2 animaux sans parcelle")).toBeTruthy()
+    expect(await screen.findByRole("button", { name: "Placer 2 animaux" })).toBeTruthy()
   })
 
   it("au téléphone, des parcelles non lues se disent sans ouvrir la liste", async () => {
@@ -195,7 +204,7 @@ describe("carte de l'éleveur", () => {
     const animaux = Array.from({ length: 9 }, (_, i) => ({ id: 20 + i, nom: `Bête ${i + 1}`, identifiant: null, espece: "Chèvre" }))
     const delai = (id: string) => ({ soins: [], attentes: [{ id, cible: null, traitement: `Traitement ${id}`, lait: "2027-01-03T23:00:00.000Z", oeufs: null, viande: null }] })
     parcelles = [parcelle("pre", "Grand Pré", 5, [], { betail: { totalTetes: 9, ruches: 0, animauxIndividuels: 9, animaux, lots: [], parEspece: [] } })]
-    elevage = { lots: [lot(11, "Chevrettes", delai("lot"))], batiments: [], animauxSansParcelle: 1, betes: [{ id: 28, nom: "Bête 9", sansParcelle: false, ...delai("posée") }, { id: 40, nom: "Errante", sansParcelle: true, ...delai("errante") }] }
+    elevage = { lots: [lot(11, "Chevrettes", delai("lot"))], batiments: [], animauxSansParcelle: isoles(1), betes: [{ id: 28, nom: "Bête 9", sansParcelle: false, ...delai("posée") }, { id: 40, nom: "Errante", sansParcelle: true, ...delai("errante") }] }
     await ouvrir("pre")
     const seules = await screen.findByRole("region", { name: "Animaux placés seuls" })
     await within(seules).findByText("Traitement posée")
@@ -223,12 +232,13 @@ describe("carte de l'éleveur", () => {
 
   it("montre ce que la carte n'a pas : lots, animaux et bâtiments sans parcelle", async () => {
     parcelles = [parcelle("potager", "Potager", 1)]
-    elevage = { lots: [lot(11, "Chevrettes", { batimentId: 2, presentes: 5 }), lot(12, "Vendues", { presentes: 0 })], betes: [], batiments: [batiment(2, "Bergerie", null)], animauxSansParcelle: 3 }
+    elevage = { lots: [lot(11, "Chevrettes", { batimentId: 2, presentes: 5 }), lot(12, "Vendues", { presentes: 0 })], betes: [], batiments: [batiment(2, "Bergerie", null)], animauxSansParcelle: isoles(3) }
     ecran(true)
     await ouvrir()
     expect(screen.getByText("Aucune bête n’est encore placée sur la carte.")).toBeTruthy()
-    fireEvent.click(await screen.findByRole("button", { name: "1 lot et 3 animaux isolés sans parcelle" }))
-    expect(screen.getByRole("link", { name: "Chevrettes" }).getAttribute("href")).toBe("/elevage?tab=animaux&sub=lots&editLot=11")
+    await screen.findByRole("button", { name: "Placer 1 lot et 3 animaux isolés" })
+    fireEvent.click(screen.getByRole("button", { name: "Liste" }))
+    expect(screen.getByRole("link", { name: "Chevrettes" }).getAttribute("href")).toBe("/elevage/lots/11")
     expect(screen.queryByText("Vendues")).toBeNull()
     expect(within(screen.getByRole("region", { name: "Bâtiments sans parcelle" })).getByRole("link", { name: "Voir en 3D : Bergerie" })).toBeTruthy()
     for (const vue of ["Tous les bâtiments", "Pâturage : chargement, eau, clôture", "Tableau des parcelles"]) expect(screen.getByRole("link", { name: vue })).toBeTruthy()
@@ -238,13 +248,124 @@ describe("carte de l'éleveur", () => {
     droit.ecrire = false
     await ouvrir("pre", false)
     await screen.findByText("Parage")
-    expect(screen.queryByRole("button", { name: /Déplacer/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /Déplacer|Placer|Ajouter/ })).toBeNull()
     expect(screen.queryByRole("link", { name: /Pâturage/ })).toBeNull()
   })
 
-  it("avec une seule parcelle, dit pourquoi le lot ne se déplace pas", async () => {
+  it("en consultation, dit ce qui n'est pas placé sans proposer de le faire", async () => {
+    droit.ecrire = false
+    elevage = { ...elevage, animauxSansParcelle: isoles(2) }
+    await ouvrir()
+    expect(await screen.findByText("2 animaux sans parcelle")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /Placer/ })).toBeNull()
+  })
+
+  it("avec une seule parcelle, un lot placé par erreur se retire", async () => {
     parcelles = [parcelles[1]]
     await ouvrir("pre")
-    expect(await screen.findByText("Pour déplacer ce lot, dessinez d’abord la parcelle d’arrivée.")).toBeTruthy()
+    const f = await waitFor(() => fiche("Grand Pré"))
+    fireEvent.click(await within(f).findByRole("button", { name: /^Déplacer Laitières/ }))
+    expect(within(screen.getByLabelText("Parcelle de destination")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choisir une parcelle", "Aucune parcelle"])
+    fireEvent.change(screen.getByLabelText("Parcelle de destination"), { target: { value: "retirer" } })
+    expect(within(f).getByText("Ce lot ne sera plus sur la carte.")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Retirer le lot" }))
+    expect(await within(f).findByText("Aucune bête sur cette parcelle.")).toBeTruthy()
+    expect(envois).toEqual([{ parcelleId: null, lots: [{ id: 10, depuis: "pre" }] }])
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Lot retiré de la parcelle" }))
+    expect(fiche("Grand Pré")).toBe(f)
+  })
+})
+
+describe("placer ses bêtes et ses bâtiments sans dessiner", () => {
+  const vide = () => {
+    parcelles = [parcelle("pre", "Grand Pré", 5)]
+    elevage = { lots: [lot(11, "Chevrettes", { presentes: 5 }), lot(12, "Boucs", { presentes: 1 })], betes: [], batiments: [], animauxSansParcelle: isoles(1) }
+  }
+
+  it("une seule parcelle : deux touches placent tout, et sa fiche s'ouvre, au téléphone aussi", async () => {
+    vide()
+    ecran(true)
+    await ouvrir()
+    fireEvent.click(await screen.findByRole("button", { name: "Placer 2 lots et 1 animal isolé" }))
+    const saisie = screen.getByRole("form", { name: "Où sont ces bêtes ?" })
+    expect(document.activeElement).toBe(saisie)
+    expect(within(saisie).queryByRole("combobox")).toBeNull()
+    fireEvent.click(within(saisie).getByRole("button", { name: "Placer 2 lots et 1 animal isolé" }))
+    const f = await waitFor(() => fiche("Grand Pré"))
+    expect(envois).toEqual([{ parcelleId: "pre", lots: [{ id: 11, depuis: null }, { id: 12, depuis: null }], animaux: [{ id: 40, depuis: null }] }])
+    expect(within(f).getByRole("link", { name: "Chevrettes" })).toBeTruthy()
+    expect(screen.queryByText("Mes parcelles")).toBeNull()
+    expect(screen.getByText("6 têtes sur 1 parcelle")).toBeTruthy()
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Sur Grand Pré : 2 lots et 1 animal isolé" }))
+  })
+
+  it("plusieurs parcelles : la destination se choisit, et ce qu'on décoche ne part pas", async () => {
+    elevage = { ...elevage, lots: [...elevage.lots, lot(11, "Chevrettes"), lot(12, "Boucs")] }
+    await ouvrir()
+    fireEvent.click(await screen.findByRole("button", { name: "Placer 2 lots" }))
+    const saisie = screen.getByRole("form", { name: "Où sont ces bêtes ?" })
+    // Laitières a déjà sa parcelle : elle ne se propose pas ici.
+    expect(within(saisie).getAllByRole<HTMLInputElement>("checkbox").map((c) => c.checked)).toEqual([true, true])
+    fireEvent.click(within(saisie).getByRole("button", { name: "Placer 2 lots" }))
+    expect(within(saisie).getByRole("alert").textContent).toBe("Choisissez la parcelle où elles sont.")
+    fireEvent.change(within(saisie).getByLabelText("Parcelle"), { target: { value: "verger" } })
+    for (const nom of [/Chevrettes/, /Boucs/]) fireEvent.click(within(saisie).getByRole("checkbox", { name: nom }))
+    fireEvent.click(within(saisie).getByRole("button", { name: "Placer" }))
+    expect(within(saisie).getByRole("alert").textContent).toBe("Cochez au moins un lot ou un animal.")
+    fireEvent.click(within(saisie).getByRole("checkbox", { name: /Boucs/ }))
+    fireEvent.click(within(saisie).getByRole("button", { name: "Placer 1 lot" }))
+    await waitFor(() => expect(fiche("Verger")).toBeTruthy())
+    expect(envois).toEqual([{ parcelleId: "verger", lots: [{ id: 12, depuis: null }], animaux: [] }])
+  })
+
+  it("depuis une fiche, propose aussi les lots d'ailleurs, sans rien cocher à la place de l'éleveur", async () => {
+    elevage = { ...elevage, lots: [...elevage.lots, lot(11, "Chevrettes")] }
+    await ouvrir("verger")
+    const f = await waitFor(() => fiche("Verger"))
+    fireEvent.click(await within(f).findByRole("button", { name: "Placer des bêtes ici" }))
+    expect(within(f).getAllByRole<HTMLInputElement>("checkbox").map((c) => c.checked)).toEqual([false, false])
+    expect(within(f).getByText("13 têtes, sur Grand Pré")).toBeTruthy()
+    fireEvent.click(within(f).getByRole("checkbox", { name: /Laitières/ }))
+    fireEvent.click(within(f).getByRole("button", { name: "Placer 1 lot" }))
+    expect(await within(f).findByText("Parage")).toBeTruthy()
+    expect(envois).toEqual([{ parcelleId: "verger", lots: [{ id: 10, depuis: "pre" }], animaux: [] }])
+    await waitFor(() => expect(document.activeElement).toBe(within(f).getByRole("button", { name: "Placer des bêtes ici" })))
+  })
+
+  it("un refus garde les choix et le dit", async () => {
+    vide()
+    refus = "La position a changé depuis l'ouverture de cet écran."
+    await ouvrir()
+    fireEvent.click(await screen.findByRole("button", { name: "Placer 2 lots et 1 animal isolé" }))
+    const saisie = screen.getByRole("form", { name: "Où sont ces bêtes ?" })
+    fireEvent.click(within(saisie).getByRole("checkbox", { name: /Boucs/ }))
+    fireEvent.click(within(saisie).getByRole("button", { name: /^Placer/ }))
+    expect((await within(saisie).findByRole("alert")).textContent).toBe(refus)
+    expect(within(saisie).getByRole<HTMLInputElement>("checkbox", { name: /Boucs/ }).checked).toBe(false)
+    expect(toast).not.toHaveBeenCalled()
+  })
+
+  it("un bâtiment s'ajoute depuis la fiche de sa parcelle, avec le lot qui y loge", async () => {
+    parcelles = [parcelle("pre", "Grand Pré", 5, [lotSurCarte(11, "Chevrettes", 5)])]
+    elevage = { lots: [lot(11, "Chevrettes", { parcelleGeoId: "pre", presentes: 5 })], betes: [], batiments: [], animauxSansParcelle: [] }
+    await ouvrir("pre")
+    const f = await waitFor(() => fiche("Grand Pré"))
+    fireEvent.click(await within(f).findByRole("button", { name: "Ajouter un bâtiment" }))
+    fireEvent.change(within(f).getByLabelText(/facultatif/), { target: { value: "Bergerie" } })
+    fireEvent.change(within(f).getByLabelText("Largeur (m)"), { target: { value: "6" } })
+    fireEvent.change(within(f).getByLabelText("Longueur (m)"), { target: { value: "8" } })
+    fireEvent.click(within(f).getByRole("checkbox", { name: /Chevrettes/ }))
+    fireEvent.click(within(f).getByRole("button", { name: "Ajouter le bâtiment" }))
+    expect(await within(f).findByRole("link", { name: "Voir en 3D : Bergerie" })).toBeTruthy()
+    expect(envois).toEqual([{ nom: "Bergerie", type: "batiment", largeur: 6, longueur: 8, parcelleId: "pre", lots: [11] }])
+    expect(within(f).queryByText("Aucun lot n’y loge.")).toBeNull()
+  })
+
+  it("sans parcelle, dit par quoi commencer", async () => {
+    vide()
+    parcelles = []
+    render(createElement(CarteParcelles, { parcelleDemandee: null, elevage: { paturage: true, onFiche, onEnAttente } }))
+    expect(await screen.findByText(/^Dessinez une parcelle, ou importez-la du cadastre/)).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /Placer/ })).toBeNull()
   })
 })

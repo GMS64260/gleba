@@ -8,6 +8,7 @@ import type { ElevageDeLaCarte } from '@/lib/elevage/batiments'
 import { CHAMPS_LOT, chargerSuivi, decrireBatiment, resumerLot, suiviSelonFiliere } from '@/lib/elevage/batiments.server'
 import { nomAnimal } from '@/lib/elevage/cible'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
+import { libelleEspeceAnimale } from '@/lib/elevage/espece-base'
 import { estLotApicole } from '@/lib/elevage/produits-ruche'
 import { STATUT_ACTIF } from '@/lib/elevage/sortie-animal'
 import { estBatiment } from '@/lib/jardin/ouvrages-plan'
@@ -19,7 +20,7 @@ export async function chargerElevageDeLaCarte(userId: string, maintenant = new D
     // Les bêtes qui ne se lisent pas avec leur lot : placées elles-mêmes sur une parcelle, ou dans aucun lot présent.
     prisma.animal.findMany({
       where: { userId, statut: STATUT_ACTIF, OR: [{ parcelleGeoId: { not: null } }, { lotId: null }, { lot: { statut: { not: 'actif' } } }] },
-      select: { id: true, nom: true, identifiant: true, lotId: true, parcelleGeoId: true, dateArrivee: true, dateNaissance: true, especeAnimale: { select: { filiere: true } } },
+      select: { id: true, nom: true, identifiant: true, lotId: true, parcelleGeoId: true, dateArrivee: true, dateNaissance: true, especeAnimale: { select: { id: true, nom: true, filiere: true } } },
       orderBy: { id: 'asc' },
     }),
   ])
@@ -51,6 +52,6 @@ export async function chargerElevageDeLaCarte(userId: string, maintenant = new D
       .filter((o) => estBatiment(o) || lots.some((l) => l.batimentId === o.id))
       .map((o) => ({ ...decrireBatiment(o), parcelleGeoId: o.parcelleGeoId }))
       .sort((a, b) => a.nom.localeCompare(b.nom, 'fr', { numeric: true })),
-    animauxSansParcelle: seules.filter((b) => !b.parcelleGeoId).length,
+    animauxSansParcelle: seules.filter((b) => !b.parcelleGeoId).map((b) => ({ id: b.id, nom: nomAnimal(b), espece: libelleEspeceAnimale(b.especeAnimale) })),
   }
 }

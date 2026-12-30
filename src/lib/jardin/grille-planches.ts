@@ -8,7 +8,7 @@
 type PlancheEnGrille = { largeur?: number | null; longueur?: number | null; rotation2D?: number | null }
 
 /** Emprise d'une planche tournée autour de son centre, et dimensions propres. */
-function emprise(planche: PlancheEnGrille) {
+export function emprise(planche: PlancheEnGrille) {
   const largeur = planche.largeur || 0.8
   const longueur = planche.longueur || 2
   const angle = ((planche.rotation2D || 0) * Math.PI) / 180

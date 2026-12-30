@@ -44,6 +44,10 @@ export const parcellesHabiteesDAbord = <P extends ParcelleCarte>(parcelles: read
 /** Lots présents que la carte ne montre pas encore, faute de parcelle. */
 export const lotsSansParcelle = (elevage: ElevageDeLaCarte) => elevage.lots.filter((l) => l.parcelleGeoId === null && l.presentes > 0)
 
+/** Lots à proposer pour une parcelle : ceux qui n'en ont pas, puis ceux qui sont ailleurs. Sans parcelle choisie, les premiers seulement. */
+export const lotsAPlacer = (elevage: ElevageDeLaCarte, ici: string | null) =>
+  [...lotsSansParcelle(elevage), ...(ici ? elevage.lots.filter((l) => l.parcelleGeoId !== null && l.parcelleGeoId !== ici && l.presentes > 0) : [])]
+
 /** « 71 têtes sur 2 parcelles » ; `null` quand aucune bête n'est placée. */
 export function direPlacement(parcelles: readonly ParcelleCarte[]): string | null {
   const habitees = parcelles.filter(aDuCheptel)
@@ -53,12 +57,16 @@ export function direPlacement(parcelles: readonly ParcelleCarte[]): string | nul
   return `${cheptel} sur ${habitees.length} parcelle${habitees.length > 1 ? "s" : ""}`
 }
 
-/** Ce qui manque à la carte : « 3 lots et 16 animaux sans parcelle » ; `null` si rien ne manque. */
-export function direSansParcelle(elevage: ElevageDeLaCarte): string | null {
-  const lots = lotsSansParcelle(elevage).length, animaux = elevage.animauxSansParcelle
-  const parts = [lots > 0 && `${lots} lot${lots > 1 ? "s" : ""}`, animaux > 0 && `${animaux} ${animaux > 1 ? "animaux" : "animal"}${lots > 0 ? " isolé" + (animaux > 1 ? "s" : "") : ""}`].filter(Boolean)
-  return parts.length > 0 ? `${parts.join(" et ")} sans parcelle` : null
-}
+const pluriel = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`
+
+/** « 3 lots et 16 animaux isolés », « 1 animal » ; vide quand il n'y a rien. */
+export const direLotsEtAnimaux = (lots: number, animaux: number) => [
+  lots > 0 && pluriel(lots, "lot", "lots"),
+  animaux > 0 && (lots > 0 ? pluriel(animaux, "animal isolé", "animaux isolés") : pluriel(animaux, "animal", "animaux")),
+].filter(Boolean).join(" et ")
+
+/** Ce qui manque à la carte : « 3 lots et 16 animaux isolés » ; vide si rien ne manque. */
+export const direNonPlaces = (elevage: ElevageDeLaCarte) => direLotsEtAnimaux(lotsSansParcelle(elevage).length, elevage.animauxSansParcelle.length)
 
 /** Effectif d'une ligne : des ruches ne sont pas des têtes. */
 export const direEffectif = (n: number, rucher: boolean) => (rucher ? direCheptel({ tetes: 0, ruches: n }) || "0 ruche" : direTetes(n))

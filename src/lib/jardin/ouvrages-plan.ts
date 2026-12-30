@@ -20,10 +20,11 @@ export function typeOuvrage({ type, nom }: Pick<OuvragePlan, "type" | "nom">) {
   return /\b(abris?|cabanes?|cabanons?|chalet|remise|atelier|garage|hangar|grange|poulailler|chevrerie|bergerie|etable|ecurie|clapier)\b/.test(n) ? "batiment" : type
 }
 
-/** Bâtiment, serre ou tunnel : là où des animaux peuvent loger. */
+/** Là où des animaux peuvent loger. */
+export const TYPES_BATIMENT = ["batiment", "serre", "tunnel"] as const
+
 export function estBatiment(o: Pick<OuvragePlan, "type" | "nom">) {
-  const type = typeOuvrage(o)
-  return type === "batiment" || type === "serre" || type === "tunnel"
+  return (TYPES_BATIMENT as readonly string[]).includes(typeOuvrage(o))
 }
 
 /** Objet assez grand pour qu'on y entre dans la vue 3D. */

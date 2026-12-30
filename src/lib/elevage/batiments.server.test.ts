@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({ soins: vi.fn(), attentes: vi.fn(), betes: vi.f
 vi.mock("@/lib/prisma", () => ({ default: {
   objetJardin: { findMany: vi.fn(async () => base.objets), findFirst: mocks.objetLu },
   lotAnimaux: { findMany: vi.fn(async () => base.lots), findFirst: mocks.lotLu, updateMany: mocks.noter },
+  parcelleGeo: { findMany: vi.fn(async () => []) },
   animal: { count: vi.fn(async () => base.horsLot), findMany: mocks.betes },
 } }))
 vi.mock("@/lib/elevage/agenda.server", () => ({ chargerSoinsAttendus: mocks.soins }))

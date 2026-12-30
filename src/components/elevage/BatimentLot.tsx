@@ -1,11 +1,12 @@
 "use client"
 
-/** Bâtiment du plan où loge un lot, choisi depuis sa fiche. */
+/** Bâtiment du plan où loge un lot, choisi ou ajouté depuis sa fiche. */
 
 import * as React from "react"
 import Link from "next/link"
 
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { AjouterBatiment } from "@/components/elevage/AjouterBatiment"
 import { PlaceBatiment } from "@/components/elevage/LotsDuBatiment"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -16,14 +17,20 @@ import { EchecChargement } from "@/components/verger/EchecChargement"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
 import { direTetes, intituleBatiment, type BatimentElevage, type ElevageDesBatiments } from "@/lib/elevage/batiments"
-import { LIEN_AJOUT_BATIMENT, lienBatiment3D } from "@/lib/jardin/url-plan"
+import { lienBatiment3D } from "@/lib/jardin/url-plan"
 
 const lien = "inline-flex min-h-11 items-center text-sm font-medium text-primary underline underline-offset-2 sm:min-h-6"
 
-export function BatimentLot({ lotId, nom, version }: { lotId: number; nom: string; version: number }) {
+export function BatimentLot({ lotId, nom, version, parcelleId }: {
+  lotId: number
+  nom: string
+  version: number
+  /** Parcelle où est le lot : son nouveau bâtiment s'y pose. */
+  parcelleId?: string | null
+}) {
   const peutEcrire = usePeutEcrire()
   const bouton = React.useRef<HTMLButtonElement>(null)
-  const [choisit, setChoisit] = React.useState(false)
+  const [saisie, setSaisie] = React.useState<"choisir" | "ajouter" | null>(null)
   const { donnees, erreur, recharger } = useChargement(`batiment-lot:${lotId}:${version}`,
     (signal) => lireJson<{ data: ElevageDesBatiments }>("/api/elevage/batiments", signal).then((r) => r.data))
   const batiments = donnees?.batiments ?? []
@@ -32,7 +39,7 @@ export function BatimentLot({ lotId, nom, version }: { lotId: number; nom: strin
 
   // Le formulaire refermé emporte le focus : il revient au bouton qui l'a ouvert.
   const refermer = () => {
-    setChoisit(false)
+    setSaisie(null)
     requestAnimationFrame(() => bouton.current?.focus())
   }
 
@@ -41,9 +48,9 @@ export function BatimentLot({ lotId, nom, version }: { lotId: number; nom: strin
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base">Bâtiment</CardTitle>
-          {peutEcrire && !choisit && batiments.length > 0 && (
-            <Button ref={bouton} size="sm" variant="outline" className="min-h-11 sm:min-h-9" onClick={() => setChoisit(true)}>
-              {actuel ? "Changer de bâtiment" : "Choisir un bâtiment"}
+          {peutEcrire && !saisie && donnees && (
+            <Button ref={bouton} size="sm" variant="outline" className="min-h-11 sm:min-h-9" onClick={() => setSaisie(batiments.length > 0 ? "choisir" : "ajouter")}>
+              {actuel ? "Changer de bâtiment" : batiments.length > 0 ? "Choisir un bâtiment" : "Ajouter un bâtiment"}
             </Button>
           )}
         </div>
@@ -51,16 +58,16 @@ export function BatimentLot({ lotId, nom, version }: { lotId: number; nom: strin
       <CardContent className="space-y-3">
         {!!erreur && <EchecChargement message="Les bâtiments n’ont pas pu être lus." onReessayer={() => void recharger()} />}
         {!donnees && !erreur && <Skeleton className="h-12 w-full" />}
-        {donnees && batiments.length === 0 && (
-          <>
-            <p className="max-w-prose text-sm text-muted-foreground">
-              Aucun bâtiment sur votre plan. Dessinez-y la chèvrerie, le poulailler ou le tunnel à ses mesures : vous pourrez y loger ce lot et connaître la place par tête.
-            </p>
-            {peutEcrire && <Link href={LIEN_AJOUT_BATIMENT} className={lien}>Dessiner un bâtiment sur le plan</Link>}
-          </>
+        {donnees && batiments.length === 0 && !saisie && (
+          <p className="max-w-prose text-sm text-muted-foreground">
+            Aucun bâtiment sur votre plan.{peutEcrire && " Donnez les mesures de la chèvrerie, du poulailler ou du tunnel : ce lot y logera, et vous lirez la place par tête."}
+          </p>
         )}
-        {peutEcrire && choisit ? (
-          <Choix lotId={lotId} nom={nom} batiments={batiments} actuel={actuel?.id ?? null} onAnnuler={refermer}
+        {peutEcrire && saisie === "ajouter" && donnees ? (
+          <AjouterBatiment parcelles={donnees.parcelles} ici={parcelleId} pourLot={{ id: lotId, nom }} onAnnuler={refermer}
+            onAjoute={async () => { await recharger(); refermer() }} />
+        ) : peutEcrire && saisie === "choisir" ? (
+          <Choix lotId={lotId} nom={nom} batiments={batiments} actuel={actuel?.id ?? null} onAnnuler={refermer} onAjouter={() => setSaisie("ajouter")}
             onEnregistre={async () => { await recharger(); refermer() }} />
         ) : actuel ? (
           <>
@@ -87,12 +94,13 @@ const FAMILLES = [
   { titre: "Serres et tunnels", accepte: (b: BatimentElevage) => b.type === "serre" || b.type === "tunnel" },
 ]
 
-function Choix({ lotId, nom, batiments, actuel, onAnnuler, onEnregistre }: {
+function Choix({ lotId, nom, batiments, actuel, onAnnuler, onAjouter, onEnregistre }: {
   lotId: number
   nom: string
   batiments: BatimentElevage[]
   actuel: number | null
   onAnnuler: () => void
+  onAjouter: () => void
   onEnregistre: () => Promise<void>
 }) {
   const { toast } = useToast()
@@ -143,7 +151,7 @@ function Choix({ lotId, nom, batiments, actuel, onAnnuler, onEnregistre }: {
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" className="min-h-11 sm:min-h-9" disabled={envoi}>{envoi ? "Enregistrement…" : "Enregistrer"}</Button>
         <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" onClick={onAnnuler} disabled={envoi}>Annuler</Button>
-        <Link href={LIEN_AJOUT_BATIMENT} className={`${lien} sm:ml-2`}>Il manque un bâtiment ? L’ajouter au plan</Link>
+        <button type="button" onClick={onAjouter} disabled={envoi} className={`${lien} sm:ml-2`}>Il manque un bâtiment ? L’ajouter</button>
       </div>
     </form>
   )

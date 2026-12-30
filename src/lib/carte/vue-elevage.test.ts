@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ElevageDeLaCarte, LotDeLaCarte } from "@/lib/elevage/batiments"
-import { direEffectif, direPlacement, direSansParcelle, lienCarteElevage, parcellesACadrer, parcellesHabiteesDAbord, sommets } from "./vue-elevage"
+import { direEffectif, direNonPlaces, direPlacement, lienCarteElevage, lotsAPlacer, parcellesACadrer, parcellesHabiteesDAbord, sommets } from "./vue-elevage"
 
 const carre = (x: number) => [[[x, 45], [x + 1, 45], [x + 1, 46], [x, 45]]]
 const parcelle = (id: string, plus: object = {}) => ({ id, geometry: JSON.stringify({ type: "Polygon", coordinates: carre(1) }), usage: null as string | null, couches: [] as string[], betail: null as { totalTetes: number; ruches?: number } | null, ...plus })
@@ -26,7 +26,7 @@ describe("cadrage de la carte de l'éleveur", () => {
 
 describe("résumé", () => {
   const lot = (plus: Partial<LotDeLaCarte>): LotDeLaCarte => ({ id: 1, nom: "Lot", espece: "Chèvre", famille: "chevre", tetes: 5, presentes: 5, soins: [], attentes: [], parcelleGeoId: null, batimentId: null, rucher: false, ...plus })
-  const elevage = (lots: LotDeLaCarte[], animauxSansParcelle = 0): ElevageDeLaCarte => ({ lots, betes: [], batiments: [], animauxSansParcelle })
+  const elevage = (lots: LotDeLaCarte[], animaux = 0): ElevageDeLaCarte => ({ lots, betes: [], batiments: [], animauxSansParcelle: Array.from({ length: animaux }, (_, i) => ({ id: i + 1, nom: `Bête ${i + 1}`, espece: "Chèvre" })) })
 
   it("compte les têtes et les ruches à part", () => {
     expect(direPlacement([parcelle("a", { betail: { totalTetes: 71 } }), parcelle("b", { betail: { totalTetes: 6, ruches: 12 } }), parcelle("c")])).toBe("77 têtes et 12 ruches sur 2 parcelles")
@@ -36,10 +36,16 @@ describe("résumé", () => {
   })
 
   it("dit ce que la carte ne montre pas, sans compter un lot vide ni un lot placé", () => {
-    expect(direSansParcelle(elevage([lot({}), lot({ presentes: 0 }), lot({ parcelleGeoId: "a" })], 16))).toBe("1 lot et 16 animaux isolés sans parcelle")
-    expect(direSansParcelle(elevage([lot({}), lot({})]))).toBe("2 lots sans parcelle")
-    expect(direSansParcelle(elevage([], 1))).toBe("1 animal sans parcelle")
-    expect(direSansParcelle(elevage([lot({ parcelleGeoId: "a" })]))).toBeNull()
+    expect(direNonPlaces(elevage([lot({}), lot({ presentes: 0 }), lot({ parcelleGeoId: "a" })], 16))).toBe("1 lot et 16 animaux isolés")
+    expect(direNonPlaces(elevage([lot({}), lot({})]))).toBe("2 lots")
+    expect(direNonPlaces(elevage([], 1))).toBe("1 animal")
+    expect(direNonPlaces(elevage([lot({ parcelleGeoId: "a" })]))).toBe("")
+  })
+
+  it("propose d'abord les lots sans parcelle ; ceux d'ailleurs, seulement depuis la fiche d'une parcelle", () => {
+    const tous = elevage([lot({ id: 1, parcelleGeoId: "b" }), lot({ id: 2 }), lot({ id: 3, parcelleGeoId: "a" }), lot({ id: 4, presentes: 0 }), lot({ id: 5, parcelleGeoId: "b", presentes: 0 })])
+    expect(lotsAPlacer(tous, "a").map((l) => l.id)).toEqual([2, 1])
+    expect(lotsAPlacer(tous, null).map((l) => l.id)).toEqual([2])
   })
 
   it("ouvre l'onglet, au besoin sur une parcelle", () => {

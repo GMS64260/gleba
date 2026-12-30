@@ -59,6 +59,8 @@ export interface ElevageDesBatiments {
   sansBatiment: LotResume[]
   /** Animaux présents qui ne sont dans aucun lot actif : ils n'apparaissent dans aucun bâtiment. */
   animauxHorsLot: number
+  /** Où poser un bâtiment à ajouter. */
+  parcelles: Array<{ id: string; nom: string }>
 }
 
 /** Un lot présent, vu depuis la carte des parcelles. */
@@ -83,7 +85,7 @@ export interface ElevageDeLaCarte {
   betes: Array<{ id: number; nom: string; sansParcelle: boolean } & Pick<LotLoge, 'soins' | 'attentes'>>
   batiments: BatimentDeLaCarte[]
   /** Animaux présents sans parcelle et sans lot actif : la carte ne les montre nulle part. */
-  animauxSansParcelle: number
+  animauxSansParcelle: Array<{ id: number; nom: string; espece: string }>
 }
 
 /**

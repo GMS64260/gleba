@@ -30,11 +30,11 @@ import BandeauLocalisationExemple, {
 } from "@/components/carte/BandeauLocalisationExemple"
 import ParcellePanel from "@/components/carte/ParcellePanel"
 import { HorsDeLaCarte } from "@/components/carte/HorsDeLaCarte"
-import type { CibleDeplacement } from "@/components/carte/DeplacerCheptel"
+import type { ApresPlacement } from "@/components/carte/PlacerBetes"
 import type { LectureElevage } from "@/components/carte/FicheElevageParcelle"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useElevageCarte } from "@/hooks/use-elevage-carte"
-import { direPlacement, direSansParcelle, parcellesACadrer, parcellesHabiteesDAbord, sommets } from "@/lib/carte/vue-elevage"
+import { direNonPlaces, direPlacement, parcellesACadrer, parcellesHabiteesDAbord, sommets } from "@/lib/carte/vue-elevage"
 import { NOUVELLE_PARCELLE, saisieModifiee, type BrouillonParcelle, type ChampsParcelle } from "@/components/carte/brouillon-parcelle"
 import MapToolbar from "@/components/carte/MapToolbar"
 
@@ -115,6 +115,8 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
   const [showCadastre, setShowCadastre] = useState(false)
   // Vue de l'éleveur : la carte d'abord. Sur un écran étroit, la liste ne s'ouvre qu'à la demande.
   const [showList, setShowList] = useState(() => !enElevage || window.matchMedia('(min-width: 1024px)').matches)
+  /** « Où sont ces bêtes ? », ouverte dans la liste. */
+  const [placement, setPlacement] = useState(false)
   const [mapRef, setMapRef] = useState<L.Map | null>(null)
   const [loading, setLoading] = useState(true)
   const [parcellesNonLues, setParcellesNonLues] = useState(false)
@@ -559,16 +561,20 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
 
   const selectionCourante = useRef(selectionId)
   selectionCourante.current = selectionId
-  const handleMovementComplete = useCallback(async (destinationId: string, type: CibleDeplacement["type"]) => {
+  const handleMovementComplete = useCallback<ApresPlacement>(async (destinationId, titre) => {
     await Promise.all([fetchParcelles(), relireElevage()])
+    setPlacement(false)
     // Une fiche en cours de saisie, ou une autre ouverte pendant l'envoi, reste ouverte.
-    if (selectionCourante.current === selectionId && (!selectionId || !aEnregistrer.includes(selectionId))) {
+    // Retirée de la carte, la bête n'a pas de fiche d'arrivée : on reste où l'on est.
+    if (destinationId && selectionCourante.current === selectionId && (!selectionId || !aEnregistrer.includes(selectionId))) {
       const destination = parcelles.find((p) => p.id === destinationId)
       // L'éleveur suit ses bêtes : la fiche d'arrivée s'ouvre à la place de celle du départ.
       setSelectionId(enElevage && destination ? destination.id : null)
       if (destination) cadrer([destination], enElevage)
+      // Au téléphone, la liste couvrirait la fiche qui s'ouvre.
+      if (enElevage && estTelephone()) setShowList(false)
     }
-    toast({ title: type === 'lot' ? 'Lot déplacé' : 'Animal déplacé', description: 'Le nouvel emplacement est enregistré.' })
+    toast({ title: titre, description: 'Le nouvel emplacement est enregistré.' })
   }, [aEnregistrer, cadrer, enElevage, fetchParcelles, parcelles, relireElevage, selectionId, toast])
 
   // -- Fermer le panel --
@@ -593,6 +599,11 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
     else setShowList(!showList)
   }
 
+  const placerBetes = () => {
+    setPlacement(true)
+    if (!showList) basculerListe()
+  }
+
   return (
     <div
       className={`flex min-h-0 min-w-0 flex-col overflow-hidden bg-slate-50 [&:fullscreen]:!h-[100dvh] ${enElevage ? "relative flex-1" : ""}`}
@@ -610,6 +621,7 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
           ficheOuverte={isPanelOpen}
           listeOuverte={showList}
           onListe={basculerListe}
+          onPlacer={placement && showList ? null : placerBetes}
         />
       ) : (
       <header className="z-40 shrink-0 border-b bg-white">
@@ -680,7 +692,7 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
               aEnregistrer={aEnregistrer}
               className={enElevage ? "w-full md:w-72" : "w-full md:w-64"}
             >
-              {enElevage && <HorsDeLaCarte lecture={lectureElevage} />}
+              {enElevage && <HorsDeLaCarte lecture={lectureElevage} parcelles={parcelles} place={placement} onPlacer={setPlacement} onPlace={handleMovementComplete} />}
             </ParcelleList>
             )}
           </div>
@@ -768,6 +780,7 @@ export default function CarteParcelles({ parcelleDemandee, usage = null, elevage
               onClose={handleClosePanel}
               parcelles={parcelles}
               onMovementComplete={handleMovementComplete}
+              onBatimentAjoute={async () => { await Promise.all([fetchParcelles(), relireElevage()]) }}
               elevage={enElevage ? lectureElevage : undefined}
               onModifierTrace={handleEditVertices}
               onDeplacerTrace={handleEditMove}
@@ -790,7 +803,7 @@ const Echec = ({ message, onReessayer }: { message: string; onReessayer: () => v
 )
 
 /** Où sont les bêtes, en une ligne, et ce que la carte ne montre pas encore. */
-function ResumeElevage({ parcelles, lecture: { donnees, echec, relire }, pret, nonLues, onRelire, ficheOuverte, listeOuverte, onListe }: {
+function ResumeElevage({ parcelles, lecture: { donnees, echec, relire }, pret, nonLues, onRelire, ficheOuverte, listeOuverte, onListe, onPlacer }: {
   parcelles: readonly ParcelleGeoData[]
   lecture: LectureElevage
   pret: boolean
@@ -799,10 +812,12 @@ function ResumeElevage({ parcelles, lecture: { donnees, echec, relire }, pret, n
   ficheOuverte: boolean
   listeOuverte: boolean
   onListe: () => void
+  /** Ouvre la saisie qui place les bêtes ; nul quand elle est déjà à l'écran. */
+  onPlacer: (() => void) | null
 }) {
   const peutEcrire = usePeutEcrire()
   const place = direPlacement(parcelles)
-  const manque = donnees && direSansParcelle(donnees)
+  const manque = donnees && direNonPlaces(donnees)
   return (
     <div className="z-40 flex shrink-0 items-center justify-between gap-3 border-b border-lin bg-craie px-4 py-1.5 text-sm lg:px-6">
       <div className="min-w-0">
@@ -814,9 +829,9 @@ function ResumeElevage({ parcelles, lecture: { donnees, echec, relire }, pret, n
           ) : (
             <p>Aucune bête n’est encore placée sur la carte.</p>
           ))}
-          {pret && manque && (listeOuverte
-            ? <p className="text-muted-foreground">{manque}</p>
-            : <button type="button" onClick={onListe} className={lienResume}>{manque}</button>)}
+          {pret && manque && (peutEcrire && parcelles.length > 0 && onPlacer
+            ? <button type="button" onClick={onPlacer} className={lienResume}>Placer {manque}</button>
+            : <p className="text-muted-foreground">{manque} sans parcelle</p>)}
           {pret && peutEcrire && donnees && !place && !manque && <Link href="/elevage?tab=animaux&sub=lots" className={lienResume}>Créer un lot</Link>}
         </div>
         {nonLues && <Echec message={parcelles.length > 0 ? "La carte n’a pas pu être relue : elle n’est peut-être plus à jour." : "Impossible de charger vos parcelles. Elles ne sont pas perdues."} onReessayer={onRelire} />}
