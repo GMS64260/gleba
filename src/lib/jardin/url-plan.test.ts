@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { lienPlan2D, lienVue3D, lireArrosagePlan, rechercheDuPlan, urlPlan3D, urlPlanJardin } from "./url-plan"
+import { LIEN_AJOUT_BATIMENT, lienBatiment3D, lienPlan2D, lienVue3D, lireArrosagePlan, lireBatimentPlan, rechercheDuPlan, sansAjoutBatiment, urlPlan3D, urlPlanJardin } from "./url-plan"
 
 const date = new Date(2027, 6, 14)
 
@@ -38,5 +38,27 @@ describe("adresse du plan affiché", () => {
 
   it("ne demande aucune réécriture quand l'adresse dit déjà la même chose", () => {
     expect(rechercheDuPlan("?annee=2026&parcelle=p1&arrosage=1", { jour: "2026-12-25", aujourdhui: true, arrosage: true })).toBeNull()
+  })
+
+  it("suit le bâtiment ouvert dans la vue 3D, sans y toucher en 2D", () => {
+    const vue = { jour: "2026-12-25", aujourdhui: true, arrosage: false }
+    expect(rechercheDuPlan("?annee=2026", { ...vue, batiment: 14 })).toBe("?annee=2026&batiment=14")
+    expect(rechercheDuPlan("?annee=2026&batiment=14", { ...vue, batiment: null })).toBe("?annee=2026")
+    expect(rechercheDuPlan("?annee=2026&batiment=14", vue)).toBeNull()
+  })
+})
+
+describe("bâtiment demandé par un lien", () => {
+  it("se relit tel qu'écrit, et rien d'autre qu'un identifiant ne passe", () => {
+    expect(lireBatimentPlan(new URLSearchParams(lienBatiment3D(14).split("?")[1]))).toBe(14)
+    for (const valeur of ["", "0", "-3", "1.5", "abc", "1e400"]) expect(lireBatimentPlan(new URLSearchParams({ batiment: valeur }))).toBeNull()
+    expect(lireBatimentPlan(new URLSearchParams())).toBeNull()
+  })
+
+  it("la demande d'ajout quitte l'adresse une fois servie, seule", () => {
+    expect(sansAjoutBatiment(LIEN_AJOUT_BATIMENT.replace("/jardin", ""))).toBe("")
+    expect(sansAjoutBatiment("?parcelle=p1&ajouter=batiment&annee=2026")).toBe("?parcelle=p1&annee=2026")
+    expect(sansAjoutBatiment("?parcelle=p1")).toBeNull()
+    expect(sansAjoutBatiment("?ajouter=planche")).toBeNull()
   })
 })

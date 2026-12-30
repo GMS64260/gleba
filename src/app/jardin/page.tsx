@@ -19,7 +19,7 @@ import { useAnneePlanification } from "@/hooks/use-annee-planification"
 import { useAnnulationPlan } from "@/hooks/use-annulation-plan"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { SelecteurAnneePlanification } from "@/components/maraichage/SelecteurAnneePlanification"
-import { ANNEE_PLAN_MAX, dateDansAnnee, lienVue3D, lireArrosagePlan, lireDatePlan, urlPlanJardin } from "@/lib/jardin/url-plan"
+import { ANNEE_PLAN_MAX, dateDansAnnee, lienVue3D, lireArrosagePlan, lireDatePlan, sansAjoutBatiment, urlPlanJardin } from "@/lib/jardin/url-plan"
 import { Box, CalendarClock, ChevronDown, Download, Droplets, ExternalLink, Image as ImageIcon, Layers as LayersIcon, Map as MapIcon, Maximize2, Minimize2, Move, Redo2, RotateCcw, Ruler, Undo2, Upload, ZoomIn, ZoomOut, Plus, Crosshair, Trash2, X, Copy } from "lucide-react"
 
 import { BOUTON_NOM_LONG, Button } from "@/components/ui/button"
@@ -2050,10 +2050,20 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
   // Depuis « Toutes les parcelles », la sienne se choisit, comme pour une
   // planche : sans parcelle, il manquait au plan de chacune sans un mot.
   const parcelleObjetAChoisir = parcelles.length > 0 && !parcelleDeCreation(selectedParcelleId)
+  /** Celle choisie, sinon celle du filtre ou la seule du compte, même lue après l'ouverture de la fenêtre. */
+  const parcelleNouvelObjet = newObjet.parcelleGeoId || parcelleFiltreCourante || (parcelles.length === 1 ? parcelles[0].id : "")
   const ouvrirNouvelObjet = () => {
-    setNewObjet(o => ({ ...o, parcelleGeoId: parcelleFiltreCourante || (parcelles.length === 1 ? parcelles[0].id : "") }))
+    setNewObjet(o => ({ ...o, parcelleGeoId: "" }))
     setShowNewObjetDialog(true)
   }
+  // Venu de l'élevage dessiner un bâtiment : la fenêtre s'ouvre sur ce type, et l'adresse l'oublie.
+  React.useEffect(() => {
+    const recherche = sansAjoutBatiment(window.location.search)
+    if (!peutEcrire || recherche === null) return
+    window.history.replaceState(null, "", window.location.pathname + recherche)
+    setNewObjet(o => ({ ...o, type: "batiment", ...gabaritObjet("batiment") }))
+    setShowNewObjetDialog(true)
+  }, [peutEcrire])
   const handleCreateObjet = async () => {
     if (saisieInvalide()) return
     // Audit #35 : refuser les dimensions nulles (un champ vidé donnait 0 via
@@ -2062,7 +2072,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
       toast({ variant: "destructive", title: "Dimensions requises", description: "Largeur et longueur doivent être supérieures à 0." })
       return
     }
-    if (parcelleObjetAChoisir && !newObjet.parcelleGeoId) {
+    if (parcelleObjetAChoisir && !parcelleNouvelObjet) {
       toast({ variant: "destructive", title: "Parcelle à choisir", description: "Indiquez la parcelle de l'objet, ou « Sans parcelle »." })
       return
     }
@@ -2088,7 +2098,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
           longueur: newObjet.longueur,
           posX: 0,
           posY: maxY + 0.5,
-          parcelleGeoId: parcelleDeCreation(parcelleObjetAChoisir ? newObjet.parcelleGeoId : selectedParcelleId),
+          parcelleGeoId: parcelleDeCreation(parcelleObjetAChoisir ? parcelleNouvelObjet : selectedParcelleId),
         })
       })
 
@@ -4435,7 +4445,7 @@ function JardinContent({ tenantId, envoiAuDepartRef, peutEcrire }: { tenantId: s
               <div>
                 <Label htmlFor="objet-parcelle">Parcelle</Label>
                 <Select
-                  value={newObjet.parcelleGeoId || undefined}
+                  value={parcelleNouvelObjet || undefined}
                   onValueChange={v => setNewObjet(o => ({ ...o, parcelleGeoId: v }))}
                 >
                   <SelectTrigger id="objet-parcelle">

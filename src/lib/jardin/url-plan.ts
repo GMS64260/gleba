@@ -41,6 +41,30 @@ export function lireArrosagePlan(params: Pick<URLSearchParams, "get">): boolean 
   return params.get(PARAM_ARROSAGE) === "1"
 }
 
+const PARAM_BATIMENT = "batiment"
+
+/** Vue 3D ouverte sur un bâtiment du plan, montré en coupe. */
+export const lienBatiment3D = (id: number) => `/jardin/3d?${PARAM_BATIMENT}=${id}`
+
+/** Bâtiment que l'adresse de la vue 3D demande d'ouvrir. */
+export function lireBatimentPlan(params: Pick<URLSearchParams, "get">): number | null {
+  const id = Number(params.get(PARAM_BATIMENT))
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+const PARAM_AJOUT = "ajouter"
+
+/** Plan 2D ouvert sur l'ajout d'un bâtiment. */
+export const LIEN_AJOUT_BATIMENT = `/jardin?${PARAM_AJOUT}=batiment`
+
+/** Adresse sans sa demande d'ajout, à remplacer une fois celle-ci servie ; `null` si elle n'en porte pas. */
+export function sansAjoutBatiment(recherche: string): string | null {
+  const params = new URLSearchParams(recherche)
+  if (params.get(PARAM_AJOUT) !== "batiment") return null
+  params.delete(PARAM_AJOUT)
+  return params.size ? `?${params}` : ""
+}
+
 function parametresPlan(parcelle: string | null | undefined, date: Date, arrosage: boolean): URLSearchParams {
   return new URLSearchParams({
     annee: String(date.getFullYear()),
@@ -66,6 +90,8 @@ export interface VuePlan {
   jour: string
   aujourdhui: boolean
   arrosage: boolean
+  /** Bâtiment ouvert dans la vue 3D : revenir sur la page le rouvre. Absent : l'adresse n'en change pas. */
+  batiment?: number | null
 }
 
 /**
@@ -73,13 +99,15 @@ export interface VuePlan {
  * jour ne s'écrit pas : un lien gardé d'une semaine sur l'autre rouvre
  * « aujourd'hui ». Les autres paramètres gardent leur place.
  */
-export function rechercheDuPlan(recherche: string, { jour, aujourdhui, arrosage }: VuePlan): string | null {
+export function rechercheDuPlan(recherche: string, { jour, aujourdhui, arrosage, batiment }: VuePlan): string | null {
   const params = new URLSearchParams(recherche)
   params.set("annee", jour.slice(0, 4))
   if (aujourdhui) params.delete("date")
   else params.set("date", jour)
   if (arrosage) params.set(PARAM_ARROSAGE, "1")
   else params.delete(PARAM_ARROSAGE)
+  if (batiment) params.set(PARAM_BATIMENT, String(batiment))
+  else if (batiment === null) params.delete(PARAM_BATIMENT)
   const suivante = `?${params}`
   return suivante === recherche ? null : suivante
 }

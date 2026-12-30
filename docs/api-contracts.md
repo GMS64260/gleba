@@ -126,6 +126,8 @@
 | DELETE | `/api/elevage/animaux/[id]` | Supprimer animal |
 | GET | `/api/elevage/lots` | Lister lots d'animaux |
 | POST | `/api/elevage/lots` | Créer lot |
+| PUT | `/api/elevage/lots/[id]/batiment` | Choisir le bâtiment du plan où loge le lot (`batimentId`, ou `null` pour le retirer) |
+| GET | `/api/elevage/batiments` | Bâtiments du plan et lots logés : têtes, soins à faire, délais d'attente ; lots sans bâtiment |
 | GET | `/api/elevage/soins` | Lister soins (filtres animal/lot/type/fait) |
 | POST | `/api/elevage/soins` | Créer soin |
 | PATCH | `/api/elevage/soins` | Modifier soin |

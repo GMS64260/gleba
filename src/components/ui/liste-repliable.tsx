@@ -34,7 +34,8 @@ export function ListeRepliable<T>({ elements, limite, nom, children, separateur,
       aria-expanded={ouverte}
       // Dans une ligne de tableau cliquable, déplier n'ouvre pas la fiche.
       onClick={(e) => { e.stopPropagation(); setOuverte(!ouverte) }}
-      onKeyDown={(e) => e.stopPropagation()}
+      // Échap passe : il ferme la fiche ou la fenêtre qui porte la liste.
+      onKeyDown={(e) => { if (e.key !== "Escape") e.stopPropagation() }}
       className={cn("inline-flex min-h-6 items-center rounded-md border border-slate-300 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-9 max-md:px-3", className)}
     >
       {ouverte ? "Réduire" : `+${caches}`}

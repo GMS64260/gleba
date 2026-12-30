@@ -330,7 +330,8 @@ function Navigation({ data, size, cx, cz, autoRotate, cadrage, bandeaux, visite,
   }, [camera, distance, size, cx, cz, cadrage, aspect, invalidate])
 
   // Trajet vers l'ouvrage qu'on ouvre, puis retour à la vue d'avant. Un geste l'arrête là où il en est.
-  const avant = React.useRef<Vue | null>(null), suivie = React.useRef(visite), lieu = React.useRef<string | null>(null)
+  // `suivie` part de rien : un ouvrage déjà ouvert quand la scène paraît a lui aussi son trajet.
+  const avant = React.useRef<Vue | null>(null), suivie = React.useRef<Visite | null>(null), lieu = React.useRef<string | null>(null)
   const contexte = React.useRef({ data, aspect, zoneLibre })
   React.useEffect(() => { contexte.current = { data, aspect, zoneLibre } }, [data, aspect, zoneLibre])
   const lire = React.useCallback((): Vue | null => {

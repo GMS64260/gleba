@@ -79,4 +79,14 @@ describe("adresse du plan pendant que la date change", () => {
     vi.advanceTimersByTime(2 * PAUSE_ADRESSE_MS)
     expect(remplacer).not.toHaveBeenCalled()
   })
+
+  it("suit le bâtiment ouvert puis refermé", () => {
+    const page = renderHook(({ batiment }: { batiment: number | null }) => useAdressePlan({ jour: jour(0), aujourdhui: true, arrosage: false, batiment }),
+      { initialProps: { batiment: 14 as number | null } })
+    vi.advanceTimersByTime(PAUSE_ADRESSE_MS)
+    expect(window.location.search).toBe("?annee=2027&parcelle=p1&batiment=14")
+    page.rerender({ batiment: null })
+    vi.advanceTimersByTime(PAUSE_ADRESSE_MS)
+    expect(window.location.search).toBe("?annee=2027&parcelle=p1")
+  })
 })

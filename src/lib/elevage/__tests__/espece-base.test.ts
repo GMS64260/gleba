@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { cleFiltreEspece, especeBaseId, especeBaseLabel, libelleEspeceAnimale, libellePetit, listEspecesBasePresentes, naitParEclosion, peuventSeReproduire } from "../espece-base"
+import { cleFiltreEspece, especeBaseId, especeBaseLabel, familleEspece, libelleEspeceAnimale, libellePetit, listEspecesBasePresentes, naitParEclosion, peuventSeReproduire } from "../espece-base"
 
 describe("especeBaseId", () => {
   it("extrait l'espèce avant '_'", () => {
@@ -17,6 +17,16 @@ describe("especeBaseId", () => {
     expect(especeBaseId("ferme_canard")).toBe("ferme_canard")
     expect(especeBaseId("ferme_poule")).toBe("ferme_poule")
     expect(especeBaseId("constructor_profil")).toBe("constructor_profil")
+  })
+})
+
+describe("familleEspece", () => {
+  it.each([["chevre_alpine", "bouc_alpin"], ["brebis_solognote", "agneau"], ["poule_marans", "poulet_chair"], ["vache_montbeliarde", "veau"]])("%s et %s sont de la même espèce", (a, b) => {
+    expect(familleEspece(a)).toBe(familleEspece(b))
+  })
+
+  it.each([["chevre_alpine", "brebis_solognote"], ["poule_marans", "canard_barbarie"], ["mes_betes", "chevre_alpine"], ["mes_betes", "autres_betes"]])("%s et %s restent à part", (a, b) => {
+    expect(familleEspece(a)).not.toBe(familleEspece(b))
   })
 })
 

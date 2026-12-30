@@ -2,19 +2,13 @@
 
 import * as React from "react"
 
-import { estOuvrable, typeOuvrage, visiteDePlanche, type Visite } from "@/components/garden/garden3d/visite"
+import { visiteDePlanche, type Visite } from "@/components/garden/garden3d/visite"
 import type { Objet3D, Planche3D } from "@/components/garden/garden3d/types"
-import { labelTypeObjet } from "@/lib/jardin/objets-plan"
+import { estOuvrable, nommerOuvrage } from "@/lib/jardin/ouvrages-plan"
 
-const metres = (v: number) => v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })
-
-/** « Hangar », ou « Serre 8 × 12 m » quand rien d'autre ne la distingue. */
-export const nommerOuvrage = (o: Objet3D) =>
-  o.nom?.trim() || `${labelTypeObjet(typeOuvrage(o))} ${metres(o.largeur)}\u00a0×\u00a0${metres(o.longueur)}\u00a0m`
-
-/** Serre, tunnel ou bâtiment que la vue 3D montre en coupe. */
-export function useVisite3D(objets: readonly Objet3D[] | undefined) {
-  const [visite, setVisite] = React.useState<Visite | null>(null)
+/** Serre, tunnel ou bâtiment que la vue 3D montre en coupe ; `demande` : celui que l'adresse ouvre. */
+export function useVisite3D(objets: readonly Objet3D[] | undefined, demande: number | null = null) {
+  const [visite, setVisite] = React.useState<Visite | null>(() => demande === null ? null : { objet: demande, trajet: true })
   const ouvrages = React.useMemo(() => (objets ?? []).filter(estOuvrable)
     .sort((a, b) => nommerOuvrage(a).localeCompare(nommerOuvrage(b), "fr", { numeric: true })), [objets])
   const refermer = React.useCallback(() => setVisite(v => v && { objet: null, trajet: true }), [])

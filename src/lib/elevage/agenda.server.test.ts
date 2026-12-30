@@ -15,7 +15,7 @@ vi.mock("@/lib/prisma", () => {
 vi.mock("@/lib/elevage/attentes-query", () => ({ chargerAttentesConsolidees: vi.fn(async () => []) }))
 vi.mock("@/lib/elevage/fenetre-mise-bas", () => ({ chargerFenetresMiseBas: vi.fn(async () => []) }))
 
-import { chargerAgendaElevage } from "./agenda.server"
+import { chargerAgendaElevage, chargerSoinsAttendus } from "./agenda.server"
 
 const maintenant = new Date("2026-12-26T09:00:00Z")
 const agenda = async () => (await chargerAgendaElevage("ferme-fictive", { maintenant })).echeances
@@ -70,6 +70,16 @@ describe("échéances de l'élevage", () => {
       "Tournée — Vérifier l'abreuvoir — FR-0002",
       "Tournée — Vérifier l'abreuvoir — Pondeuses",
       "Tournée — Vérifier l'abreuvoir",
+    ])
+  })
+
+  it("chaque soin attendu garde la bête ou le lot qu'il vise, pour se ranger par bâtiment", async () => {
+    base.soins = [{ id: 7, type: "Tonte", datePrevue: new Date("2026-12-23T00:00:00Z"), animal: null, lot: { id: 9, nom: "Pondeuses" } }]
+    base.injections = [injection({ nombreInjections: 3, numero: 2 })]
+    const soins = await chargerSoinsAttendus("ferme-fictive", { horizonJours: 30, maintenant })
+    expect(soins.map(({ libelle, cible, animalId, lotId, echeance }) => [libelle, cible, animalId, lotId, echeance.joursRestants])).toEqual([
+      ["Tonte", "Pondeuses", null, 9, -3],
+      ["Injection 2/3", "Brune · FR-0001", 1, null, 1],
     ])
   })
 })

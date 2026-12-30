@@ -92,92 +92,47 @@ export interface AgendaElevage {
   horizonJours: number
 }
 
-export async function chargerAgendaElevage(userId: string, options: OptionsAgendaElevage = {}): Promise<AgendaElevage> {
-  const horizonJours = Math.min(90, Math.max(1, Math.trunc(options.horizonJours ?? 21) || 21))
-  // Scoping par filière d'atelier (modes d'élevage) : ne cible que les
-  // échéances liées à un animal/lot de la filière. Les échéances non
-  // animales (stock aliments, médicaments, échéances admin) restent globales.
-  const filiere = options.filiere ?? null
-  const femFiliere = filiere ? { femelle: { especeAnimale: { filiere } } } : {}
+/** Un soin ou une injection de protocole à faire : sa ligne d'agenda, et la bête ou le lot visé. */
+export interface SoinAttendu {
+  echeance: EcheanceElevage
+  /** « Vaccination », « Injection 2/3 » : le titre de l'échéance sans sa cible. */
+  libelle: string
+  cible: string
+  animalId: number | null
+  lotId: number | null
+}
+
+/**
+ * Soins et injections à faire d'ici `horizonJours`, retards compris. Lus par
+ * l'agenda et par les bâtiments (`batiments.server.ts`), qui les rangent par lot.
+ */
+export async function chargerSoinsAttendus(
+  userId: string,
+  { horizonJours, filiere = null, maintenant: now = new Date() }: OptionsAgendaElevage & { horizonJours: number },
+): Promise<SoinAttendu[]> {
+  const aujourdhui = jourCivil(now) ?? ''
+  const horizon = new Date(now.getTime() + horizonJours * 86_400_000)
   const soinFiliere = filiere
     ? { OR: [{ animal: { especeAnimale: { filiere } } }, { lot: { especeAnimale: { filiere } } }] }
     : {}
-  const now = options.maintenant ?? new Date()
-  const aujourdhui = jourCivil(now) ?? ''
-  const horizon = new Date(now.getTime() + horizonJours * 86_400_000)
-
-  const [gestantes, enAttente, attentesConsolidees, soinsPlanifies, stocksBas, medicaments, prophylaxies, tachesTerrain, echeancesAdmin, fenetresMiseBas] = await Promise.all([
-    // Saillies gestantes : mise-bas + tarissement à venir
-    prisma.saillie.findMany({
-      where: { userId, statut: 'Gestante', ...femFiliere },
-      select: {
-        id: true,
-        dateMiseBasAttendue: true,
-        dateTarissementPrevue: true,
-        femelle: { select: { id: true, nom: true, identifiant: true } },
-      },
-    }),
-    // Saillies en attente d'un diagnostic de gestation
-    prisma.saillie.findMany({
-      where: { userId, statut: 'En attente', ...femFiliere },
-      select: {
-        id: true,
-        date: true,
-        femelle: { select: { id: true, nom: true, identifiant: true } },
-      },
-    }),
-    // Délais d'attente CONSOLIDÉS par (cible + traitement), ancrés sur la
-    // dernière injection — une seule échéance par traitement (QA #2/#9).
-    // Attentes lait/viande = notion de rente uniquement → exclues pour une
-    // filière compagnie/équin/NAC (sinon un délai « lait » de chèvre fuit
-    // dans le calendrier d'un atelier chiens).
-    (filiere && filiere !== 'rente')
-      ? Promise.resolve([] as Awaited<ReturnType<typeof chargerAttentesConsolidees>>)
-      : chargerAttentesConsolidees(userId, now),
-    // Soins planifiés (non faits) à échéance ou en retard, d'un animal encore
-    // présent (ticket cmv294whk : un animal mort restait à vacciner).
-    prisma.soinAnimal.findMany({
-      where: {
-        userId,
-        fait: false,
-        datePrevue: { not: null, lte: horizon },
-        ...soinFiliere,
-        AND: [whereSoinAnimalPresent()],
-      },
-      select: {
-        id: true,
-        type: true,
-        datePrevue: true,
-        animal: { select: { id: true, nom: true, identifiant: true } },
-        lot: { select: { id: true, nom: true } },
-      },
-    }),
-    // Aliments dont le stock est ≤ seuil mini (réappro)
-    prisma.userStockAliment.findMany({
-      where: { userId, stockMin: { not: null } },
-      select: { alimentId: true, stock: true, stockMin: true, aliment: { select: { nom: true } } },
-    }),
-    prisma.stockMedicamentElevage.findMany({
-      where: { userId, quantite: { gt: 0 }, datePeremption: { not: null, lte: horizon } },
-      select: { id: true, produitId: true, numeroLot: true, datePeremption: true, quantite: true, unite: true, produit: { select: { nom: true } } },
-    }),
-    prisma.prophylaxieElevage.findMany({
-      where: { userId, statut: 'a_faire', datePrevue: { lte: horizon } },
-      select: { id: true, type: true, datePrevue: true, organisme: true },
-    }),
-    prisma.tacheTerrainElevage.findMany({
-      where: { userId, actif: true, prochaineEcheance: { lte: horizon } },
-      select: { id: true, titre: true, prochaineEcheance: true, priorite: true, categorie: true, animalId: true, lotId: true },
-    }).then((taches) => nommerCibles(userId, taches)),
-    prisma.echeanceAdministrativeElevage.findMany({
-      where: { userId, statut: 'a_faire', dateEcheance: { lte: horizon } },
-      select: { id: true, libelle: true, categorie: true, dateEcheance: true, responsable: true, annuelle: true, version: true, suivante: { select: { dateEcheance: true } } },
-    }),
-    // Fenêtres de mise-bas des campagnes de lutte (friction 2026-08-14) :
-    // en monte naturelle de groupe, aucune saillie individuelle n'existe —
-    // la campagne est la seule échéance de reproduction calculable.
-    chargerFenetresMiseBas(userId, { filiere }),
-  ])
+  // Soins planifiés (non faits) à échéance ou en retard, d'un animal encore
+  // présent (ticket cmv294whk : un animal mort restait à vacciner).
+  const soinsPlanifies = await prisma.soinAnimal.findMany({
+    where: {
+      userId,
+      fait: false,
+      datePrevue: { not: null, lte: horizon },
+      ...soinFiliere,
+      AND: [whereSoinAnimalPresent()],
+    },
+    select: {
+      id: true,
+      type: true,
+      datePrevue: true,
+      animal: { select: { id: true, nom: true, identifiant: true } },
+      lot: { select: { id: true, nom: true } },
+    },
+  })
   const injectionsPlanifiees = await prisma.$queryRaw<Array<{
     id: string
     soinId: number
@@ -227,6 +182,138 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     ORDER BY i.date_prevue
   `
 
+  const attendus: SoinAttendu[] = []
+  for (const s of soinsPlanifies) {
+    if (!s.datePrevue) continue
+    // Même jour civil que les comptes du dashboard et la grille du calendrier.
+    const jr = joursAvantEcheance(s.datePrevue, aujourdhui)
+    if (jr == null) continue
+    const cible = s.animal ? nomAnimal(s.animal) : s.lot ? nomLot(s.lot) : '—'
+    const retard = classerEcheanceSoin(s.datePrevue, aujourdhui, horizonJours) === 'en_retard'
+    const libelle = libelleTypeSoin(s.type)
+    attendus.push({ libelle, cible, animalId: s.animal?.id ?? null, lotId: s.lot?.id ?? null, echeance: {
+      id: `soin-${s.id}`,
+      kind: retard ? 'soin_retard' : 'soin_planifie',
+      date: s.datePrevue.toISOString(),
+      joursRestants: jr,
+      titre: `${libelle} — ${cible}`,
+      detail: libelleRetard(-jr),
+      gravite: retard ? 'urgent' : 'info',
+      action: { soinId: s.id },
+    } })
+  }
+  // QA cmsqlj7bn — un soin planifié à injection unique produisait DEUX
+  // échéances au même jour : celle du soin (boucle ci-dessus) et celle de son
+  // unique injection. Le protocole multi-injections, lui, garde le détail de
+  // chaque injection, qui porte une information que le soin n'a pas.
+  const soinsDejaListes = soinsPlanifies.filter((s) => s.datePrevue).map((s) => s.id)
+  for (const injection of injectionsHorsSoinsListes(injectionsPlanifiees, soinsDejaListes)) {
+    const jr = joursAvantEcheance(injection.datePrevue, aujourdhui)
+    if (jr == null) continue
+    const retard = classerEcheanceSoin(injection.datePrevue, aujourdhui, horizonJours) === 'en_retard'
+    const cible = injection.animalId
+      ? nomAnimal({ id: injection.animalId, nom: injection.animalNom, identifiant: injection.animalIdentifiant })
+      : injection.lotId ? nomLot({ id: injection.lotId, nom: injection.lotNom }) : 'Troupeau'
+    // Hors protocole, l'unique ligne d'injection EST le soin (parage, tonte,
+    // vaccin…) : elle en porte le nom et se valide comme lui, avec les mêmes
+    // mots que le tableau de bord (FB-Q6K7A6 : un parage s'annonçait
+    // « Injection 1/1 », avec un bouton « Injection faite »). La suite d'un
+    // protocole dont la première injection est annulée reste une injection.
+    const protocole = injection.nombreInjections > 1 || injection.numero > 1
+    const details = [
+      injection.produit || (protocole ? libelleTypeSoin(injection.type) : null),
+      injection.dose ? `dose ${injection.dose}` : null,
+      injection.voie ? `voie ${injection.voie}` : null,
+      injection.finAttenteLait
+        ? `lait : remise en vente ${remiseVente(injection.finAttenteLait)!.toLocaleDateString('fr-FR')}`
+        : null,
+      injection.finAttenteOeufs
+        ? `œufs : remise en vente ${remiseVente(injection.finAttenteOeufs)!.toLocaleDateString('fr-FR')}`
+        : null,
+      injection.finAttenteViande
+        ? `viande : remise en vente ${remiseVente(injection.finAttenteViande)!.toLocaleDateString('fr-FR')}`
+        : null,
+    ].filter(Boolean)
+    const libelle = protocole ? `Injection ${injection.numero}/${Math.max(injection.numero, injection.nombreInjections)}` : libelleTypeSoin(injection.type)
+    attendus.push({ libelle, cible, animalId: injection.animalId, lotId: injection.lotId, echeance: {
+      id: protocole ? `injection-${injection.id}` : `soin-${injection.soinId}`,
+      kind: retard ? 'soin_retard' : 'soin_planifie',
+      date: injection.datePrevue.toISOString(),
+      joursRestants: jr,
+      titre: `${libelle} — ${cible}`,
+      detail: details.join(' · ') || libelleRetard(-jr),
+      gravite: retard ? 'urgent' : jr <= 1 ? 'attention' : 'info',
+      action: { soinId: injection.soinId, ...(protocole ? { injectionId: injection.id } : {}) },
+    } })
+  }
+  return attendus
+}
+
+export async function chargerAgendaElevage(userId: string, options: OptionsAgendaElevage = {}): Promise<AgendaElevage> {
+  const horizonJours = Math.min(90, Math.max(1, Math.trunc(options.horizonJours ?? 21) || 21))
+  // Scoping par filière d'atelier (modes d'élevage) : ne cible que les
+  // échéances liées à un animal/lot de la filière. Les échéances non
+  // animales (stock aliments, médicaments, échéances admin) restent globales.
+  const filiere = options.filiere ?? null
+  const femFiliere = filiere ? { femelle: { especeAnimale: { filiere } } } : {}
+  const now = options.maintenant ?? new Date()
+  const horizon = new Date(now.getTime() + horizonJours * 86_400_000)
+
+  const [gestantes, enAttente, attentesConsolidees, soinsAttendus, stocksBas, medicaments, prophylaxies, tachesTerrain, echeancesAdmin, fenetresMiseBas] = await Promise.all([
+    // Saillies gestantes : mise-bas + tarissement à venir
+    prisma.saillie.findMany({
+      where: { userId, statut: 'Gestante', ...femFiliere },
+      select: {
+        id: true,
+        dateMiseBasAttendue: true,
+        dateTarissementPrevue: true,
+        femelle: { select: { id: true, nom: true, identifiant: true } },
+      },
+    }),
+    // Saillies en attente d'un diagnostic de gestation
+    prisma.saillie.findMany({
+      where: { userId, statut: 'En attente', ...femFiliere },
+      select: {
+        id: true,
+        date: true,
+        femelle: { select: { id: true, nom: true, identifiant: true } },
+      },
+    }),
+    // Délais d'attente CONSOLIDÉS par (cible + traitement), ancrés sur la
+    // dernière injection — une seule échéance par traitement (QA #2/#9).
+    // Attentes lait/viande = notion de rente uniquement → exclues pour une
+    // filière compagnie/équin/NAC (sinon un délai « lait » de chèvre fuit
+    // dans le calendrier d'un atelier chiens).
+    (filiere && filiere !== 'rente')
+      ? Promise.resolve([] as Awaited<ReturnType<typeof chargerAttentesConsolidees>>)
+      : chargerAttentesConsolidees(userId, now),
+    chargerSoinsAttendus(userId, { horizonJours, filiere, maintenant: now }),
+    // Aliments dont le stock est ≤ seuil mini (réappro)
+    prisma.userStockAliment.findMany({
+      where: { userId, stockMin: { not: null } },
+      select: { alimentId: true, stock: true, stockMin: true, aliment: { select: { nom: true } } },
+    }),
+    prisma.stockMedicamentElevage.findMany({
+      where: { userId, quantite: { gt: 0 }, datePeremption: { not: null, lte: horizon } },
+      select: { id: true, produitId: true, numeroLot: true, datePeremption: true, quantite: true, unite: true, produit: { select: { nom: true } } },
+    }),
+    prisma.prophylaxieElevage.findMany({
+      where: { userId, statut: 'a_faire', datePrevue: { lte: horizon } },
+      select: { id: true, type: true, datePrevue: true, organisme: true },
+    }),
+    prisma.tacheTerrainElevage.findMany({
+      where: { userId, actif: true, prochaineEcheance: { lte: horizon } },
+      select: { id: true, titre: true, prochaineEcheance: true, priorite: true, categorie: true, animalId: true, lotId: true },
+    }).then((taches) => nommerCibles(userId, taches)),
+    prisma.echeanceAdministrativeElevage.findMany({
+      where: { userId, statut: 'a_faire', dateEcheance: { lte: horizon } },
+      select: { id: true, libelle: true, categorie: true, dateEcheance: true, responsable: true, annuelle: true, version: true, suivante: { select: { dateEcheance: true } } },
+    }),
+    // Fenêtres de mise-bas des campagnes de lutte (friction 2026-08-14) :
+    // en monte naturelle de groupe, aucune saillie individuelle n'existe —
+    // la campagne est la seule échéance de reproduction calculable.
+    chargerFenetresMiseBas(userId, { filiere }),
+  ])
   const echeances: EcheanceElevage[] = []
 
   for (const s of gestantes) {
@@ -360,67 +447,7 @@ export async function chargerAgendaElevage(userId: string, options: OptionsAgend
     }
   }
 
-  for (const s of soinsPlanifies) {
-    if (!s.datePrevue) continue
-    // Même jour civil que les comptes du dashboard et la grille du calendrier.
-    const jr = joursAvantEcheance(s.datePrevue, aujourdhui)
-    if (jr == null) continue
-    const cible = s.animal ? nomAnimal(s.animal) : s.lot ? nomLot(s.lot) : '—'
-    const retard = classerEcheanceSoin(s.datePrevue, aujourdhui, horizonJours) === 'en_retard'
-    echeances.push({
-      id: `soin-${s.id}`,
-      kind: retard ? 'soin_retard' : 'soin_planifie',
-      date: s.datePrevue.toISOString(),
-      joursRestants: jr,
-      titre: `${libelleTypeSoin(s.type)} — ${cible}`,
-      detail: libelleRetard(-jr),
-      gravite: retard ? 'urgent' : 'info',
-      action: { soinId: s.id },
-    })
-  }
-  // QA cmsqlj7bn — un soin planifié à injection unique produisait DEUX
-  // échéances au même jour : celle du soin (boucle ci-dessus) et celle de son
-  // unique injection. Le protocole multi-injections, lui, garde le détail de
-  // chaque injection, qui porte une information que le soin n'a pas.
-  const soinsDejaListes = soinsPlanifies.filter((s) => s.datePrevue).map((s) => s.id)
-  for (const injection of injectionsHorsSoinsListes(injectionsPlanifiees, soinsDejaListes)) {
-    const jr = joursAvantEcheance(injection.datePrevue, aujourdhui)
-    if (jr == null) continue
-    const retard = classerEcheanceSoin(injection.datePrevue, aujourdhui, horizonJours) === 'en_retard'
-    const cible = injection.animalId
-      ? nomAnimal({ id: injection.animalId, nom: injection.animalNom, identifiant: injection.animalIdentifiant })
-      : injection.lotId ? nomLot({ id: injection.lotId, nom: injection.lotNom }) : 'Troupeau'
-    // Hors protocole, l'unique ligne d'injection EST le soin (parage, tonte,
-    // vaccin…) : elle en porte le nom et se valide comme lui, avec les mêmes
-    // mots que le tableau de bord (FB-Q6K7A6 : un parage s'annonçait
-    // « Injection 1/1 », avec un bouton « Injection faite »). La suite d'un
-    // protocole dont la première injection est annulée reste une injection.
-    const protocole = injection.nombreInjections > 1 || injection.numero > 1
-    const details = [
-      injection.produit || (protocole ? libelleTypeSoin(injection.type) : null),
-      injection.dose ? `dose ${injection.dose}` : null,
-      injection.voie ? `voie ${injection.voie}` : null,
-      injection.finAttenteLait
-        ? `lait : remise en vente ${remiseVente(injection.finAttenteLait)!.toLocaleDateString('fr-FR')}`
-        : null,
-      injection.finAttenteOeufs
-        ? `œufs : remise en vente ${remiseVente(injection.finAttenteOeufs)!.toLocaleDateString('fr-FR')}`
-        : null,
-      injection.finAttenteViande
-        ? `viande : remise en vente ${remiseVente(injection.finAttenteViande)!.toLocaleDateString('fr-FR')}`
-        : null,
-    ].filter(Boolean)
-    echeances.push({
-      id: protocole ? `injection-${injection.id}` : `soin-${injection.soinId}`,
-      kind: retard ? 'soin_retard' : 'soin_planifie',
-      date: injection.datePrevue.toISOString(),
-      joursRestants: jr,
-      titre: `${protocole ? `Injection ${injection.numero}/${Math.max(injection.numero, injection.nombreInjections)}` : libelleTypeSoin(injection.type)} — ${cible}`,
-      detail: details.join(' · ') || libelleRetard(-jr),
-      gravite: retard ? 'urgent' : jr <= 1 ? 'attention' : 'info',
-      action: { soinId: injection.soinId, ...(protocole ? { injectionId: injection.id } : {}) },
-    })
-  }
+  echeances.push(...soinsAttendus.map((s) => s.echeance))
 
   for (const st of stocksBas) {
     if (st.stockMin == null) continue

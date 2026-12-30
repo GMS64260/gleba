@@ -33,6 +33,7 @@ import {
   ClipboardCheck,
   Euro,
   MoreHorizontal,
+  Warehouse,
 } from "lucide-react"
 import { ChatPanel } from "@/components/chat/ChatPanel"
 import { CalendrierTab } from "@/components/elevage/CalendrierTab"
@@ -245,6 +246,9 @@ function ElevageDashboardInner() {
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
                     <Link href="/elevage/inventaire"><Archive className="h-4 w-4 mr-2 text-amber-600" />Inventaire</Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link href="/elevage/batiments"><Warehouse className="h-4 w-4 mr-2 text-amber-600" />Bâtiments</Link>
                   </DropdownMenuItem>
                   {/* Pâturage (UGB/fourrage) et Économie de rente sans objet pour
                       un atelier compagnie/équin/NAC — masqués (2026-07-25). */}

@@ -59,6 +59,7 @@ Rendre les outils de pilotage agricole accessibles aux petites exploitations. Le
 
 ### 🐄 **Élevage**
 - **Cheptel multi-espèces** - Fiches individuelles, lots, mouvements et pesées
+- **Bâtiments** - Lots logés dans les bâtiments du plan : place par tête, soins à faire et délais d'attente, en liste ou en vue 3D
 - **Santé et reproduction** - Soins, prophylaxies, traitements, saillies et naissances
 - **Productions** - Œufs, lait, fromage, alimentation, ventes et abattages
 - **Registre** - Suivi sanitaire, obligations réglementaires et archives vérifiables

@@ -136,9 +136,10 @@ export async function seedTerrain(ctx: Contexte) {
   }
 
   for (const [nom, type, posX, posY, largeur, longueur, parcelle, couleur] of OBJETS) {
-    await prisma.objetJardin.create({
+    const row = await prisma.objetJardin.create({
       data: { userId, nom, type, posX, posY, largeur, longueur, rotation2D: 0, parcelleGeoId: parcelle ? ctx.parcelles[parcelle] : null, couleur },
     })
+    if (nom) ctx.objets[nom] = row.id
   }
   journal(`Terrain : ${PARCELLES.length} parcelles, ${PLANCHES.length} planches, ${OBJETS.length} objets`)
 }
