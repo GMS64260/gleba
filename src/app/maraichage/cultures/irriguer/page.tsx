@@ -68,6 +68,8 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 interface CultureIrriguer {
   id: number
+  /** Portée opaque sous laquelle la clé d'un arrosage envoyé est gardée jusqu'à sa réponse. */
+  porteeArrosage?: string
   especeId: string
   varieteId: string | null
   plancheId: string | null
@@ -280,7 +282,7 @@ function CulturesIrriguerContent() {
   ) => {
     setArrosageEnCours(true)
     try {
-      const resultat = await noterArrosage([culture.id], notes, litres, "irriguer")
+      const resultat = await noterArrosage([culture.id], notes, litres, "irriguer", culture.porteeArrosage)
       if (!resultat.ok) {
         // Plus en place : le refus dit que la liste a changé, elle se relit (FB-BM5XD9).
         if (resultat.perimee) { setArrosageANoter(null); void relire.current(true) }

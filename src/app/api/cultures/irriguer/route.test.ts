@@ -92,8 +92,18 @@ describe('PATCH /api/cultures/irriguer : quantité versée', () => {
     mocks.annulerArrosageMesure.mockResolvedValue({ interventionsSupprimees: 1 })
     const res = await PATCH(patch({ annulerArrosage: true, interventionId: 501 }))
     expect(res.status).toBe(200)
-    expect(mocks.annulerArrosageMesure).toHaveBeenCalledWith({ userId: 'u1', interventionId: 501 })
+    expect(mocks.annulerArrosageMesure).toHaveBeenCalledWith({ userId: 'u1', interventionId: 501, versionLue: undefined })
     expect(mocks.annulerArrosageCultures).not.toHaveBeenCalled()
+  })
+
+  // Fiche du 2026-12-31 : l'annulation rapide emportait la correction saisie entre-temps.
+  it('« Annuler » envoie la version du geste ; corrigé depuis, il reste et la réponse le dit', async () => {
+    mocks.annulerArrosageMesure.mockResolvedValue({ interventionsSupprimees: 0, corrigee: { intrantQuantite: 15, intrantUnite: 'L' } })
+    const res = await PATCH(patch({ annulerArrosage: true, interventionId: 501, versionLue: 0 }))
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: 'ARROSAGE_CORRIGE', error: expect.stringContaining('15 L notés') })
+    expect(mocks.annulerArrosageMesure).toHaveBeenCalledWith({ userId: 'u1', interventionId: 501, versionLue: 0 })
+    expect((await PATCH(patch({ annulerArrosage: true, interventionId: 501, versionLue: 'x' }))).status).toBe(400)
   })
 })
 
@@ -138,6 +148,11 @@ describe('GET /api/cultures/irriguer : tournée du jour', () => {
     expect(corps.tournee.horsTournee).toEqual([
       { cultureId: 829, libelle: 'Poireau Bleu de Solaise', plancheNom: 'C2', urgence: 'critique', motif: 'non_cochee' },
     ])
+    // Fiche du 2026-12-31 : chaque culture porte la portée opaque sous laquelle l'écran garde la clé
+    // d'un arrosage envoyé. Une par culture, sans identifiant lisible.
+    const portees = corps.data.map((c: { porteeArrosage: string }) => c.porteeArrosage)
+    expect(portees.every((p: string) => /^[0-9a-f]{64}$/.test(p))).toBe(true)
+    expect(new Set(portees).size).toBe(portees.length)
   })
 })
 

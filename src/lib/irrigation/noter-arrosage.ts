@@ -11,7 +11,7 @@
  */
 export type AnnulationArrosage =
   | { dateEffective: string; avant: Record<number, string | null>; tracesCompletees?: Array<{ id: number; avant: string | null; apres: string }> }
-  | { interventionId: number }
+  | { interventionId: number; versionLue?: number }
 
 /** `perimee` : aucune de ces cultures n'est plus en place, la liste affichée est à relire. */
 type Resultat<T> = ({ ok: true } & T) | { ok: false; erreur: string; perimee?: boolean }
@@ -21,14 +21,16 @@ function signalerMiseAJour(source: string) {
   window.dispatchEvent(new CustomEvent("gleba:irrigation-updated", { detail: { source } }))
 }
 
-async function envoyer(corps: Record<string, unknown>, erreurParDefaut: string, methode: "PATCH" | "POST" = "PATCH") {
+async function envoyer(corps: Record<string, unknown>, erreurParDefaut: string, methode: "PATCH" | "POST" = "PATCH", porteeArrosage?: string) {
   // Coupure réseau : « Failed to fetch » du navigateur, en anglais, devient
   // un message lisible.
   const res = await fetch("/api/cultures/irriguer", {
     method: methode,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(corps),
-  }).catch(() => {
+    // Lue et retirée par `creation-cliente` : la clé de cet envoi survit à un rechargement.
+    ...(porteeArrosage ? { porteeArrosage } : {}),
+  } as RequestInit).catch(() => {
     throw new Error(`${erreurParDefaut} : pas de connexion au serveur.`)
   })
   const reponse = await res.json().catch(() => null)
@@ -45,6 +47,8 @@ export async function noterArrosage(
   notes?: string | null,
   litres?: number | null,
   source = "noter-arrosage",
+  /** Portée opaque servie avec la culture (`porteeArrosage`) : sans elle, la reprise ne vaut que dans la page ouverte. */
+  porteeArrosage?: string,
 ): Promise<Resultat<{ annulation: AnnulationArrosage }>> {
   try {
     const r = await envoyer(
@@ -53,9 +57,11 @@ export async function noterArrosage(
       // Avec ses litres, une intervention est créée : seul un POST porte la clé
       // qui empêche un second essai de compter deux fois les mêmes litres.
       litres ? "POST" : "PATCH",
+      litres ? porteeArrosage : undefined,
     )
     signalerMiseAJour(source)
-    if (litres) return { ok: true, annulation: { interventionId: r.interventionId } }
+    // La version de l'intervention créée : l'annulation ne retire que ce geste-là, pas sa correction ultérieure.
+    if (litres) return { ok: true, annulation: { interventionId: r.interventionId, ...(Number.isInteger(r.version) ? { versionLue: r.version } : {}) } }
     return { ok: true, annulation: { dateEffective: r.dateEffective, avant: r.derniereIrrigationAvant ?? {}, tracesCompletees: r.tracesCompletees ?? [] } }
   } catch (e) {
     const perimee = (e as { perimee?: boolean } | null)?.perimee === true

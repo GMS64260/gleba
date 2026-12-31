@@ -31,6 +31,12 @@ type Envoi = { cle: string; corps: unknown; enVol: boolean; expiration?: number 
 /** Options locales du formulaire, retirées avant l'envoi au réseau. */
 export type OptionsCreation = RequestInit & {
   porteePesee?: string
+  /**
+   * Arrosage noté avec ses litres : même reprise que la pesée. Réponse perdue,
+   * page rechargée, mêmes 50 L ressaisis : sans clé retrouvée, le registre en
+   * comptait 100 et le conseil baissait d'un cran (fiche du 2026-12-31).
+   */
+  porteeArrosage?: string
   avantSecondePesee?: (premiere: { id: number; unite?: string }) => void
 }
 
@@ -40,8 +46,8 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
   const envoyer: typeof fetch = async (entree, init) => {
     if (typeof entree !== 'string' || !entree.startsWith('/api/') || entree.startsWith('/api/auth/') || init?.method?.toUpperCase() !== 'POST') return brut(entree, init)
     const chemin = entree.split('?')[0]
-    const { porteePesee, avantSecondePesee, ...options } = init as OptionsCreation
-    const portee = chemin === '/api/recoltes' ? porteePesee : undefined
+    const { porteePesee, porteeArrosage, avantSecondePesee, ...options } = init as OptionsCreation
+    const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : undefined
     const adresse = portee ? `${chemin}:${portee}` : chemin
     const envois = sansReponse.get(adresse) ?? []
     sansReponse.set(adresse, envois)
@@ -73,8 +79,10 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       // Un fetch peut réussir dès les en-têtes puis perdre le corps en route.
       // Seul le lot effectivement relu confirme la pesée.
       const lot = portee && reponse.ok ? await reponse.clone().json().catch(() => null) : null
-      if (portee && reponse.ok && !Number.isSafeInteger(lot?.id)) {
-        throw new Error('Confirmation de la pesée incomplète. Réessayez avec les mêmes valeurs.')
+      // Ce que la réponse doit porter pour valoir confirmation : le lot pesé, ou l'intervention d'arrosage créée.
+      const arrosage = chemin === '/api/cultures/irriguer'
+      if (portee && reponse.ok && !Number.isSafeInteger(arrosage ? lot?.interventionId : lot?.id)) {
+        throw new Error(`Confirmation ${arrosage ? 'de l’arrosage' : 'de la pesée'} incomplète. Réessayez avec les mêmes valeurs.`)
       }
       const premier = reponse.headers.get(ENTETE_DEJA_CREE)
       if (premier && await encoreUne(new Date(premier))) {

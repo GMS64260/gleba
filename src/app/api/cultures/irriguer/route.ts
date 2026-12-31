@@ -9,6 +9,7 @@
  * deux affichent les mêmes chiffres.
  */
 
+import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { getUserId, refusSiLectureSeule } from '@/lib/exploitation/garde-session'
@@ -26,6 +27,7 @@ import { computeConseilIrrigation } from '@/lib/irrigation-conseil'
 import { tourneeDuJour } from '@/lib/irrigation/a-arroser'
 import { AccesServiceRefuse } from '@/lib/abonnement/serveur'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { getActeurId } from '@/lib/exploitation/garde-session'
 
 // ── GET ─────────────────────────────────────────────────────
 
@@ -47,8 +49,15 @@ export async function GET(request: NextRequest) {
     // Les regroupements `parIlot` et `parTypeIrrigation` du conseil répètent
     // chaque culture : la page regroupe elle-même `data`, ils ne partent donc
     // pas sur le réseau.
+    // Portée opaque (personne, ferme, culture) sous laquelle l'écran garde la
+    // clé d'un arrosage envoyé, le temps d'en recevoir la réponse : ni
+    // identifiant ni quantité ne restent dans le navigateur.
+    const acteurId = getActeurId(session)
     return NextResponse.json({
-      data: conseil.data,
+      data: conseil.data.map((culture) => ({
+        ...culture,
+        porteeArrosage: createHash('sha256').update(JSON.stringify(['arrosage', acteurId, userId, culture.id])).digest('hex'),
+      })),
       stats: conseil.stats,
       annee: conseil.annee,
       meteo: conseil.meteo,
@@ -101,8 +110,20 @@ export async function PATCH(request: NextRequest) {
       if (!Number.isInteger(interventionId) || interventionId <= 0) {
         return NextResponse.json({ error: 'interventionId invalide' }, { status: 400 })
       }
-      const result = await annulerArrosageMesure({ userId, interventionId })
-      return NextResponse.json({ success: true, ...result })
+      const versionLue = body.versionLue === undefined ? undefined : Number(body.versionLue)
+      if (versionLue !== undefined && !(Number.isInteger(versionLue) && versionLue >= 0)) {
+        return NextResponse.json({ error: 'versionLue invalide' }, { status: 400 })
+      }
+      const result = await annulerArrosageMesure({ userId, interventionId, versionLue })
+      if ('corrigee' in result && result.corrigee) {
+        const { intrantQuantite, intrantUnite } = result.corrigee
+        const note = intrantQuantite != null ? ` (${String(intrantQuantite).replace('.', ',')} ${intrantUnite ?? 'L'} notés)` : ''
+        return NextResponse.json({
+          error: `Cet arrosage a été corrigé depuis${note} : il n’est pas annulé. Relisez-le dans Interventions, d’où il se corrige ou se supprime.`,
+          code: 'ARROSAGE_CORRIGE',
+        }, { status: 409 })
+      }
+      return NextResponse.json({ success: true, interventionsSupprimees: result.interventionsSupprimees })
     }
 
     // Annuler un arrosage noté (inverse exact, revue du 2026-10-10).
