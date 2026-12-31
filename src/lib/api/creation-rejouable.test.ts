@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { NextRequest, NextResponse } from 'next/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const m = vi.hoisted(() => ({ lignes: new Map<string, { data: unknown; createdAt: Date }>(), userId: 'ferme-1' }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: async () => ({ error: null, session: { user: { id: m.userId } } }) }))
@@ -138,6 +138,184 @@ describe('une création dont la réponse se perd (fiche du 2026-12-27)', () => {
     const r = await POST(new NextRequest('http://localhost/api/recoltes', { method: 'POST', body: '{"quantite":2}' }))
     expect(r.status).toBe(201)
     expect(m.lignes.size).toBe(0)
+  })
+})
+
+describe('saisie rapide après rechargement du navigateur', () => {
+  const traces = new Map<string, string>()
+  const portee = 'a'.repeat(64)
+  const autre = 'b'.repeat(64)
+  const saisir = (quantite = 2.5, porteePesee = portee) => {
+    const options = {
+      method: 'POST', porteePesee,
+      body: JSON.stringify({ quantite, notes: 'cagette confidentielle' }),
+    }
+    return ecran('/api/recoltes', options)
+  }
+  beforeEach(() => {
+    traces.clear()
+    vi.stubGlobal('window', { localStorage: {
+      getItem: (k: string) => traces.get(k) ?? null,
+      setItem: (k: string, v: string) => traces.set(k, v),
+      removeItem: (k: string) => traces.delete(k),
+      key: (i: number) => [...traces.keys()][i] ?? null,
+      get length() { return traces.size },
+    } })
+  })
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+  it('garde la clé seule jusqu’au choix, même si on recharge aussi la confirmation', async () => {
+    perdre = true
+    await expect(saisir()).rejects.toThrow()
+    expect(traces.size).toBe(1)
+    expect(JSON.stringify([...traces])).not.toMatch(/cagette|quantite|notes|2\.5/)
+    const confirmer = vi.fn(async () => {
+      expect(traces.size).toBe(1)
+      throw new Error('page fermée')
+    })
+    ecran = avecCleDeCreation(serveur, confirmer)
+    await expect(saisir()).rejects.toThrow('page fermée')
+    expect(confirmer).toHaveBeenCalledOnce()
+    ecran = avecCleDeCreation(serveur)
+    expect(await (await saisir()).json()).toEqual({ id: 1, quantite: 2.5 })
+    expect(lots).toHaveLength(1)
+    expect(traces.size).toBe(0)
+    await saisir()
+    expect(lots).toHaveLength(2)
+  })
+
+  it('une deuxième cagette voulue a une nouvelle clé, même après rechargement', async () => {
+    perdre = true
+    await expect(saisir()).rejects.toThrow()
+    const demander = vi.fn(async () => true)
+    ecran = avecCleDeCreation(serveur, demander)
+    expect(await (await saisir()).json()).toEqual({ id: 2, quantite: 2.5 })
+    expect(demander).toHaveBeenCalledOnce()
+    expect(traces.size).toBe(0)
+    expect(lots).toHaveLength(2)
+  })
+
+  it('une autre personne, ferme ou culture a une clé distincte, même en mémoire', async () => {
+    perdre = true
+    await expect(saisir()).rejects.toThrow()
+    expect(await (await saisir(2.5, autre)).json()).toMatchObject({ id: 2 })
+    expect(traces.size).toBe(1)
+    ecran = avecCleDeCreation(serveur)
+    expect(await (await saisir(3)).json()).toMatchObject({ code: DEJA_ENREGISTRE })
+    expect(lots).toHaveLength(2)
+    expect(traces.size).toBe(0)
+  })
+
+  it('la clé est écrite avant le départ et survit à la passerelle, à une session expirée et à un envoi en cours', async () => {
+    const cles: string[] = []
+    for (const reponse of [
+      Response.json({}, { status: 504 }),
+      Response.json({}, { status: 401 }),
+      Response.json({}, { status: 409, headers: { [ENTETE_CREATION_EN_COURS]: '1' } }),
+      Response.json({ error: 'quantité' }, { status: 400 }),
+    ]) {
+      ecran = avecCleDeCreation(async (_url, init) => {
+        expect(traces.size).toBe(1)
+        const cle = new Headers(init?.headers).get('x-cle-creation')!
+        expect([...traces.values()][0]).toContain(cle)
+        cles.push(cle)
+        return reponse
+      })
+      expect((await saisir()).status).toBe(reponse.status)
+    }
+    expect(new Set(cles).size).toBe(1)
+    expect(traces.size).toBe(0)
+  })
+
+  it('ne confirme pas une pesée si la coupure tronque le corps après les en-têtes', async () => {
+    ecran = avecCleDeCreation(async () => new Response('{"id":', { status: 201 }))
+    await expect(saisir()).rejects.toThrow()
+    expect(traces.size).toBe(1)
+    ecran = avecCleDeCreation(serveur)
+    expect((await saisir()).status).toBe(201)
+    expect(traces.size).toBe(0)
+  })
+
+  it('oublie les clés périmées après 24 h, même dans un onglet resté ouvert', async () => {
+    vi.useFakeTimers()
+    perdre = true
+    await expect(saisir()).rejects.toThrow()
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000)
+    expect(await (await saisir()).json()).toMatchObject({ id: 2 })
+    expect(traces.size).toBe(0)
+  })
+
+  it('la coupure d’une seconde pesée voulue garde sa propre clé', async () => {
+    perdre = true
+    await expect(saisir()).rejects.toThrow()
+    const premiere = [...traces.values()][0]
+    const ajouter = vi.fn(async () => { perdre = true; return true })
+    ecran = avecCleDeCreation(serveur, ajouter)
+    await expect(saisir()).rejects.toThrow('Failed to fetch')
+    expect(traces.size).toBe(1)
+    expect([...traces.values()][0]).not.toBe(premiere)
+    ecran = avecCleDeCreation(serveur)
+    expect(await (await saisir()).json()).toMatchObject({ id: 2 })
+    expect(ajouter).toHaveBeenCalledOnce()
+    expect(lots).toHaveLength(2)
+    expect(traces.size).toBe(0)
+  })
+
+  it('une confirmation tardive ne supprime pas la clé inscrite entre-temps dans un autre onglet', async () => {
+    perdre = true
+    await expect(saisir()).rejects.toThrow()
+    const ajouter = async () => {
+      // Un autre onglet retrouve le lot puis enregistre une seconde cagette dont le retour se perd.
+      const actuel = ecran
+      ecran = avecCleDeCreation(serveur)
+      expect(await (await saisir()).json()).toMatchObject({ id: 1 })
+      perdre = true
+      await expect(saisir()).rejects.toThrow()
+      ecran = actuel
+      return false
+    }
+    ecran = avecCleDeCreation(serveur, ajouter)
+    expect(await (await saisir()).json()).toMatchObject({ id: 1 })
+    expect(traces.size).toBe(1)
+    ecran = avecCleDeCreation(serveur)
+    expect(await (await saisir()).json()).toMatchObject({ id: 2 })
+    expect(lots).toHaveLength(2)
+  })
+
+  it('purge les pesées expirées d’autres cultures et les traces illisibles, sans toucher aux préférences', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    traces.set('langue', 'fr')
+    perdre = true
+    await expect(saisir()).rejects.toThrow()
+    const nom = [...traces.keys()].find(k => k.includes(portee))!
+    traces.set(nom.replace(portee, autre), 'trace-invalide')
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000)
+    ecran = avecCleDeCreation(serveur)
+    expect(await (await saisir(4, 'c'.repeat(64))).json()).toMatchObject({ id: 2 })
+    expect([...traces]).toEqual([['langue', 'fr']])
+  })
+
+  it('les formulaires sans portée et les autres créations ne persistent rien dans le navigateur', async () => {
+    const init = { method: 'POST', porteePesee: portee, avantSecondePesee: vi.fn(), body: '{}' }
+    const brut = vi.fn(async (_url: unknown, options?: RequestInit) => {
+      expect(options).not.toHaveProperty('porteePesee')
+      expect(options).not.toHaveProperty('avantSecondePesee')
+      expect(traces.size).toBe(0)
+      return new Response(null, { status: 503 })
+    })
+    const autrePage = avecCleDeCreation(brut)
+    await autrePage('/api/recoltes', { method: 'POST', body: '{}' })
+    await autrePage('/api/interventions', init)
+    expect(brut).toHaveBeenCalledTimes(2)
+    expect(traces.size).toBe(0)
+  })
+
+  it('le stockage refusé ne bloque ni la pesée ni sa reprise en mémoire', async () => {
+    vi.stubGlobal('window', { get localStorage() { throw new Error('stockage bloqué') } })
+    perdre = true
+    await expect(saisir()).rejects.toThrow('Failed to fetch')
+    expect(await (await saisir()).json()).toMatchObject({ id: 1 })
+    expect(lots).toHaveLength(1)
   })
 })
 

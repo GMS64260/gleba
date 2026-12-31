@@ -18,11 +18,11 @@ import type { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { DEJA_ENREGISTRE, ENTETE_CLE_CREATION, ENTETE_CREATION_EN_COURS, ENTETE_DEJA_CREE } from '@/lib/creation-cliente'
 import prisma from '@/lib/prisma'
+import { DUREE_REPRISE_MS } from '@/lib/recolte/reprise-pesee'
 
 import { prefixeCreations } from './creation-traces'
 
 const FORME_CLE = /^[0-9a-z-]{16,64}$/i
-const DUREE_MS = 24 * 60 * 60 * 1000
 /** Attente d'un premier envoi encore en cours, avant de rendre la main. */
 const ATTENTE_MS = 8_000
 /** Au-delà, un envoi sans réponse n'aboutira plus : le serveur s'est arrêté en route. */
@@ -65,7 +65,7 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
 
     for (const limite = Date.now() + ATTENTE_MS; ; await pause(250)) {
       const { count } = await prisma.genericCache.createMany({
-        data: [{ key, data: { empreinte }, expiresAt: new Date(Date.now() + DUREE_MS) }],
+        data: [{ key, data: { empreinte }, expiresAt: new Date(Date.now() + DUREE_REPRISE_MS) }],
         skipDuplicates: true,
       })
       if (count) break

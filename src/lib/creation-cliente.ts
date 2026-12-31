@@ -16,6 +16,8 @@
  *
  * `SessionProvider` l'installe une fois pour tous les écrans.
  */
+import { commencerPesee, terminerPesee } from './recolte/reprise-pesee'
+
 export const ENTETE_CLE_CREATION = 'x-cle-creation'
 /** Posé par le serveur quand la clé attend encore son résultat : l'écran la garde. */
 export const ENTETE_CREATION_EN_COURS = 'x-creation-en-cours'
@@ -24,7 +26,13 @@ export const ENTETE_DEJA_CREE = 'x-creation-deja-faite'
 /** Le premier envoi est enregistré, et celui-ci dit autre chose. */
 export const DEJA_ENREGISTRE = 'DEJA_ENREGISTRE'
 
-type Envoi = { cle: string; corps: unknown; enVol: boolean }
+type Envoi = { cle: string; corps: unknown; enVol: boolean; expiration?: number }
+
+/** Options locales du formulaire, retirées avant l'envoi au réseau. */
+export type OptionsCreation = RequestInit & {
+  porteePesee?: string
+  avantSecondePesee?: (premiere: { id: number; unite?: string }) => void
+}
 
 export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date) => Promise<boolean> = async () => false): typeof fetch {
   /** Envois sans réponse, par adresse. */
@@ -32,29 +40,57 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
   const envoyer: typeof fetch = async (entree, init) => {
     if (typeof entree !== 'string' || !entree.startsWith('/api/') || entree.startsWith('/api/auth/') || init?.method?.toUpperCase() !== 'POST') return brut(entree, init)
     const chemin = entree.split('?')[0]
-    const envois = sansReponse.get(chemin) ?? []
-    sansReponse.set(chemin, envois)
+    const { porteePesee, avantSecondePesee, ...options } = init as OptionsCreation
+    const portee = chemin === '/api/recoltes' ? porteePesee : undefined
+    const adresse = portee ? `${chemin}:${portee}` : chemin
+    const envois = sansReponse.get(adresse) ?? []
+    sansReponse.set(adresse, envois)
+    for (let i = envois.length - 1; i >= 0; i--) {
+      const e = envois[i]
+      if (!e.enVol && e.expiration !== undefined && e.expiration <= Date.now()) envois.splice(i, 1)
+    }
     // Même contenu d'abord ; à défaut, le plus ancien resté sans réponse : corrigé
     // entre-temps, il ne doit pas non plus créer un second enregistrement.
     const libres = envois.filter((e) => !e.enVol)
     let envoi = libres.find((e) => e.corps === init.body) ?? libres[0]
-    if (!envoi) envois.push((envoi = { cle: crypto.randomUUID(), corps: init.body, enVol: true }))
+    if (!envoi) {
+      const cle = portee && !envois.length ? commencerPesee(portee) : { cle: crypto.randomUUID() }
+      envoi = { ...cle, corps: init.body, enVol: true }
+      envois.push(envoi)
+    }
     Object.assign(envoi, { corps: init.body, enVol: true })
     const headers = new Headers(init.headers)
     headers.set(ENTETE_CLE_CREATION, envoi.cle)
-    let reponse: Response
-    let repondu = false
+    let terminer = false
     try {
-      reponse = await brut(entree, { ...init, headers })
-      // 502, 504 : la passerelle a lâché, la création a pu aboutir derrière elle.
-      repondu = reponse.status < 500 && !reponse.headers.has(ENTETE_CREATION_EN_COURS)
+      const reponse = await brut(entree, { ...options, headers })
+      // Un fetch peut réussir dès les en-têtes puis perdre le corps en route.
+      // Seul le lot effectivement relu confirme la pesée.
+      const lot = portee && reponse.ok ? await reponse.clone().json().catch(() => null) : null
+      if (portee && reponse.ok && !Number.isSafeInteger(lot?.id)) {
+        throw new Error('Confirmation de la pesée incomplète. Réessayez avec les mêmes valeurs.')
+      }
+      const premier = reponse.headers.get(ENTETE_DEJA_CREE)
+      if (premier && await encoreUne(new Date(premier))) {
+        // La première compte aussi, même si la seconde rencontre une coupure.
+        if (lot) avantSecondePesee?.(lot)
+        terminer = true
+      } else {
+        // Une passerelle, une session expirée ou un envoi encore en cours
+        // ne disent pas si la première tentative a créé le lot.
+        terminer = reponse.status < 500 && !reponse.headers.has(ENTETE_CREATION_EN_COURS)
+          && !(portee && [401, 403, 408, 429].includes(reponse.status))
+        return reponse
+      }
     } finally {
       envoi.enVol = false
-      if (repondu) envois.splice(envois.indexOf(envoi), 1)
+      if (terminer) {
+        envois.splice(envois.indexOf(envoi), 1)
+        if (!envois.length) sansReponse.delete(adresse)
+        if (portee) terminerPesee(portee, envoi.cle)
+      }
     }
-    const premier = reponse.headers.get(ENTETE_DEJA_CREE)
-    // La clé est oubliée : le nouvel envoi en porte une autre.
-    return premier && (await encoreUne(new Date(premier))) ? envoyer(entree, init) : reponse
+    return envoyer(entree, init)
   }
   return envoyer
 }

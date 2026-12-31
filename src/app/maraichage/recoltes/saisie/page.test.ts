@@ -3,6 +3,7 @@
 import { createElement } from "react"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { avecCleDeCreation } from "@/lib/creation-cliente"
 import SaisieRecoltePage from "./page"
 
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null, PageToolbar: () => null }))
@@ -214,5 +215,57 @@ describe("Saisie de récolte : accès paginé aux cultures", () => {
     await screen.findByRole("option", { name: "#1 · Ancienne témoin" })
     expect(screen.getByText("La récolte précède la plantation.")).toBeTruthy()
     expect(liste().value).toBe("501")
+  })
+})
+
+describe("Reprise d’une pesée sur l’écran", () => {
+  afterEach(() => window.localStorage.clear())
+
+  function ouvrir(dejaCharge: boolean, seconde = false) {
+    const radis = {
+      ...culture(5, "Radis"), porteePesee: "a".repeat(64),
+      longueur: 10, planche: { id: "p", largeur: 1, longueur: 10, surface: 10 },
+      espece: { id: "espece-5", nom: "Radis", rendement: 2, uniteRendement: "kg_m2" },
+      recoltes: dejaCharge ? [{ id: 900 }] : [],
+      totalRecolte: dejaCharge ? 2 : 0, totalRecolteParUnite: { kg: dejaCharge ? 2 : 0 },
+    }
+    fetchMock.mockImplementation((url, options) => {
+      if (url === "/api/recoltes" && options?.method === "POST") return post()
+      return Promise.resolve(Response.json({ data: [radis], totalPages: 1 }))
+    })
+    vi.stubGlobal("fetch", avecCleDeCreation(fetchMock as unknown as typeof fetch, async () => seconde))
+    render(createElement(SaisieRecoltePage))
+  }
+
+  it.each([true, false])("compte la pesée une seule fois, déjà chargée ou non (%s)", async (chargee) => {
+    post.mockResolvedValueOnce(Response.json({ id: 900, unite: "kg" }, {
+      status: 201, headers: { "x-creation-deja-faite": new Date().toISOString() },
+    }))
+    ouvrir(chargee)
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    await soumettre()
+    await screen.findByText("Total session (1 saisie)")
+    expect(screen.getByText(/Déjà récolté/).textContent).toMatch(/: 2 kg/)
+    expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 18 kg/)
+  })
+
+  it("compte aussi la première cagette après la perte de sa réponse puis le choix d’en ajouter une seconde", async () => {
+    post.mockRejectedValueOnce(new TypeError("Pas de connexion au serveur. Réessayez."))
+      .mockResolvedValueOnce(Response.json({ id: 900, unite: "kg" }, {
+        status: 201, headers: { "x-creation-deja-faite": new Date().toISOString() },
+      }))
+      .mockResolvedValueOnce(Response.json({ id: 901, unite: "kg" }, { status: 201 }))
+    ouvrir(false, true)
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    await soumettre()
+    expect((await screen.findByRole("alert")).textContent).toMatch(/connexion.*mêmes valeurs.*vérifiez d’abord les récoltes/)
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2")
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
+    await screen.findByText("Total session (2 saisies)")
+    expect(screen.getByText(/Déjà récolté/).textContent).toMatch(/: 4 kg/)
+    expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 16 kg/)
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 })
