@@ -73,8 +73,8 @@ Destinations de consommation (marché, AMAP, etc.).
 ### Fertilisant (`fertilisants`)
 Amendements et engrais.
 - **PK** : `id` (String)
-- **Champs** : type, N/P/K/Ca/Mg/S (%), densite, prix, stock
-- **Relations** : fertilisations[], userStocks[]
+- **Champs** : type, N/P/K/Ca/Mg/S (%), densite, prix, stock. `n`, `p`, `k` suivent la convention des étiquettes : N, P2O5 et K2O en % du produit brut ; une teneur non renseignée est inconnue, pas nulle
+- **Relations** : fertilisations[], interventions[], userStocks[]
 
 ---
 
@@ -177,6 +177,7 @@ Consommation de stock (auto-conso, dons).
 Applications d'amendements.
 - **FK** : plancheId → Planche (Cascade), fertilisantId → Fertilisant (Restrict)
 - **Champs** : date, quantite (kg/L)
+- Table des fertilisations importées. Une fertilisation saisie dans l'application est une `Intervention` de type `fertilisation` ; `src/lib/fertilisation/` lit les deux sources et en tire les kilos de N, P2O5 et K2O
 
 ---
 
@@ -300,7 +301,8 @@ Dépenses saisies manuellement.
 
 ### Intervention (`interventions`)
 Opérations terrain avec traçabilité phytosanitaire.
-- **Champs** : type (semis/plantation/desherbage/.../traitement_phyto), cultureId/plancheId/arbreId, dureeMinutes, nbPersonnes, produitPhyto, numAMM, DAR, delaiReentree, doseAppliquee, surfaceTraitee
+- **Champs** : type (semis/plantation/desherbage/.../traitement_phyto), cultureId/plancheId/arbreId, dureeMinutes, nbPersonnes, produitPhyto, numAMM, DAR, delaiReentree, doseAppliquee, surfaceTraitee, intrantNom/intrantQuantite/intrantUnite
+- **FK** : fertilisantId → Fertilisant (SetNull), pour le type `fertilisation` seulement ; `intrantNom` garde le nom noté si la fiche quitte le catalogue
 
 ---
 

@@ -426,7 +426,7 @@ async function seedSuiviCultural(ctx: Contexte, plancheId: Map<string, string>) 
   // Interventions de la campagne en cours (traçabilité et temps de travail).
   const cultures = await prisma.culture.findMany({ where: { userId, annee: Y }, select: { id: true, especeId: true, itpId: true, datePlantation: true, dateSemis: true, plancheId: true } })
   const trouver = (itp: string) => cultures.find((c) => c.itpId === itp)
-  const interventions: Array<{ itp: string; type: string; jours: number; description: string; minutes: number; personnes?: number; phyto?: { produit: string; numAMM: string; cible: string; dose: number; unite: string; surface: number; dar: number } }> = [
+  const interventions: Array<{ itp: string; type: string; jours: number; description: string; minutes: number; personnes?: number; fertilisant?: { id: string; quantite: number; unite: string }; phyto?: { produit: string; numAMM: string; cible: string; dose: number; unite: string; surface: number; dar: number } }> = [
     { itp: "INRAE-MESCLUN-0518", type: "tuteurage", jours: 10, description: "Palissage des tomates sur ficelle, gourmands retirés", minutes: 90, personnes: 2 },
     { itp: "INRAE-MESCLUN-0518", type: "ebourgeonnage", jours: 40, description: "Ébourgeonnage hebdomadaire", minutes: 45 },
     { itp: "INRAE-MESCLUN-0523", type: "tuteurage", jours: 12, description: "Tuteurage des tomates cerises", minutes: 120, personnes: 2 },
@@ -436,6 +436,10 @@ async function seedSuiviCultural(ctx: Contexte, plancheId: Map<string, string>) 
     { itp: "Carotte-ete-conservation-plein-champ", type: "desherbage", jours: 20, description: "Désherbage manuel du rang", minutes: 180, personnes: 2 },
     { itp: "Oignon-printemps", type: "binage", jours: 30, description: "Binage à la houe maraîchère", minutes: 75 },
     { itp: "INRAE-MESCLUN-0407", type: "binage", jours: 35, description: "Binage et buttage des poireaux", minutes: 120 },
+    // Fertilisations saisies au journal, reliées au catalogue : leurs teneurs donnent les kg de N, P2O5 et K2O de la planche.
+    { itp: "Tomate-printemps", type: "fertilisation", jours: 25, description: "Corne broyée au pied des tomates, enfouie au binage", minutes: 30, fertilisant: { id: "Corne broyée", quantite: 1.5, unite: "kg" } },
+    { itp: "Courge-butternut", type: "fertilisation", jours: 0, description: "Compost dans les trous de plantation des courges", minutes: 45, fertilisant: { id: "Compost maison", quantite: 30, unite: "kg" } },
+    { itp: "INRAE-MESCLUN-0407", type: "fertilisation", jours: 50, description: "Purin d'ortie dilué, en arrosage des poireaux", minutes: 20, fertilisant: { id: "Purin d'ortie", quantite: 10, unite: "L" } },
   ]
   for (const it of interventions) {
     const c = trouver(it.itp)
@@ -448,6 +452,7 @@ async function seedSuiviCultural(ctx: Contexte, plancheId: Map<string, string>) 
     await prisma.intervention.create({
       data: {
         userId, date, type: it.type, cultureId: c.id, plancheId: c.plancheId, description: it.description, dureeMinutes: it.minutes, nbPersonnes: it.personnes ?? 1, fait: true,
+        ...(it.fertilisant ? { fertilisantId: it.fertilisant.id, intrantNom: it.fertilisant.id, intrantQuantite: it.fertilisant.quantite, intrantUnite: it.fertilisant.unite } : {}),
         ...(it.phyto ? { produitPhyto: it.phyto.produit, numAMM: it.phyto.numAMM, cibleTraitement: it.phyto.cible, doseAppliquee: it.phyto.dose, uniteDose: it.phyto.unite, surfaceTraitee: it.phyto.surface, dar: it.phyto.dar, ventKmh: 8, temperatureC: 19, hygrometriePct: 68, pluie24h: false, delaiReentree: 24, zntRespectee: true, zntDistanceM: 5 } : {}),
         ...(contexte ? { ...contexte, contexteFige: true, origineCultureRegistre: contexte.cultureRegistre != null ? "deduite" : null, origineConduiteBio: contexte.conduiteBio != null ? "deduite" : null } : {}),
       },

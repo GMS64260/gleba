@@ -2,6 +2,8 @@
  * Types pour le système de rotation des cultures
  */
 
+import type { RaisonNonCalcule } from '@/lib/fertilisation/quantites'
+
 export interface CultureHistory {
   id: number
   annee: number
@@ -29,19 +31,31 @@ export interface CultureHistory {
   totalRecolteTexte: string
 }
 
+/** Un apport d'engrais ou d'amendement, saisi au journal ou importé (`src/lib/fertilisation/apports.ts`). */
 export interface FertilisationHistory {
+  /** Unique entre les deux origines : « intervention:12 », « import:7 ». */
+  cle: string
+  source: 'intervention' | 'import'
   id: number
   date: Date
-  fertilisantId: string
+  /** `null` pour un intrant saisi librement, hors catalogue. */
+  fertilisantId: string | null
   fertilisantNom: string
-  quantite: number
+  quantite: number | null
+  unite: string | null
+  /** Kilos de produit brut ; `null` quand l'unité ou la densité ne permet pas de les calculer. */
+  kg: number | null
+  /** Kilos de N, P2O5 et K2O apportés ; `null` = non compté, jamais zéro. */
   n: number | null
-  p: number | null
-  k: number | null
+  p2o5: number | null
+  k2o: number | null
+  nonCalcule: RaisonNonCalcule | null
 }
 
 export interface PlancheHistory {
   plancheId: string
+  /** Surface de la planche en m², pour les doses au mètre carré ; `null` si elle n'est pas connue. */
+  surfaceM2: number | null
   cultures: CultureHistory[]
   fertilisations: FertilisationHistory[]
   yearsAvailable: number[]

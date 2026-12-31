@@ -21,6 +21,7 @@ export const CIBLES_AIDE: readonly CibleAide[] = [
   { href: "/comptabilite/stocks", libelle: "Stocks", menu: "comptabilite", suite: "Stocks" },
   { href: "/maraichage/planches", libelle: "Planches", menu: "maraichage", onglet: "terrain", suite: "Terrain › Planches" },
   { href: "/maraichage/planches/new", libelle: "Nouvelle planche", menu: "maraichage", onglet: "terrain", suite: "Terrain › Planches" },
+  { href: "/maraichage/fertilisation", libelle: "Fertilisation", menu: "maraichage", onglet: "terrain", suite: "Terrain › Fertilisation" },
   { href: "/maraichage/cultures/new", libelle: "Nouvelle culture", menu: "maraichage", onglet: "cultures", suite: "Cultures" },
   { href: "/maraichage/recoltes", libelle: "Récoltes", menu: "maraichage" },
   { href: "/maraichage/recoltes/saisie", libelle: "Nouvelle récolte", menu: "maraichage" },

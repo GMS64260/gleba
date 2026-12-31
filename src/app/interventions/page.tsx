@@ -53,6 +53,10 @@ import { interventionAuRegistre } from "@/lib/tracabilite/historique-phyto"
 import { formatMontantDevise, todayLocalISO, formatNombre } from '@/lib/format-utils'
 import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { TYPES_INTERVENTION, libelleTypeIntervention } from "@/lib/interventions/types"
+import { estFertilisation, type PoidsApport } from "@/lib/fertilisation/apports"
+import { texteElements } from "@/lib/fertilisation/affichage"
+import { LIBELLES_NON_CALCULE } from "@/lib/fertilisation/quantites"
+import { NomIntrant } from "@/components/fertilisation/NomIntrant"
 import type { StatsInterventions } from "@/lib/interventions/stats"
 import {
   libellesEmplacement,
@@ -120,6 +124,10 @@ interface Intervention {
   intrantUnite: string | null
   intrantCout: number | null
   intrantNumLot: string | null
+  /** Fertilisant du catalogue épandu par une fertilisation. */
+  fertilisantId?: string | null
+  /** Kilos de N, P2O5 et K2O apportés par une fertilisation, ou la raison de leur absence. */
+  apport?: PoidsApport | null
   justification: string | null
   utilisationPhyto?: string | null
   substancesActives?: string | null
@@ -390,6 +398,7 @@ export default function InterventionsPage() {
     intrantUnite: "kg",
     intrantCout: "",
     intrantNumLot: "",
+    fertilisantId: "",
     notes: "",
     // PROMPT 11 LOT D — Champs de traçabilité pré-remplis depuis Observation Santé
     arbreId: "",
@@ -632,6 +641,8 @@ export default function InterventionsPage() {
       intrantUnite: form.intrantUnite,
       intrantCout: decimalPourEnvoi(form.intrantCout),
       intrantNumLot: form.intrantNumLot,
+      // Le lien au catalogue ne vaut que pour une fertilisation.
+      fertilisantId: estFertilisation(form.type) ? form.fertilisantId : "",
       notes: form.notes,
       // PROMPT 11 LOT D — Traçabilité origine observation santé (verger)
       arbreId: form.arbreId ? parseInt(form.arbreId) : null,
@@ -860,6 +871,7 @@ export default function InterventionsPage() {
       intrantUnite: intervention.intrantUnite || "kg",
       intrantCout: intervention.intrantCout?.toString() || "",
       intrantNumLot: intervention.intrantNumLot || "",
+      fertilisantId: intervention.fertilisantId || "",
       notes: intervention.notes || "",
       // PROMPT 11 LOT D — Champs PBI (recharger si présents sur la fiche)
       arbreId: (intervention as Intervention & { arbreId?: number | null }).arbreId?.toString() || "",
@@ -1038,6 +1050,8 @@ export default function InterventionsPage() {
                             ...(e.target.value === "arrosage" && form.intrantUnite === "kg" && !form.intrantQuantite
                               ? { intrantUnite: "L", intrantNom: form.intrantNom || "Eau" }
                               : {}),
+                            // Le fertilisant du catalogue ne suit pas vers un autre type ; le nom noté reste.
+                            ...(estFertilisation(e.target.value) ? {} : { fertilisantId: "" }),
                           })
                         }
                         className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
@@ -1519,18 +1533,14 @@ export default function InterventionsPage() {
                   <div className="border rounded-lg p-4 bg-slate-50/50 space-y-4">
                     <h3 className="text-sm font-semibold text-slate-700">Intrant utilisé</h3>
                     <div className="grid gap-4 sm:grid-cols-3">
-                      <div>
-                        <Label>Nom</Label>
-                        <Input
-                          name="intrantNom"
-                          aria-invalid={erreurSaisie?.champ === "intrantNom" || undefined}
-                          aria-describedby={erreurSaisie?.champ === "intrantNom" ? "erreur-intervention-intrantNom" : undefined}
-                          value={form.intrantNom}
-                          onChange={(e) => setForm({ ...form, intrantNom: e.target.value })}
-                          placeholder="Ex: Compost, paillage BRF..."
-                        />
-                        {erreurChamp("intrantNom")}
-                      </div>
+                      <NomIntrant
+                        fertilisation={estFertilisation(form.type)}
+                        valeur={{ fertilisantId: form.fertilisantId, intrantNom: form.intrantNom }}
+                        quantite={form.intrantQuantite}
+                        unite={form.intrantUnite}
+                        erreur={erreurSaisie}
+                        onChange={(valeur) => setForm({ ...form, ...valeur })}
+                      >
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <Label>Quantité</Label>
@@ -1590,6 +1600,7 @@ export default function InterventionsPage() {
                           {erreurChamp("intrantNumLot")}
                         </div>}
                       </div>
+                      </NomIntrant>
                     </div>
                   </div>
 
@@ -2053,6 +2064,14 @@ export default function InterventionsPage() {
                                         <p>
                                           <span className="text-muted-foreground">Quantité :</span>{" "}
                                           {formatNombre(intervention.intrantQuantite, 6)} {intervention.intrantUnite}
+                                        </p>
+                                      )}
+                                      {intervention.apport && (
+                                        <p>
+                                          <span className="text-muted-foreground">Apport :</span>{" "}
+                                          {intervention.apport.nonCalcule
+                                            ? `non compté (${LIBELLES_NON_CALCULE[intervention.apport.nonCalcule]})`
+                                            : texteElements(intervention.apport)}
                                         </p>
                                       )}
                                       {intervention.intrantCout !== null && (

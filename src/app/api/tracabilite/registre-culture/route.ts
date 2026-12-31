@@ -28,6 +28,16 @@ import { NOTE_SCISSION } from '@/lib/recolte/lignee'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
 import { debutOccupation, estVivaceEnPlace, finDeCycle } from '@/lib/cultures/fenetre-recolte'
 import { POSTE_PAR_NATURE } from '@/lib/comptabilite/conciliation-recoltes'
+import { texteElements, texteTeneurs } from '@/lib/fertilisation/affichage'
+import {
+  apportDIntervention,
+  apportImporte,
+  estFertilisation,
+  SELECT_FERTILISANT_LU,
+  TYPE_FERTILISATION,
+  type Apport,
+  type FertilisantLu,
+} from '@/lib/fertilisation/apports'
 
 /**
  * Dates du registre rendues en JOUR CIVIL « AAAA-MM-JJ », que l'écran affiche
@@ -54,19 +64,38 @@ function uniteRecolte(unite: string | null | undefined): UniteQuantite {
 }
 
 /**
+ * « N 0,3 kg · P₂O₅ 0,16 kg · K₂O 0,24 kg » quand le poids de l'apport et les
+ * teneurs de son fertilisant sont connus ; rien sinon, plutôt qu'un zéro.
+ */
+function elementsApportes(apport: Apport): string | undefined {
+  if (apport.nonCalcule !== null) return undefined
+  if (apport.n === null && apport.p2o5 === null && apport.k2o === null) return undefined
+  return texteElements(apport)
+}
+
+/**
  * « Compost forestier, 4,5 kg, lot LOT-12 ». Le cahier ne montrait que la date
  * et la description d'un apport : ni le produit, ni la quantité, ni le lot, que
- * Gleba connaissait (FB-ZXSYC3).
+ * Gleba connaissait (FB-ZXSYC3). Une fertilisation reliée au catalogue ajoute
+ * ce qu'elle apporte : « …, 20 kg, soit N 0,3 kg · P₂O₅ 0,16 kg · K₂O 0,24 kg ».
  */
 function intrantLisible(i: {
+  id: number
+  date: Date
+  type: string
   intrantNom: string | null
   intrantQuantite: number | null
   intrantUnite: string | null
   intrantNumLot: string | null
+  fertilisant: FertilisantLu | null
 }): string | undefined {
+  const elements = i.fertilisant && estFertilisation(i.type)
+    ? elementsApportes(apportDIntervention({ ...i, cultureId: null }, null))
+    : undefined
   return [
     i.intrantNom,
     i.intrantQuantite != null ? `${formatNombre(i.intrantQuantite, 6)} ${libelleUniteIntrant(i.intrantUnite)}`.trim() : null,
+    elements ? `soit ${elements}` : null,
     i.intrantNumLot ? `lot ${i.intrantNumLot}` : null,
   ].filter(Boolean).join(', ') || undefined
 }
@@ -212,6 +241,14 @@ export async function GET(request: NextRequest) {
                     // Un traitement fait avant la plantation a visé la culture
                     // précédente, pas un plant encore en pépinière.
                     NOT: { type: 'traitement_phyto', date: { lt: debutOccupation(culture) ?? startOfYear } },
+                  }, {
+                    // Fumure de fond : une fertilisation notée au journal avant
+                    // le semis reste sur la culture, comme une fertilisation
+                    // importée (même fenêtre, plus bas).
+                    plancheId: culture.plancheId,
+                    cultureId: null,
+                    type: { equals: TYPE_FERTILISATION, mode: 'insensitive' as const },
+                    date: { gte: startOfYear, lte: finApports },
                   }]
                 : []),
             ],
@@ -236,6 +273,7 @@ export async function GET(request: NextRequest) {
             intrantNumLot: true,
             dureeMinutes: true,
             notes: true,
+            fertilisant: { select: SELECT_FERTILISANT_LU },
           },
         })
 
@@ -245,7 +283,7 @@ export async function GET(request: NextRequest) {
           date: Date
           quantite: number
           notes: string | null
-          fertilisant: { id: string; type: string | null; n: number | null; p: number | null; k: number | null }
+          fertilisant: FertilisantLu
         }[] = []
         if (culture.plancheId) {
           fertilisations = await prisma.fertilisation.findMany({
@@ -266,9 +304,7 @@ export async function GET(request: NextRequest) {
               date: true,
               quantite: true,
               notes: true,
-              fertilisant: {
-                select: { id: true, type: true, n: true, p: true, k: true },
-              },
+              fertilisant: { select: SELECT_FERTILISANT_LU },
             },
           })
         }
@@ -338,11 +374,12 @@ export async function GET(request: NextRequest) {
             date: jour(f.date),
             type: 'fertilisation',
             description: `${f.fertilisant.id} - ${formatNombre(f.quantite, 3)} ${f.fertilisant.type === 'liquide' ? 'L' : 'kg'}`,
+            precision: elementsApportes(apportImporte({ ...f, plancheId: culture.plancheId ?? '' })),
             details: {
               fertilisant: f.fertilisant.id,
               type: f.fertilisant.type,
               quantite: f.quantite,
-              npk: [f.fertilisant.n, f.fertilisant.p, f.fertilisant.k].map((v) => formatNombre(v || 0, 2)).join("-"),
+              npk: texteTeneurs(f.fertilisant),
               notes: f.notes,
             },
           })
@@ -511,7 +548,7 @@ export async function GET(request: NextRequest) {
             fertilisant: f.fertilisant.id,
             type: f.fertilisant.type,
             quantite: f.quantite,
-            npk: [f.fertilisant.n, f.fertilisant.p, f.fertilisant.k].map((v) => formatNombre(v || 0, 2)).join("-"),
+            npk: texteTeneurs(f.fertilisant),
             notes: f.notes,
           })),
           traitementsPhyto: traitementsPhyto.map((t) => ({

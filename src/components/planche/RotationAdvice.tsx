@@ -68,6 +68,10 @@ export function RotationAdvice({ plancheId, year }: RotationAdviceProps) {
         {advice.soilStatus.suggestion && (
           <p className="mt-3 text-sm text-slate-600">{advice.soilStatus.suggestion}</p>
         )}
+        <p className="mt-3 text-xs text-slate-600">
+          Estimation tirée des cultures des trois dernières années, sans les apports de fertilisants : ils se lisent
+          dans l’onglet Historique.
+        </p>
         {advice.soilStatus.lastHeavyFeeder && (
           <p className="mt-2 text-sm text-slate-500">
             Dernière culture gourmande : {advice.soilStatus.lastHeavyFeeder.especeNom} en{' '}

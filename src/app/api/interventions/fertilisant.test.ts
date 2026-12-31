@@ -1,0 +1,160 @@
+/**
+ * Fertilisant du catalogue relié à une fertilisation (/api/interventions) :
+ * le lien est contrôlé, ne vaut que pour une fertilisation, et laisse sur la
+ * ligne un nom lisible même si la fiche quitte le catalogue.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { NextRequest } from 'next/server'
+
+const mocks = vi.hoisted(() => ({
+  requireAuthApi: vi.fn(),
+  create: vi.fn(),
+  findFirst: vi.fn(),
+  update: vi.fn(),
+  fertilisantFindUnique: vi.fn(),
+}))
+
+vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
+vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
+vi.mock('@/lib/cache-helper', () => ({ getOrFetch: vi.fn() }))
+vi.mock('@/lib/meteo', () => ({ fetchOpenMeteoHistory: vi.fn() }))
+vi.mock('@/lib/irrigation-cache', () => ({ irrigationCache: { invalidateUser: vi.fn() } }))
+vi.mock('@/lib/irrigation-recording', () => ({ supprimerArrosageNote: vi.fn() }))
+vi.mock('@/lib/auto-compta', () => ({ createDepenseFromIntervention: vi.fn(), deleteAutoEntry: vi.fn() }))
+vi.mock('@/lib/planches/resolution', () => ({ resoudreIdPlanche: vi.fn(async (_p: unknown, ref: string) => ref) }))
+vi.mock('@/lib/prisma', () => {
+  const db: Record<string, unknown> = {
+    $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(async () => []),
+    intervention: { create: mocks.create, findFirst: mocks.findFirst, update: mocks.update },
+    registrePhytoHistorique: { create: vi.fn() },
+    culture: { findFirst: vi.fn(async () => null) },
+    planche: { findFirst: vi.fn(async () => null) },
+    arbre: { findFirst: vi.fn(async () => null) },
+    parcelleGeo: { findFirst: vi.fn(async () => null) },
+    produitPhyto: { findUnique: vi.fn(async () => null) },
+    membreExploitation: { findFirst: vi.fn(async () => null) },
+    observationSante: { findFirst: vi.fn(async () => null) },
+    fertilisant: { findUnique: mocks.fertilisantFindUnique },
+  }
+  db.$transaction = async (fn: (tx: unknown) => unknown) => fn(db)
+  return { default: db }
+})
+
+import { PATCH, POST } from './route'
+
+const requete = (method: string, body: object) =>
+  new NextRequest('http://localhost/api/interventions', {
+    method,
+    body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json' },
+  })
+
+const CATALOGUE = ['Compost maison', 'Corne broyée']
+const fertilisation = {
+  date: '2026-03-10',
+  type: 'fertilisation',
+  plancheId: 'planche-1',
+  fait: true,
+  dureeMinutes: 20,
+  intrantQuantite: '20',
+  intrantUnite: 'kg',
+}
+const enregistree = {
+  id: 42, userId: 'u1', type: 'fertilisation', fait: true, date: new Date('2026-03-10T08:00:00Z'),
+  cultureId: null, plancheId: 'planche-1', arbreId: null, dureeMinutes: 20, version: 0,
+  intrantNom: 'Compost maison', intrantQuantite: 20, intrantUnite: 'kg', fertilisantId: 'Compost maison',
+}
+const cree = () => mocks.create.mock.calls[0][0].data
+const modifie = () => mocks.update.mock.calls[0][0].data
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'u1' } } })
+  mocks.create.mockImplementation(async ({ data }) => ({ id: 1, ...data }))
+  mocks.update.mockImplementation(async ({ data }) => ({ ...enregistree, ...data }))
+  mocks.findFirst.mockResolvedValue(enregistree)
+  mocks.fertilisantFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+    CATALOGUE.includes(where.id) ? { id: where.id } : null)
+})
+
+describe('création d’une fertilisation', () => {
+  it('relie le fertilisant choisi et recopie son nom quand aucun nom n’est saisi', async () => {
+    const res = await POST(requete('POST', { ...fertilisation, fertilisantId: 'Compost maison', intrantNom: '' }))
+    expect(res.status).toBe(201)
+    expect(cree()).toMatchObject({ fertilisantId: 'Compost maison', intrantNom: 'Compost maison', intrantQuantite: 20, intrantUnite: 'kg' })
+  })
+
+  it('garde le nom saisi à côté du fertilisant choisi', async () => {
+    await POST(requete('POST', { ...fertilisation, fertilisantId: 'Compost maison', intrantNom: 'Compost du tas n° 2' }))
+    expect(cree()).toMatchObject({ fertilisantId: 'Compost maison', intrantNom: 'Compost du tas n° 2' })
+  })
+
+  it('refuse un fertilisant absent du catalogue, en désignant le champ', async () => {
+    const res = await POST(requete('POST', { ...fertilisation, fertilisantId: 'Poudre inconnue' }))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ champ: 'fertilisantId' })
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+
+  it('laisse une saisie libre sans lien : le champ vide du formulaire vaut « aucun »', async () => {
+    await POST(requete('POST', { ...fertilisation, fertilisantId: '', intrantNom: 'Compost du voisin' }))
+    expect(cree()).toMatchObject({ fertilisantId: null, intrantNom: 'Compost du voisin' })
+    expect(mocks.fertilisantFindUnique).not.toHaveBeenCalled()
+  })
+
+  it('ne relie pas un autre type d’intervention, même si un fertilisant est envoyé', async () => {
+    await POST(requete('POST', { ...fertilisation, type: 'paillage', fertilisantId: 'Compost maison', intrantNom: 'Paille' }))
+    expect(cree()).toMatchObject({ type: 'paillage', fertilisantId: null, intrantNom: 'Paille' })
+    expect(mocks.fertilisantFindUnique).not.toHaveBeenCalled()
+  })
+})
+
+describe('modification d’une fertilisation', () => {
+  it('change de fertilisant : le nom suit, sauf nom saisi dans la même requête', async () => {
+    await PATCH(requete('PATCH', { id: 42, fertilisantId: 'Corne broyée' }))
+    expect(modifie()).toMatchObject({ fertilisantId: 'Corne broyée', intrantNom: 'Corne broyée' })
+
+    mocks.update.mockClear()
+    await PATCH(requete('PATCH', { id: 42, fertilisantId: 'Corne broyée', intrantNom: 'Corne du sac entamé' }))
+    expect(modifie()).toMatchObject({ fertilisantId: 'Corne broyée', intrantNom: 'Corne du sac entamé' })
+  })
+
+  it('le formulaire renvoie tout, nom vide compris : le nom du nouveau fertilisant est écrit', async () => {
+    await PATCH(requete('PATCH', { id: 42, fertilisantId: 'Corne broyée', intrantNom: '' }))
+    expect(modifie()).toMatchObject({ fertilisantId: 'Corne broyée', intrantNom: 'Corne broyée' })
+  })
+
+  it('refuse un fertilisant inconnu', async () => {
+    const res = await PATCH(requete('PATCH', { id: 42, fertilisantId: 'Poudre inconnue' }))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ champ: 'fertilisantId' })
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('ne recontrôle pas un lien inchangé : une fiche retirée du catalogue ne bloque pas la correction d’une note', async () => {
+    mocks.fertilisantFindUnique.mockResolvedValue(null)
+    const res = await PATCH(requete('PATCH', { id: 42, fertilisantId: 'Compost maison', intrantNom: 'Compost maison', notes: 'Épandu avant la pluie' }))
+    expect(res.status).toBe(200)
+    expect(modifie()).toMatchObject({ notes: 'Épandu avant la pluie' })
+    expect(modifie()).not.toHaveProperty('fertilisantId')
+    expect(mocks.fertilisantFindUnique).not.toHaveBeenCalled()
+  })
+
+  it('retire le lien quand le formulaire revient à un produit libre, en gardant le nom saisi', async () => {
+    await PATCH(requete('PATCH', { id: 42, fertilisantId: '', intrantNom: 'Compost du voisin' }))
+    expect(modifie()).toMatchObject({ fertilisantId: null, intrantNom: 'Compost du voisin' })
+  })
+
+  it('retire le lien quand l’intervention change de type, sans toucher au nom noté', async () => {
+    await PATCH(requete('PATCH', { id: 42, type: 'paillage' }))
+    expect(modifie()).toMatchObject({ type: 'paillage', fertilisantId: null })
+    expect(modifie()).not.toHaveProperty('intrantNom')
+  })
+
+  it('ne touche pas au lien d’une autre intervention', async () => {
+    mocks.findFirst.mockResolvedValue({ ...enregistree, type: 'binage', fertilisantId: null, intrantNom: null })
+    await PATCH(requete('PATCH', { id: 42, notes: 'Sol ressuyé' }))
+    expect(modifie()).not.toHaveProperty('fertilisantId')
+  })
+})

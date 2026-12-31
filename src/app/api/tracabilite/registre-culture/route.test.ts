@@ -440,3 +440,55 @@ describe("Registre de culture : produit, quantité et lot employés (FB-ZXSYC3)"
     ])
   })
 })
+
+describe("Registre de culture : ce qu'une fertilisation apporte", () => {
+  const sansEspaceInsecable = (texte?: string) => texte?.replace(/[\u00a0\u202f]/g, " ")
+  const compost = { id: "Compost témoin", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null }
+  const vide = { description: null, produitPhyto: null, numAMM: null, doseAppliquee: null, uniteDose: null, surfaceTraitee: null, dar: null, cibleTraitement: null, conditionsMeteo: null, intrantNom: null, intrantQuantite: null, intrantUnite: null, intrantNumLot: null, dureeMinutes: null, notes: null, fertilisant: null }
+  const le = (jour: string) => new Date(`2027-${jour}T00:00:00.000Z`)
+
+  it("écrit les kilos d'azote, de phosphore et de potasse d'une fertilisation reliée au catalogue", async () => {
+    mocks.cultureFindMany.mockResolvedValue([ligneRegistre(1, "Radis témoin", { dateSemis: null, datePlantation: null })])
+    mocks.interventionFindMany.mockImplementation(async (args: { distinct?: unknown }) => (args.distinct ? [] : [
+      { ...vide, id: 1, date: le("03-01"), type: "fertilisation", intrantNom: "Compost témoin", intrantQuantite: 20, intrantUnite: "kg", intrantNumLot: "LOT-FICTIF", fertilisant: compost },
+      // Sans conversion possible en kilos, rien n'est affirmé.
+      { ...vide, id: 2, date: le("03-02"), type: "fertilisation", intrantNom: "Compost témoin", intrantQuantite: 2, intrantUnite: "m3", fertilisant: compost },
+      // Un paillage ne compte pas, même relié par erreur à une fiche.
+      { ...vide, id: 3, date: le("03-03"), type: "paillage", intrantNom: "Compost témoin", intrantQuantite: 20, intrantUnite: "kg", fertilisant: compost },
+    ]))
+    const { registre } = await lireRegistre2027()
+    expect(registre[0].chronologie.map((e: { precision?: string }) => sansEspaceInsecable(e.precision))).toEqual([
+      "Compost témoin, 20 kg, soit N 0,3 kg · P₂O₅ 0,16 kg · K₂O 0,24 kg, lot LOT-FICTIF",
+      "Compost témoin, 2 m³",
+      "Compost témoin, 20 kg",
+    ])
+  })
+
+  it("fait de même pour une fertilisation importée, sans écrire zéro pour une teneur inconnue", async () => {
+    mocks.cultureFindMany.mockResolvedValue([ligneRegistre(1, "Radis témoin", { dateSemis: null, datePlantation: null })])
+    mocks.fertilisationFindMany.mockResolvedValue([
+      { id: 1, date: le("02-10"), quantite: 100, notes: null, fertilisant: { ...compost, p: null } },
+      { id: 2, date: le("02-11"), quantite: 10, notes: null, fertilisant: { ...compost, n: null, p: null, k: null } },
+    ])
+    const { registre } = await lireRegistre2027()
+    const [connue, inconnue] = registre[0].chronologie
+    expect(sansEspaceInsecable(connue.precision)).toBe("N 1,5 kg · P₂O₅ non compté · K₂O 1,2 kg")
+    expect(connue.details.npk).toBe("1,5-?-1,2")
+    expect(inconnue.precision).toBeUndefined()
+    expect(inconnue.details.npk).toBe("?-?-?")
+    expect(registre[0].fertilisations.map((f: { npk: string }) => f.npk)).toEqual(["1,5-?-1,2", "?-?-?"])
+  })
+
+  it("garde sur la culture la fumure de fond notée au journal avant le semis, comme une fertilisation importée", async () => {
+    const radis = { ...ligneRegistre(1, "Radis témoin", { dateSemis: le("03-01"), datePlantation: null }), finRecolte: le("04-30") }
+    mocks.cultureFindMany.mockResolvedValue([radis])
+    await lireRegistre2027()
+    const lecture = mocks.interventionFindMany.mock.calls.find(([args]) => !args.distinct)?.[0]
+    expect(lecture.where.OR).toContainEqual({
+      plancheId: PLANCHE.id, cultureId: null,
+      type: { equals: "fertilisation", mode: "insensitive" },
+      date: { gte: new Date(2027, 0, 1), lte: new Date("2027-04-30T23:59:59.999Z") },
+    })
+    expect(lecture.select.fertilisant).toEqual({ select: { id: true, type: true, densite: true, n: true, p: true, k: true } })
+  })
+})

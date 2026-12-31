@@ -52,6 +52,8 @@
 | GET | `/api/planches` | Lister planches (pagination, recherche, filtres ilot/rotation) |
 | POST | `/api/planches` | Créer planche (nom unique per-user, auto-calcul surface) |
 | GET | `/api/planches/[id]` | Détail planche (id=nom, rotation, cultures, fertilisations) |
+| GET | `/api/planches/[id]/history` | Historique de la planche : cultures par année, et `fertilisations` réunissant les fertilisations notées au journal (`source: "intervention"`) et les lignes importées (`source: "import"`), chacune avec `kg`, `n`, `p2o5`, `k2o` en kilos ou `nonCalcule` (`sans_fertilisant`, `sans_quantite`, `unite`, `densite`) ; `surfaceM2` de la planche |
+| GET | `/api/maraichage/fertilisation` | Apports de l'année par planche (`?annee=`) : `planches[]` (`plancheId`, `plancheNom`, `surfaceM2`, `total` en kg de N, P2O5 et K2O avec les éléments `partiels`, `nonComptes`), `total` de la ferme. Un apport non converti n'est jamais compté pour zéro |
 | PUT | `/api/planches/[id]` | Modifier planche |
 | DELETE | `/api/planches/[id]` | Supprimer (échec si cultures existent) |
 
@@ -191,8 +193,9 @@
 | GET | `/api/calendrier` | Événements calendrier (semis, plantations, récoltes, arrosages notés) |
 | GET | `/api/taches` | Tâches à faire (tous modules) |
 | POST | `/api/taches` | Créer tâche |
-| GET | `/api/interventions` | Lister interventions terrain |
-| POST | `/api/interventions` | Créer intervention (traçabilité phytosanitaire) |
+| GET | `/api/interventions` | Lister interventions terrain ; une fertilisation porte `apport` (`n`, `p2o5`, `k2o` en kg, `nonCalcule`) |
+| POST | `/api/interventions` | Créer intervention (traçabilité phytosanitaire). `fertilisantId` relie une fertilisation à un fertilisant du catalogue : inconnu, il est refusé en 400 (`champ: "fertilisantId"`) ; il est ignoré pour tout autre type |
+| GET | `/api/stocks/fertilisants` | Fertilisants proposés à la saisie d'une fertilisation : `id`, `nom`, `type`, teneurs `n`, `p`, `k` (N, P2O5, K2O en % du produit brut), `densite` |
 | GET | `/api/tracabilite` | Registre de traçabilité |
 | GET | `/api/carte` | Données carte (parcelles géo) |
 | POST | `/api/carte` | Créer parcelle géo |

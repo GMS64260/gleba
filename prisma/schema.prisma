@@ -710,16 +710,21 @@ model Destination {
 }
 
 /// Fertilisants (engrais, amendements)
+///
+/// Teneurs en % du produit BRUT, selon la convention des étiquettes : `n` est
+/// l'azote N, `p` le phosphore exprimé en P2O5, `k` la potasse exprimée en K2O
+/// (« 3-15-0 » = 15 % de P2O5, soit 6,5 % de phosphore pur). Calculs :
+/// `src/lib/fertilisation/quantites.ts`.
 model Fertilisant {
   id          String    @id @map("fertilisant")
   type        String?   @map("type") // Organique, Minéral, etc.
-  n           Float?    @map("n") // Azote (%)
-  p           Float?    @map("p") // Phosphore (%)
-  k           Float?    @map("k") // Potassium (%)
+  n           Float?    @map("n") // Azote N (% du produit brut)
+  p           Float?    @map("p") // Phosphore en P2O5 (% du produit brut)
+  k           Float?    @map("k") // Potasse en K2O (% du produit brut)
   ca          Float?    @map("ca") // Calcium (%)
   mg          Float?    @map("mg") // Magnésium (%)
   s           Float?    @map("s") // Soufre (%)
-  densite     Float?    @map("densite") // kg/L
+  densite     Float?    @map("densite") // kg/L, pour convertir un volume épandu
   prix        Float?    @map("prix") // €/kg
   stock       Float?    @map("stock") // Quantité en stock (kg ou L)
   dateStock   DateTime? @map("date_stock")
@@ -727,6 +732,7 @@ model Fertilisant {
 
   // Relations
   fertilisations Fertilisation[]
+  interventions  Intervention[]
   userStocks     UserStockFertilisant[]
 
   @@map("fertilisants")
@@ -4877,6 +4883,11 @@ model Intervention {
   intrantUnite         String?           @map("intrant_unite") // kg, L, g, unités
   intrantCout          Float?            @map("intrant_cout") // Coût de l'intrant
   intrantNumLot        String?           @map("intrant_num_lot") // Numéro de lot (traçabilité)
+  /// Fertilisant du catalogue épandu par une fertilisation : ses teneurs donnent
+  /// les kg de N, P2O5 et K2O apportés (`src/lib/fertilisation/`). Facultatif :
+  /// une saisie libre reste possible, et `intrantNom` garde le nom noté.
+  fertilisantId        String?           @map("fertilisant_id")
+  fertilisant          Fertilisant?      @relation(fields: [fertilisantId], references: [id], onDelete: SetNull)
   notes                String?           @map("notes")
   createdAt            DateTime          @default(now()) @map("created_at")
   updatedAt            DateTime          @updatedAt @map("updated_at")
@@ -4891,6 +4902,7 @@ model Intervention {
   @@index([type])
   @@index([fait])
   @@index([produitPhytoId], map: "interventions_produit_phyto_idx")
+  @@index([fertilisantId])
   @@index([operateurId], map: "interventions_operateur_idx")
   @@index([observationLieeId], map: "interventions_observation_liee_idx")
   @@index([parcelleId], map: "interventions_parcelle_idx")

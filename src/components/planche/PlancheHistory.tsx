@@ -7,6 +7,7 @@
 import { useState, useEffect } from 'react'
 import { CultureHistory, PlancheHistory as PlancheHistoryType } from '@/lib/rotation'
 import { FamilyBadge } from './RotationBadge'
+import { FertilisationsPlanche } from './FertilisationsPlanche'
 import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { formatNombre } from '@/lib/format-utils'
@@ -139,46 +140,12 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
         )}
       </div>
 
-      {/* Fertilisations */}
-      {filteredFertilisations.length > 0 && (
-        <div>
-          <h3 className="mb-3 text-lg font-semibold text-slate-900">Fertilisations</h3>
-          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-            <table className="min-w-full divide-y divide-slate-200">
-              <thead className="bg-slate-50">
-                <tr>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-slate-500">
-                    Date
-                  </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-slate-500">
-                    Fertilisant
-                  </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-slate-500">
-                    Quantité
-                  </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-slate-500">
-                    N-P-K
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredFertilisations.map((f) => (
-                  <tr key={f.id}>
-                    <td className="whitespace-nowrap px-4 py-2 text-sm text-slate-900">
-                      {formatDate(f.date)}
-                    </td>
-                    <td className="px-4 py-2 text-sm text-slate-900">{f.fertilisantNom}</td>
-                    <td className="px-4 py-2 text-sm text-slate-900">{formatNombre(f.quantite, 3)} kg</td>
-                    <td className="px-4 py-2 text-sm text-slate-500">
-                      {[f.n, f.p, f.k].map((v) => (v == null ? '?' : formatNombre(v, 2))).join('-')}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      <FertilisationsPlanche
+        fertilisations={filteredFertilisations}
+        surfaceM2={history.surfaceM2}
+        plancheId={plancheId}
+        annee={selectedYear}
+      />
     </div>
   )
 }
