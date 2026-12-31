@@ -11,7 +11,7 @@ type Tx = Parameters<typeof figerIdentiteDesRecoltes>[0]
  */
 describe('gel de l’identité des anciennes récoltes', () => {
   const figer = async (avant: object, apres: object) => {
-    const updateMany = vi.fn(async (_requete: { where: object; data: object }) => ({ count: 0 }))
+    const updateMany = vi.fn<(requete: { where: object; data: object }) => Promise<{ count: number }>>(async () => ({ count: 0 }))
     await figerIdentiteDesRecoltes({ recolteArbre: { updateMany } } as unknown as Tx, 'u1', { arbreId: 4 }, avant, apres)
     return updateMany.mock.calls[0]?.[0] ?? null
   }

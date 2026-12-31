@@ -31,7 +31,8 @@ beforeEach(() => {
   stock = []; historique = []
   vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json({ data: url.includes("statut=en_stock") ? stock : url.startsWith("/api/recoltes") ? historique : [], total: 0 })))
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+// Les onglets mémorisent le dernier ouvert : un test ne commence pas sur l'onglet du précédent.
+afterEach(() => { cleanup(); window.localStorage.clear(); vi.unstubAllGlobals() })
 
 async function onglet(nom: string) {
   render(createElement(RecoltesPage))
