@@ -10,6 +10,8 @@ export interface LigneReleve {
   numero: number
   /** Devises écrites dans le fichier pour ce montant ; vide si aucune ne l'est. */
   devises: string[]
+  /** Le signe vient d'une colonne Sens (ou Type) du fichier, pas du montant lui-même. */
+  sensLu?: boolean
 }
 // Les exports bancaires commencent souvent par quelques lignes d'information
 // (titulaire, compte, solde) avant la ligne d'en-tête.
@@ -306,7 +308,7 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
         ...devisesColonnes,
         ...montants.flatMap((i) => devisesEcrites(row[i])),
       ]
-      return { date: d, libelle: label, montantCentimes: cents, reference, numero, devises }
+      return { date: d, libelle: label, montantCentimes: cents, reference, numero, devises, sensLu: sens >= 0 }
     } catch (e) {
       if (e instanceof ErreurReglement)
         throw new ErreurReglement('Ligne ' + numero + ' : ' + e.message, e.status)

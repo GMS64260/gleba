@@ -44,7 +44,10 @@ export async function DELETE(request: NextRequest, { params }: Params) {
   const { session, error } = await requireAuthApi(request)
   if (error) return error
   try {
-    await supprimerBrouillon(session.user.id, (await params).id)
+    // La version du brouillon affiché, si l'écran l'envoie : sans corps (ancien écran), rien n'est comparé.
+    const lecture = lireVersionLue(await request.json().catch(() => null))
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
+    await supprimerBrouillon(session.user.id, (await params).id, lecture.version)
     return NextResponse.json({ success: true })
-  } catch (error) { return erreurCommerciale(error) }
+  } catch (error) { return error instanceof FicheModifieeAilleurs ? error.reponse() : erreurCommerciale(error) }
 }

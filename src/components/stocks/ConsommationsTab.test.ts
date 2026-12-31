@@ -5,10 +5,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ConsommationsTab } from "./ConsommationsTab"
 
-const m = vi.hoisted(() => ({ toast: vi.fn(), confirmDialog: vi.fn() }))
+const m = vi.hoisted(() => ({ toast: vi.fn(), confirmDialog: vi.fn(), garder: vi.fn() }))
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: m.toast }) }))
 vi.mock("@/lib/global-dialog", () => ({ confirmDialog: m.confirmDialog }))
+vi.mock("@/lib/creation-cliente", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/creation-cliente")>()), garderSousPortee: m.garder }))
 
 const sortie = {
   id: 4, date: "2026-11-20T00:00:00.000Z", especeId: "carotte", quantite: 3, unite: "kg", prix: null,
@@ -99,6 +100,8 @@ describe("Sorties de stock : réponse perdue", () => {
     fireEvent.submit(screen.getByLabelText("Espèce *").closest("form")!)
     await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Réponse non reçue", description: expect.stringContaining("peut-être enregistrée") })))
     await waitFor(() => expect(lectures()).toBe(avant + 1))
+    // La portée servie par la lecture est gardée : c'est elle qui fait retrouver la clé après un rechargement.
+    expect(m.garder).toHaveBeenCalledWith("/api/consommations", "portee-sortie-fictive")
     // La saisie reste ouverte, sans passer par le squelette de chargement.
     expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2,5")
   })

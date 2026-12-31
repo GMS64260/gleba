@@ -20,6 +20,11 @@ const CHAMPS = [
 
 const stable = (valeur: unknown): unknown => (valeur instanceof Date ? valeur.toISOString() : valeur ?? null)
 
-export function vueEcritureManuelle(ecriture: Partial<Record<(typeof CHAMPS)[number], unknown>>): string {
-  return createHash('sha256').update(JSON.stringify(CHAMPS.map((champ) => stable(ecriture[champ])))).digest('hex').slice(0, 32)
+/**
+ * `repartitionId` : la clé de partage entre ateliers en vigueur sur une dépense, écrite à part
+ * (`RepartitionCharge`). Partagée au bureau pendant que la question de suppression restait ouverte,
+ * la dépense gardait la même empreinte et partait avec sa clé (contre-revue du 2026-12-31).
+ */
+export function vueEcritureManuelle(ecriture: Partial<Record<(typeof CHAMPS)[number], unknown>>, repartitionId: string | null = null): string {
+  return createHash('sha256').update(JSON.stringify([...CHAMPS.map((champ) => stable(ecriture[champ])), ...(repartitionId ? [repartitionId] : [])])).digest('hex').slice(0, 32)
 }

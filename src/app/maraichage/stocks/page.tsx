@@ -520,13 +520,19 @@ function StocksPageContent() {
         body: JSON.stringify({ type: c.type, id: c.id, stock: valeur }),
       })
       const corps = await response.json().catch(() => null)
+      if (response.headers.has(ENTETE_CREATION_EN_COURS)) {
+        // Premier envoi encore en cours, ou interrompu : rien n'est refusé, et on ne sait pas encore s'il
+        // est enregistré. La saisie reste, avec sa clé et son bouton « Réessayer » : effacée, elle était
+        // ressaisie sous une clé neuve et le comptage pouvait passer deux fois (contre-revue du 2026-12-31).
+        toast({ variant: "destructive", title: "Comptage à vérifier", description: typeof corps?.error === "string" ? corps.error : "Le premier envoi n’a pas encore abouti." })
+        throw new Error("Premier envoi sans issue connue")
+      }
       if (!response.ok && response.status < 500) {
         // Refus du serveur : il nomme le champ (« Stock invalide — stock : … »),
         // et la case revient à la valeur enregistrée (revue du 2026-11-04).
         toast({
           variant: "destructive",
-          // Premier envoi interrompu ou encore en cours : rien n'est refusé, le stock relu fait foi.
-          title: response.headers.has(ENTETE_CREATION_EN_COURS) ? "Comptage à vérifier" : "Stock non enregistré",
+          title: "Stock non enregistré",
           description: typeof corps?.error === "string" ? corps.error : "Impossible de sauvegarder le stock",
         })
         oublier(cle, numero)

@@ -309,7 +309,8 @@ export async function DELETE(request: NextRequest) {
       // elle n'est pas emportée (fiche du 2026-12-31). Relue sous le verrou ; sans empreinte, comme avant.
       const actuelle = await db.depenseManuelle.findFirst({ where: { id: existing.id, userId: session.user.id } })
       if (!actuelle) throw new ErreurReglement('Cette écriture a déjà été supprimée.', 404)
-      if (etatVuPerime(request, vueEcritureManuelle(actuelle))) throw new EcritureChangee(messageFicheChangee('Cette dépense'))
+      const partage = await db.repartitionCharge.findFirst({ where: { userId: session.user.id, depenseId: existing.id, remplaceeLe: null }, select: { id: true } })
+      if (etatVuPerime(request, vueEcritureManuelle(actuelle, partage?.id ?? null))) throw new EcritureChangee(messageFicheChangee('Cette dépense'))
       // Un dossier dont tous les versements sont annulés ne bloque plus la suppression.
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('depense', existing))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')

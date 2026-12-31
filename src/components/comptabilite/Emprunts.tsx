@@ -74,7 +74,15 @@ function Pret({ e, peutEcrire, ouvrir, onChange }: { e: FicheEmprunt; peutEcrire
   const affichage = useAffichageProgressif(e.echeances, `emprunt:${e.id}`)
   const supprimer = async () => {
     if (await confirmDialog(`Supprimer « ${e.libelle} » et son échéancier ?`, { title: "Supprimer l’emprunt", confirmLabel: "Supprimer", variant: "destructive" })) await envoyer(async () => {
-      await envoyerSaisie(`/api/comptabilite/emprunts/${e.id}`, "DELETE")
+      // La version du prêt affiché : corrigé depuis sur un autre poste (montant, échéancier), il n'est pas
+      // supprimé. La question ouverte avant la correction effaçait le prêt corrigé (fiche du 2026-12-31).
+      try {
+        await envoyerSaisie(`/api/comptabilite/emprunts/${e.id}`, "DELETE", { versionLue: e.version })
+      } catch (x) {
+        if ((x as { code?: string } | null)?.code !== "MODIFIE_AILLEURS") throw x
+        toast({ variant: "destructive", title: "Suppression refusée", description: `« ${e.libelle} » a été corrigé depuis sur un autre poste. Rien n’est supprimé : la liste vient d’être relue, vérifiez l’emprunt avant de recommencer.` })
+        return onChange()
+      }
       toast({ title: "Emprunt supprimé", description: e.libelle })
       onChange()
     })
@@ -134,7 +142,15 @@ function Paiement({ emprunt, echeance, onFait }: { emprunt: FicheEmprunt; echean
   const enregistrer = () => {
     if (!jour) return setErreur("Indiquez le jour du paiement.")
     void envoyer(async () => {
-      await envoyerSaisie(`/api/comptabilite/emprunts/echeances/${echeance.id}/paiement`, "POST", { date: jour, modeReglement: mode, reference: reference.trim() || undefined, cleIdempotence: cle })
+      // `vu` : l'échéance telle qu'elle est affichée ici (montant, date, paiements). Corrigée depuis sur un
+      // autre poste, rien n'est payé : la fenêtre se referme et la liste se relit sur le nouveau montant.
+      try {
+        await envoyerSaisie(`/api/comptabilite/emprunts/echeances/${echeance.id}/paiement`, "POST", { date: jour, modeReglement: mode, reference: reference.trim() || undefined, cleIdempotence: cle, vu: echeance.vu })
+      } catch (x) {
+        if ((x as { code?: string } | null)?.code !== "FICHE_CHANGEE") throw x
+        toast({ variant: "destructive", title: "Paiement non noté", description: x instanceof Error ? x.message : undefined })
+        return onFait()
+      }
       toast({ title: "Paiement noté", description: `${emprunt.libelle}, échéance du ${jourAffiche(echeance.date)}` })
       onFait()
     })
@@ -161,14 +177,21 @@ function Annulation({ emprunt, echeance, onFait }: { emprunt: FicheEmprunt; eche
   const enregistrer = () => {
     if (motif.trim().length < 3) return setErreur("Indiquez pourquoi, en quelques mots.")
     void envoyer(async () => {
-      await envoyerSaisie(`/api/comptabilite/emprunts/echeances/${echeance.id}/paiement`, "DELETE", { motif: motif.trim(), nature })
+      // `vu` désigne le paiement que cette question montre : annulé puis remplacé depuis, le nouveau reste.
+      try {
+        await envoyerSaisie(`/api/comptabilite/emprunts/echeances/${echeance.id}/paiement`, "DELETE", { motif: motif.trim(), nature, vu: echeance.vu })
+      } catch (x) {
+        if ((x as { code?: string } | null)?.code !== "FICHE_CHANGEE") throw x
+        toast({ variant: "destructive", title: "Paiement non annulé", description: x instanceof Error ? x.message : undefined })
+        return onFait()
+      }
       toast({ title: "Paiement annulé", description: `${emprunt.libelle}, échéance du ${jourAffiche(echeance.date)}` })
       onFait()
     })
   }
   return (
     <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
-      <DialogHeader><DialogTitle>Annuler le paiement</DialogTitle><DialogDescription>L’échéance du {jourAffiche(echeance.date)} redevient à payer. La trace du paiement annulé reste.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Annuler le paiement</DialogTitle><DialogDescription>{echeance.payeLe ? `Paiement du ${jourAffiche(echeance.payeLe)}${echeance.mode ? `, ${echeance.mode.toLowerCase()}` : ""} : l` : "L"}’échéance du {jourAffiche(echeance.date)} redevient à payer. La trace du paiement annulé reste.</DialogDescription></DialogHeader>
       <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
         <Champ id={`${id}-nature`} label="Que s’est-il passé ?"><SelectNatif id={`${id}-nature`} value={nature} onChange={(e) => setNature(e.target.value as typeof nature)}><option value="erreur">Je l’ai noté par erreur</option><option value="rejet">La banque a rejeté le prélèvement</option></SelectNatif></Champ>
         <Champ id={`${id}-motif`} label="Pourquoi"><Input id={`${id}-motif`} required maxLength={500} value={motif} onChange={(e) => setMotif(e.target.value)} /></Champ>

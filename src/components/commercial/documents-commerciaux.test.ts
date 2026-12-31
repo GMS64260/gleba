@@ -125,5 +125,7 @@ it("l'action part avec la version du document affiché ; modifié ailleurs, le r
   // Le bon à jour s'affiche : la décision se reprend sur lui.
   expect(await screen.findByText(/15,00\s€/)).toBeTruthy()
   expect(screen.queryByText(/6,00\s€/)).toBeNull()
+  // Le motif reste affiché une fois la liste relue : sans lui, rien ne dit pourquoi le bon n'est pas émis.
+  expect(screen.getByText(/cette fiche a été modifiée depuis son ouverture/)).toBeTruthy()
 })
 

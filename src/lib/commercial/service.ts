@@ -147,7 +147,18 @@ export async function creerDocument(userId: string, cle: string, contenu: Conten
     // Réponse perdue, puis formulaire corrigé : le brouillon reprend la dernière
     // saisie. Le premier contenu était rendu comme s'il venait d'être enregistré.
     // Mais seulement tant que personne ne l'a modifié depuis (`rejeu`).
-    if (existant) return existant.statut === 'brouillon' && existant.type === contenu.type ? remplacerBrouillon(tx, userId, existant, contenu, true) : existant
+    if (existant) {
+      // Le document avant la commande, comme partout ailleurs, et relu sous son verrou : lu sans lui, le
+      // rejeu comparait une version que le PUT d'un autre poste était en train de remplacer, puis
+      // écrasait sa correction (contre-revue du 2026-12-31).
+      await verrouiller(tx, userId, [existant.id])
+      const d = await lire(tx, userId, existant.id)
+      if (d.statut === 'brouillon' && d.type === contenu.type) return remplacerBrouillon(tx, userId, d, contenu, true)
+      // Émis, livré ou annulé depuis le premier envoi : identique, le rejeu le rend ; corrigé entre-temps
+      // sur ce poste, il répondait 201 et la correction se perdait sans un mot.
+      if (memeSaisieBrute(contenu, d)) return d
+      throw new ErreurCommerciale('Votre premier envoi était bien enregistré, et ce document n’est plus un brouillon. Rien n’est remplacé : vérifiez-le dans la liste.')
+    }
     if (commande) await verifierCommandeALivrer(tx, userId, commande, contenu)
     const { lignes, ...data } = await preparer(tx, userId, contenu)
     const cree = await tx.documentCommercial.create({ data: {
@@ -159,6 +170,27 @@ export async function creerDocument(userId: string, cle: string, contenu: Conten
     if (commande) await noterBonDeCommande(tx, userId, commande.id, cree.id)
     return cree
   }, { timeout: 15_000 })
+}
+
+/**
+ * Le document, qui n'est plus un brouillon, porte-t-il ce que cet envoi répète ? Comparé sur la saisie
+ * elle-même, sans repasser par `preparer` : ses contrôles (stock, fiche client) jugent une création, et
+ * l'émission a pu compléter le document (jour de livraison, adresse). Sa date n'est pas comparée :
+ * l'émission la remplace par son propre instant.
+ */
+function memeSaisieBrute(contenu: ContenuDocument, d: DocumentComplet): boolean {
+  const jour = (v: Date | null | undefined) => v?.toISOString() ?? null
+  if (d.type !== contenu.type || d.clientId !== contenu.clientId) return false
+  if ((d.objet ?? '') !== contenu.objet || (d.notes ?? '') !== (contenu.notes ?? '')) return false
+  if (contenu.dateLivraison && jour(d.dateLivraison) !== jour(dateCivile(contenu.dateLivraison))) return false
+  if (contenu.type === 'devis' && contenu.dateValidite && jour(d.dateValidite) !== jour(dateCivile(contenu.dateValidite))) return false
+  if (contenu.adresseLivraison && (d.adresseLivraison ?? '') !== contenu.adresseLivraison) return false
+  return d.lignes.length === contenu.lignes.length && contenu.lignes.every((l, i) => {
+    const e = d.lignes[i]
+    return e.description === l.description && e.quantite === l.quantite && e.unite === l.unite && e.prixUnitaire === l.prixUnitaire
+      && (d.clientExonere || e.tauxTVA === 0 || e.tauxTVA === l.tauxTVA)
+      && (e.articleStockType ?? null) === (l.articleStockType ?? null) && (e.articleStockId ?? null) === (l.articleStockId ?? null)
+  })
 }
 
 /** Ce que la personne a saisi, tel qu'il s'enregistre : reconnaît un envoi répété à l'identique. */
@@ -255,10 +287,12 @@ export async function agirSurDocument(userId: string, id: string, action: string
   })
 }
 
-export async function supprimerBrouillon(userId: string, id: string) {
+/** `versionLue` : celle du brouillon affiché ; corrigé depuis sur un autre poste, il n'est pas supprimé. */
+export async function supprimerBrouillon(userId: string, id: string, versionLue?: VersionLue) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
+    if (versionFichePerimee(versionLue, d)) throw new FicheModifieeAilleurs('Document', d.version)
     if (d.statut !== 'brouillon' || d.bonLivraison || d.factureId) throw new ErreurCommerciale('Seul un brouillon sans document lié peut être supprimé')
     if (d.commandeId) await noterBonDeCommande(tx, userId, d.commandeId)
     await tx.documentCommercial.delete({ where: { id } })

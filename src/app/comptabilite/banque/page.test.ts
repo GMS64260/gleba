@@ -82,7 +82,7 @@ it('un refus s’affiche dans la fenêtre ouverte, et s’efface dès qu’on co
  * Fiche du 2026-12-31 : la réponse d'un rapprochement perdue, la relecture montrait le mouvement
  * soldé, mais le dialogue gardait « Solde disponible : 10,25 € », le même montant et le bouton actif.
  */
-const rapprocherSansReponse = async (resteAvant: number, resteApres: number) => {
+const rapprocherSansReponse = async (resteAvant: number, resteApres: number, absentApres = false) => {
   const habituel = vi.mocked(fetch).getMockImplementation()!
   const envois: Array<{ montant: string; cleIdempotence: string }> = []
   let enregistre = false
@@ -97,7 +97,8 @@ const rapprocherSansReponse = async (resteAvant: number, resteApres: number) => 
     if (/candidats|cibles/.test(String(url))) return reponse
     const corps = await reponse.json()
     const reste = enregistre ? resteApres : resteAvant
-    return Response.json({ ...corps, operations: [{ ...operation, brut: -17.5, montant: -17.5, restePrincipal: reste, reglements: enregistre ? [{ id: 'r1', libelle: 'Semences', montant: resteAvant - resteApres }] : [] }] })
+    // `absentApres` : le mouvement venait de « Afficher la suite », la relecture ne rend que la première page.
+    return Response.json({ ...corps, operations: enregistre && absentApres ? [] : [{ ...operation, brut: -17.5, montant: -17.5, restePrincipal: reste, reglements: enregistre ? [{ id: 'r1', libelle: 'Semences', montant: resteAvant - resteApres }] : [] }] })
   })
   render(createElement(BanquePage))
   fireEvent.click(await screen.findByRole('button', { name: /^Rapprocher\s/ }))
@@ -115,6 +116,13 @@ it('réponse perdue, mouvement soldé à la relecture : le dialogue se ferme et 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.getByText('Rapprochement enregistré : ce mouvement est soldé, il ne reste rien à rapprocher.')).toBeTruthy()
   expect(screen.queryByText(/Pas de connexion au serveur/)).toBeNull()
+})
+
+// Contre-relecture du 2026-12-31 : le dialogue gardait son ancien solde et son bouton actif.
+it('réponse perdue, mouvement absent de la relecture : le dialogue se ferme et dit où le retrouver', async () => {
+  await rapprocherSansReponse(10.25, 0, true)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByText(/ce mouvement n’est plus dans les lignes affichées\. Retrouvez-le avec « Afficher la suite »/)).toBeTruthy()
 })
 
 it('réponse perdue, mouvement entamé à la relecture : le dialogue montre ce qui reste, et la part suivante a sa clé', async () => {

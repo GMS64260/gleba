@@ -139,6 +139,22 @@ describe('clé d’un arrosage resté sans réponse', () => {
     expect(cles[2]).toBe(cles[0])
   })
 
+  // Contre-relecture du 2026-12-31 : la planche A, rechargée, prenait la clé d'un envoi laissé sans portée pour B.
+  it('deux planches : un envoi sans portée d’un autre contenu ne prête pas sa clé à la planche A', async () => {
+    const cles: string[] = []
+    const irriguer = page(cles)
+    irriguer.reseau(perdue)
+    await expect(irriguer.envoyer('/api/cultures/irriguer', arrosage(50, 'planche-a', [8]))).rejects.toThrow()
+    // Page rechargée ; depuis le plan (sans portée), la planche B part et se perd aussi.
+    const apres = page(cles)
+    apres.reseau(perdue)
+    await expect(apres.envoyer('/api/cultures/irriguer', arrosage(20, undefined, [9]))).rejects.toThrow()
+    apres.reseau(note)
+    await apres.envoyer('/api/cultures/irriguer', arrosage(50, 'planche-a', [8]))
+    expect(cles[2]).toBe(cles[0])
+    expect(cles[1]).not.toBe(cles[0])
+  })
+
   it('une réponse sans l’intervention créée ne vaut pas confirmation', async () => {
     const ecran = page([])
     ecran.reseau(() => Response.json({ success: true }))
@@ -198,6 +214,45 @@ describe('clé d’une sortie de stock restée sans réponse, sous la portée re
     const ecran = page([])
     ecran.reseau(() => Response.json({ ok: true }, { status: 201 }))
     await expect(ecran.envoyer('/api/consommations', sortie(2.5))).rejects.toThrow(/Confirmation de l’enregistrement incomplète/)
+  })
+})
+
+/**
+ * Contre-relecture du 2026-12-31 (banque) : une même adresse sert plusieurs actions. « Ajouter » resté
+ * sans réponse, l'import suivant partait avec sa clé, sa réponse la libérait, et « Ajouter » repressé
+ * créait un second compte sans question.
+ */
+describe('adresse à plusieurs actions : la clé d’une action ne sert pas à une autre', () => {
+  const corps = (o: object) => ({ method: 'POST', body: JSON.stringify(o) }) as RequestInit
+  it('« Ajouter » sans réponse garde sa clé malgré un import fait entre-temps', async () => {
+    const cles: string[] = []
+    let repondre: () => Promise<Response> | Response = async () => { throw new TypeError('Failed to fetch') }
+    const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      return repondre()
+    }) as typeof fetch)
+    await expect(envoyer('/api/comptabilite/banque', corps({ action: 'compte', nom: 'Compte fictif', devise: 'EUR' }))).rejects.toThrow()
+    repondre = () => Response.json({ data: { importees: 2 } })
+    await envoyer('/api/comptabilite/banque', corps({ action: 'import', compteId: 'c1', texte: 'Date;Libellé;Montant' }))
+    expect(cles[1]).not.toBe(cles[0])
+    // Un envoi de fichier (sans action lisible) ne la prend pas non plus.
+    await envoyer('/api/comptabilite/banque', { method: 'POST', body: new FormData() })
+    expect(cles[2]).not.toBe(cles[0])
+    await envoyer('/api/comptabilite/banque', corps({ action: 'compte', nom: 'Compte fictif', devise: 'EUR' }))
+    expect(cles[3]).toBe(cles[0])
+  })
+
+  it('sans action dans le corps, la saisie corrigée reprend toujours la clé restée sans réponse', async () => {
+    const cles: string[] = []
+    let repondre: () => Promise<Response> | Response = async () => { throw new TypeError('Failed to fetch') }
+    const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      return repondre()
+    }) as typeof fetch)
+    await expect(envoyer('/api/clients', corps({ nom: 'Client fictif' }))).rejects.toThrow()
+    repondre = () => Response.json({ id: 1 }, { status: 201 })
+    await envoyer('/api/clients', corps({ nom: 'Client fictif corrigé' }))
+    expect(cles[1]).toBe(cles[0])
   })
 })
 

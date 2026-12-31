@@ -54,6 +54,20 @@ export function garderSousPortee(chemin: string, portee: string | null | undefin
   else porteesParAdresse.delete(chemin)
 }
 
+/**
+ * Action portée par le corps, pour les adresses qui en servent plusieurs (banque : ajouter un compte,
+ * importer un relevé, synchroniser). L'envoi sans réponse d'une action n'est repris que par la même :
+ * « Ajouter » resté sans réponse, l'import suivant partait avec sa clé, sa réponse la libérait, et
+ * « Ajouter » repressé créait un second compte sans question (contre-revue du 2026-12-31).
+ */
+function actionDe(corps: unknown): string | null {
+  if (typeof corps !== 'string' || !corps.includes('"action"')) return null
+  try {
+    const action = (JSON.parse(corps) as { action?: unknown } | null)?.action
+    return typeof action === 'string' ? action : null
+  } catch { return null }
+}
+
 export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date) => Promise<boolean> = async () => false): typeof fetch {
   /** Envois sans réponse, par adresse. */
   const sansReponse = new Map<string, Envoi[]>()
@@ -77,7 +91,12 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
     // Sous la même adresse, deux planches ne se confondent pas : l'envoi d'une planche ne reprend que les
     // envois de sa portée, ou ceux qu'un écran sans portée a laissés. Sinon l'arrosage de la planche B
     // reprenait la clé de la planche A (faux refus), ou celui de A, après rechargement, la clé de B (100 L).
-    const parents = portee ? envois.filter((e) => !e.portee || e.portee === portee) : envois
+    // Un envoi laissé sans portée (plan du jardin, conseiller) n'est repris par une planche que s'il porte
+    // le même contenu : sinon la planche A, ressaisie après rechargement, prenait la clé d'un envoi de la
+    // planche B au lieu de la sienne, gardée sous sa portée (contre-revue du 2026-12-31).
+    const action = actionDe(init.body)
+    const parents = (portee ? envois.filter((e) => e.portee === portee || (!e.portee && e.corps === init.body)) : envois)
+      .filter((e) => actionDe(e.corps) === action)
     // Même contenu d'abord ; à défaut, le plus ancien resté sans réponse : corrigé
     // entre-temps, il ne doit pas non plus créer un second enregistrement.
     const libres = parents.filter((e) => !e.enVol)

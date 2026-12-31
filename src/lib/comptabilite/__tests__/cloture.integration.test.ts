@@ -159,6 +159,21 @@ describe.skipIf(!BASE_JETABLE)('clôture d’un exercice', () => {
     expect((await appeler(bilanRoute, 'comptabilite/bilan?year=2025')).passif.resultatExercice).toBe(200)
   })
 
+  // Contre-relecture du 2026-12-31 : une vente et une dépense de même montant, payées, laissaient résultat et bilan inchangés.
+  it('des écritures qui se compensent changent aussi la préparation : la clôture lue avant elles est refusée', async () => {
+    await vendre()
+    const lue = (await appeler(lister, `${C}?controles=2025`)).data
+    await vendre({ montant: 50, description: 'Vente compensée', paye: true, modeReglement: 'Virement' })
+    await depenser({ montant: 50, description: 'Dépense compensée' })
+    const relue = (await appeler(lister, `${C}?controles=2025`)).data
+    expect([relue.resultat, relue.totalBilan]).toEqual([lue.resultat, lue.totalBilan])
+    expect(relue.empreinte).not.toBe(lue.empreinte)
+    const refus = await (clore as unknown as (q: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/${C}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ annee: 2025, vus: lue.controles.map((c: { cle: string }) => c.cle), note: null, empreinte: lue.empreinte }),
+    }))
+    expect([refus.status, (await refus.json()).code]).toEqual([409, 'CLOTURE_CHANGEE'])
+  })
+
   it('le refus se dit en clair, sans rien laisser à moitié écrit', async () => {
     await vendre(); await cloreAnnee(2025)
     const r = await (creerVente as unknown as (q: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/${V}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: '2025-12-30', categorie: 'legumes', description: 'Oubli', quantite: null, unite: null, prixUnitaire: null, montant: 10, clientNom: null, module: 'potager', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null }) }))

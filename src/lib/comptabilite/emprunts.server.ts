@@ -6,6 +6,7 @@
  * part (`cibles-emprunt.ts`) ; les intérêts et l'assurance sont deux dépenses,
  * écrites le jour où l'échéance tombe. Un seul prélèvement règle les trois.
  */
+import { createHash } from 'node:crypto'
 import { Prisma, type EcheanceEmprunt, type Emprunt } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION } from '@/lib/api/version-fiche'
@@ -42,6 +43,29 @@ const montants = (e: EcheanceEmprunt): Record<Part, number> => ({ capital: entie
 
 interface Versement { id: string; date: string; montant: number; mode: string; part: Part; rapproche: boolean }
 interface EtatEcheance { regle: Record<Part, number>; reste: Record<Part, number>; versements: Versement[]; payeLe: string | null; soldee: boolean }
+
+/** L'échéance que l'écran montrait n'est plus celle que le serveur lit : montant, date ou paiements ont changé. */
+export class EcheanceChangee extends ErreurReglement {}
+
+/**
+ * Ce qu'une ligne d'échéance montre, et que son paiement ou l'annulation de son paiement confirme :
+ * sa date, ses trois parts, ce qu'il en reste à payer et les versements qui la paient.
+ *
+ * L'échéance n'a pas de version, et payer ou annuler ne fait pas avancer celle du prêt. Le téléphone
+ * confirmait 106,50 € et Gleba soldait les 113,50 € corrigés entre-temps au bureau ; l'annulation du
+ * prélèvement du 10 avril, confirmée sur un ancien écran, retirait le virement du 12 qui le remplaçait
+ * (fiches du 2026-12-31). La lecture sert cette empreinte (`vu`), l'écran la rend telle quelle, et le
+ * serveur la recalcule sous le verrou des règlements.
+ */
+function vueEcheance(e: EcheanceEmprunt, etat: EtatEcheance): string {
+  const du = montants(e)
+  return createHash('sha256').update(JSON.stringify([
+    e.id, jourSql(e.date), PARTS.map((part) => [du[part], etat.reste[part]]),
+    etat.versements.map((v) => `${v.id}:${v.rapproche ? 1 : 0}`).sort(),
+  ])).digest('hex').slice(0, 32)
+}
+const refusEcheanceChangee = (e: EcheanceEmprunt) =>
+  new EcheanceChangee(`L’échéance du ${jourSql(e.date).split('-').reverse().join('/')} a changé depuis son affichage : son montant, sa date ou son paiement. Rien n’est enregistré. Relisez-la avant de recommencer.`)
 
 /** Ce qui est payé de chaque échéance, part par part. */
 async function lireEtats(db: Tx, userId: string, echeances: readonly EcheanceEmprunt[]): Promise<Map<number, EtatEcheance>> {
@@ -134,7 +158,7 @@ export async function ecrireChargesEchues(): Promise<number> {
 }
 
 export type EtatLigne = 'payee' | 'partielle' | 'retard' | 'a_venir'
-export interface LigneEcheance { id: number; date: string; capital: number; interets: number; assurance: number; total: number; reste: number; etat: EtatLigne; payeLe: string | null; mode: string | null; rapprochee: boolean; restantDu: number }
+export interface LigneEcheance { id: number; date: string; capital: number; interets: number; assurance: number; total: number; reste: number; etat: EtatLigne; payeLe: string | null; mode: string | null; rapprochee: boolean; restantDu: number; /** Empreinte de la ligne servie (`vueEcheance`), à rendre avec son paiement ou son annulation. */ vu: string }
 export interface FicheEmprunt {
   id: number; libelle: string; preteur: string | null; capital: number; dateDeblocage: string; tauxAnnuel: number | null; reprise: { au: string; restant: number } | null
   bien: { id: number; libelle: string } | null; ateliers: PartsAteliers; notes: string | null; version: number; devise: string
@@ -162,6 +186,7 @@ export async function lireEmprunts(userId: string, jour = aujourdhui()): Promise
       return {
         id: l.id, date, capital: m.capital / 100, interets: m.interets / 100, assurance: m.assurance / 100, total: totalEcheance(m) / 100, reste: reste / 100, restantDu: restant / 100,
         etat: etat.soldee ? 'payee' : regle > 0 ? 'partielle' : date < jour ? 'retard' : 'a_venir', payeLe: etat.payeLe, mode: etat.versements.at(-1)?.mode ?? null, rapprochee: etat.versements.length > 0 && etat.versements.every((v) => v.rapproche),
+        vu: vueEcheance(l, etat),
       }
     })
     const ouvertes = echeances.filter((l) => l.etat !== 'payee'), rendu = e.echeances.reduce((s, l) => s + etats.get(l.id)!.regle.capital, 0)
@@ -246,10 +271,15 @@ export async function enregistrerEmprunt(userId: string, auteur: string | null, 
   return enregistre
 }
 
-export async function supprimerEmprunt(userId: string, id: number): Promise<void> {
+/**
+ * `versionLue` : celle du prêt que la question de suppression montrait. Corrigé depuis sur un autre
+ * poste (montant, échéancier), il n'est pas supprimé : la question ouverte avant la correction
+ * effaçait le prêt corrigé et son nouvel échéancier (fiche du 2026-12-31).
+ */
+export async function supprimerEmprunt(userId: string, id: number, versionLue?: number): Promise<void> {
   await prisma.$transaction(async (tx) => {
     await verrouillerReglements(tx, userId)
-    const e = await verrouillerEmprunt(tx, userId, id), etats = await lireEtats(tx, userId, e.echeances)
+    const e = await verrouillerEmprunt(tx, userId, id, versionLue), etats = await lireEtats(tx, userId, e.echeances)
     const verse = (await chargerSoldesReglements(userId, [cleEmprunt(id)], tx)).get(cleEmprunt(id))?.regleCentimes ?? 0
     if (verse !== 0 || [...etats.values()].some((x) => totalEcheance(x.regle) > 0)) throw new ErreurReglement('Cet emprunt a déjà des paiements. Annulez-les d’abord, ou gardez-le : terminé, il ne pèse plus rien.', 409)
     await tx.depenseManuelle.deleteMany({ where: { userId, auto: true, sourceType: { in: CHARGES_EMPRUNT.map((c) => c.sourceType) }, sourceId: { in: e.echeances.map((x) => x.id) } } })
@@ -258,7 +288,7 @@ export async function supprimerEmprunt(userId: string, id: number): Promise<void
   invalidateKpi(userId)
 }
 
-export interface PaiementEcheance { date: Date; modeReglement: 'Espèces' | 'Chèque' | 'Virement' | 'CB' | 'Prélèvement'; reference?: string; cleIdempotence: string; /** Montant du mouvement bancaire : il doit être celui de l'échéance. */ montant?: number }
+export interface PaiementEcheance { date: Date; modeReglement: 'Espèces' | 'Chèque' | 'Virement' | 'CB' | 'Prélèvement'; reference?: string; cleIdempotence: string; /** Montant du mouvement bancaire : il doit être celui de l'échéance. */ montant?: number; /** Empreinte de l'échéance que l'écran montrait (`LigneEcheance.vu`). */ vu?: string }
 
 /** Paie l'échéance entière : capital, intérêts et assurance, sur le même mouvement bancaire. */
 export async function payerEcheanceTx(db: Tx, userId: string, acteurId: string, echeanceId: number, p: PaiementEcheance, lien?: LienBancaire) {
@@ -269,6 +299,7 @@ export async function payerEcheanceTx(db: Tx, userId: string, acteurId: string, 
   if (deja) return deja
   await synchroniserCharges(db, userId, [e], new Set([e.id]))
   const etat = (await lireEtats(db, userId, [e])).get(e.id)!, reste = totalEcheance(etat.reste)
+  if (p.vu !== undefined && p.vu !== vueEcheance(e, etat)) throw refusEcheanceChangee(e)
   const dit = (n: number) => (n / 100).toFixed(2).replace('.', ',')
   if (reste === 0) {
     // Notée payée avant l'arrivée du relevé : le mouvement se relie à ces versements, sans en créer d'autres.
@@ -303,13 +334,15 @@ export async function payerEcheance(userId: string, acteurId: string, echeanceId
   invalidateKpi(userId)
 }
 
-/** Annule tout ce qui a payé l'échéance ; elle redevient due. */
-export async function annulerPaiementEcheance(userId: string, acteurId: string, echeanceId: number, motif: string, nature: 'erreur' | 'rejet'): Promise<void> {
+/** Annule tout ce qui a payé l'échéance ; elle redevient due. `vu` : l'empreinte de l'échéance que la question montrait. */
+export async function annulerPaiementEcheance(userId: string, acteurId: string, echeanceId: number, motif: string, nature: 'erreur' | 'rejet', vu?: string): Promise<void> {
   await prisma.$transaction(async (db) => {
     await verrouillerReglements(db, userId)
     const e = await db.echeanceEmprunt.findFirst({ where: { id: echeanceId, userId }, include: { emprunt: true } })
     if (!e) throw new ErreurReglement('Cette échéance n’existe plus. Rechargez la page.', 404)
     const etat = (await lireEtats(db, userId, [e])).get(e.id)!
+    // Le paiement visé est celui que l'écran montrait : annulé puis remplacé depuis, le nouveau reste.
+    if (vu !== undefined && vu !== vueEcheance(e, etat)) throw refusEcheanceChangee(e)
     if (totalEcheance(etat.regle) === 0) throw new ErreurReglement('Cette échéance n’est pas payée. Rechargez la page.')
     for (const v of [...etat.versements].reverse()) await annulerReglementTx(db, userId, acteurId, v.id, motif, nature)
     // Charge marquée payée sans versement : elle redevient due avec le reste.

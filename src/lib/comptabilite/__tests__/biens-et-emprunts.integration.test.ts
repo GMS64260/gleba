@@ -218,6 +218,91 @@ describe.skipIf(!BASE_JETABLE)('biens durables et emprunts', () => {
     expect([await prisma.depenseManuelle.count({ where: { userId } }), await prisma.echeanceEmprunt.count({ where: { userId } })]).toEqual([0, 0])
   })
 
+  // Fiches du 2026-12-31 : confirmations d'emprunt et d'investissement restées ouvertes pendant une correction ailleurs.
+  describe('confirmation restée ouverte pendant qu’un autre poste corrige', () => {
+    const CHANGE = /FICHE_CHANGEE.*a changé depuis son affichage|a changé depuis son affichage.*FICHE_CHANGEE/s
+    const lireEcheance = async (n = 0) => (await prets()).emprunts[0].echeances[n]
+    const paiements = () => prisma.reglement.findMany({ where: { userId, annuleLe: null }, orderBy: { date: 'asc' } })
+
+    it('le paiement confirmé à 106,50 € n’en règle pas 113,50 € ; relu, il passe', async () => {
+      au('2026-04-11')
+      const id = await emprunter({ capital: 100, echeances: [echeance('2026-04-10', 100, 5, 1.5)] })
+      const vue = await lireEcheance()
+      expect(vue).toMatchObject({ reste: 106.5, vu: expect.stringMatching(/^[0-9a-f]{32}$/) })
+      // Au bureau : les intérêts passent de 5 à 12 €.
+      await appeler(modifierPret, `${P}/x`, 'PUT', pret({ capital: 100, echeances: [{ ...echeance('2026-04-10', 100, 12, 1.5), id: vue.id }] }), String(id))
+      await refuse(regler(vue.id, { date: '2026-04-10', vu: vue.vu }), CHANGE)
+      expect(await paiements()).toHaveLength(0)
+      const relue = await lireEcheance()
+      expect(relue.reste).toBe(113.5)
+      await regler(relue.id, { date: '2026-04-10', vu: relue.vu })
+      expect((await paiements()).reduce((s, r) => s + Number(r.montantCentimes), 0)).toBe(11350)
+      // Sans empreinte (ancien écran, rapprochement bancaire), comme avant : déjà payée.
+      await refuse(regler(relue.id, { date: '2026-04-10' }), /déjà payée/)
+    })
+
+    it('l’annulation du prélèvement du 10 ne retire pas le virement du 12 qui le remplace', async () => {
+      au('2026-04-13')
+      await emprunter({ capital: 100, echeances: [echeance('2026-04-10', 100, 5, 1.5)] })
+      const due = await lireEcheance()
+      await regler(due.id, { date: '2026-04-10', modeReglement: 'Prélèvement', vu: due.vu })
+      const payee = await lireEcheance()
+      expect(payee).toMatchObject({ etat: 'payee', payeLe: '2026-04-10', mode: 'Prélèvement' })
+      const annuler = (vu?: string) => appeler(annulerPaiement, `${P}/echeances/x/paiement`, 'DELETE', { motif: 'Prélèvement rejeté', nature: 'rejet', ...(vu ? { vu } : {}) }, String(due.id))
+      // Au bureau : le prélèvement est annulé, puis l'échéance est payée par virement le 12.
+      await annuler(payee.vu)
+      const redevenue = await lireEcheance()
+      await regler(due.id, { date: '2026-04-12', modeReglement: 'Virement', vu: redevenue.vu })
+      // Le téléphone confirme l'annulation qu'il montrait encore.
+      await refuse(annuler(payee.vu), CHANGE)
+      const actifs = await paiements()
+      expect(actifs.length).toBeGreaterThan(0)
+      expect(new Set(actifs.map((r) => r.modeReglement))).toEqual(new Set(['Virement']))
+      expect((await lireEcheance()).etat).toBe('payee')
+      // Relue, l'annulation du virement reste possible.
+      await annuler((await lireEcheance()).vu)
+      expect(await paiements()).toHaveLength(0)
+    })
+
+    it('la suppression ouverte avant la correction n’efface pas le prêt corrigé', async () => {
+      const id = await emprunter()
+      const [lu] = (await prets()).emprunts
+      await appeler(modifierPret, `${P}/x`, 'PUT', { ...pret({ echeances: lu.echeances.map((l: { id: number; date: string; capital: number; interets: number; assurance: number }, i: number) => ({ id: l.id, date: l.date, capital: l.capital, interets: i === 0 ? 15 : l.interets, assurance: l.assurance })) }), versionLue: lu.version }, String(id))
+      await refuse(appeler(supprimerPret, `${P}/x`, 'DELETE', { versionLue: lu.version }, String(id)), /MODIFIE_AILLEURS/)
+      const [corrige] = (await prets()).emprunts
+      expect([corrige.echeances.length, corrige.echeances[0].interets]).toEqual([lu.echeances.length, 15])
+      await appeler(supprimerPret, `${P}/x`, 'DELETE', { versionLue: corrige.version }, String(id))
+      expect(await prisma.emprunt.count({ where: { userId } })).toBe(0)
+    })
+
+    it('une ancienne annulation de mise au rebut ne remet pas en service le bien déclaré sinistré', async () => {
+      const id = await suivre(null, { dateAcquisition: '2024-01-01', miseEnService: '2024-01-01', reprise: { au: '2025-12-31', amorti: 2400 }, ateliers: [{ atelier: 'verger', part: 100 }] })
+      const fiche = async () => (await appeler(lireBiens, `${B}?annee=2026`)).data.biens[0]
+      await appeler(sortir, `${B}/x/sortie`, 'PUT', { cedeLe: '2026-07-01', motif: 'rebut', venteId: null, versionLue: (await fiche()).version }, String(id))
+      const auRebut = await fiche()
+      // Au bureau : la mise au rebut est annulée, puis le bien est déclaré sinistré au 15 juin.
+      await appeler(annulerSortie, `${B}/x/sortie`, 'DELETE', { versionLue: auRebut.version }, String(id))
+      await appeler(sortir, `${B}/x/sortie`, 'PUT', { cedeLe: '2026-06-15', motif: 'sinistre', venteId: null, versionLue: (await fiche()).version }, String(id))
+      const sinistre = await fiche()
+      await refuse(appeler(annulerSortie, `${B}/x/sortie`, 'DELETE', { versionLue: auRebut.version }, String(id)), /MODIFIE_AILLEURS/)
+      expect(await prisma.immobilisation.findUniqueOrThrow({ where: { id }, select: { motifSortie: true, version: true } })).toEqual({ motifSortie: 'sinistre', version: sinistre.version })
+      await appeler(annulerSortie, `${B}/x/sortie`, 'DELETE', { versionLue: sinistre.version }, String(id))
+      expect((await prisma.immobilisation.findUniqueOrThrow({ where: { id } })).cedeLe).toBeNull()
+    })
+
+    it('la suppression d’une fiche relue à 1 200 € n’efface pas le matériel corrigé à 1 500 €', async () => {
+      const plus = { libelle: 'Semoir fictif', montant: 1200, dateAcquisition: '2024-01-01', miseEnService: '2024-01-01', reprise: { au: '2025-12-31', amorti: 240 }, ateliers: [{ atelier: 'potager', part: 100 }] }
+      const id = await suivre(null, plus)
+      const lue = (await appeler(lireBiens, `${B}?annee=2026`)).data.biens[0]
+      await appeler(modifierBien, `${B}/x`, 'PUT', { ...bien(null, { ...plus, montant: 1500, reprise: { au: '2025-12-31', amorti: 300 } }), versionLue: lue.version }, String(id))
+      await refuse(appeler(supprimerBien, `${B}/x`, 'DELETE', { versionLue: lue.version }, String(id)), /MODIFIE_AILLEURS/)
+      const corrigee = (await appeler(lireBiens, `${B}?annee=2026`)).data.biens[0]
+      expect([corrigee.montant, Number((await prisma.immobilisation.findUniqueOrThrow({ where: { id } })).montantCentimes)]).toEqual([1500, 150000])
+      await appeler(supprimerBien, `${B}/x`, 'DELETE', { versionLue: corrigee.version }, String(id))
+      expect(await prisma.immobilisation.count({ where: { userId } })).toBe(0)
+    })
+  })
+
   it('un prêt repris ne réclame ni versement ni échéances d’avant ; le jour venu, ses charges s’écrivent seules', async () => {
     au('2026-06-15')
     await emprunter({ dateDeblocage: '2024-01-05', reprise: { au: '2026-06-01', restant: 400 }, ateliers: [{ atelier: 'verger', part: 60 }, { atelier: 'elevage', part: 40 }], echeances: [echeance('2026-07-05', 200, 10), echeance('2026-08-05', 200, 5)] })

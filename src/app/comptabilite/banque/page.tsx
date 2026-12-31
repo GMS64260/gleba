@@ -291,14 +291,23 @@ export default function BanquePage() {
   React.useEffect(() => {
     if (!operation || !donnees) return
     const relue = donnees.operations.find((o) => o.id === operation.id)
-    if (!relue || relue === operation) return
+    if (relue === operation) return
+    if (!relue) {
+      // La relecture ne rend que la première page : un mouvement ouvert depuis « Afficher la suite » n'y
+      // est plus. Le dialogue gardait alors son ancien solde et son bouton actif (contre-revue du 2026-12-31).
+      setOperation(null)
+      setAvertissement('La liste vient d’être relue et ce mouvement n’est plus dans les lignes affichées. Retrouvez-le avec « Afficher la suite » pour voir ce qu’il reste à rapprocher avant de recommencer.')
+      return
+    }
     const reste = (o: Operation) => (partie === 'frais' ? o.resteFrais : o.restePrincipal)
     const avant = reste(operation), apres = reste(relue)
     if (apres === avant && relue.reglements.length === operation.reglements.length) return
     setErreur(null)
     if (apres <= 0) {
       setOperation(null)
-      setMessage('Rapprochement enregistré : ce mouvement est soldé, il ne reste rien à rapprocher.')
+      setMessage(partie === 'frais'
+        ? 'Rapprochement enregistré : les frais de ce mouvement sont soldés, il ne reste rien à rapprocher sur cette part.'
+        : 'Rapprochement enregistré : ce mouvement est soldé, il ne reste rien à rapprocher.')
       return
     }
     setOperation(relue)

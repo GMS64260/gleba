@@ -15,6 +15,7 @@ import { appeler, BASE_JETABLE, creerFerme } from '@/lib/comptabilite/__tests__/
 import { GET as depenses } from '@/app/api/comptabilite/depenses/route'
 import { GET as revenus } from '@/app/api/comptabilite/revenus/route'
 import { DELETE as supprimerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { PUT as partager } from '@/app/api/comptabilite/depenses/[id]/repartition/route'
 import { DELETE as supprimerDepense } from './route'
 
 type Ligne = { source: string; sourceId: number; montant: number; vu?: string; corrigeable?: boolean }
@@ -43,6 +44,21 @@ describe.skipIf(!BASE_JETABLE)('suppression d’une écriture manuelle corrigée
     // La liste relue, la même question passe.
     expect((await supprimer(supprimerDepense, 'comptabilite/depenses-manuelles', d.id, (await depenseLue(d.id)).vu)).status).toBe(200)
     expect(await prisma.depenseManuelle.count({ where: { id: d.id } })).toBe(0)
+  })
+
+  // Contre-relecture du 2026-12-31 : la clé de partage s'écrit à part de la dépense et ne changeait pas son empreinte.
+  it('dépense partagée entre ateliers pendant que la question reste ouverte : elle n’est pas emportée avec sa clé', async () => {
+    const d = await prisma.depenseManuelle.create({ data: { userId, date: new Date(), categorie: 'semences', description: 'Semences fictives', montant: 12, paye: false, comptable: true, module: 'autre' } })
+    const ligne = await depenseLue(d.id)
+    // Sur l'autre poste : « Partager entre ateliers », par la route de l'écran.
+    await appeler(partager, `comptabilite/depenses/x/repartition`, 'PUT', { base: 'pourcentage', parts: [{ atelier: 'potager', valeur: 60 }, { atelier: 'verger', valeur: 40 }], du: `${annee}-01-01`, au: `${annee}-12-31` }, String(d.id))
+    expect(await prisma.repartitionCharge.count({ where: { userId, depenseId: d.id, remplaceeLe: null } })).toBe(1)
+    const refus = await supprimer(supprimerDepense, 'comptabilite/depenses-manuelles', d.id, ligne.vu)
+    expect([refus.status, (await refus.json()).code]).toEqual([409, 'FICHE_CHANGEE'])
+    expect(await prisma.depenseManuelle.count({ where: { id: d.id } })).toBe(1)
+    const relue = await depenseLue(d.id)
+    expect(relue.vu).not.toBe(ligne.vu)
+    expect((await supprimer(supprimerDepense, 'comptabilite/depenses-manuelles', d.id, relue.vu)).status).toBe(200)
   })
 
   it('vente : même garde, et la note ou le client corrigés comptent aussi', async () => {

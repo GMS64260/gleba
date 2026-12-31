@@ -13,7 +13,8 @@ vi.mock('@/lib/auth-utils', async () => (await import('@/lib/comptabilite/__test
 import prisma from '@/lib/prisma'
 import { BASE_JETABLE, creerFerme } from '@/lib/comptabilite/__tests__/fixtures/ferme-comptable'
 import { ENTETE_CLE_CREATION, ENTETE_DEJA_CREE } from '@/lib/creation-cliente'
-import { POST as sortir } from '@/app/api/consommations/route'
+import { GET as lireSorties, POST as sortir } from '@/app/api/consommations/route'
+import { DELETE as annuler } from '@/app/api/consommations/[id]/route'
 import { POST as peser } from '@/app/api/recoltes/route'
 import { GET as lireStocks, PATCH as compter } from './route'
 
@@ -88,5 +89,29 @@ describe.skipIf(!BASE_JETABLE)('comptage d’une récolte renvoyé après une r�
     const corrige = await compterKg(4, cle)
     expect([corrige.status, corrige.headers.get(ENTETE_DEJA_CREE)]).toEqual([200, null])
     expect((await etat()).stock).toBe(4)
+  })
+
+  // Fiche du 2026-12-31 (Consommations) et sa contre-relecture : la même perte, ressaisie avec la clé du premier envoi.
+  it('sortie de stock : la lecture sert la portée de reprise ; rejouée elle n’est comptée qu’une fois, annulée depuis elle est recréée', async () => {
+    const lue = await (await lireSorties(req('consommations'))).json()
+    expect(lue.porteeSortie).toMatch(/^[0-9a-f]{64}$/)
+    expect((await (await lireSorties(req('consommations'))).json()).porteeSortie).toBe(lue.porteeSortie)
+
+    const cle = randomUUID()
+    const perdre = () => sortir(req('consommations', 'POST', { especeId, quantite: 2.5, unite: 'kg', destinationId: 'Pertes' }, { [ENTETE_CLE_CREATION]: cle }))
+    const premiere = await perdre()
+    expect(premiere.status).toBe(201)
+    const { id } = await premiere.json()
+    const rejeu = await perdre()
+    expect([rejeu.status, rejeu.headers.has(ENTETE_DEJA_CREE), (await rejeu.json()).id]).toEqual([201, true, id])
+    expect((await etat()).stock).toBe(2.5)
+
+    // Annulée au bureau (le lot revient en stock), puis ressaisie sur le téléphone : elle n'existe plus, elle est créée.
+    expect((await annuler(req(`consommations/${id}`, 'DELETE'), { params: Promise.resolve({ id: String(id) }) })).status).toBeLessThan(300)
+    expect((await etat()).stock).toBe(5)
+    const apres = await perdre()
+    expect([apres.status, apres.headers.has(ENTETE_DEJA_CREE)]).toEqual([201, false])
+    expect((await apres.json()).id).not.toBe(id)
+    expect((await etat()).stock).toBe(2.5)
   })
 })

@@ -97,7 +97,15 @@ export async function GET(request: NextRequest) {
 // POST /api/consommations
 // Une sortie prend les lots libres de l'espèce, du plus ancien au plus récent
 // (`enregistrerSortieConsommation`, même règle que l'assistant et le MCP).
-export const POST = creationRejouable(creer)
+// La sortie gardée sous sa clé peut avoir été annulée depuis (ici ou sur un autre poste, pendant que sa
+// réponse se perdait) : ressaisie, elle était annoncée « déjà enregistrée » alors que rien n'existait
+// plus, et le stock restait surévalué (contre-revue du 2026-12-31). Elle est alors créée de nouveau.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.consommation.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()

@@ -34,14 +34,19 @@ class PreparationChangee extends ErreurReglement {}
 
 /**
  * Ce que la préparation d'une clôture montre : résultat, total du bilan et
- * texte de chaque contrôle. La confirmation préparée à 13 € et une vente à
+ * texte de chaque contrôle, et ce qu'elle figera : le fichier des écritures
+ * (une vente et une dépense du même montant se compensent au résultat comme
+ * au bilan, pas dans le fichier). La confirmation préparée à 13 € et une vente à
  * vérifier figeait 36 € et deux ventes, saisies entre-temps sur un autre
  * écran : la liste des clés lues (`vus`) était la même (fiche du 2026-12-31).
  * Servie avec les contrôles, rendue telle quelle avec la confirmation, et
  * recalculée sous le verrou de l'exercice.
  */
-const empreintePreparation = (bilan: BilanLu, controles: ReturnType<typeof controlesAvantCloture>): string =>
-  createHash('sha256').update(JSON.stringify([bilan.passif.resultatExercice, bilan.totalActif, controles.map((c) => [c.cle, c.gravite, c.texte])])).digest('hex').slice(0, 32)
+const empreintePreparation = (bilan: BilanLu, controles: ReturnType<typeof controlesAvantCloture>, ecritures: string | null): string =>
+  createHash('sha256').update(JSON.stringify([
+    bilan.passif.resultatExercice, bilan.totalActif, controles.map((c) => [c.cle, c.gravite, c.texte]),
+    ecritures === null ? null : createHash('sha256').update(ecritures).digest('hex'),
+  ])).digest('hex').slice(0, 32)
 
 /** Une route voisine, sur les écritures et non sur l'édition gardée. */
 const demande = (request: NextRequest, chemin: string) => new NextRequest(new URL(`/api/comptabilite/${chemin}&direct=1`, request.url))
@@ -81,8 +86,8 @@ export async function GET(request: NextRequest) {
     const annee = Number(demandee)
     if (!Number.isInteger(annee) || annee < 2000 || annee >= anneeCourante()) return NextResponse.json({ error: 'Choisissez un exercice terminé.' }, { status: 400 })
     const [bilan, tva] = await Promise.all([lireBilan(demande(request, `bilan?year=${annee}`)).then(lireEtat<BilanLu>), lireTva(demande(request, `tva?year=${annee}`)).then(lireEtat<object>)])
-    const { controles } = await lireControles(request, session.user.id, annee, { bilan, tva })
-    return NextResponse.json({ data: { annee, controles, resultat: bilan.passif.resultatExercice, totalBilan: bilan.totalActif, empreinte: empreintePreparation(bilan, controles) } })
+    const { controles, fec } = await lireControles(request, session.user.id, annee, { bilan, tva })
+    return NextResponse.json({ data: { annee, controles, resultat: bilan.passif.resultatExercice, totalBilan: bilan.totalActif, empreinte: empreintePreparation(bilan, controles, fec?.texte ?? null) } })
   } catch (e) { return refus(e, 'GET /api/comptabilite/clotures') }
 }
 
@@ -105,7 +110,7 @@ async function clore(request: NextRequest) {
     const bloquant = controles.find((c) => c.gravite === 'bloquant')
     if (bloquant) throw new ErreurReglement(bloquant.texte)
     if (controles.some((c) => c.gravite === 'a_verifier' && !vus.includes(c.cle))) throw new ErreurReglement('Les points à vérifier ont changé depuis leur lecture. Relisez-les avant de clore.')
-    if (lu.data.empreinte !== undefined && lu.data.empreinte !== empreintePreparation(bilan, controles)) {
+    if (lu.data.empreinte !== undefined && lu.data.empreinte !== empreintePreparation(bilan, controles, fec?.texte ?? null)) {
       throw new PreparationChangee('Le résultat ou les points à vérifier ont changé depuis leur lecture : une écriture a été saisie entre-temps. Rien n’est clos. Relisez les contrôles avant de clore.')
     }
     const etats: Partial<Record<EtatFige, unknown>> = { bilan, stats, tva: tva[0], 'tva:1': tva[1], 'tva:2': tva[2], 'tva:3': tva[3], 'tva:4': tva[4] }

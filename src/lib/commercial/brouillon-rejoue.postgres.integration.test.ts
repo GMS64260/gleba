@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 const compte = vi.hoisted(() => ({ userId: '' }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: async () => ({ error: null, session: { user: { id: compte.userId } } }) }))
 import prisma from '@/lib/prisma'
-import { PATCH as agirRoute } from '@/app/api/comptabilite/documents/[id]/route'
+import { DELETE as supprimerRoute, PATCH as agirRoute } from '@/app/api/comptabilite/documents/[id]/route'
 import { creerDocument, modifierDocument } from '@/lib/commercial/service'
 import { jourParis } from '@/lib/elevage/bilan-lait'
 
@@ -77,6 +77,37 @@ describe.skipIf(!active)('bon de livraison ouvert sur deux postes', () => {
   })
 
   // QA-38 : « Émettre » confirmé sur le téléphone à 6 €, pendant que le bureau passait le bon à 15 €.
+  // Contre-relecture du 2026-12-31 : le bureau émet le bon pendant que le téléphone attend ; la correction du
+  // téléphone, renvoyée avec la même clé, recevait 201 et se perdait sans un mot.
+  it('émis entre-temps : le rejeu identique rend le bon, une correction est refusée et rien ne change', async () => {
+    const cle = randomUUID()
+    const cree = await creerDocument(compte.userId, cle, contenu(2))
+    expect((await agir(cree.id, { action: 'emettre', versionLue: 0 })).status).toBe(200)
+    const emis = await lu(cree.id)
+    const repris = await creerDocument(compte.userId, cle, contenu(2))
+    expect(repris.id).toBe(cree.id)
+    await expect(creerDocument(compte.userId, cle, contenu(3))).rejects.toThrow(/premier envoi était bien enregistré.*n’est plus un brouillon/)
+    expect(await lu(cree.id)).toEqual(emis)
+    expect(await prisma.documentCommercial.count({ where: { userId: compte.userId } })).toBe(1)
+  })
+
+  // Contre-relecture du 2026-12-31 : « Supprimer ce brouillon ? » restée ouverte pendant que le bureau le corrigeait.
+  it('la suppression confirmée sur l’ancienne version est refusée ; relue, ou sans version, elle passe', async () => {
+    const supprimer = (id: string, corps?: object) => supprimerRoute(
+      new NextRequest(`http://localhost/api/comptabilite/documents/${id}`, { method: 'DELETE', ...(corps ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(corps) } : {}) }),
+      { params: Promise.resolve({ id }) },
+    )
+    const cree = await creerDocument(compte.userId, randomUUID(), contenu(2))
+    await modifierDocument(compte.userId, cree.id, contenu(5), 0)
+    const refus = await supprimer(cree.id, { versionLue: 0 })
+    expect([refus.status, (await refus.json()).code]).toEqual([409, 'MODIFIE_AILLEURS'])
+    expect((await lu(cree.id)).kg).toBe(5)
+    expect((await supprimer(cree.id, { versionLue: 1 })).status).toBe(200)
+    const autre = await creerDocument(compte.userId, randomUUID(), contenu(2))
+    expect((await supprimer(autre.id)).status).toBe(200)
+    expect(await prisma.documentCommercial.count({ where: { userId: compte.userId } })).toBe(0)
+  })
+
   it('l’émission confirmée sur l’ancienne version est refusée ; sur la version relue, elle passe', async () => {
     const cree = await creerDocument(compte.userId, randomUUID(), contenu(2))
     await modifierDocument(compte.userId, cree.id, contenu(5), cree.version)
