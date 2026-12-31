@@ -15,7 +15,8 @@ vi.mock('@/lib/auth-utils', () => ({
 
 import db from '@/lib/prisma'
 import { GET as LIRE, POST as PESER } from '@/app/api/recoltes/route'
-import { PATCH as CHANGER, PUT as CORRIGER } from '@/app/api/recoltes/[id]/route'
+import { DELETE as SUPPRIMER, PATCH as CHANGER, PUT as CORRIGER } from '@/app/api/recoltes/[id]/route'
+import { avecEtatVu, vueRecolte, vueVente } from '@/lib/api/etat-vu'
 
 const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
@@ -72,6 +73,25 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     expect((await etat(c.id)).debut).toBe(jour(-6))
   })
 
+  it('choisi à la main le jour même de la pesée (plan libéré par la fiche de la culture), il reste aussi', async () => {
+    const c = await culture()
+    const premiere = await peser(c.id, 2, -4)
+    await peser(c.id, 3, -2)
+    // Ce qu'écrit la fiche d'une culture quand sa date de récolte est saisie : la date, et la mémoire du plan libérée.
+    await db.culture.update({ where: { id: c.id }, data: { dateRecolte: midi(-4), dateRecoltePlan: null } })
+    await lire(await CORRIGER(req(`recoltes/${premiere.id}`, 'PUT', { date: jour(-1), quantite: 2, notes: null }), params(premiere.id)))
+    expect(await etat(c.id)).toEqual({ faite: true, debut: jour(-4), plan: null })
+  })
+
+  it('une pesée qui n’ouvrait pas la récolte se redate sans rien changer à la culture', async () => {
+    const c = await culture()
+    await peser(c.id, 2, -4)
+    const seconde = await peser(c.id, 3, -2)
+    const avant = await etat(c.id)
+    await lire(await CORRIGER(req(`recoltes/${seconde.id}`, 'PUT', { date: jour(-1), quantite: 3, notes: null }), params(seconde.id)))
+    expect(await etat(c.id)).toEqual(avant)
+  })
+
   // QA-17 : la culture qui reçoit une pesée restait « à récolter », et la suivante datait son début trop tard.
   it('une pesée rattachée à une autre culture la marque récoltée à son jour ; la culture quittée reprend ses propres pesées', async () => {
     const [a, b] = [await culture(), await culture()]
@@ -84,6 +104,57 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     // Une pesée suivante sur B ne repousse pas son début.
     await peser(b.id, 1, -2)
     expect((await etat(b.id)).debut).toBe(jour(-4))
+  })
+
+  it('la culture quittée sans plus aucune pesée garde son étape, comme après une suppression', async () => {
+    const [a, b] = [await culture(), await culture()]
+    const lot = await peser(a.id, 3, -4)
+    const avant = await etat(a.id)
+    await lire(await CORRIGER(req(`recoltes/${lot.id}`, 'PUT', { cultureId: b.id, especeId }), params(lot.id)))
+    expect(await etat(a.id)).toEqual(avant)
+    expect((await etat(b.id)).debut).toBe(jour(-4))
+  })
+
+  // QA-13 : l'empreinte que l'écran calcule sur la ligne servie est celle que le serveur recalcule sous verrou.
+  it('supprimer : la réponse vaut pour la ligne lue ; date limite corrigée depuis, rien n’est supprimé', async () => {
+    const c = await culture()
+    const lot = await peser(c.id, 4, -3)
+    const ligne = async () => ((await lire(await LIRE(req('recoltes')))).data as Array<Parameters<typeof vueRecolte>[0] & { id: number }>).find((l) => l.id === lot.id)!
+    const supprimer = (vue: string) => SUPPRIMER(new NextRequest(avecEtatVu(`http://localhost/api/recoltes/${lot.id}`, vue), { method: 'DELETE' }), params(lot.id))
+    const vue = vueRecolte(await ligne())
+    // Sur un autre poste : la date limite est corrigée. Ni le statut ni le poids ne changent.
+    await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { datePeremption: jour(6) }), params(lot.id)))
+    // Ce refus-là ne porte pas de code : l'écran relit sa liste sur tout 409.
+    expect((await lire(await supprimer(vue), 409)).error).toMatch(/a changé depuis que la question s’est affichée : rien n’a été supprimé/)
+    expect(await db.recolte.count({ where: { id: lot.id } })).toBe(1)
+    // La liste relue, la même question passe.
+    await lire(await supprimer(vueRecolte(await ligne())))
+    expect(await db.recolte.count({ where: { id: lot.id } })).toBe(0)
+  })
+
+  // QA-12 : « Annuler la vente » ouverte sur la vente d'un client, pendant qu'elle est refaite pour un autre.
+  it('annuler la vente : la réponse vaut pour la vente lue ; refaite pour un autre client, elle reste', async () => {
+    const c = await culture()
+    const lot = await peser(c.id, 5, -2)
+    const [premier, second] = await Promise.all(['Épicerie fictive', 'Cantine fictive'].map((nom) => db.client.create({ data: { userId: auth.id, nom } })))
+    const vendre = (client: { id: number; nom: string }) => CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(), prixKg: 2, prixTotal: 10, quantiteVendue: 5, clientId: client.id, clientNom: client.nom }), params(lot.id))
+    type Vente = { id: number; statut: string; version?: number; clientId: number | null; clientNom: string | null; dateVente: string | null; prixTotal: number | null; factureId: number | null }
+    // L'empreinte de l'écran, sur la ligne que le registre lui sert.
+    const vue = async () => {
+      const v = ((await lire(await LIRE(req('recoltes?statut=vendu')))).data as Vente[]).find((l) => l.id === lot.id)!
+      return vueVente({ statut: v.statut, version: v.version, clientId: v.clientId, clientNom: v.clientNom, dateVente: v.dateVente, montant: v.prixTotal, factureId: v.factureId })
+    }
+    const annuler = (vu: string) => CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { statut: 'en_stock', vu }), params(lot.id))
+    await lire(await vendre(premier))
+    const vueDuPremier = await vue()
+    // Sur un autre poste : vente annulée, puis refaite pour la cantine.
+    await lire(await annuler(vueDuPremier))
+    await lire(await vendre(second))
+    expect((await lire(await annuler(vueDuPremier), 409)).code).toBe('FICHE_CHANGEE')
+    expect(await db.recolte.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ statut: 'vendu', clientId: second.id })
+    // Relue, la vente de la cantine s'annule.
+    await lire(await annuler(await vue()))
+    expect((await db.recolte.findUniqueOrThrow({ where: { id: lot.id } })).statut).toBe('en_stock')
   })
 
   // QA-15 : prix, total et chiffre d'affaires d'une vente facturée s'affichaient « — », même en euros.
