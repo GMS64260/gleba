@@ -83,6 +83,20 @@ export type MentionABFacture =
   | { mode: "conversion"; niveau: "C1" | "C2" | "C3" } // toutes en conversion homogène
   | { mode: "mixte"; nbAb: number; nbConv: number; nbConv2: number; nbConv3: number; nbAutre: number; total: number }
 
+/** Unités d'une ligne saisie à la main qui ne désignent pas une marchandise : port, prestation. */
+const UNITES_SANS_MARCHANDISE = new Set(["", "unité", "unite", "heure", "h", "forfait", "jour", "km"])
+
+/**
+ * Cette ligne de facture compte-t-elle pour la mention bio ? Une ligne liée à
+ * un stock ou portant un statut, toujours. Une ligne saisie à la main sans
+ * statut, si elle se vend au poids, au volume ou à la pièce : des poires
+ * tapées à la main à côté de pommes AB ne sont pas des frais de port (revue du
+ * 2026-12-31). Une ligne « unité », « heure » ou « forfait » ne compte pas.
+ */
+export function ligneJugeeBio(ligne: { statutBio?: string | null; articleStockType?: string | null; unite?: string | null }): boolean {
+  return !!(ligne.articleStockType || ligne.statutBio) || !UNITES_SANS_MARCHANDISE.has((ligne.unite ?? "").trim().toLowerCase())
+}
+
 /**
  * Calcule la mention à afficher sur une facture / un bordereau à partir des
  * statuts Bio des lignes.
@@ -92,29 +106,36 @@ export type MentionABFacture =
  *   - "conversion"  → "En conversion biologique — année C2 (par exemple)"
  *   - "mixte"       → Détail par ligne, pas de mention globale
  *   - "absente"     → Rien
+ *
+ * `statuts` : une entrée par ligne de produit, `null` pour un produit sans
+ * statut. La mention globale vaut pour TOUTES ces lignes : une ligne sans
+ * statut sortait du calcul, et des pommes AB vendues avec des poires sans
+ * statut recevaient la mention bio et le nom de l'organisme de contrôle (revue
+ * du 2026-12-31). Une pièce sans rien de bio ni en conversion ne porte aucune
+ * mention : « Lot mixte » s'imprimait sur une facture toute conventionnelle.
  */
 export function mentionABFacture(statuts: Array<StatutBio | string | null | undefined>): MentionABFacture {
   const valides = statuts.filter((s): s is StatutBio => !!s && STATUTS_BIO.includes(s as StatutBio))
-  if (valides.length === 0) return { mode: "absente" }
-
   const counts: Record<StatutBio, number> = { Conventionnel: 0, C1: 0, C2: 0, C3: 0, AB: 0 }
   for (const s of valides) counts[s] += 1
+  if (counts.AB + counts.C1 + counts.C2 + counts.C3 === 0) return { mode: "absente" }
 
+  const total = statuts.length
   // Tout AB ?
-  if (counts.AB === valides.length) return { mode: "ab" }
+  if (counts.AB === total) return { mode: "ab" }
   // Tout en conversion homogène ?
   for (const niveau of ["C1", "C2", "C3"] as const) {
-    if (counts[niveau] === valides.length) return { mode: "conversion", niveau }
+    if (counts[niveau] === total) return { mode: "conversion", niveau }
   }
-  // Mixte (au moins 2 catégories différentes ou présence de Conventionnel)
+  // Mixte : plusieurs catégories, du conventionnel, ou une ligne sans statut.
   return {
     mode: "mixte",
     nbAb: counts.AB,
     nbConv: counts.C1,
     nbConv2: counts.C2,
     nbConv3: counts.C3,
-    nbAutre: counts.Conventionnel,
-    total: valides.length,
+    nbAutre: counts.Conventionnel + (total - valides.length),
+    total,
   }
 }
 

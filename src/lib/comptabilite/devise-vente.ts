@@ -46,6 +46,16 @@ export function monnaieVente(vente: object, deviseCourante: Devise | null): Devi
   return resultat.success ? resultat.data.devise : null
 }
 
+const scalairesCommande = (Prisma as { CommandeBoutiqueScalarFieldEnum?: Record<string, string> } | undefined)?.CommandeBoutiqueScalarFieldEnum
+
+/**
+ * Fragment de `select` d'une `CommandeBoutique` qui charge son contexte fiscal
+ * figé quand la colonne existe (elle n'est pas dans le schéma distribué). Typé
+ * `object`, comme `SELECT_CONTEXTE_FISCAL_VENTE` : la lecture passe par `monnaieCommande`.
+ */
+export const SELECT_CONTEXTE_FISCAL_COMMANDE: object =
+  !!scalairesCommande && Object.prototype.hasOwnProperty.call(scalairesCommande, 'fiscaliteSnapshot') ? { fiscaliteSnapshot: true } : {}
+
 /** Devise d’une commande : contexte figé s’il existe, sinon devise courante. */
 export function monnaieCommande(commande: object, deviseCourante: Devise | null): Devise | null {
   const snapshot = (commande as { fiscaliteSnapshot?: unknown }).fiscaliteSnapshot

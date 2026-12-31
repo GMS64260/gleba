@@ -1,7 +1,10 @@
 import { messageBlocage } from '@/lib/blocage/blocage'
 import { chargerBlocages } from '@/lib/blocage/blocage.server'
-import { etatSortiesLotVerger, NATURES_SORTIE_VERGER, sortirReliquatVerger } from './sortie-stock'
-import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { etatSortiesLotVerger, exigerHorsMarche, NATURES_SORTIE_VERGER, sortirReliquatVerger } from './sortie-stock'
+import { INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
+import { CODE_FICHE_CHANGEE, messageFicheChangee, vueVente } from '@/lib/api/etat-vu'
+import { normaliserNomClient } from '@/lib/comptabilite/rattachement-client'
+import { clientExonereDeLaVente, tauxFruitsVerger } from '@/lib/comptabilite/tva-vente'
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { randomUUID } from 'node:crypto'
@@ -17,6 +20,7 @@ import { suiviReglementActif, suiviReglementParCle } from '@/lib/comptabilite/su
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
 import { finDuJourEnCours } from '@/lib/commercial/dates-stock'
 import { indisponibiliteLotVerger } from './disponibilite-lot'
+import { identiteFruit } from './identite-fruit'
 import { quantiteCanonique } from '@/lib/stocks/milliemes'
 import { formatNombre } from '@/lib/format-utils'
 import { quantiteBois } from '@/lib/commercial/stock-types'
@@ -97,6 +101,28 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const sourceType = fruit ? 'recolte_arbre' : 'production_bois'
     if (nouvelleVente && courant.statut !== 'en_stock') throw new ErreurVerger('Remettez ce lot en stock avant de le vendre.', 409)
     if (nouvelleVente) exigerQuantiteLue(saisie.quantiteLue, fruit ? { quantite: fruit.quantite, unite: 'kg' } : quantiteBois(bois!))
+    // À poids égal, le lot peut être devenu un autre fruit d'une autre parcelle
+    // (revue du 2026-12-31) : la fenêtre ouverte sur 10 kg d'oranges facturait
+    // 10 kg de mangues au prix des oranges. La version lue par l'écran le dit.
+    if (nouvelleVente && fruit) {
+      const lue = lireVersionLue(saisie)
+      if (!lue.ok) throw new ErreurVerger(lue.erreur, 400, 'versionLue')
+      if (versionFichePerimee(lue.version, fruit)) {
+        const origine = cibleDe(fruit)
+        throw new ErreurVerger(`Ce lot a été corrigé depuis l’ouverture de cette fenêtre : c’est maintenant ${origine.nom}${origine.espece ? ` (${origine.espece})` : ''}, ${formatNombre(fruit.quantite, 3)} kg${fruit.numLot ? `, lot ${fruit.numLot}` : ''}. Rien n’est vendu. Vérifiez le lot et son prix, puis validez à nouveau.`,
+          409, undefined, 'LOT_CHANGE', { quantiteActuelle: fruit.quantite, versionActuelle: fruit.version })
+      }
+      // Le lot se vend entier : pas avec des kilos emportés au marché.
+      await exigerHorsMarche(tx, userId, fruit.id, { disponible: fruit.stockDisponibleCommercial ?? fruit.quantite, resteApres: 0 })
+    }
+    // « Annuler cette vente ? » restée ouverte pendant qu'un autre poste annulait
+    // la vente et en saisissait une autre, ou émettait sa facture : la réponse
+    // vaut pour la vente affichée, pas pour celle du moment.
+    if (saisie.statut === 'en_stock' && courant.statut === 'vendu' && typeof saisie.vu === 'string'
+      && saisie.vu !== vueVente({ statut: courant.statut, version: fruit?.version, clientId: courant.clientId, clientNom: courant.clientNom,
+        dateVente: courant.dateVente, montant: fruit ? fruit.prixTotal : bois!.prixVente, factureId: courant.factureId })) {
+      throw new ErreurVerger(messageFicheChangee('Cette vente', 'annulé'), 409, undefined, CODE_FICHE_CHANGEE)
+    }
     // Vendre un lot promis à une commande de la boutique demande confirmation, comme pour un BL.
     const promesses = nouvelleVente && saisie.confirmerStockPromis !== true ? await lirePromessesBoutique(tx, userId, [type]) : null
     if (nouvelleVente && await suiviReglementParCle(tx, userId, cleSourceReglement('vente', sourceType, id))) throw new ErreurVerger('Ce lot possède déjà un historique de vente et de règlements. Préparez un nouveau BL pour revendre le stock retourné avec son propre suivi.', 409)
@@ -111,9 +137,21 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       if (blocage) throw new ErreurVerger(`Mise en vente refusée. ${messageBlocage(blocage)}`, 409)
       exigerVenteHorsDar(dar)
     }
+    // Le nom enregistré sur la vente est celui de la fiche choisie, comme sur
+    // la facture (`acheteurPiece`) : une fiche renommée pendant la saisie
+    // donnait « Primeur A » sur la vente et « Épicerie B » sur la pièce.
+    let nomFicheClient: string | null = null
     if (saisie.clientId) {
-      const client = await tx.client.findFirst({ where: { id: Number(saisie.clientId), userId }, select: { id: true } })
+      const client = await tx.client.findFirst({ where: { id: Number(saisie.clientId), userId }, select: { id: true, nom: true } })
       if (!client) throw new ErreurVerger('Client introuvable.', 400, 'clientId')
+      if (typeof saisie.clientNom === 'string' && saisie.clientNom.trim() && normaliserNomClient(saisie.clientNom) !== normaliserNomClient(client.nom)) {
+        throw new ErreurVerger(`La fiche de ce client s’appelle maintenant « ${client.nom} ». Rien n’est enregistré. Vérifiez l’acheteur, puis validez à nouveau.`,
+          409, 'clientId', 'CLIENT_CHANGE', { clientNomActuel: client.nom })
+      }
+      nomFicheClient = client.nom
+    } else if (saisie.creerFacture && saisie.clientId === undefined && courant.clientId) {
+      // Facture émise après coup : la vente prend le nom que la pièce figera.
+      nomFicheClient = (await tx.client.findFirst({ where: { id: courant.clientId, userId }, select: { nom: true } }))?.nom ?? null
     }
     let factureId = courant.factureId
     if (factureId && courant.statut === 'vendu' && statut !== 'vendu') {
@@ -126,9 +164,19 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       ? saisie.dateVente !== undefined ? dateRecolteApi(saisie.dateVente, 'dateVente', new Date())! : nouvelleVente ? new Date() : courant.dateVente ?? new Date()
       : courant.dateVente
     if (statut === 'vendu' && dateVente! > finDuJourEnCours()) throw new ErreurVerger('Une vente réelle ne peut pas être datée dans le futur.', 400, 'dateVente')
-    const indisponible = statut === 'vendu' ? indisponibiliteLotVerger(courant, dateVente!) : null
+    // Une vente déjà notée dont on change le jour : le blocage du lot se relit
+    // à sa nouvelle date. Une vente du 19 saisie après un blocage du 21 ne se
+    // redate pas au 22 ; la ramener avant le blocage reste permis.
+    if (statut === 'vendu' && !nouvelleVente && jourCivilStocke(dateVente) !== jourCivilStocke(courant.dateVente)) {
+      const blocage = (await chargerBlocages(tx, userId, type, [id], { le: dateVente! })).get(id)
+      if (blocage) throw new ErreurVerger(`Date de vente refusée. ${messageBlocage(blocage)}`, 409, 'dateVente')
+    }
+    // La péremption jugée est celle qui restera enregistrée : la même saisie
+    // pouvait ramener la limite au 14 et vendre le 18.
+    const peremptionFinale = fruit && saisie.datePeremption !== undefined ? dateRecolteApi(saisie.datePeremption, 'datePeremption') : fruit?.datePeremption
+    const indisponible = statut === 'vendu' ? indisponibiliteLotVerger(fruit ? { date: fruit.date, datePeremption: peremptionFinale } : courant, dateVente!) : null
     if (indisponible === 'avant_production') throw new ErreurVerger('Ce lot n’existait pas à la date de vente. Corrigez la date ou attendez sa production.', 409, 'dateVente')
-    if (indisponible === 'perime') throw new ErreurVerger('Ce lot est périmé à la date de vente. Vérifiez sa date ou enregistrez sa perte.', 409)
+    if (indisponible === 'perime') throw new ErreurVerger('Ce lot est périmé à la date de vente. Vérifiez sa date ou enregistrez sa perte.', 409, saisie.datePeremption !== undefined ? 'datePeremption' : undefined)
     // Au franc en francs Pacifique, comme les autres ventes (FB-GVJI13), sauf une vente
     // déjà enregistrée dont le prix ne change pas : corriger sa note ne touche pas son montant.
     const prixInchange = courant.statut === 'vendu' && totalSaisi == null && prixKgSaisi === undefined
@@ -147,17 +195,23 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
       && !await suiviReglementActif(tx, userId, cleSourceReglement('vente', sourceType, id))) throw new ErreurVerger('Précisez les versements historiques dans Règlements avant de corriger le montant de cette vente déclarée payée.', 409)
     if (saisie.creerFacture && statut !== 'vendu') throw new ErreurVerger('Seule une vente peut être facturée.')
     const clientId = saisie.clientId === undefined ? courant.clientId : saisie.clientId === null ? null : Number(saisie.clientId)
-    const clientNom = texte('clientNom') === undefined ? courant.clientNom : texte('clientNom')
+    const clientNom = nomFicheClient ?? (texte('clientNom') === undefined ? courant.clientNom : texte('clientNom'))
     const q = fruit ? { quantite: fruit.quantite, unite: 'kg' } : quantiteBois(bois!)
     if (statut === 'vendu' && q.quantite <= 0) throw new ErreurVerger('Le lot ne contient aucune quantité vendable.')
     if (saisie.creerFacture) {
-      const tauxTVA = fruit ? 5.5 : TAUX_TVA_BOIS_PAR_DEFAUT
+      // Taux réduit du territoire pour les fruits : 2,1 % en Guadeloupe, en Martinique et à La Réunion.
+      const tauxTVA = fruit ? await tauxFruitsVerger(tx, userId) : TAUX_TVA_BOIS_PAR_DEFAUT
       // Même ventilation que la vente directe, l'aide CA3 et le FEC (FB-E1G6DS).
       const { montantHT: totalHT, montantTVA: totalTVA } = ventilerTTC(total, tauxTVA)
       const textes = bois ? libellesVenteBois({ ...bois, arbreNom: (bois.lotArbres ?? bois.arbre)?.nom }) : null
       const origine = fruit ? cibleDe(fruit) : null
-      const description = origine ? `${origine.nom}${origine.espece ? ` - ${origine.espece}` : ''}` : textes!.ligneFacture
-      const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, date: dateVente!, jourVente: dateVente!,
+      // L'espèce est celle notée à la pesée, comme sur l'étiquette de caisse.
+      const especeVendue = origine ? identiteFruit(fruit!, origine).espece : null
+      const description = origine ? `${origine.nom}${especeVendue ? ` - ${especeVendue}` : ''}` : textes!.ligneFacture
+      // L'exonération du client est celle de la vente enregistrée, pas celle de
+      // sa fiche le jour de la facture : facturer après coup changeait la TVA.
+      const clientExonere = await clientExonereDeLaVente(tx, userId, sourceType, id, clientId)
+      const f = await creerFacture(tx, { userId, type: 'facture', neeDUneVente: true, clientId, clientNom: clientNom ?? undefined, clientExonere, date: dateVente!, jourVente: dateVente!,
         objet: fruit ? `Vente de ${description}` : textes!.objetFacture,
         totalHT, totalTVA, totalTTC: total, statut: historique?.paye ? 'payee' : 'emise',
         datePaiement: historique?.paye ? dateVente! : null,

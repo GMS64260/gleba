@@ -91,6 +91,20 @@ export function prochainControleApres(prevu: string | null, jour: string, enAtte
   return enAttente > 0 ? controleConseille(jour) : ''
 }
 
+/** Début du motif d'une sortie de greffons posés sur un arbre en place (`creerGreffe`). */
+export const MOTIF_GREFFE_SUR_ARBRE = 'Greffe sur « '
+
+/**
+ * Sortie qui a créé ce plant : celle écrite au même instant (`createdAt`
+ * recopié sur le plant), sinon la plus proche pour l'historique. Sans ce lien,
+ * un geste sans création de fiche donnait du mou aux autres : on rendait à la
+ * réserve des porte-greffes déjà plantés (revue du 2026-12-31).
+ */
+export function sortieDuPlant<S extends { id: number; createdAt: Date | string }>(plant: { createdAt: Date | string }, sorties: readonly S[]): S | null {
+  const ecart = (s: S) => Math.abs(new Date(s.createdAt).getTime() - new Date(plant.createdAt).getTime())
+  return [...sorties].sort((a, b) => ecart(a) - ecart(b) || a.id - b.id)[0] ?? null
+}
+
 export interface SortieDeLot { id: number; materielId: number; type: string; quantite: number; date: Date | string; motif: string | null; greffeId: number | null; createdAt: Date | string }
 
 /** Début du motif noté sur le lot de porte-greffes d'une greffe sur table. */

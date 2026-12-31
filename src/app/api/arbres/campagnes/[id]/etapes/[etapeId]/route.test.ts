@@ -22,7 +22,14 @@ const m = vi.hoisted(() => {
       update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => { Object.assign(campagne, data); ordre.push("campagne"); return { ...campagne } }),
     },
     // Observations de reprise relues au cochage (D289).
-    observationCampagne: { findMany: vi.fn(async () => [] as { id: number; date: Date; tauxReprise: number | null }[]) },
+    observationCampagne: { findMany: vi.fn(async () => [] as { id: number; date: Date; tauxReprise: number | null }[]), update: vi.fn(async () => ({})) },
+    // Fiches et lots nés de la campagne, relus quand la plantation prend une date (revue du 2026-12-31).
+    arbre: { findMany: vi.fn(async () => [] as { id: number; datePlantation: Date | null }[]), updateMany: vi.fn<(a: { where: object; data: object }) => Promise<{ count: number }>>(async () => ({ count: 0 })) },
+    lotArbres: { findMany: vi.fn(async () => [] as { id: number; datePlantation: Date | null }[]), updateMany: vi.fn(async () => ({ count: 0 })) },
+    recolteArbre: { findFirst: vi.fn(async () => null) },
+    productionBois: { findFirst: vi.fn(async () => null) },
+    greffe: { findFirst: vi.fn(async () => null) },
+    mouvementLotArbres: { findFirst: vi.fn(async () => null) },
   }
   return { ordre, campagne, etape, tx, createDepense: vi.fn(async () => { ordre.push("miroir") }), invalidateKpi: vi.fn(() => { ordre.push("kpi") }), verrou: vi.fn(async () => { ordre.push("verrou") }) }
 })
@@ -159,5 +166,31 @@ describe("PUT étape Plantation d'une campagne", () => {
     await put({ fait: true })
     expect(m.createDepense).not.toHaveBeenCalled()
     expect(m.invalidateKpi).not.toHaveBeenCalled()
+  })
+
+  // Revue du 2026-12-31 (PLAN) : les fiches nées de la campagne portent leur propre date.
+  it("ne coche pas la plantation sans réponse quand des fiches portent une autre date", async () => {
+    m.tx.arbre.findMany.mockResolvedValueOnce([{ id: 1, datePlantation: new Date("2026-03-10T00:00:00Z") }])
+    const res = await put({ fait: true, dateRealisation: "2026-03-20" })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: "FICHES_LIEES", fichesLiees: 1 })
+    expect(m.tx.etapeCampagne.update).not.toHaveBeenCalled()
+    expect(m.tx.campagnePlantation.update).not.toHaveBeenCalled()
+  })
+
+  it("« suivre » redate la fiche avec l'étape", async () => {
+    m.tx.arbre.findMany.mockResolvedValueOnce([{ id: 1, datePlantation: new Date("2026-03-10T00:00:00Z") }])
+    expect((await put({ fait: true, dateRealisation: "2026-03-20", fichesLiees: "suivre" })).status).toBe(200)
+    expect(m.tx.arbre.updateMany.mock.calls[0][0]).toMatchObject({ where: { userId: "u1", id: { in: [1] } } })
+  })
+
+  it("une plantation réalisée dont on vide seulement la date est refusée, sans rien écrire", async () => {
+    const date = new Date("2026-03-10T00:00:00Z")
+    Object.assign(m.etape, { fait: true, dateRealisation: date })
+    Object.assign(m.campagne, { statut: "plantation", datePlantationReelle: date })
+    const res = await put({ dateRealisation: null })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ champ: "dateRealisation" })
+    expect(m.tx.etapeCampagne.update).not.toHaveBeenCalled()
   })
 })

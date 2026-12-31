@@ -11,7 +11,7 @@ import { normaliserDateApi } from '@/lib/validations/date-api'
 import { exigerClotureCoherente } from './cloture-lot'
 import { ErreurVerger } from './erreur'
 import { exigerLotEnPlace } from './lot-clos'
-import { effetMouvement, type TypeMouvementLot } from './mouvements-lot'
+import { bilanLot, effetMouvement, jourEffectifNegatif, type TypeMouvementLot } from './mouvements-lot'
 import { suiviIndividuelExiste } from './suivi-individuel'
 
 type Tx = Prisma.TransactionClient
@@ -42,13 +42,33 @@ interface Mouvement { date: Date; type: TypeMouvementLot; quantite: number; moti
 export async function enregistrerMouvementLot(tx: Tx, userId: string, lot: LotArbres, mouvement: Mouvement): Promise<{ lot: LotArbres; mouvement: MouvementLotArbres }> {
   const effectif = lot.effectif + effetMouvement(mouvement)
   if (effectif < 0) throw new ErreurVerger(`Le lot ne compte que ${lot.effectif} arbre${lot.effectif > 1 ? 's' : ''}.`, 409, 'quantite')
+  // Le journal rejoué dans l'ordre des dates : le solde final ne dit rien d'un
+  // jour passé. Seuls les jours à partir de ce mouvement sont jugés : un ancien
+  // journal déjà négatif ne bloque pas toute nouvelle perte.
+  const journal = await tx.mouvementLotArbres.findMany({ where: { userId, lotArbresId: lot.id }, select: { date: true, type: true, quantite: true } })
+  const jour = jourCivilStocke(mouvement.date)!
+  // Un ajout ne retire rien : il ne se refuse pas pour un journal déjà négatif, qu'il répare en partie.
+  const negatif = effetMouvement(mouvement) < 0 ? jourEffectifNegatif(bilanLot(lot.effectif, journal).depart, [...journal, mouvement], jour) : null
+  if (negatif) {
+    throw new ErreurVerger(
+      `Le ${formatJourPiece(negatif)}, ce lot ne comptait pas assez d’arbres pour ce mouvement : son effectif serait négatif ce jour-là. Corrigez la date ou le nombre.`,
+      409, 'quantite',
+    )
+  }
   const cloture = effectif === 0
-  if (cloture) await exigerClotureCoherente(tx, userId, lot, mouvement.date)
+  // Vidé par une perte antidatée, le lot se clôt au jour de son dernier mouvement, pas avant lui.
+  const closLe = cloture ? jourDeCloture(mouvement.date, journal) : null
+  if (closLe) await exigerClotureCoherente(tx, userId, lot, closLe)
   const ecrit = await tx.mouvementLotArbres.create({
     data: { userId, lotArbresId: lot.id, date: mouvement.date, type: mouvement.type, quantite: mouvement.quantite, effectifApres: effectif, motif: mouvement.motif?.trim() || null, notes: mouvement.notes?.trim() || null },
   })
-  const maj = await tx.lotArbres.update({ where: { id: lot.id, userId }, data: { effectif, ...(cloture ? { closLe: mouvement.date } : {}), version: { increment: 1 } } })
+  const maj = await tx.lotArbres.update({ where: { id: lot.id, userId }, data: { effectif, ...(closLe ? { closLe } : {}), version: { increment: 1 } } })
   return { lot: maj, mouvement: ecrit }
+}
+
+/** Jour le plus tardif entre ce mouvement et ceux du journal, corrections exclues (elles portent le jour de leur saisie). */
+function jourDeCloture(date: Date, journal: readonly { date: Date; type: string }[]): Date {
+  return journal.reduce((max, m) => (m.type !== 'correction' && m.date.getTime() > max.getTime() ? m.date : max), date)
 }
 
 /** Des arbres suivis un par un ont pris la suite du lot : rouvert, il les compterait une seconde fois. */
@@ -73,7 +93,11 @@ export async function annulerDernierMouvement(tx: Tx, userId: string, lot: LotAr
   const effectif = lot.effectif - effetMouvement(dernier)
   if (effectif < 0) throw new ErreurVerger('L’effectif du lot a changé depuis : ce mouvement ne peut plus être annulé.', 409)
   // Un lot vidé par ce mouvement retrouve ses arbres ; une clôture décidée à part ne bouge pas.
-  const vide = dernier.effectifApres === 0 && lot.closLe !== null && jourCivilStocke(lot.closLe) === jourCivilStocke(dernier.date)
+  // La clôture posée par ce mouvement est au jour du mouvement le plus tardif du
+  // journal ; avant la revue du 2026-12-31, au jour du mouvement lui-même.
+  const journal = await tx.mouvementLotArbres.findMany({ where: { userId, lotArbresId: lot.id }, select: { date: true, type: true } })
+  const jourClos = lot.closLe ? jourCivilStocke(lot.closLe) : null
+  const vide = dernier.effectifApres === 0 && jourClos !== null && (jourClos === jourCivilStocke(jourDeCloture(dernier.date, journal)) || jourClos === jourCivilStocke(dernier.date))
   const suivi = vide ? await suiviIndividuelExiste(tx, userId, lot.parcelleGeoId, lot.espece, lot.id, dernier.createdAt) : null
   if (suivi) throw new ErreurVerger(ROUVERTURE_IMPOSSIBLE(suivi), 409)
   await tx.mouvementLotArbres.delete({ where: { id: dernier.id, userId } })

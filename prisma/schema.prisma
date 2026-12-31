@@ -1913,6 +1913,13 @@ model RecolteArbre {
   parcelleId           String?      @map("parcelle_id")
   parcelle             ParcelleGeo? @relation("RecolteArbreParcelle", fields: [parcelleId], references: [id], onDelete: SetNull, map: "recoltes_arbres_parcelle_fkey")
   numLot               String?      @map("num_lot") // YYYYMMDD-PARCELLE-ESPECE-NN
+  /// Numéro généré par Gleba (vrai) ou saisi (faux) ; NULL sur un lot d'avant
+  /// ce suivi, jugé à la forme de son numéro.
+  numLotAuto           Boolean?     @map("num_lot_auto")
+  /// Espèce et variété du fruit à la pesée : l'étiquette ne suit plus la fiche
+  /// de l'arbre. NULL sur un lot d'avant ce suivi, lu sur l'arbre.
+  especeSnapshot       String?      @map("espece_snapshot")
+  varieteSnapshot      String?      @map("variete_snapshot")
   categorieCommerciale String?      @map("categorie_commerciale") // Cat I Extra | Cat I | Cat II | Industrie | Écart de tri
   destinationCommerce  String?      @map("destination_commerce") // Frais marché | Frais AMAP | Transformation | Jus/Cidre | Industrie | Don | Compost
   conditionnement      String?      @map("conditionnement") // Vrac | Cagette 5kg | Cagette 10kg | Palox | Big-bag

@@ -99,3 +99,14 @@ it("refuse de créer des arbres vivants d'une espèce déjà suivie en lot sur l
   expect(mocks.lotFindMany.mock.calls[0][0].where).toMatchObject({ userId: "user-1", parcelleGeoId: "p1" })
   expect(mocks.arbreCreate).not.toHaveBeenCalled()
 })
+
+// Revue du 2026-12-31 (COPIE) : le lot d'origine de l'arbre source exemptait ses
+// copies, qui s'ajoutaient alors à l'effectif de ce lot sans lien avec lui.
+it("refuse aussi quand l'arbre copié vient lui-même de ce lot", async () => {
+  mocks.arbreFindFirst.mockResolvedValue({ ...source, lotOrigineId: 3 })
+  // Comme en base : un filtre « sauf ce lot » ne le rend pas.
+  mocks.lotFindMany.mockImplementation(async ({ where }: { where: { id?: { not?: number } } }) => (where.id?.not === 3 ? [] : [{ id: 3, espece: source.espece }]))
+  const res = await POST(requete({ nombre: 2 }), params)
+  expect(res.status).toBe(409)
+  expect(mocks.arbreCreate).not.toHaveBeenCalled()
+})

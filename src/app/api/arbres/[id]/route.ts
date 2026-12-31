@@ -5,7 +5,7 @@ import { lireRepere } from '@/lib/verger/repere'
 import { autresALaPlace, avertissementPlace, lotDuRemplace } from '@/lib/verger/repere.server'
 import { lireObtention } from '@/lib/verger/porte-greffe-situation'
 import { normalizeReferentielKey } from '@/lib/normalize'
-import { exigerPlantationAvantRecoltes } from '@/lib/verger/date-recolte-arbre'
+import { exigerPlantationAvantRecoltes, exigerRetraitApresRecoltes } from '@/lib/verger/date-recolte-arbre'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { suiviReglementActif, verifierSuppressionSourceReglee } from '@/lib/comptabilite/suivi-reglement-source'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
@@ -202,6 +202,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const repere = lireRepere(body)
       const obtention = lireObtention(body)
       await exigerPlantationAvantRecoltes(tx, session!.user.id, [avant], datePlantation.value)
+      // Sens inverse : un retrait daté avant une récolte déjà enregistrée.
+      await exigerRetraitApresRecoltes(tx, session!.user.id, avant, dateSuppression.value)
       const gpsLat =
         body.gpsLat !== undefined
           ? body.gpsLat == null || body.gpsLat === ""
@@ -399,6 +401,12 @@ export async function DELETE(request: NextRequest, { params }: Params) {
         select: { id: true, factureId: true },
       })
       if (recoltes.length) return NextResponse.json({ error: 'Cet arbre possède des récoltes. Archivez-le depuis la liste du verger pour préserver le stock, les ventes et leur traçabilité.' }, { status: 409 })
+      // Une greffe et son résultat partaient avec la fiche (cascade), en laissant
+      // la sortie de greffons sans lien : décocher le travail suffisait à lever
+      // le refus des opérations réalisées (revue du 2026-12-31).
+      if (await tx.greffe.count({ where: { arbreId, userId: session!.user.id } })) {
+        return NextResponse.json({ error: 'Cet arbre porte des greffes. Archivez-le depuis la liste du verger pour garder leur résultat ; une greffe notée par erreur se supprime dans son onglet Greffes.' }, { status: 409 })
+      }
       const operations = await tx.operationArbre.findMany({ where: { arbreId, userId: session!.user.id }, select: { id: true, fait: true, cout: true, abandonneeLe: true } })
       if (operations.some(o => o.fait || (o.cout ?? 0) > 0 || o.abandonneeLe)) return NextResponse.json({ error: 'Cet arbre possède un historique d’opérations ou de coûts. Archivez-le depuis la liste du verger pour préserver cet historique.' }, { status: 409 })
       for (const operation of operations) await verifierSuppressionSourceReglee(tx, session!.user.id, cleSourceReglement('depense', 'operation_arbre', operation.id))

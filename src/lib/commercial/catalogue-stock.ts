@@ -13,6 +13,7 @@ import { messageLotEntame } from '@/lib/elevage/cave-fromage'
 import { stockDuLotFromage } from '@/lib/elevage/stock-fromage'
 import { disponibleCommercial, quantiteBois, type ArticleStockCommercial } from './stock-types'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
+import { tauxFruitsVerger } from '@/lib/comptabilite/tva-vente'
 import { indisponibiliteLotVerger } from '@/lib/verger/disponibilite-lot'
 import { finJourLivraison } from './dates-stock'
 import { quantitesReservees, stockCommandable } from './reservations-boutique'
@@ -62,11 +63,13 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
     articles.push({ type: 'recolte', id: String(r.id), nom: `${r.espece.nom || r.especeId}${r.culture?.variete?.nom ? ` · ${r.culture.variete.nom}` : ''}`, categorie: 'Récoltes maraîchères', disponible: dispo, unite: r.unite || 'kg', prixTTC: prix, tauxTVA: 5.5, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), href: '/maraichage/recoltes', avertissements: avertissementsLegumes.get(r.id) })
   }
   const avertissementsFruits = await chargerAvertissementsDarFruits(db, userId, fruits, { le: maintenant })
+  // Taux proposé sur un bon : le taux réduit du territoire, comme la vente directe.
+  const tauxFruits = await tauxFruitsVerger(db, userId)
   for (const r of fruits) {
     const dispo = disponibleCommercial(r)
     if (dispo <= 0 || indisponibiliteLotVerger(r, maintenant)) continue
     const origine = cibleDe(r)
-    articles.push({ type: 'fruit', id: String(r.id), nom: `${origine.espece || 'Fruits'} · ${origine.nom}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: 5.5, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), ...(r.numLot ? { numLot: r.numLot } : {}), href: origine.href, groupe: libelleFruits(origine), avertissements: avertissementsFruits.get(r.id) })
+    articles.push({ type: 'fruit', id: String(r.id), nom: `${origine.espece || 'Fruits'} · ${origine.nom}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: tauxFruits, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), ...(r.numLot ? { numLot: r.numLot } : {}), href: origine.href, groupe: libelleFruits(origine), avertissements: avertissementsFruits.get(r.id) })
   }
   for (const b of bois) {
     const q = quantiteBois(b); const dispo = b.stockDisponibleCommercial ?? q.quantite

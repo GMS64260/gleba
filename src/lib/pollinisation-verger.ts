@@ -23,7 +23,7 @@ import {
 } from '@/lib/verger/compatibilite-floraison'
 import { choisirVarieteArbre, whereVarietesCandidates } from '@/lib/verger/variete-arbre'
 import { TYPES_ARBRE_FRUITIERS } from '@/lib/verger/types-arbre'
-import { normalizeReferentielKey } from '@/lib/normalize'
+import { normalizeReferentielKey, normalizeVarieteName } from '@/lib/normalize'
 
 /**
  * QA cmsoeyth0 — règles d'exclusion d'un pollinisateur, partagées entre la
@@ -41,10 +41,14 @@ export function raisonExclusionPollinisateur(params: {
   varietePollinisateur: string | null
   ploidiePollinisateur?: string | null
 }): 'meme_variete' | 'triploide' | null {
+  // Deux saisies du même nom sont la même variété, quelle que soit la casse :
+  // « Belle des Cimes » et « BELLE DES CIMES » levaient l'alerte et autorisaient
+  // l'association (revue du 2026-12-31). Un identifiant résolu passe par la même
+  // normalisation, sans effet sur lui.
   if (
     params.varietePollinise &&
     params.varietePollinisateur &&
-    params.varietePollinise === params.varietePollinisateur
+    normalizeVarieteName(params.varietePollinise) === normalizeVarieteName(params.varietePollinisateur)
   ) {
     return 'meme_variete'
   }
@@ -218,7 +222,7 @@ export async function computePollinisationVerger(userId: string) {
     const candidats: Array<{ id: number; nom: string; espece: string | null; variete: string | null; raison: string; certitude: 'verifiee' | 'presumee' }> = []
     for (const b of arbres) {
       if (b.id === a.id) continue
-      if (b.espece !== a.espece) continue
+      if (!b.espece || normalizeReferentielKey(b.espece) !== normalizeReferentielKey(a.espece)) continue
       const vb = varieteMap.get(b.id) ?? null
       // même clone ou triploïde (pollen stérile) — règle partagée avec la
       // garde serveur de POST /api/arbres/pollinisation (QA cmsoeyth0)
@@ -290,14 +294,15 @@ export async function computePollinisationVerger(userId: string) {
   const especesAnemo = new Map<string, Set<string>>() // espece → set(variete)
   for (const a of arbres) {
     if (!estAnemophile(a) || !a.espece) continue
-    if (!especesAnemo.has(a.espece)) especesAnemo.set(a.espece, new Set())
-    if (a.variete) especesAnemo.get(a.espece)!.add(a.variete)
+    const espece = normalizeReferentielKey(a.espece)
+    if (!especesAnemo.has(espece)) especesAnemo.set(espece, new Set())
+    if (a.variete) especesAnemo.get(espece)!.add(normalizeVarieteName(a.variete))
   }
   const alertesAnemophiles = arbres
     .filter((a) => estAnemophile(a))
     .filter((a) => {
       if (!a.espece) return false
-      const varietes = especesAnemo.get(a.espece)
+      const varietes = especesAnemo.get(normalizeReferentielKey(a.espece))
       return !varietes || varietes.size < 2
     })
     .map((a) => ({

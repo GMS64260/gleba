@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 /** FB-3MFE88 : nombres d'une campagne refusés s'ils sont négatifs, à la création comme à la correction. */
 const m = vi.hoisted(() => {
@@ -11,11 +11,21 @@ const m = vi.hoisted(() => {
   }
   const observationCampagne = { findMany: vi.fn(async () => [] as object[]), update: vi.fn(async () => ({})) }
   const ligneCampagne = { findMany: vi.fn(async () => [] as object[]) }
-  return { campagnePlantation, observationCampagne, ligneCampagne }
+  // Fiches et lots nés de la campagne, relus quand sa date réelle change (revue du 2026-12-31).
+  const redater = () => vi.fn<(a: { where: object; data: object }) => Promise<{ count: number }>>(async () => ({ count: 0 }))
+  const arbre = { findMany: vi.fn(async () => [] as object[]), updateMany: redater() }
+  const lotArbres = { findMany: vi.fn(async () => [] as object[]), updateMany: redater() }
+  const etapeCampagne = { findMany: vi.fn(async () => [] as object[]), update: vi.fn(async () => ({})) }
+  const premiere = { findFirst: vi.fn(async () => null as unknown) }
+  return { existante, campagnePlantation, observationCampagne, ligneCampagne, arbre, lotArbres, etapeCampagne, premiere }
 })
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: vi.fn(async () => ({ error: null, session: { user: { id: "u1" } } })) }))
 vi.mock("@/lib/prisma", () => {
-  const db = { campagnePlantation: m.campagnePlantation, observationCampagne: m.observationCampagne, ligneCampagne: m.ligneCampagne }
+  const db = {
+    campagnePlantation: m.campagnePlantation, observationCampagne: m.observationCampagne, ligneCampagne: m.ligneCampagne,
+    arbre: m.arbre, lotArbres: m.lotArbres, etapeCampagne: m.etapeCampagne, $queryRaw: vi.fn(async () => []),
+    recolteArbre: m.premiere, productionBois: { findFirst: vi.fn(async () => null) }, greffe: { findFirst: vi.fn(async () => null) }, mouvementLotArbres: { findFirst: vi.fn(async () => null) },
+  }
   return { default: { ...db, $transaction: async (fn: (t: typeof db) => unknown) => fn(db) } }
 })
 vi.mock("@/lib/auto-compta", () => ({ createDepenseFromCampagnePlantation: vi.fn(), deleteAutoEntry: vi.fn() }))
@@ -89,5 +99,103 @@ describe("champs fruitiers hors du verger", () => {
     expect(ecrits[0]).toMatchObject({ typePlant: null, conduite: null, porteGreffeId: null })
     expect([ecrits[1].typePlant, ecrits[1].conduite]).toEqual([undefined, undefined])
     expect([ecrits[2].typePlant, ecrits[2].conduite]).toEqual([undefined, "Gobelet"])
+  })
+})
+
+/**
+ * Revue du verger du 2026-12-31 (PLAN) : la date réelle d'une campagne changeait
+ * sans que ses arbres et ses lots, datés à leur création, en sachent rien.
+ */
+describe("date réelle d'une campagne et fiches qui en sont nées (PLAN)", () => {
+  const mars = new Date("2026-03-10T00:00:00Z")
+  const nes = [{ id: 1, nom: "Pommier 1", datePlantation: mars, dateSuppression: null }, { id: 2, nom: "Pommier 2", datePlantation: mars, dateSuppression: null }]
+  // Rattaché à la main : il a sa propre date, et des récoltes bien avant la campagne.
+  const rattache = { id: 3, nom: "Vieux pommier", datePlantation: new Date("2019-04-12T00:00:00Z"), dateSuppression: null }
+  const plantee = (date: Date | null) => m.campagnePlantation.findFirst.mockResolvedValue({ ...m.existante, nombrePlants: 3, statut: "plantation", datePlantationReelle: date } as never)
+  beforeEach(() => {
+    vi.clearAllMocks()
+    plantee(mars)
+    m.arbre.findMany.mockResolvedValue([...nes, rattache])
+    m.lotArbres.findMany.mockResolvedValue([{ id: 9, nom: "Rang B", datePlantation: mars, closLe: null }])
+    m.premiere.findFirst.mockResolvedValue(null)
+  })
+  afterAll(() => {
+    m.campagnePlantation.findFirst.mockResolvedValue(m.existante)
+    m.arbre.findMany.mockResolvedValue([]); m.lotArbres.findMany.mockResolvedValue([]); m.premiere.findFirst.mockResolvedValue(null)
+  })
+  const recolte = (jour: string) => m.premiere.findFirst.mockResolvedValue({ date: new Date(`${jour}T00:00:00Z`), arbre: { id: 1, nom: "Pommier 1" }, lotArbres: null })
+
+  it("n'écrit rien sans réponse, et nomme les fiches plantées avec la campagne, pas l'arbre rattaché", async () => {
+    const res = await put({ datePlantationReelle: "2026-03-20" })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({
+      code: "FICHES_LIEES", champ: "datePlantation", fichesLiees: 3, datesFichesLiees: ["2026-03-10"], nomsFichesLiees: ["Rang B", "Pommier 1", "Pommier 2"],
+    })
+    expect(m.campagnePlantation.update).not.toHaveBeenCalled()
+    expect(m.arbre.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("« suivre » redate les fiches plantées avec la campagne, et elles seules", async () => {
+    expect((await put({ datePlantationReelle: "2026-03-20", fichesLiees: "suivre" })).status).toBe(200)
+    const date = new Date("2026-03-20T00:00:00.000Z")
+    expect(m.arbre.updateMany.mock.calls[0][0]).toMatchObject({ where: { userId: "u1", id: { in: [1, 2] } }, data: { datePlantation: date } })
+    expect(m.lotArbres.updateMany.mock.calls[0][0]).toMatchObject({ where: { userId: "u1", id: { in: [9] } }, data: { datePlantation: date } })
+  })
+
+  it("« garder » change la campagne et laisse les fiches", async () => {
+    expect((await put({ datePlantationReelle: "2026-03-20", fichesLiees: "garder" })).status).toBe(200)
+    expect(m.arbre.updateMany).not.toHaveBeenCalled()
+    expect(m.lotArbres.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("refuse, quel que soit le choix, une date postérieure à une récolte d'une fiche plantée avec elle", async () => {
+    recolte("2026-09-10")
+    for (const fichesLiees of ["suivre", "garder", undefined]) {
+      const res = await put({ datePlantationReelle: "2026-10-01", fichesLiees })
+      expect(res.status).toBe(409)
+      expect(await res.json()).toMatchObject({ champ: "datePlantation", error: expect.stringContaining("10/09/2026") })
+    }
+    expect(m.campagnePlantation.update).not.toHaveBeenCalled()
+  })
+
+  it("un arbre rattaché plus ancien, déjà récolté, ne bloque ni ne se redate", async () => {
+    m.arbre.findMany.mockResolvedValue([rattache]); m.lotArbres.findMany.mockResolvedValue([])
+    recolte("2024-09-10")
+    expect((await put({ datePlantationReelle: "2026-03-11" })).status).toBe(200)
+    expect(m.premiere.findFirst).not.toHaveBeenCalled()
+    expect(m.arbre.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("étape rouverte, date perdue : recochée au jour de ses fiches, la campagne ne demande rien", async () => {
+    plantee(null)
+    recolte("2024-09-10")
+    expect((await put({ datePlantationReelle: "2026-03-10" })).status).toBe(200)
+    expect(m.arbre.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("étape rouverte, autre jour : la question est posée, « garder » reste permis, « suivre » pas après une récolte", async () => {
+    plantee(null)
+    recolte("2026-09-10")
+    expect(await (await put({ datePlantationReelle: "2026-11-05" })).json()).toMatchObject({ code: "FICHES_LIEES", fichesLiees: 3 })
+    const suivre = await put({ datePlantationReelle: "2026-11-05", fichesLiees: "suivre" })
+    expect(suivre.status).toBe(409)
+    expect((await suivre.json()).error).toContain("10/09/2026")
+    expect((await put({ datePlantationReelle: "2026-11-05", fichesLiees: "garder" })).status).toBe(200)
+    expect(m.arbre.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("« suivre » ne plante pas une fiche après son retrait", async () => {
+    m.arbre.findMany.mockResolvedValue([{ ...nes[0], dateSuppression: new Date("2026-03-15T00:00:00Z") }, nes[1]])
+    const res = await put({ datePlantationReelle: "2026-03-20", fichesLiees: "suivre" })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toContain("n’est plus au verger depuis le 15/03/2026")
+    expect(m.arbre.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("le statut suit la plantation quand il n'est pas donné", async () => {
+    m.campagnePlantation.findFirst.mockResolvedValue({ ...m.existante, nombrePlants: 3, statut: "planifiee", datePlantationReelle: null } as never)
+    m.arbre.findMany.mockResolvedValue([]); m.lotArbres.findMany.mockResolvedValue([])
+    expect((await put({ datePlantationReelle: "2026-03-10" })).status).toBe(200)
+    expect(m.campagnePlantation.update.mock.calls[0][0].data).toMatchObject({ statut: "plantation" })
   })
 })

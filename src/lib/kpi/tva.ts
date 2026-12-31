@@ -34,7 +34,7 @@ import { chargerSuiviDesSources, cleSource } from '@/lib/comptabilite/suivi-ecri
 import { REGIME_A_L_ENCAISSEMENT, tvaALEncaissement, tvaExigible, type LigneTaxe, type PieceATaxer } from '@/lib/comptabilite/tva-encaissement'
 import { lireHistoriqueOption, optionDebitsAu } from '@/lib/comptabilite/option-debits'
 import { chargerHistoriqueRegimeTva, collecteTvaAu, jourParisIso, periodesEntre, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
-import { chargerVentesExonerees } from '@/lib/comptabilite/tva-vente'
+import { chargerTauxEcritsFruits, chargerVentesExonerees, tauxFruitsVerger } from '@/lib/comptabilite/tva-vente'
 import { chargerVentesRendues } from '@/lib/comptabilite/ventes-rendues'
 import { tauxDepensePresume } from '@/lib/comptabilite/ecriture-derivee'
 import { estMaterielImmobilise } from '@/lib/comptabilite/plan-comptable-agricole'
@@ -340,9 +340,12 @@ export async function computeTvaPeriode(
     const ttc = r.prixTotal || r.quantite * (r.prixKg || 0)
     if (ttc > 0) addBrute('recoltesPotager', 'recolte', r.id, exonerees.has(cleSource('recolte', r.id)) ? 0 : 5.5, ttc, r.dateVente ?? r.date)
   }
+  // Taux de l'écriture de la vente ; à défaut, le taux réduit du territoire (2,1 % en Guadeloupe, en Martinique et à La Réunion).
+  const tauxFruits = await tauxFruitsVerger(prisma, userId)
+  const tauxEcritsFruits = await chargerTauxEcritsFruits(prisma, userId, recoltesArbres.map((r) => r.id))
   for (const r of recoltesArbres) {
     const ttc = montantVenteFruit(r)
-    if (ttc > 0) addBrute('recoltesArbres', 'recolte_arbre', r.id, exonerees.has(cleSource('recolte_arbre', r.id)) ? 0 : 5.5, ttc, r.dateVente ?? r.date)
+    if (ttc > 0) addBrute('recoltesArbres', 'recolte_arbre', r.id, exonerees.has(cleSource('recolte_arbre', r.id)) ? 0 : tauxEcritsFruits.get(r.id) ?? tauxFruits, ttc, r.dateVente ?? r.date)
   }
   for (const b of venteBois) {
     const ttc = b.prixVente || 0

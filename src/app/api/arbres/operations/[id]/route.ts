@@ -16,9 +16,11 @@ import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { MESSAGE_COUT_NEGATIF, lireCoutOperation } from "@/lib/verger/cout-operation"
 import { effectifRealise, lireEffectifConcerne, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireTypeOperation } from "@/lib/verger/operation-label"
 import { lireMesures, MESURES_OPERATION } from "@/lib/verger/mesures"
 import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueTravail } from "@/lib/api/etat-vu"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
+import { exigerTravailSansPesee } from "@/lib/verger/recolte-operation"
 import { resoudreOperateurExploitation } from "@/lib/tracabilite/operateur-exploitation"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 import {
@@ -159,6 +161,12 @@ export async function PUT(request: NextRequest, { params }: Params) {
         include: { lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
       })
       if (!existing) return null
+      // Type normalisé et validé : absent = inchangé ; un ancien type hors
+      // liste renvoyé tel quel reste accepté.
+      const typeLu = body.type === undefined ? null : lireTypeOperation(body.type, existing.type)
+      if (typeLu && "refus" in typeLu) throw new ErreurVerger(typeLu.refus, 400, typeLu.champ)
+      const type = typeLu?.type
+      if (type !== undefined && type !== 'recolte' && existing.type === 'recolte') await exigerTravailSansPesee(tx, session!.user.id, existing.id)
       const mesures = lireMesures(body, MESURES_OPERATION, existing)
       // Fait ou redaté après l'arrachage : refusé. Solder, annoter ou décocher reste permis.
       const decochee = body.fait === false && existing.fait
@@ -185,7 +193,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         // Le nombre d'arbres traités fait partie de la localisation figée.
         jamaisFige || !etaitTraitementRealise || effectifConcerne !== existing.effectifConcerne
           ? await contexteOperationTraitement(tx, session!.user.id, {
-              type: body.type ?? existing.type,
+              type: type ?? existing.type,
               fait: body.fait ?? existing.fait,
               arbreId: existing.arbreId,
               lotArbresId: existing.lotArbresId,
@@ -197,7 +205,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const redatee = !!datePrevue && jourCivilStocke(datePrevue) !== jourCivilStocke(existing.datePrevue)
       // Une proposition datée, chiffrée, dosée ou confiée à quelqu'un est retenue.
       // Faite, « fait » l'emporte : décochée, elle redevient ce qu'elle était.
-      const apres = { ...existing, ...Object.fromEntries(Object.entries({ ...body, ...mesures, cout: lectureCout.cout, dar: delai.dar, natureProduit: delai.natureProduit }).filter(([, v]) => v !== undefined)) }
+      const apres = { ...existing, ...Object.fromEntries(Object.entries({ ...body, type, ...mesures, cout: lectureCout.cout, dar: delai.dar, natureProduit: delai.natureProduit }).filter(([, v]) => v !== undefined)) }
       const retenue = existing.aConfirmer && !apres.fait && (redatee || porteUneSaisie(apres))
       const operation = await tx.operationArbre.update({
       where: { id: operationId },
@@ -205,7 +213,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         ...(contexte ?? {}),
         effectifConcerne,
         date: body.date ? new Date(body.date) : undefined,
-        type: body.type,
+        type,
         description: body.description,
         produit: body.produit,
         dar: delai.dar,

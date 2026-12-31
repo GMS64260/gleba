@@ -17,10 +17,38 @@ export interface AvoirSurBois {
   origineToutBois: boolean
 }
 
-export function montantBoisAvoir(avoir: AvoirSurBois): number {
+/** Ventes directes du verger corrigées par avoir : le bois et les fruits. */
+export type NatureVenteVerger = 'bois' | 'fruit'
+
+/**
+ * Même règle pour les fruits (revue du 2026-12-31 : la carte « Vendu / livré »
+ * gardait 105,50 € après deux avoirs qui ramenaient la facture à zéro).
+ * `origineToutBois` se lit alors « la facture d'origine ne porte que cette nature ».
+ */
+export function montantBoisAvoir(avoir: AvoirSurBois, nature: NatureVenteVerger = 'bois'): number {
   const somme = (lignes: AvoirSurBois['lignes']) => lignes.reduce((s, l) => s + (Number(l.montantTTC) || 0), 0)
-  const liees = somme(avoir.lignes.filter((l) => l.articleStockType === 'bois'))
+  const liees = somme(avoir.lignes.filter((l) => l.articleStockType === nature))
   if (!avoir.origineToutBois) return liees
   if (avoir.lignes.length === 0) return Number(avoir.totalTTC) || 0
   return liees + somme(avoir.lignes.filter((l) => !l.articleStockType))
+}
+
+/**
+ * Avoirs répartis entre les lots d'une même facture, au prorata de leur prix
+ * de vente (au premier lot si aucun n'a de prix). Rend le montant à déduire par lot.
+ */
+export function repartirAvoirsParLot(
+  avoirs: ReadonlyArray<{ factureOrigineId: number | null; montant: number }>,
+  lots: ReadonlyArray<{ id: number; factureId: number | null; montant: number }>,
+): Map<number, number> {
+  const parLot = new Map<number, number>()
+  for (const avoir of avoirs) {
+    const concernes = lots.filter((l) => l.factureId != null && l.factureId === avoir.factureOrigineId)
+    const total = concernes.reduce((s, l) => s + (l.montant || 0), 0)
+    concernes.forEach((l, i) => {
+      const part = total > 0 ? avoir.montant * (l.montant || 0) / total : i === 0 ? avoir.montant : 0
+      parLot.set(l.id, (parLot.get(l.id) ?? 0) + part)
+    })
+  }
+  return parLot
 }

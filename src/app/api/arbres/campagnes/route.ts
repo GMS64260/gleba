@@ -15,6 +15,10 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { ETAPES_TYPES, datePrevueEtapeType, type TypeFormation } from "@/data/essences-forestieres"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
+import { createDepenseFromCampagnePlantation } from "@/lib/auto-compta"
+import { invalidateKpi } from "@/lib/kpi/cache"
+import { verrouillerReglements } from "@/lib/comptabilite/verrou-reglements"
+import { ErreurReglement } from "@/lib/comptabilite/monnaie"
 
 // GET /api/arbres/campagnes?statut=...&type=...
 export async function GET(request: NextRequest) {
@@ -107,7 +111,13 @@ async function creer(request: NextRequest) {
     for (const porteGreffeId of new Set(lignes?.flatMap((l) => (l.porteGreffeId ? [l.porteGreffeId] : [])))) {
       await verifierReferencesCampagne(prisma, uid, { porteGreffeId })
     }
-    const campagne = await prisma.campagnePlantation.create({
+    // Création, étapes et dépense du coût réel dans une seule transaction, sous
+    // le verrou des règlements : le coût accepté était perdu en silence, sans
+    // dépense (revue du 2026-12-31). Un coût sans son miroir créerait un écart
+    // entre les écrans comptables.
+    const campagne = await prisma.$transaction(async (tx) => {
+    await verrouillerReglements(tx, uid)
+    const campagne = await tx.campagnePlantation.create({
       data: {
         userId: session!.user.id,
         nom: body.nom.trim(),
@@ -132,6 +142,7 @@ async function creer(request: NextRequest) {
         pepiniere: body.pepiniere || null,
         prixUnitaire: nombres.prixUnitaire,
         budgetPrevu: nombres.budgetPrevu,
+        coutReel: nombres.coutReel,
         aidesObtenues: body.aidesObtenues || null,
         montantAides: nombres.montantAides,
         statut: body.statut || "planifiee",
@@ -156,7 +167,7 @@ async function creer(request: NextRequest) {
         // référentiel Gleba dit « Janv. → Mars ». Les étapes de taille sont
         // recalées dans la première fenêtre hivernale (15/02) qui SUIT la
         // date brute — même logique que le calendrier d'entretien par espèce.
-        await prisma.etapeCampagne.createMany({
+        await tx.etapeCampagne.createMany({
           data: etapesTypes.map((e, idx) => {
             return {
               userId: session!.user.id,
@@ -171,6 +182,15 @@ async function creer(request: NextRequest) {
         })
       }
     }
+    if (campagne.coutReel) {
+      await createDepenseFromCampagnePlantation(uid, {
+        id: campagne.id, nom: campagne.nom, coutReel: campagne.coutReel,
+        datePlantationReelle: campagne.datePlantationReelle, datePlantationPrevue: campagne.datePlantationPrevue, createdAt: campagne.createdAt,
+      }, tx)
+    }
+    return campagne
+    })
+    if (campagne.coutReel) invalidateKpi(uid)
 
     const result = await prisma.campagnePlantation.findUnique({
       where: { id: campagne.id },
@@ -187,6 +207,7 @@ async function creer(request: NextRequest) {
     const clos = refusExerciceClos(err)
     if (clos) return clos
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("POST /api/arbres/campagnes error:", err)
     return NextResponse.json(
       { error: "Erreur lors de la création de la campagne" },

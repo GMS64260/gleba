@@ -7,7 +7,7 @@ import { creerFacture, emetteurAu, type EmetteurSnapshot } from '@/lib/facture-u
 import { refusIdentiteClient } from '@/lib/validations/client'
 import { jourParisIso } from '@/lib/comptabilite/regime-tva-historique'
 import { formatMontantDevise } from '@/lib/format-utils'
-import { dateIsoFacture } from '@/lib/facture-regles'
+import { dateIsoFacture, formatJourPiece } from '@/lib/facture-regles'
 import { ajusterStatut, lireSuivi, verrouillerCommande } from '@/lib/commandes/livraisons'
 import { controlerMisDeCote } from '@/lib/commandes/mis-de-cote'
 import { formatQuantite } from '@/lib/recolte/quantites'
@@ -17,6 +17,8 @@ import {
   transitionDocument, verifierSourcesFacturables, type ContenuDocument,
 } from './regles'
 import { sansFactureAnnulee } from './facture-annulee'
+import { lignesAuStatutDuJour, lireEcartsStatutBio, phraseEcartsStatutBio } from './statut-lignes'
+import { exigerStockALaDate } from './solde-date'
 
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial, retournerStockCommercial } from './stock'
 
@@ -189,7 +191,7 @@ const sertUnAutreClient = (d: DocumentComplet) => !!d.commandeClient?.clientId &
  * (revue du 2026-12-19) ; `stockPromis` : d'un stock promis à la boutique ;
  * `misDeCote` : d'un lot gardé pour une autre commande.
  */
-export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean; misDeCote?: boolean } = {}): Promise<DocumentComplet> {
+export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean; misDeCote?: boolean; dateRetour?: string } = {}): Promise<DocumentComplet> {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
@@ -199,6 +201,16 @@ export async function agirSurDocument(userId: string, id: string, action: string
       throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce brouillon. Ouvrez-le avec « Modifier », vérifiez ses taux et enregistrez-le : ses montants seront recalculés. Émettez-le ensuite.')
     if (action === 'livrer' && await tvaChangee(tx, userId, d, livraison ? dateCivile(livraison) : null))
       throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce bon. Annulez-le puis dupliquez-le : le nouveau bon garde vos prix hors taxes, avec la TVA à jour' + (d.commandeClient ? ', et livre la même commande.' : '.'))
+    // Même principe pour le statut bio : un lot déclassé depuis le brouillon ne part pas sous l'ancienne mention.
+    const exigerStatutBioAJour = async () => {
+      const ecarts = await lireEcartsStatutBio(tx, userId, d.lignes)
+      if (ecarts.length) {
+        throw new ErreurCommerciale(action === 'emettre'
+          ? `Le statut bio d’un lot a changé depuis ce brouillon (${phraseEcartsStatutBio(ecarts)}). Ouvrez-le avec « Modifier » et enregistrez-le : il reprendra le statut du lot. Émettez-le ensuite.`
+          : `Le statut bio d’un lot a changé depuis ce bon (${phraseEcartsStatutBio(ecarts)}). Annulez-le puis dupliquez-le : le nouveau bon reprend le statut du lot` + (d.commandeClient ? ', et livre la même commande.' : '.'))
+      }
+    }
+    if (action === 'emettre' || action === 'livrer') await exigerStatutBioAJour()
     const data: Prisma.DocumentCommercialUpdateInput = { statut }
     // La commande avant le stock, comme à la création d'un bon : deux gestes ne s'attendent pas l'un l'autre.
     const commande = (action === 'livrer' || action === 'retourner') && d.commandeId ? await verrouillerCommande(tx, userId, d.commandeId) : null
@@ -213,9 +225,26 @@ export async function agirSurDocument(userId: string, id: string, action: string
       if (!livraison || livraison > dateIsoFacture(new Date())) throw new ErreurCommerciale('Indiquez la date réelle de livraison, aujourd’hui ou avant', 400)
       data.dateLivraison = dateCivile(livraison)
       await controlerMisDeCote(tx, userId, d.lignes, { sauf: d.commandeId, confirme: confirmations.misDeCote })
+      // Bon antidaté : le lot doit couvrir la quantité à cette date et depuis, pas seulement aujourd'hui.
+      await verrouillerStocksDesLignes(tx, userId, d.lignes.filter((l) => l.articleStockType || l.articleStockId))
+      // Relu sous le verrou des lots : un déclassement validé entre les deux lectures ne part pas en AB.
+      await exigerStatutBioAJour()
+      await exigerStockALaDate(tx, userId, d.lignes, dateCivile(livraison))
       await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     }
-    if (action === 'retourner') await retournerStockCommercial(tx, userId, { documentId: d.id })
+    if (action === 'retourner') {
+      await retournerStockCommercial(tx, userId, { documentId: d.id })
+      // Retour d'un autre jour qu'aujourd'hui (bon saisi par erreur, marchandise
+      // revenue la semaine passée) : ses mouvements portent ce jour-là. Daté du
+      // jour de saisie, il interdisait de refaire le bon à sa vraie date (revue
+      // du 2026-12-31, RETOUR).
+      const jourRetour = confirmations.dateRetour, aujourdhui = dateIsoFacture(new Date())
+      if (jourRetour && jourRetour !== aujourdhui) {
+        if (jourRetour > aujourdhui) throw new ErreurCommerciale('Indiquez la date réelle du retour, aujourd’hui ou avant', 400)
+        if (d.dateLivraison && jourRetour < dateIsoFacture(d.dateLivraison)) throw new ErreurCommerciale(`Ce bon a été livré le ${formatJourPiece(d.dateLivraison)} : son retour ne peut pas le précéder.`, 400)
+        await tx.mouvementStockCommercial.updateMany({ where: { userId, documentId: d.id, origineRetourId: { not: null } }, data: { date: dateCivile(jourRetour) } })
+      }
+    }
     if (action === 'livrer' && sertUnAutreClient(d)) {
       data.commandeClient = { disconnect: true }
       await tx.commandeClient.updateMany({ where: { userId, bonId: id }, data: { bonId: null } })
@@ -247,6 +276,8 @@ export async function convertirEnLivraison(userId: string, id: string) {
     if (d.bonLivraison) return lire(tx, userId, d.bonLivraison.id)
     if (d.type !== 'devis' || d.statut !== 'accepte' || d.factureId || d.categorieOperation !== 'biens') throw new ErreurCommerciale('Choisissez un devis de biens accepté et non facturé')
     if (await tvaChangee(tx, userId, d)) throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce devis. Dupliquez-le pour proposer les montants à jour.')
+    const ecartsBio = await lireEcartsStatutBio(tx, userId, d.lignes)
+    if (ecartsBio.length) throw new ErreurCommerciale(`Le statut bio d’un lot a changé depuis ce devis (${phraseEcartsStatutBio(ecartsBio)}). Dupliquez-le : le nouveau devis reprend le statut du lot.`)
     const numero = await numeroDocument(tx, userId, 'livraison')
     return tx.documentCommercial.create({ data: {
       userId, cleCreation: randomUUID(), numero, type: 'livraison', statut: 'emis', devisOrigineId: d.id,
@@ -329,17 +360,24 @@ export async function facturerDocuments(userId: string, ids: string[], echeance:
     if (!client) throw new ErreurCommerciale('La fiche de ce client n’existe plus. Créez la facture depuis « Nouvelle facture ».')
     const aJour = documentsALaTvaDuJour(docs, fiscaliteActuelle(emetteur, client), confirmations)
     docs = aJour.docs
-    const lignes = docs.flatMap((d) => d.lignes.map((l) => ({
+    const lignesDesDocuments = docs.flatMap((d) => d.lignes.map((l) => ({
       description: `${d.numero}${d.dateLivraison ? ` du ${dateIsoFacture(d.dateLivraison)}` : ''} : ${l.description}`,
       quantite: l.quantite, unite: l.unite, prixUnitaire: l.prixUnitaire, tauxTVA: l.tauxTVA,
       montantHT: l.montantHT, montantTVA: l.montantTVA, montantTTC: l.montantTTC, statutBio: l.statutBio, articleStockType: l.articleStockType, articleStockId: l.articleStockId,
     })))
+    // Un lot déclassé après la livraison : le bon reste, la facture porte le statut du lot et le dit.
+    // Un devis facturé directement n'a rien livré : il se juge plus bas, sous le verrou des lots.
+    const auStatutDuJour = premier.type === 'devis' ? { lignes: lignesDesDocuments, trace: '' } : await lignesAuStatutDuJour(tx, userId, lignesDesDocuments)
+    const lignes = auStatutDuJour.lignes
     if (lignes.length > 300) throw new ErreurCommerciale('Regroupez moins de bons : 300 lignes au plus par facture', 400)
-    const notes = [aJour.trace, ...docs.map((d) => [d.numero, d.adresseLivraison ? `Livraison : ${d.adresseLivraison}` : '', d.notes].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n')
+    const notes = [aJour.trace, auStatutDuJour.trace, ...docs.map((d) => [d.numero, d.adresseLivraison ? `Livraison : ${d.adresseLivraison}` : '', d.notes].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n')
     // Seules les conditions saisies comptent : le numéro ajouté devant bloquait un bon livré, déjà seul (revue du 2026-12-27).
     if (docs.length > 1 && docs.reduce((n, d) => n + (d.notes?.length ?? 0), 0) > 5000) throw new ErreurCommerciale('Les conditions de ces bons dépassent 5 000 caractères ensemble. Facturez-les séparément.', 400)
     if (premier.type === 'devis') {
       await verrouillerStocksDesLignes(tx, userId, lignes)
+      // Même refus qu'à la conversion en bon : le client a accepté ce statut, et rien n'est encore livré.
+      const ecartsBio = await lireEcartsStatutBio(tx, userId, lignes)
+      if (ecartsBio.length) throw new ErreurCommerciale(`Le statut bio d’un lot a changé depuis ce devis (${phraseEcartsStatutBio(ecartsBio)}). Dupliquez-le : le nouveau devis reprend le statut du lot.`)
       await controlerMisDeCote(tx, userId, lignes, { confirme: confirmations.misDeCote })
     }
     const facture = await creerFacture(tx, {

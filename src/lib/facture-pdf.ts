@@ -10,7 +10,7 @@ import type { EncaissementFacture } from "@/lib/comptabilite/encaissement-factur
 import { sansEspaceFine, symboleDevise } from "@/lib/format-utils"
 import { formatSiren, formatSiret } from "@/lib/siret"
 import { acheteurDeFacture } from "@/lib/comptabilite/rattachement-client"
-import { labelMentionAB, mentionABFacture } from "@/lib/statut-bio"
+import { labelMentionAB, ligneJugeeBio, mentionABFacture } from "@/lib/statut-bio"
 import { getTerritoire, identifiantLegalAffichage } from "@/lib/territoires"
 
 /**
@@ -364,7 +364,8 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
   // ============================================================
   // MENTION AB (PROMPT 12)
   // ============================================================
-  const mention = mentionABFacture(facture.lignes.map((l) => l.statutBio))
+  // Lignes de marchandise seulement : des frais de port sans statut ne rendent pas mixte une facture AB.
+  const mention = mentionABFacture(facture.lignes.filter(ligneJugeeBio).map((l) => l.statutBio))
   const mentionLabel = labelMentionAB(mention)
   if (mentionLabel) {
     reserver(30)

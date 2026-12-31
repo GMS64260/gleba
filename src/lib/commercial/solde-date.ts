@@ -1,0 +1,93 @@
+/**
+ * Solde d'un lot à une date passée.
+ *
+ * Le stock d'un lot est son reste d'aujourd'hui : livrer un bon daté du 24
+ * septembre ne regardait que lui. Un retour enregistré le 31 décembre rendait
+ * donc possible une livraison au 24 septembre, et le journal reconstitué du lot
+ * passait à −6 kg entre les deux dates (revue du 2026-12-31).
+ *
+ * Le calcul se fait à rebours depuis le reste d'aujourd'hui, sans relire la
+ * production : le solde à la fin d'un jour est le reste d'aujourd'hui plus les
+ * mouvements datés après lui (une sortie est positive, un retour négatif).
+ */
+import type { Prisma } from '@prisma/client'
+import { dateIsoFacture, formatJourPiece } from '@/lib/facture-regles'
+import { formatNombre } from '@/lib/format-utils'
+import { quantiteBois } from './stock-types'
+import { ErreurCommerciale } from './regles'
+
+type Tx = Prisma.TransactionClient
+
+export interface MouvementDate { quantite: number; date: Date | string }
+
+/**
+ * Le plus petit solde d'un lot, de la fin du jour `jour` (« AAAA-MM-JJ ») à
+ * aujourd'hui, et le premier jour où il est atteint. PUR.
+ */
+export function soldeMinimalDepuis(stockCourant: number, mouvements: readonly MouvementDate[], jour: string): { quantite: number; jour: string } {
+  const parJour = new Map<string, number>()
+  for (const m of mouvements) {
+    const j = dateIsoFacture(m.date)
+    parJour.set(j, (parJour.get(j) ?? 0) + m.quantite)
+  }
+  const jours = [...parJour.keys()].sort()
+  // Le solde à la fin d'un jour ; après le dernier mouvement, c'est le reste d'aujourd'hui.
+  let minimum = { quantite: Infinity, jour }
+  for (const k of [jour, ...jours.filter((j) => j > jour)]) {
+    const solde = stockCourant + jours.filter((j) => j > k).reduce((s, j) => s + parJour.get(j)!, 0)
+    if (solde < minimum.quantite) minimum = { quantite: solde, jour: k }
+  }
+  return { quantite: Math.round(minimum.quantite * 1e6) / 1e6, jour: minimum.jour }
+}
+
+/**
+ * Ce qu'un lot peut encore livrer à la date `jour` : le plus petit de ses
+ * soldes, de ce jour à aujourd'hui. PUR. Sans retour postérieur, c'est le
+ * reste d'aujourd'hui.
+ */
+export function disponibleDepuis(stockCourant: number, mouvements: readonly MouvementDate[], jour: string): number {
+  return soldeMinimalDepuis(stockCourant, mouvements, jour).quantite
+}
+
+interface LigneLivree { description: string; quantite: number; unite: string; articleStockType?: string | null; articleStockId?: string | null }
+
+const COLONNE = { fruit: 'fruitId', bois: 'boisId', transforme: 'lotTransformeId' } as const
+type TypeDate = keyof typeof COLONNE
+
+/**
+ * Livraison antidatée : chaque lot du verger doit couvrir la quantité à la
+ * date du bon et à chaque date suivante. À appeler sous le verrou des lots,
+ * avant la sortie de stock. Une livraison du jour n'a rien à vérifier de plus.
+ */
+export async function exigerStockALaDate(tx: Tx, userId: string, lignes: readonly LigneLivree[], livraison: Date, maintenant = new Date()) {
+  const jour = dateIsoFacture(livraison)
+  if (jour >= dateIsoFacture(maintenant)) return
+  // Plusieurs lignes du même lot se jugent ensemble.
+  const demandes = new Map<string, { type: TypeDate; id: number; quantite: number; description: string; unite: string }>()
+  for (const l of lignes) {
+    if (!l.articleStockId || !l.articleStockType || !(l.articleStockType in COLONNE)) continue
+    const id = Number(l.articleStockId)
+    if (!Number.isInteger(id)) continue
+    const cle = `${l.articleStockType}:${id}`, deja = demandes.get(cle)
+    demandes.set(cle, { type: l.articleStockType as TypeDate, id, quantite: (deja?.quantite ?? 0) + l.quantite, description: deja?.description ?? l.description, unite: l.unite })
+  }
+  for (const d of demandes.values()) {
+    const courant = d.type === 'fruit'
+      ? await tx.recolteArbre.findFirst({ where: { id: d.id, userId }, select: { quantite: true, stockDisponibleCommercial: true } }).then((r) => r && (r.stockDisponibleCommercial ?? r.quantite))
+      : d.type === 'bois'
+        ? await tx.productionBois.findFirst({ where: { id: d.id, userId } }).then((b) => b && (b.stockDisponibleCommercial ?? quantiteBois(b).quantite))
+        : await tx.lotTransforme.findFirst({ where: { id: d.id, userId }, select: { stockDisponibleCommercial: true } }).then((t) => t && t.stockDisponibleCommercial)
+    // Lot introuvable : la sortie de stock le dira avec son propre message.
+    if (courant == null) continue
+    const mouvements = await tx.mouvementStockCommercial.findMany({ where: { userId, [COLONNE[d.type]]: d.id }, select: { quantite: true, date: true } })
+    const minimal = soldeMinimalDepuis(courant, mouvements, jour)
+    if (d.quantite > minimal.quantite + 1e-6) {
+      // Le jour où le lot manquerait, pas forcément celui du bon : 10 kg le 15, 1 kg en novembre.
+      const quand = minimal.jour !== jour ? `le ${formatJourPiece(minimal.jour)}` : 'ce jour-là'
+      throw new ErreurCommerciale(
+        `Stock insuffisant pour livrer « ${d.description} » le ${formatJourPiece(livraison)} : ${formatNombre(d.quantite, 3)} ${d.unite} demandé(s), et le lot n’en avait que ${formatNombre(Math.max(0, minimal.quantite), 3)} ${quand}. `
+          + 'Le stock d’aujourd’hui lui est revenu ensuite, par un retour ou une correction. Indiquez la date réelle de cette livraison ; si le retour a eu lieu plus tôt qu’enregistré, c’est sa date qui est à reprendre (« Retour en stock » la demande).',
+      )
+    }
+  }
+}

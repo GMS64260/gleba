@@ -121,6 +121,8 @@ const Tabs = React.forwardRef<
     const currentParams = new URLSearchParams(window.location.search)
     const hasExplicitDeepLink = Array.from(currentParams.values()).some((requested) => allowedValues.includes(requested))
     if (hasExplicitDeepLink) return
+    // Un fragment qui nomme un onglet (`/verger/12#recoltes`) est aussi un lien profond.
+    if (allowedValues.includes(window.location.hash.slice(1))) return
     // Stockage refusé (navigation privée, quota) : l'écran reste utilisable.
     let stored: string | null = null
     try { stored = window.localStorage.getItem(storageKey) } catch { return }
@@ -141,6 +143,7 @@ const Tabs = React.forwardRef<
       // Un onglet imposé par l'adresse (lien de recherche, de notification) ne
       // remplace pas la préférence : seul un choix fait dans l'écran la change.
       if (Array.from(new URLSearchParams(window.location.search).values()).includes(value)) return
+      if (window.location.hash.slice(1) === value) return
       // Dans un effet, une erreur de stockage démonterait l'écran : elle est ignorée.
       try { window.localStorage.setItem(storageKey, value) } catch { /* préférence non mémorisée */ }
     }

@@ -14,6 +14,8 @@ import { SelectNatif } from "@/components/ui/select-natif"
 import { formatJourPiece } from "@/lib/facture-regles"
 import { detailArbre, libelleArbreChoix, type ArbreChoix } from "@/lib/verger/choix-arbre"
 import { cibleDe, nombreArbres, valeurCible, type LigneCiblee, type LotCible } from "@/lib/verger/cible"
+import { effectifAu, type MouvementLotDate } from "@/lib/verger/mouvements-lot"
+import { jourCivilStocke } from "@/lib/jour-civil"
 import type { PeriodeRecolteVariete } from "@/lib/verger/saison-recolte-arbre"
 
 export interface LotArbresChoix extends LotCible {
@@ -23,7 +25,12 @@ export interface LotArbresChoix extends LotCible {
   closLe?: string | null
   /** Période de récolte de la variété (référentiel), servie par GET /api/arbres/lots. */
   periodeRecolteVariete?: PeriodeRecolteVariete | null
+  /** Journal du lot, daté : l'effectif d'un jour passé s'en déduit. */
+  mouvements?: MouvementLotDate[]
 }
+
+/** Arbres du lot au jour « AAAA-MM-JJ » d'une récolte ; sans jour, l'effectif d'aujourd'hui. */
+export const effectifLotAu = (lot: LotArbresChoix, jour?: string | null) => effectifAu(lot.effectif, lot.mouvements ?? [], jour || null)
 
 export const varieteDe = (l: { espece?: string | null; variete?: string | null }) => [l.espece, l.variete].filter(Boolean).join(" ")
 export const valeurLot = (lot: { id: number }) => valeurCible({ arbreId: null, lotArbresId: lot.id })
@@ -36,20 +43,26 @@ export async function lireLotsArbres(res: Response): Promise<LotArbresChoix[] | 
   return Array.isArray(lots) ? lots : []
 }
 
-/** Lots proposés à la saisie : ceux en place, et celui que la fiche porte déjà. */
-export const lotsProposes = (lots: readonly LotArbresChoix[], valeur: string, avecClos = false) =>
-  lots.filter((l) => avecClos || !l.closLe || valeurLot(l) === valeur)
+/**
+ * Lots proposés à la saisie : ceux en place, et celui que la fiche porte déjà.
+ * Avec le jour d'une récolte, un lot clos ensuite reste proposé : la récolte
+ * d'avant l'arrachage se saisit encore.
+ */
+export const lotsProposes = (lots: readonly LotArbresChoix[], valeur: string, avecClos = false, jour?: string | null) =>
+  lots.filter((l) => avecClos || !l.closLe || valeurLot(l) === valeur || (!!jour && (jourCivilStocke(l.closLe) ?? "") >= jour))
 
 /** Options d'un <select> natif : les lots d'abord, chacun avec son effectif et sa parcelle. */
-export function OptionsCibles({ arbres, lots: tous, valeur, avecClos }: {
+export function OptionsCibles({ arbres, lots: tous, valeur, avecClos, jour }: {
   arbres: readonly ArbreChoix[]
   lots: readonly LotArbresChoix[]
   /** Valeur de la liste : un lot clos déjà choisi reste affiché. */
   valeur: string
   /** Le bois se débite souvent après l'arrachage : les lots clos y restent proposés. */
   avecClos?: boolean
+  /** Jour de la récolte saisie : effectif de ce jour-là, lots encore en place ce jour-là. */
+  jour?: string | null
 }) {
-  const lots = lotsProposes(tous, valeur, avecClos)
+  const lots = lotsProposes(tous, valeur, avecClos, jour)
   const options = arbres.map((a) => (
     <option key={a.id} value={String(a.id)}>
       {libelleArbreChoix(a)}
@@ -61,7 +74,7 @@ export function OptionsCibles({ arbres, lots: tous, valeur, avecClos }: {
       <optgroup label="Lots d’arbres">
         {lots.map((l) => (
           <option key={l.id} value={valeurLot(l)}>
-            {`${l.nom} : ${nombreArbres(l.effectif)}, ${varieteDe(l)}, ${l.parcelleGeo.nom}${l.closLe ? `, clos le ${formatJourPiece(l.closLe)}` : ""}`}
+            {`${l.nom} : ${nombreArbres(effectifLotAu(l, jour))}, ${varieteDe(l)}, ${l.parcelleGeo.nom}${l.closLe ? `, clos le ${formatJourPiece(l.closLe)}` : ""}`}
           </option>
         ))}
       </optgroup>
@@ -107,8 +120,10 @@ export function ChampCible({ id, arbres, lots, valeur, onChange, enregistree }: 
 }
 
 /** Lot choisi : ce qu'il est, et combien de ses arbres sont concernés ce jour-là. */
-export function PrecisionLot({ lot, valeur, dejaNote, onChange, aide }: {
+export function PrecisionLot({ lot, valeur, dejaNote, onChange, aide, effectif = lot.effectif }: {
   lot: LotArbresChoix
+  /** Effectif du lot au jour saisi, s'il diffère de celui d'aujourd'hui (`effectifLotAu`). */
+  effectif?: number
   /** `null` : rien de saisi, tout le lot. */
   valeur: string | null
   /** En modification : noté avant que le lot perde des arbres, il reste accepté tel quel. */
@@ -122,9 +137,9 @@ export function PrecisionLot({ lot, valeur, dejaNote, onChange, aide }: {
     <div>
       <Label htmlFor={id}>Arbres concernés</Label>
       <div className="mt-1.5 flex items-center gap-3">
-        <ChampNombre entier id={id} name="effectifConcerne" required min="1" max={String(dejaNote != null && valeur === String(dejaNote) ? Math.max(dejaNote, lot.effectif) : lot.effectif)} step="1" className="w-24" value={valeur ?? String(lot.effectif)} onChange={(e) => onChange(e.target.value)} aria-describedby={`${id}-aide`} />
+        <ChampNombre entier id={id} name="effectifConcerne" required min="1" max={String(dejaNote != null && valeur === String(dejaNote) ? Math.max(dejaNote, effectif) : effectif)} step="1" className="w-24" value={valeur ?? String(effectif)} onChange={(e) => onChange(e.target.value)} aria-describedby={`${id}-aide`} />
         <span className="min-w-0 text-sm">
-          sur {nombreArbres(lot.effectif)}, {varieteDe(lot)}, {lot.parcelleGeo.nom}
+          sur {nombreArbres(effectif)}{effectif !== lot.effectif ? " ce jour-là" : ""}, {varieteDe(lot)}, {lot.parcelleGeo.nom}
         </span>
       </div>
       <p id={`${id}-aide`} className="mt-1.5 text-xs text-muted-foreground">{aide}</p>

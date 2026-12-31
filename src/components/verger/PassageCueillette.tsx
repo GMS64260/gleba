@@ -109,7 +109,7 @@ export function PassageCueillette() {
       {!!erreur && <EchecChargement message="La liste de passage n’a pas pu être chargée." onReessayer={() => void recharger()} />}
       {jour && !p && !erreur && <Skeleton className="h-48 w-full" />}
       {p && (parcelles.length === 0 ? (
-        <Card><CardContent className="p-6 text-sm text-muted-foreground">Aucun arbre fruitier en place. Ajoutez vos arbres ou vos lots dans <Link href="/verger?tab=arbres" className="text-primary underline">Verger, Arbres</Link>.</CardContent></Card>
+        <Card><CardContent className="p-6 text-sm text-muted-foreground">Aucun arbre fruitier en place ce jour-là. Ajoutez vos arbres ou vos lots dans <Link href="/verger?tab=arbres" className="text-primary underline">Verger, Arbres</Link>, ou choisissez un jour après leur plantation.</CardContent></Card>
       ) : (
         <>
           <p className="text-sm" role="status">

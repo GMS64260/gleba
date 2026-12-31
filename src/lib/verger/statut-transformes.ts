@@ -2,11 +2,17 @@ import type { Prisma } from '@prisma/client'
 import { formatNombre } from '@/lib/format-utils'
 import { ErreurVerger } from './erreur'
 import { statutBioDesSources } from './transformation'
+import { formatJourPiece } from '@/lib/facture-regles'
+import { indisponibiliteLotVerger } from './disponibilite-lot'
+import { NATURE_TRANSFORMATION } from './sortie-stock'
 
 export const CODE_TRANSFORMES_A_RECLASSER = 'TRANSFORMES_A_RECLASSER'
 export interface TransformeAReclasser { id: number; description: string }
 
 const libelle = (statut: string | null) => statut ?? 'non précisé'
+
+/** Mouvements d'un produit partis chez un client : une bouteille cassée (perte) n'a prévenu personne. */
+const SORTIS_CHEZ_UN_CLIENT = { nature: { not: 'perte' } } satisfies Prisma.MouvementStockCommercialWhereInput
 
 /** Refus confirmable : corriger ces fruits change le statut de produits déjà fabriqués. */
 export class TransformesAReclasser extends ErreurVerger {
@@ -27,7 +33,7 @@ export async function reclasserTransformes(tx: Prisma.TransactionClient, userId:
   const lots = await tx.lotTransforme.findMany({
     where: { userId, sources: { some: { userId, fruitId } } }, orderBy: { id: 'asc' },
     select: { id: true, produit: true, numLot: true, unite: true, stockDisponibleCommercial: true, statutBioSnapshot: true,
-      sources: { select: { fruitId: true, fruit: { select: { statutBioSnapshot: true } } } }, _count: { select: { mouvements: true } } },
+      sources: { select: { fruitId: true, fruit: { select: { statutBioSnapshot: true } } } }, _count: { select: { mouvements: { where: SORTIS_CHEZ_UN_CLIENT } } } },
   })
   const changes = lots.flatMap((lot) => {
     const statut = statutBioDesSources(lot.sources.map((s) => (s.fruitId === fruitId ? nouveau : s.fruit?.statutBioSnapshot)))
@@ -41,4 +47,29 @@ export async function reclasserTransformes(tx: Prisma.TransactionClient, userId:
     })))
   }
   for (const { lot, statut } of changes) await tx.lotTransforme.update({ where: { id: lot.id, userId }, data: { statutBioSnapshot: statut } })
+}
+
+/**
+ * Une date limite ramenée avant une fabrication déjà faite laissait un produit
+ * fait de fruits périmés, sans alerte, et toujours livrable (revue du
+ * 2026-12-31). Refus ferme, comme à la fabrication : connue dès le départ, cette
+ * date limite aurait empêché la transformation. Le jour de la fabrication reste
+ * accepté. À appeler seulement quand la date limite change.
+ */
+export async function exigerPeremptionApresFabrications(tx: Prisma.TransactionClient, userId: string, fruitId: number, dateRecolte: Date, datePeremption: Date) {
+  const fabrications = await tx.mouvementStockCommercial.findMany({
+    where: { userId, fruitId, nature: NATURE_TRANSFORMATION, transformationId: { not: null } }, orderBy: [{ date: 'asc' }, { id: 'asc' }],
+    select: { date: true, transformation: { select: { produit: true, numLot: true, _count: { select: { mouvements: { where: SORTIS_CHEZ_UN_CLIENT } } } } } },
+  })
+  const tardives = fabrications.filter((f) => indisponibiliteLotVerger({ date: dateRecolte, datePeremption }, f.date) === 'perime')
+  if (!tardives.length) return
+  const produits = tardives.slice(0, 3).map((f) => `${f.transformation?.produit ?? 'un produit'}${f.transformation?.numLot ? ` (lot ${f.transformation.numLot})` : ''} le ${formatJourPiece(f.date)}`).join(', ')
+  const sortis = tardives.some((f) => (f.transformation?._count.mouvements ?? 0) > 0)
+  throw new ErreurVerger(
+    `Date limite refusée : ces fruits ont servi à fabriquer ${produits}${tardives.length > 3 ? ` et ${tardives.length - 3} autre${tardives.length > 4 ? 's' : ''}` : ''}, après le ${formatJourPiece(datePeremption)}. `
+      + (sortis
+        ? 'Une partie de ces produits est déjà livrée ou facturée : gardez la date limite des fruits, et bloquez le lot du produit s’il ne doit plus être vendu.'
+        : 'Annulez d’abord la transformation dans Productions > Produits transformés, ou gardez la date limite des fruits.'),
+    409, 'datePeremption',
+  )
 }

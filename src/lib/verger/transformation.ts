@@ -11,7 +11,8 @@ import { normaliserStock, quantiteCanonique, retirerDuStock, stockCouvre } from 
 import { restituerAuLot } from '@/lib/stocks/milliemes-sql'
 import { controlerPromessesBoutique, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
 import { stockEstDenombrable } from '@/lib/commercial/stock-types'
-import { dateIsoFacture } from '@/lib/facture-regles'
+import { dateIsoFacture, formatJourPiece } from '@/lib/facture-regles'
+import { DEJA_ENREGISTRE } from '@/lib/creation-cliente'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { STATUTS_BIO, type StatutBio } from '@/lib/statut-bio'
 import { dateRecolteApi } from './creation-recolte'
@@ -19,7 +20,7 @@ import { SELECT_LOT_CIBLE } from './cible'
 import { ErreurVerger } from './erreur'
 import { messageFruitsPerimes } from './saisie-transformation'
 import { prochainNumeroLotVerger } from './numero-lot'
-import { NATURE_TRANSFORMATION, restituerSortieVerger, verrouillerLotVerger } from './sortie-stock'
+import { exigerHorsMarche, NATURE_TRANSFORMATION, restituerSortieVerger, verrouillerLotVerger } from './sortie-stock'
 import { TAUX_TVA_PRODUIT_TRANSFORME, UNITES_PRODUIT_TRANSFORME } from './transformation-options'
 import { formatNombre } from '@/lib/format-utils'
 
@@ -73,6 +74,36 @@ function analyser(brut: unknown) {
   return saisie
 }
 
+type SaisieTransformation = z.infer<typeof saisieSchema>
+
+/**
+ * Le même envoi, rejoué ? Après une coupure, l'écran garde sa clé : une saisie
+ * corrigée (7 kg le 19 au lieu de 4 kg le 18) recevait le premier lot en
+ * réponse, avec un message de succès, sans rien changer (revue du 2026-12-31).
+ * Tout ce que la personne a saisi se compare ; un champ absent ne dit rien.
+ */
+function memeTransformation(
+  premier: { produit: string; quantite: number; unite: string; date: Date; datePeremption: Date | null; prixUnitaire: number | null; tauxTVA: number; notes: string | null; numLot: string },
+  debits: readonly { fruitId: number | null; quantite: number }[],
+  saisie: SaisieTransformation,
+  dates: { jour: Date | null; datePeremption: Date | null | undefined },
+): boolean {
+  const jourDe = (d: Date | null | undefined) => (d ? dateIsoFacture(d) : null)
+  if (premier.produit !== saisie.produit || premier.quantite !== saisie.quantite || premier.unite !== saisie.unite) return false
+  if (dates.jour && jourDe(dates.jour) !== jourDe(premier.date)) return false
+  if (saisie.datePeremption !== undefined && jourDe(dates.datePeremption) !== jourDe(premier.datePeremption)) return false
+  if (saisie.prixUnitaire !== undefined && (saisie.prixUnitaire ?? null) !== premier.prixUnitaire) return false
+  if (saisie.tauxTVA !== premier.tauxTVA) return false
+  if (saisie.notes !== undefined && (saisie.notes || null) !== premier.notes) return false
+  if (saisie.numLot && saisie.numLot !== premier.numLot) return false
+  if (debits.length !== saisie.sources.length) return false
+  // Le débit enregistré est la quantité demandée, ou le reliquat s'il manquait un millième.
+  return saisie.sources.every((s) => {
+    const debit = debits.find((d) => d.fruitId === s.fruitId)
+    return debit !== undefined && Math.abs(quantiteCanonique(s.quantite) - quantiteCanonique(debit.quantite)) <= 0.0015
+  })
+}
+
 /** Point d'entrée commun à l'écran Productions et aux outils de l'assistant. */
 export async function creerLotTransforme(userId: string, brut: unknown) {
   const saisie = analyser(brut)
@@ -86,8 +117,15 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
     await verrouillerStockCommercial(tx, userId)
     const precedent = await tx.lotTransforme.findUnique({ where: { userId_cleIdempotence: { userId, cleIdempotence: saisie.cleIdempotence } } })
     if (precedent) {
-      if (precedent.produit !== saisie.produit || precedent.quantite !== saisie.quantite || precedent.unite !== saisie.unite) {
-        throw new ErreurVerger('Cette référence désigne une autre transformation.', 409)
+      const debits = await tx.mouvementStockCommercial.findMany({
+        where: { userId, transformationId: precedent.id, nature: NATURE_TRANSFORMATION, fruitId: { not: null } }, select: { fruitId: true, quantite: true },
+      })
+      if (!memeTransformation(precedent, debits, saisie, { jour: saisie.date ? jour : null, datePeremption })) {
+        throw new ErreurVerger(
+          `Votre envoi précédent avait bien été enregistré, même si sa réponse n’est pas arrivée : ${formatNombre(precedent.quantite, 3)} ${precedent.unite} de ${precedent.produit}, lot ${precedent.numLot}, le ${formatJourPiece(precedent.date)}. Cette saisie dit autre chose et n’a rien changé.`,
+          409, undefined, DEJA_ENREGISTRE,
+          { premier: { id: precedent.id, produit: precedent.produit, numLot: precedent.numLot, quantite: precedent.quantite, unite: precedent.unite, date: precedent.date } },
+        )
       }
       return precedent
     }
@@ -107,6 +145,8 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
       if (source.quantite > disponible + 1e-6) {
         throw new ErreurVerger(`Le lot ${nom} n’a plus que ${formatNombre(disponible, 3)} kg en stock.`, 409, 'sources')
       }
+      // Les kilos emportés au marché ne se transforment pas : la base le refusait sans message.
+      await exigerHorsMarche(tx, userId, fruit.id, { disponible, resteApres: retirerDuStock(disponible, source.quantite), champ: 'sources' })
       if (dateIsoFacture(jour) < dateIsoFacture(fruit.date)) throw new ErreurVerger(`La transformation ne peut pas précéder la récolte du lot ${nom}.`, 400, 'date')
       // Même règle que la vente du fruit, jugée au jour de la fabrication : une saisie tardive reste possible.
       if (indisponibiliteLotVerger(fruit, jour) === 'perime') {
@@ -216,7 +256,14 @@ export async function noterPerteTransforme(userId: string, id: number, brut: unk
     const lot = await verrouillerTransforme(tx, userId, id)
     const deja = await tx.mouvementStockCommercial.findUnique({ where: { userId_cleIdempotence: { userId, cleIdempotence: r.data.cleIdempotence } } })
     if (deja) {
-      if (deja.lotTransformeId !== id || deja.nature !== NATURE_PERTE || quantiteCanonique(deja.quantite) !== quantite) throw new ErreurVerger('Cette référence désigne une autre sortie.', 409)
+      if (deja.lotTransformeId !== id || deja.nature !== NATURE_PERTE) throw new ErreurVerger('Cette référence désigne une autre sortie.', 409)
+      // Même règle qu'à la création : une saisie corrigée après une coupure ne reçoit pas la première en réponse.
+      if (quantiteCanonique(deja.quantite) !== quantite || dateIsoFacture(deja.date) !== dateIsoFacture(jour) || (deja.notes ?? null) !== notes) {
+        throw new ErreurVerger(
+          `Votre envoi précédent avait bien été enregistré, même si sa réponse n’est pas arrivée : perte de ${formatNombre(deja.quantite, 3)} ${lot.unite} le ${formatJourPiece(deja.date)}. Cette saisie dit autre chose et n’a rien changé : annulez la première depuis la ligne du produit, puis saisissez-la à nouveau.`,
+          409, undefined, DEJA_ENREGISTRE,
+        )
+      }
       return deja
     }
     if (stockEstDenombrable(lot.unite) && !Number.isInteger(quantite)) throw new ErreurVerger(`Un produit en ${lot.unite} se compte en quantité entière.`, 400, 'quantite')

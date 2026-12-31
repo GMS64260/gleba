@@ -3,6 +3,8 @@ import { tauxEtrangerALaFacture } from '@/lib/comptabilite/taux-avoir'
 import { controlerLignesAvoir, type LigneMontants } from '@/lib/comptabilite/plafonds-avoir'
 import { ErreurCommerciale, arrondir, montantsLigne } from '@/lib/commercial/regles'
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial } from '@/lib/commercial/stock'
+import { lireEcartsStatutBio, phraseEcartsStatutBio } from '@/lib/commercial/statut-lignes'
+import { exigerStockALaDate } from '@/lib/commercial/solde-date'
 import { corpsRefusFromage } from '@/lib/commercial/refus-fromage'
 import { corpsRefusStockPromis } from '@/lib/boutique/stock-promis'
 import { controlerMisDeCote, ErreurStockMisDeCote } from '@/lib/commandes/mis-de-cote'
@@ -413,6 +415,8 @@ async function creer(request: NextRequest) {
         })),
       })
       if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await controlerMisDeCote(tx, userId, creee.lignes, { confirme: d.confirmerMisDeCote })
+      // Facture antidatée : le lot doit couvrir la quantité à cette date et depuis (même règle qu'un bon livré).
+      if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await exigerStockALaDate(tx, userId, creee.lignes, d.dateLivraison ?? creee.date)
       if (d.type === 'facture' && ['emise', 'payee'].includes(d.statut)) await sortirStockCommercial(tx, userId, creee.lignes, { factureId: creee.id, numero: creee.numero, date: d.dateLivraison ?? creee.date, confirmerLaitEcarte: d.confirmerLaitEcarte === true, confirmerStockPromis: d.confirmerStockPromis === true })
       if (factureOrigineId && ['emise', 'payee'].includes(d.statut)) await projeterFactureCorrigee(tx, userId, factureOrigineId)
       return creee
@@ -624,6 +628,13 @@ export async function PATCH(request: NextRequest) {
         const refusFiscal = refusFiscaliteChangee(courante, emetteur, acheteur.exonere)
         if (refusFiscal) throw new ErreurCommerciale(refusFiscal)
         await verrouillerStocksDesLignes(tx, session.user.id, courante.lignes)
+        if (courante.type === 'facture') {
+          // Un lot déclassé depuis le brouillon ne se facture pas sous son ancienne
+          // mention (revue du 2026-12-31, DOC) ; « Modifier » relit le statut du lot.
+          const ecartsBio = await lireEcartsStatutBio(tx, session.user.id, courante.lignes)
+          if (ecartsBio.length) throw new ErreurCommerciale(`Le statut bio d’un lot a changé depuis ce brouillon (${phraseEcartsStatutBio(ecartsBio)}). Ouvrez-le avec « Modifier » et enregistrez-le : il reprendra le statut du lot. Émettez-le ensuite.`)
+          await exigerStockALaDate(tx, session.user.id, courante.lignes, courante.dateLivraison ?? dateEmission)
+        }
         const exercice = dateEmission.getFullYear()
         const typeSeq = existing.type === 'avoir' ? 'AVOIR' : 'FACTURE'
         const { numero } = await reserverProchainNumeroForEmission(tx, session.user.id, exercice, typeSeq)

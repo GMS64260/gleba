@@ -1,6 +1,6 @@
 import { prixDuJourAliment } from '@/lib/elevage/cout-consommation'
 import { chargerHistoriqueRegimeTva, collecteTvaAu, datePaieLait } from '@/lib/comptabilite/regime-tva-historique'
-import { clientExonereDeLaVente, tauxTvaVente } from '@/lib/comptabilite/tva-vente'
+import { clientExonereDeLaVente, tauxFruitsVerger, tauxTvaVente } from '@/lib/comptabilite/tva-vente'
 import { arrondiEuros, prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
 import { accorderCredit } from '@/lib/comptabilite/encaissement-vente'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
@@ -320,7 +320,7 @@ export async function createVenteFromRecolteArbre(
     const ancien = await tx.venteManuelle.findFirst({ where: miroir, select: { paye: true } })
     const suivi = await suiviDuMiroirVente(tx, miroir, montantTTC)
     const clientExonere = await clientExonereDeLaVente(tx, userId, 'recolte_arbre', recolteArbre.id, recolteArbre.clientId)
-    const tauxTVA = await tauxTvaVente(tx, userId, { date, taux: 5.5, clientExonere })
+    const tauxTVA = await tauxTvaVente(tx, userId, { date, taux: await tauxFruitsVerger(tx, userId), clientExonere })
     const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
     await tx.venteManuelle.deleteMany({ where: miroir })
 

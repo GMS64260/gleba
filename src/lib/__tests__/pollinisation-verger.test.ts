@@ -46,6 +46,13 @@ describe('raisonExclusionPollinisateur', () => {
     ).toBe('meme_variete')
   })
 
+  // Revue du 2026-12-31 : « Belle des Cimes » et « BELLE DES CIMES » passaient pour deux variétés.
+  it('tient pour clones deux saisies du même nom à la casse et aux espaces près', () => {
+    expect(
+      raisonExclusionPollinisateur({ varietePollinise: 'Belle des Cimes', varietePollinisateur: ' BELLE DES CIMES ' }),
+    ).toBe('meme_variete')
+  })
+
   it('accepte un diploïde de variété différente', () => {
     expect(
       raisonExclusionPollinisateur({

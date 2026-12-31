@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest'
+import { avecEtatVu, messageFicheChangee, vueLot, vueTravail, vueVente } from './etat-vu'
+
+/**
+ * Revue du verger du 2026-12-31 : trois questions restées ouvertes agissaient
+ * sur une fiche corrigée entre-temps, parce que l'empreinte ne portait pas le
+ * champ corrigé. Chaque cas ci-dessous est une de ces corrections.
+ */
+describe('empreinte d’une récolte ou d’un lot de bois', () => {
+  const lot = { statut: 'en_stock', reste: 10, sorties: 0 }
+
+  it('change quand la fiche est corrigée à poids égal (autre fruit, autre parcelle)', () => {
+    expect(vueLot({ ...lot, version: 1 })).not.toBe(vueLot({ ...lot, version: 0 }))
+  })
+
+  it('reste la même des deux côtés sans version (bois, légumes)', () => {
+    expect(vueLot(lot)).toBe(vueLot({ ...lot, version: null }))
+  })
+})
+
+describe('empreinte d’une opération du verger', () => {
+  const traitement = {
+    fait: true, cout: 120, date: '2026-09-06T10:00:00.000Z', datePrevue: null, produit: 'Bouillie', quantite: 2,
+    description: null, type: 'traitement', unite: 'kg', dar: 2, natureProduit: 'phyto', notes: null,
+  }
+
+  it.each([
+    ['le délai avant récolte', { dar: 14 }],
+    ['la nature du produit', { natureProduit: 'biocontrole' }],
+    ['le type', { type: 'taille' }],
+    ['l’unité', { unite: 'L' }],
+    ['les notes', { notes: 'vent fort' }],
+  ])('change avec %s', (_, correction) => {
+    expect(vueTravail({ ...traitement, ...correction })).not.toBe(vueTravail(traitement))
+  })
+
+  it('distingue un délai de zéro jour d’un délai non saisi', () => {
+    expect(vueTravail({ ...traitement, dar: 0 })).not.toBe(vueTravail({ ...traitement, dar: null }))
+  })
+
+  it('est la même pour la ligne de l’écran (dates en texte) et celle de la base (dates)', () => {
+    expect(vueTravail(traitement)).toBe(vueTravail({ ...traitement, date: new Date(traitement.date) }))
+  })
+})
+
+describe('empreinte d’une vente', () => {
+  const vente = { statut: 'vendu', version: 2, clientId: 4, clientNom: 'Primeur A', dateVente: '2026-09-12T10:00:00.000Z', montant: 52.75, factureId: null }
+
+  it.each([
+    ['le client', { clientId: 5, clientNom: 'Coopérative B' }],
+    ['le montant', { montant: 105.5 }],
+    ['le jour', { dateVente: '2026-09-17T10:00:00.000Z' }],
+    ['une facture émise depuis', { factureId: 77 }],
+    ['la version du lot', { version: 3 }],
+  ])('change avec %s', (_, autre) => {
+    expect(vueVente({ ...vente, ...autre })).not.toBe(vueVente(vente))
+  })
+
+  it('est la même pour l’écran et la base', () => {
+    expect(vueVente(vente)).toBe(vueVente({ ...vente, dateVente: new Date(vente.dateVente) }))
+  })
+})
+
+describe('message de refus', () => {
+  it('dit « supprimé » par défaut et « annulé » pour une vente', () => {
+    expect(messageFicheChangee('Cette récolte')).toContain('rien n’a été supprimé')
+    expect(messageFicheChangee('Cette vente', 'annulé')).toContain('rien n’a été annulé')
+  })
+})
+
+describe('long texte dans une empreinte', () => {
+  const travail = { fait: true, date: '2026-09-10T00:00:00.000Z' }
+
+  it('ne part pas en clair dans l’adresse, et reste court', () => {
+    const notes = 'Traitement après la pluie, rang du haut puis rang du bas, à vérifier. '.repeat(80)
+    const adresse = avecEtatVu('/api/arbres/operations/12', vueTravail({ ...travail, notes }))
+    expect(adresse).not.toContain('pluie')
+    expect(adresse.length).toBeLessThan(400)
+  })
+
+  it('change encore quand le texte change, même à longueur égale', () => {
+    const a = 'a'.repeat(100), b = `${'a'.repeat(99)}b`
+    expect(vueTravail({ ...travail, notes: a })).not.toBe(vueTravail({ ...travail, notes: b }))
+    expect(vueTravail({ ...travail, notes: a })).toBe(vueTravail({ ...travail, notes: a }))
+  })
+
+  it('un texte court reste lisible', () => {
+    expect(vueTravail({ ...travail, notes: 'Soufre' })).toContain('notes=Soufre')
+  })
+})

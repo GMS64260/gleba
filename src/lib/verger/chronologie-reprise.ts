@@ -23,18 +23,39 @@ export function calculerResumeReprise(observations: readonly ObservationReprise[
 }
 
 /**
- * Nombre de plants corrigé : les taux déjà calculés suivent, et un effectif plus
- * petit qu'un comptage enregistré est refusé. Sous le verrou de la transaction.
+ * Relevés qui parlent de la plantation en place : ceux du jour de la plantation
+ * ou d'après, au jour civil. Une plantation refaite ou rouverte garde ses
+ * anciens relevés à l'historique, mais ils ne disent rien de sa reprise.
+ * Sans plantation réalisée, aucun relevé ne compte.
  */
-export async function recalerReprise(tx: Prisma.TransactionClient, userId: string, campagneId: number, plants: number | null) {
-  const observations = await tx.observationCampagne.findMany({
+export function observationsDepuisPlantation<O extends { date: Date }>(observations: readonly O[], plantation: Date | null | undefined): O[] {
+  const jour = plantation ? jourCivilStocke(plantation) : null
+  if (!jour) return []
+  return observations.filter((o) => (jourCivilStocke(o.date) ?? "") >= jour)
+}
+
+/**
+ * Nombre de plants ou date de plantation corrigés : les taux déjà calculés
+ * suivent, et un effectif plus petit qu'un comptage enregistré est refusé.
+ * Seuls les relevés de la plantation en place sont recalculés et résumés :
+ * corriger le nombre de plants faisait revenir le taux d'une plantation
+ * remplacée (revue du 2026-12-31). Sans plantation en place, tous les relevés
+ * suivent le nombre de plants (ils attendent une replantation) et aucun n'est
+ * résumé. `plancher: false` quand seul le jour change : une ancienne fiche dont
+ * un comptage dépasse déjà le nombre de plants reste corrigeable sur sa date.
+ * Sous le verrou de la transaction.
+ */
+export async function recalerReprise(tx: Prisma.TransactionClient, userId: string, campagneId: number, plants: number | null, plantation: Date | null, { plancher = true }: { plancher?: boolean } = {}) {
+  const toutes = await tx.observationCampagne.findMany({
     where: { campagneId, userId },
     select: { id: true, date: true, tauxReprise: true, nbVivants: true, nbMorts: true, nbManquants: true },
   })
-  const compte = (o: (typeof observations)[number]) => (o.nbVivants ?? 0) + (o.nbMorts ?? 0) + (o.nbManquants ?? 0)
+  const observations = plantation ? observationsDepuisPlantation(toutes, plantation) : toutes
+  const compte = (o: (typeof toutes)[number]) => (o.nbVivants ?? 0) + (o.nbMorts ?? 0) + (o.nbManquants ?? 0)
+  // On ne descend pas sous un comptage enregistré, même s'il attend une replantation.
   const plusGrand = Math.max(0, ...observations.map(compte))
-  if (plants !== null && plusGrand > plants) {
-    throw new ErreurVerger(`Un suivi de reprise compte déjà ${plusGrand} plants : indiquez au moins ce nombre.`, 409, "nombrePlants")
+  if (plancher && plants !== null && plusGrand > plants) {
+    throw new ErreurVerger(`Un suivi de reprise compte déjà ${plusGrand} plants : indiquez au moins ce nombre${plantation ? "" : ", ou enregistrez d’abord la nouvelle date de plantation"}.`, 409, "nombrePlants")
   }
   const recalees = observations.map((o) => {
     const total = plants ?? compte(o)
@@ -43,7 +64,7 @@ export async function recalerReprise(tx: Prisma.TransactionClient, userId: strin
   for (const [i, o] of recalees.entries()) {
     if (o.tauxReprise !== observations[i].tauxReprise) await tx.observationCampagne.update({ where: { id: o.id, userId }, data: { tauxReprise: o.tauxReprise } })
   }
-  return calculerResumeReprise(recalees)
+  return calculerResumeReprise(plantation ? recalees : [])
 }
 
 export async function enregistrerObservationReprise(
@@ -61,13 +82,16 @@ export async function enregistrerObservationReprise(
     if (campagnes.length === 0) throw new ErreurVerger("Campagne non trouvée", 404)
 
     const observation = await tx.observationCampagne.create({ data })
-    const observations = await tx.observationCampagne.findMany({
-      where: { campagneId: data.campagneId, userId: data.userId },
-      select: { id: true, date: true, tauxReprise: true },
-    })
+    const [campagne, observations] = await Promise.all([
+      tx.campagnePlantation.findFirst({ where: { id: data.campagneId, userId: data.userId }, select: { datePlantationReelle: true } }),
+      tx.observationCampagne.findMany({
+        where: { campagneId: data.campagneId, userId: data.userId },
+        select: { id: true, date: true, tauxReprise: true },
+      }),
+    ])
     await tx.campagnePlantation.update({
       where: { id: data.campagneId, userId: data.userId },
-      data: calculerResumeReprise(observations),
+      data: calculerResumeReprise(observationsDepuisPlantation(observations, campagne?.datePlantationReelle)),
     })
     return observation
   }, { isolationLevel: "ReadCommitted" })

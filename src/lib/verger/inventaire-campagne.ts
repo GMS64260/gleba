@@ -4,7 +4,11 @@
  * fois : rouvrir la campagne ne propose que ce qui manque.
  */
 import type { CampagnePlantation, Prisma } from '@prisma/client'
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { formatJourPiece } from '@/lib/facture-regles'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { productifParDefaut } from '@/lib/tree-care-calendar'
+import { exigerPlantationAvantRecoltes } from './date-recolte-arbre'
 import { genererCalendrierEntretien } from './creation-arbre'
 import { lireEntierPositif, lireTexte } from './dates-verger'
 import { ErreurVerger } from './erreur'
@@ -87,7 +91,7 @@ export async function lireInventaire(tx: Tx, userId: string, campagneId: number)
     vues.push({ id: null, rang: null, espece: essence, variete: campagne.varieteOuProvenance, provenance: campagne.pepiniere, porteGreffe: null, nombrePlants, enInventaire: 0, reste: nombrePlants, arbres: [], lots: [] })
   }
   // Fiches et lots déjà saisis à la main que l'on peut rattacher.
-  const parcelle = campagne.parcelleGeoId ? { parcelleGeoId: campagne.parcelleGeoId } : {}
+  const parcelle = surParcelleDe(campagne)
   const [disponibles, lots, noms] = await Promise.all([
     tx.arbre.findMany({
       where: { AND: [filtreArbresVivants(userId), SANS_CAMPAGNE], ...parcelle },
@@ -103,6 +107,14 @@ export async function lireInventaire(tx: Tx, userId: string, campagneId: number)
     lotsDisponibles: lots.map((l) => ({ id: l.id, nom: l.nom, variete: l.variete, datePlantation: l.datePlantation, plants: plantsDeDepart({ arbres: 0, lots: [l] }) })),
   }
 }
+
+/**
+ * Seules les fiches et les lots de la parcelle de la campagne s'y rattachent.
+ * Le même filtre sert à la liste proposée et à l'enregistrement : une fiche
+ * déplacée sur une autre parcelle pendant que la liste restait ouverte se
+ * rattachait quand même (revue du 2026-12-31).
+ */
+const surParcelleDe = (campagne: { parcelleGeoId: string | null }) => (campagne.parcelleGeoId ? { parcelleGeoId: campagne.parcelleGeoId } : {})
 
 export async function passerEnInventaire(tx: Tx, userId: string, campagneId: number, corps: Record<string, unknown>) {
   await tx.$queryRaw`SELECT id FROM campagnes_plantation WHERE id = ${campagneId} AND user_id = ${userId} FOR UPDATE`
@@ -129,15 +141,15 @@ export async function passerEnInventaire(tx: Tx, userId: string, campagneId: num
     const ids: number[] = Array.isArray(corps.arbreIds) ? [...new Set(corps.arbreIds.map(Number))] : []
     if (!ids.length) throw new ErreurVerger('Choisissez les fiches à rattacher.', 400, 'arbreIds')
     trop(ids.length)
-    const { count } = await tx.arbre.updateMany({ where: { AND: [filtreArbresVivants(userId), SANS_CAMPAGNE], id: { in: ids } }, data: { ligneCampagneId: ligne.id } })
-    if (count !== ids.length) throw new ErreurVerger('Une des fiches choisies est déjà rattachée à une campagne, ou n’existe plus. Relisez la liste.', 409, 'arbreIds')
+    const { count } = await tx.arbre.updateMany({ where: { AND: [filtreArbresVivants(userId), SANS_CAMPAGNE], ...surParcelleDe(campagne), id: { in: ids } }, data: { ligneCampagneId: ligne.id } })
+    if (count !== ids.length) throw new ErreurVerger('Une des fiches choisies est déjà rattachée à une campagne, a changé de parcelle, ou n’existe plus. Relisez la liste.', 409, 'arbreIds')
     return { mode: 'rattacher' as const, nombre: count }
   }
 
   if (corps.mode === 'rattacher_lot') {
     const lotId = Number(corps.lotId)
-    const lot = Number.isInteger(lotId) ? await tx.lotArbres.findFirst({ where: { id: lotId, userId, ligneCampagneId: null }, select: SELECT_LOT }) : null
-    if (!lot) throw new ErreurVerger('Ce lot est déjà rattaché à une campagne, ou n’existe plus. Relisez la liste.', 409, 'lotId')
+    const lot = Number.isInteger(lotId) ? await tx.lotArbres.findFirst({ where: { id: lotId, userId, ligneCampagneId: null, ...surParcelleDe(campagne) }, select: SELECT_LOT }) : null
+    if (!lot) throw new ErreurVerger('Ce lot est déjà rattaché à une campagne, a changé de parcelle, ou n’existe plus. Relisez la liste.', 409, 'lotId')
     // Les arbres qui en sont sortis comptent avec lui : rattachés à un autre rang, ils compteraient deux fois.
     const ailleurs = await tx.arbre.findFirst({ where: { userId, lotOrigineId: lot.id, ligneCampagneId: { not: null }, NOT: { ligneCampagneId: ligne.id } }, select: { nom: true } })
     if (ailleurs) throw new ErreurVerger(`« ${ailleurs.nom} », sorti de ce lot, est déjà rattaché à un autre rang : ce lot ne peut pas l’être ici.`, 409, 'lotId')
@@ -213,4 +225,80 @@ export async function corrigerPlantsDesRangs(tx: Tx, userId: string, campagneId:
     }
     await tx.ligneCampagne.update({ where: { id: ligne.id, userId }, data: { nombrePlants } })
   }
+}
+
+/** Fiches et lots nés de la campagne ou rattachés à elle, avec leur propre date de plantation. */
+const DE_LA_CAMPAGNE = (campagneId: number) => ({ ligneCampagne: { campagneId } })
+
+/**
+ * La date réelle d'une campagne change. Les arbres et les lots créés depuis elle
+ * portent leur propre date, copiée à leur création : la déplacer en silence
+ * laissait la campagne et sa dépense en novembre, les fiches en mars, parfois
+ * après une de leurs récoltes (revue du 2026-12-31).
+ *
+ * Seules les fiches qui portaient la date de la campagne sont concernées. Un
+ * arbre rattaché à la main garde la sienne (un pommier de 2019 rattaché à une
+ * campagne de 2026 ne se redate pas, et ses récoltes ne bloquent rien).
+ * `ancienne` : la date en place, relue sous le verrou. Étape rouverte, elle est
+ * perdue : le jour le plus porté par les fiches en tient lieu.
+ *
+ * - Fiches à l'ancienne date : rien ne s'écrit sans réponse, `suivre` les
+ *   redate, `garder` les laisse. La question les nomme.
+ * - Une fiche ne se redate pas après une de ses récoltes, de ses greffes, ni
+ *   après son retrait. Quand l'ancienne date est connue, la campagne ne passe
+ *   pas non plus après la récolte d'une fiche plantée avec elle, quel que soit
+ *   le choix.
+ *
+ * Rouvrir la plantation (date vidée) reste toujours permis. À appeler campagne
+ * verrouillée, avant l'écriture.
+ */
+export async function accorderFichesALaPlantation(tx: Tx, userId: string, campagneId: number, nouvelle: Date | null | undefined, choix: unknown, ancienne?: Date | null) {
+  if (!nouvelle) return
+  const jour = jourCivilStocke(nouvelle)
+  if (!jour) return
+  const [tousArbres, tousLots] = await Promise.all([
+    tx.arbre.findMany({ where: { userId, OR: [DE_LA_CAMPAGNE(campagneId), { lotOrigine: DE_LA_CAMPAGNE(campagneId) }] }, select: { id: true, nom: true, datePlantation: true, dateSuppression: true }, orderBy: { id: 'asc' } }),
+    tx.lotArbres.findMany({ where: { userId, ...DE_LA_CAMPAGNE(campagneId) }, select: { id: true, nom: true, datePlantation: true, closLe: true }, orderBy: { id: 'asc' } }),
+  ])
+  const jourDe = (f: { datePlantation: Date | null }) => (f.datePlantation ? jourCivilStocke(f.datePlantation) : null)
+  const connu = ancienne ? jourCivilStocke(ancienne) : null
+  const reference = connu ?? jourLePlusPorte([...tousArbres, ...tousLots].flatMap((f) => jourDe(f) ?? []))
+  if (!reference || reference === jour) return
+  const arbres = tousArbres.filter((a) => jourDe(a) === reference), lots = tousLots.filter((l) => jourDe(l) === reference)
+  const nombre = arbres.length + lots.length
+  if (!nombre) return
+  if (connu || choix === 'suivre') {
+    await exigerPlantationAvantRecoltes(tx, userId, arbres, nouvelle)
+    await exigerPlantationAvantRecoltes(tx, userId, lots, nouvelle, 'lot')
+  }
+  if (choix === 'garder') return
+  if (choix !== 'suivre') {
+    const noms = [...lots, ...arbres].map((f) => f.nom)
+    throw new ErreurVerger(
+      `${nombre} fiche${nombre > 1 ? 's' : ''} de cette campagne porte${nombre > 1 ? 'nt' : ''} la date de plantation du ${formatJourPiece(reference)}. Rien n’est enregistré : indiquez si ${nombre > 1 ? 'elles suivent' : 'elle suit'} la nouvelle date ou garde${nombre > 1 ? 'nt' : ''} la ${nombre > 1 ? 'leur' : 'sienne'}.`,
+      409, 'datePlantation', 'FICHES_LIEES', { fichesLiees: nombre, datesFichesLiees: [reference], nomsFichesLiees: noms.slice(0, NOMS_FICHES_LIEES) },
+    )
+  }
+  // Une fiche retirée ou un lot clos avant la nouvelle date ne peut pas y avoir été planté.
+  const fini = [...arbres.map((a) => ({ nom: a.nom, fin: a.dateSuppression })), ...lots.map((l) => ({ nom: l.nom, fin: l.closLe }))]
+    .find((f) => f.fin && jourCivilStocke(f.fin)! < jour)
+  if (fini) {
+    throw new ErreurVerger(
+      `Date de plantation refusée : « ${fini.nom} » n’est plus au verger depuis le ${formatJourPiece(fini.fin!)}, avant le ${formatJourPiece(nouvelle)}. Laissez les fiches à leur date, ou choisissez une date de plantation antérieure.`,
+      409, 'datePlantation',
+    )
+  }
+  const date = new Date(`${jour}T00:00:00.000Z`)
+  if (arbres.length) await tx.arbre.updateMany({ where: { userId, id: { in: arbres.map((a) => a.id) } }, data: { datePlantation: date, ...INCREMENT_VERSION } })
+  if (lots.length) await tx.lotArbres.updateMany({ where: { userId, id: { in: lots.map((l) => l.id) } }, data: { datePlantation: date, ...INCREMENT_VERSION } })
+}
+
+/** Fiches nommées dans la question : au-delà, leur nombre suffit. */
+const NOMS_FICHES_LIEES = 5
+
+/** Le jour le plus fréquent ; à égalité, le plus récent. `null` sans aucun jour. */
+function jourLePlusPorte(jours: readonly string[]): string | null {
+  const compte = new Map<string, number>()
+  for (const j of jours) compte.set(j, (compte.get(j) ?? 0) + 1)
+  return [...compte].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0]?.[0] ?? null
 }

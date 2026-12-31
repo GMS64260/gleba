@@ -10,6 +10,7 @@ import { corpsRefusStockPromis } from "@/lib/boutique/stock-promis"
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { creerLotTransforme, listerLotsTransformes } from "@/lib/verger/transformation"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
+import { messageConflitStockCaisse } from "@/lib/caisse/conflit-stock"
 
 export async function GET() {
   const { error, session } = await requireAuthApi()
@@ -32,7 +33,9 @@ export async function POST(request: NextRequest) {
     if (clos) return clos
     const promis = corpsRefusStockPromis(err)
     if (promis) return NextResponse.json(promis.corps, { status: promis.status })
-    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, code: err.code, ...err.details }, { status: err.status })
+    const conflitStock = messageConflitStockCaisse(err)
+    if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
     console.error("POST /api/arbres/transformations error:", err)
     return NextResponse.json({ error: "Erreur lors de l’enregistrement de la transformation" }, { status: 500 })
   }

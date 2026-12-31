@@ -16,6 +16,7 @@ export function QuantiteCommerciale({ vente }: { vente: VenteCommercialeVerger }
 export function MontantCommercial({ vente }: { vente: VenteCommercialeVerger }) {
   if (vente.caisse) return <><span>{argent(vente.revenuTTC ?? 0, vente.devise)}</span>
     {vente.montantAvoirs > 0 && <p className="text-xs text-muted-foreground">Après {argent(vente.montantAvoirs, vente.devise)} remboursés</p>}</>
+  if (vente.boutique && vente.devise === '') return <><span>À vérifier</span><p className="text-xs text-amber-800">Devise de la commande inconnue · hors total</p></>
   if (vente.boutique) return <><span>{argent(vente.revenuTTC || vente.montantLivre, vente.devise)}</span>
     {!vente.revenuTTC && vente.montantLivre > 0 && <p className="text-xs text-muted-foreground">Commande à encaisser · hors CA</p>}</>
   if (!vente.facture) return <><span>{argent(vente.montantLivre, vente.devise)}</span><p className="text-xs text-muted-foreground">{vente.quantiteNette > 0 ? 'Livré, à facturer' : 'Livraison retournée'} · hors CA</p></>
@@ -34,15 +35,43 @@ export function PiecesCommerciales({ vente }: { vente: VenteCommercialeVerger })
   </div>
 }
 
-export function RevenusProductions({ direct, commercial, className }: { direct: number; commercial: VenteCommercialeVerger[]; className?: string }) {
-  // Une vente directe est notée dans la monnaie de la ferme ; une pièce porte la sienne.
+/** Vente directe : son montant net d'avoirs et la devise de sa pièce ou de son écriture. */
+export interface VenteDirecte { montant: number; devise?: string | null }
+
+/**
+ * Totaux par devise, PUR. Une vente directe porte la devise de sa facture ou de
+ * son écriture : 100 € vendus avant le passage de la ferme aux francs ne
+ * s'additionnent pas à 1 000 F (revue du 2026-12-31). Sans devise servie
+ * (`undefined`), celle de la ferme ; devise inconnue (`null`) : à vérifier.
+ */
+export function totauxRevenus(direct: readonly VenteDirecte[], commercial: readonly VenteCommercialeVerger[], deviseFerme: string) {
+  const montants = new Map<string, number>([[deviseFerme, 0]])
+  let aVerifier = 0
+  for (const vente of direct) {
+    if (vente.devise === null) { aVerifier += 1; continue }
+    const devise = vente.devise ?? deviseFerme
+    montants.set(devise, (montants.get(devise) ?? 0) + vente.montant)
+  }
+  for (const vente of commercial) {
+    // Devise illisible (`''`) : jamais une ligne de total à part, même à zéro.
+    if (vente.revenuTTC == null || !vente.devise) aVerifier += 1
+    else montants.set(vente.devise, (montants.get(vente.devise) ?? 0) + vente.revenuTTC)
+  }
+  return { montants, aVerifier }
+}
+
+/** Lignes à afficher : les devises qui portent un montant ; si aucune, zéro dans la devise de la ferme. PUR. */
+export function lignesRevenus(montants: ReadonlyMap<string, number>, deviseFerme: string): [string, number][] {
+  const lignes = [...montants].filter(([, montant]) => montant !== 0)
+  return lignes.length ? lignes : [[deviseFerme, 0]]
+}
+
+export function RevenusProductions({ direct, commercial, className }: { direct: readonly VenteDirecte[]; commercial: VenteCommercialeVerger[]; className?: string }) {
   const devise = useDevise()
   if (devise === null) return <div className={className}>—</div>
-  const montants = new Map<string, number>([[devise, direct]])
-  for (const vente of commercial) if (vente.revenuTTC != null) montants.set(vente.devise, (montants.get(vente.devise) ?? 0) + vente.revenuTTC)
-  const aVerifier = commercial.filter(vente => vente.revenuTTC == null).length
+  const { montants, aVerifier } = totauxRevenus(direct, commercial, devise)
   return <div className={className}>
-    {[...montants].filter(([, montant]) => montants.size === 1 || montant !== 0).map(([devise, montant]) => <p key={devise}>{argent(montant, devise)} {aVerifier ? 'CA identifié' : 'CA'}</p>)}
-    {aVerifier > 0 && <p className="text-xs text-amber-800">{aVerifier} vente(s) avec avoir à vérifier</p>}
+    {lignesRevenus(montants, devise).map(([devise, montant]) => <p key={devise}>{argent(montant, devise)} {aVerifier ? 'CA identifié' : 'CA'}</p>)}
+    {aVerifier > 0 && <p className="text-xs text-amber-800">{aVerifier} vente(s) à vérifier (avoir à ventiler ou devise inconnue)</p>}
   </div>
 }
