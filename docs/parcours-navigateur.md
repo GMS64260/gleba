@@ -41,6 +41,7 @@ node tests/parcours/lancer.mjs rapide --webkit --preuves
 | `verger` | Cueillir 7,5 kg sur le pommier, vérifier qu’un règlement sans mode est incomplet, vendre à crédit à 1,60 €/kg, contrôler le compte de produits et annuler. |
 | `elevage` | Cocher une tâche hors connexion, fermer l’onglet, rouvrir en ligne, perdre la réponse et retrouver la connexion. Tester aussi le report par une autre session et la même échéance cochée depuis deux appareils. |
 | `commerce` | Refuser un nom ambigu, choisir la bonne fiche, perdre la réponse après facturation et retrouver la vente par une simple lecture. Contrôler l’avoir et le retour physique, le refus d’une deuxième vente sur un écran resté ouvert, le passage de décembre à janvier et l’arrondi de 2,5 kg à 4,27 €/kg. Sur 360 px de large, un SIREN manquant doit afficher le motif sur place, sans produire de faux fichier. |
+| `encaissement` | Facturer 6 kg à 2 €/kg. Interrompre la confirmation d’un virement de 5 €, vérifier qu’il n’est compté qu’une fois, refuser 8 € et accepter les 7 € restants. Vérifier la facture soldée, les 4 kg restants et les sept lignes du FEC. Sur une deuxième ferme, confirmer le virement et couper seulement la lecture du solde. |
 
 La tâche `parcours` du workflow `Tests` exécute `rapide` sur les demandes de fusion vers `main` et les envois sur `main`. Exécuter `tous` avant livraison et après modification de la synchronisation, de la traçabilité, du stock ou des écritures. Chaque groupe redémarre le serveur de développement. Un échec, un scénario ignoré, un succès après relance ou une suite vide invalident le passage. Les tests de règles et de [routes sur PostgreSQL](tests-integration.md) restent complémentaires.
 
@@ -48,12 +49,14 @@ Avec `--preuves`, le lanceur indique un répertoire temporaire privé. Il garde 
 
 ## Contrôler la même ferme au bureau et sur téléphone
 
-Sur l’ordinateur de test, lancer une seule des commandes suivantes. Sans option, le réseau reste intact. Avec `--coupure`, le relais interrompt le corps de la première pesée acceptée après un octet. Un refus et une nouvelle présentation de la même clé passent normalement. Avec `--coupure-vente`, le relais remplace la première confirmation de vente de récolte par une erreur de passerelle HTTP 504. Chaque perturbation intervient une seule fois après l’écriture en base.
+Sur l’ordinateur de test, lancer une seule des commandes suivantes. Sans option, le réseau reste intact. Avec `--coupure`, le relais interrompt le corps de la première pesée acceptée après un octet. Un refus et une nouvelle présentation de la même clé passent normalement. Avec `--coupure-vente`, le relais remplace la première confirmation de vente de récolte par une erreur de passerelle HTTP 504. Avec `--coupure-reglement`, le corps du premier règlement est coupé après le statut 201 qui confirme son enregistrement. Avec `--coupure-solde`, la confirmation arrive puis la première relecture de cette pièce reçoit une erreur 504. Chaque perturbation intervient une seule fois après l’écriture en base.
 
 ```sh
 node tests/parcours/lancer.mjs manuel
 node tests/parcours/lancer.mjs manuel --coupure
 node tests/parcours/lancer.mjs manuel --coupure-vente
+node tests/parcours/lancer.mjs manuel --coupure-reglement
+node tests/parcours/lancer.mjs manuel --coupure-solde
 ```
 
 1. Attendre le démarrage de Next. Lire le fichier temporaire affiché par le lanceur. Il contient l’adresse exacte et deux comptes. Le premier permet de créer la campagne depuis la parcelle. Le second dispose de radis prêts à récolter, d’un pommier et de deux clients homonymes. Le fichier disparaît à l’arrêt. Garder ces accès hors des captures et des tickets.
@@ -61,12 +64,13 @@ node tests/parcours/lancer.mjs manuel --coupure-vente
 3. Sur le téléphone, ouvrir la saisie de récolte. Vérifier le clavier décimal et la virgule, saisir 10 kg, puis enregistrer. Avec `--coupure`, attendre le message de confirmation incomplète. Recharger la page, ressaisir exactement la même pesée et choisir « Non, c’est le même ». Vérifier le cumul de 10 kg et un seul lot au bureau.
 4. Essayer de vendre 11 kg, puis 6 kg à 2 €. Il reste 4 kg. Dans Comptabilité, vérifier et télécharger le FEC. La pièce de vente doit avoir 12 € au débit du compte client, 11,37 € de produit et 0,63 € de TVA au crédit. Sans facture, annuler la vente doit rétablir les 10 kg et retirer ces trois lignes.
 5. Pour une vente facturée, recommencer sur une ferme neuve avec `--coupure-vente`. Récolter 10 kg, puis en vendre 6 à 2 € en cochant la création d’une facture. Saisir le nom commun aux deux clients, observer le refus, puis choisir la fiche de Pau. À l’alerte « Vente à vérifier », choisir « Vérifier le lot ». Vérifier le client, le prix et la présence d’une seule facture dans « Factures émises ». Émettre un avoir intégral. Le stock reste à 4 kg jusqu’au retour physique. Après ce retour, il reste deux pièces opposées et 10 kg en stock.
-6. Dans Élevage, ouvrir la tournée en ligne, créer une tâche et vérifier sa présence. Passer hors ligne, cocher « Fait » et vérifier « 1 à synchroniser ». Fermer l’onglet, rétablir le réseau puis rouvrir la tournée. La tâche est acquittée une seule fois. La redirection USB peut rester joignable en mode avion. Vérifier le badge « Hors ligne » et retirer temporairement la redirection pour éprouver une indisponibilité du serveur.
-7. Terminer avec Ctrl+C. Supprimer la redirection avec `adb reverse --remove tcp:PORT` en remplaçant `PORT` par celui indiqué. Fermer les onglets et effacer les données du site sur le téléphone. Le serveur manuel s’arrête aussi après une heure.
+6. Pour tester les encaissements, repartir sur une ferme neuve pour chaque coupure. Refaire la facture de 12 € et la garder ouverte sans émettre d’avoir. Dans « Factures émises », choisir « Règlements ». La vente directe est déclarée payée par défaut, sans virement détaillé. Saisir un premier virement de 5 € pour remplacer ce pointage par le montant réellement reçu. Avec `--coupure-reglement`, le solde doit se mettre à jour malgré le corps de réponse incomplet. Avec `--coupure-solde`, utiliser « Actualiser le solde ». Vérifier qu’il y a un seul virement, 5 € réglés et 7 € à payer. Saisir 8 € et vérifier le refus. Corriger à 7 €, rouvrir la pièce et vérifier que le solde est nul. Dans le FEC, les deux virements débitent la banque et créditent le même compte client. La vente et sa TVA n’apparaissent qu’une fois.
+7. Dans Élevage, ouvrir la tournée en ligne, créer une tâche et vérifier sa présence. Passer hors ligne, cocher « Fait » et vérifier « 1 à synchroniser ». Fermer l’onglet, rétablir le réseau puis rouvrir la tournée. La tâche est acquittée une seule fois. La redirection USB peut rester joignable en mode avion. Vérifier le badge « Hors ligne » et retirer temporairement la redirection pour éprouver une indisponibilité du serveur.
+8. Terminer avec Ctrl+C. Supprimer la redirection avec `adb reverse --remove tcp:PORT` en remplaçant `PORT` par celui indiqué. Fermer les onglets et effacer les données du site sur le téléphone. Le serveur manuel s’arrête aussi après une heure.
 
 ## Signaler une anomalie
 
-Ces essais n’écrivent rien dans le registre des bugs de production. Une trace de test peut décrire une panne de la machine ou une attente mal placée. Pour un défaut reproduit dans Gleba, vérifier les doublons dans le registre et préparer une fiche par cause.
+Ces essais n’écrivent rien dans le registre des bugs de production. Une trace de test peut décrire une panne de la machine ou une attente mal placée. Pour un défaut confirmé dans Gleba, vérifier les doublons dans le registre et y déposer une fiche par cause, préfixée `QA`. Compléter une fiche existante si elle décrit déjà le problème. Conserver la référence renvoyée par Gleba.
 
 - Indiquer la version et les modules testés, le modèle ou le profil simulé, le navigateur, la page et la connexion.
 - Reprendre les gestes sur une ferme fictive. Donner l’attendu, l’observé, l’écart de quantité ou de montant et la pièce de contrôle.

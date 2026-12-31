@@ -4,31 +4,37 @@ import { connect } from 'node:net'
 
 /**
  * Pour un vrai téléphone, le réseau peut disparaître trop tôt ou trop tard.
- * Ce relais local coupe une confirmation de pesée ou de vente acceptée.
+ * Ce relais coupe une seule réponse après une écriture acceptée.
  * Les autres échanges, y compris les refus et les reprises, passent tels quels.
  */
 export async function relayerAvecCoupure(url, portNext, signaler, mode = 'pesee') {
-  if (!['pesee', 'vente'].includes(mode)) throw new Error('Choisissez une pesée ou une vente.')
+  if (!['pesee', 'vente', 'reglement', 'solde'].includes(mode)) throw new Error('Coupure inconnue.')
   const local = '127.0.0.1'
   if (url.hostname !== local || url.protocol !== 'http:' || !url.port ||
       !Number.isInteger(portNext) || portNext < 1 || portNext > 65535 || portNext === Number(url.port)) {
     throw new Error('Deux ports locaux distincts sont requis pour simuler la coupure.')
   }
   let coupee = false
+  let pieceReglee
   const accepte = requete => requete.headers.host === url.host && /^\/(?!\/)/.test(requete.url)
   const serveur = createServer((entree, sortie) => {
     if (!accepte(entree)) return sortie.writeHead(400).end()
     const chemin = entree.url.split('?')[0]
-    // Reconnaître la vente sans retenir les autres formulaires (connexion,
-    // notamment). Une annulation et une autre sortie ne sont pas des ventes.
+    // Seuls les deux formulaires ciblés sont lus. Une annulation ou une
+    // sortie de stock sans vente doit passer telle quelle.
+    const venteCandidate = mode === 'vente' && entree.method === 'PATCH' && /^\/api\/recoltes\/\d+$/.test(chemin)
+    const reglement = chemin === '/api/comptabilite/reglements'
+    const versement = reglement && entree.method === 'POST'
     let vente = false
-    if (!coupee && mode === 'vente' && entree.method === 'PATCH' && /^\/api\/recoltes\/\d+$/.test(chemin)) {
+    let piece
+    if (!coupee && (venteCandidate || (mode === 'solde' && versement))) {
       let contenu = ''
       entree.on('data', bloc => { if (contenu.length < 32768) contenu += bloc })
       entree.on('end', () => {
         try {
           const demande = JSON.parse(contenu)
-          vente = demande.statut === 'vendu' && demande.quantiteVendue != null
+          vente = venteCandidate && demande.statut === 'vendu' && demande.quantiteVendue != null
+          if (versement && demande.type && demande.id) piece = [demande.type, String(demande.id)]
         } catch { /* La requête reste intacte, le serveur décidera du refus. */ }
       })
     }
@@ -36,10 +42,15 @@ export async function relayerAvecCoupure(url, portNext, signaler, mode = 'pesee'
       host: local, port: portNext, method: entree.method, path: entree.url, headers: entree.headers,
     }, reponse => {
       reponse.on('error', () => sortie.destroy())
-      if (!coupee && vente && reponse.statusCode === 200) {
+      // La confirmation arrive bien en mode solde. Couper la première
+      // lecture de cette même pièce, jamais celle d'une autre facture.
+      if (!coupee && piece && reponse.statusCode === 201) pieceReglee ??= piece
+      const filtre = pieceReglee && reglement && entree.method === 'GET'
+        ? new URL(entree.url, url).searchParams : null
+      const solde = filtre && filtre.get('type') === pieceReglee[0] && filtre.get('id') === pieceReglee[1]
+      if (!coupee && (vente || solde) && reponse.statusCode === 200) {
         coupee = true
-        // Une passerelle peut perdre le succès après la transaction. Un 504
-        // parvient au navigateur, qui ne réessaie pas lui-même le PATCH.
+        // La transaction a réussi mais la passerelle renvoie un 504.
         reponse.on('end', () => {
           sortie.writeHead(504, { 'Cache-Control': 'no-store' }).end()
           signaler()
@@ -47,7 +58,8 @@ export async function relayerAvecCoupure(url, portNext, signaler, mode = 'pesee'
         reponse.resume()
         return
       }
-      if (!coupee && mode === 'pesee' && entree.method === 'POST' && chemin === '/api/recoltes' &&
+      const pesee = mode === 'pesee' && entree.method === 'POST' && chemin === '/api/recoltes'
+      if (!coupee && (pesee || (mode === 'reglement' && versement)) &&
           reponse.statusCode === 201 && !reponse.headers['x-creation-deja-faite']) {
         coupee = true
         // Si aucune donnée n'arrive sur une connexion réutilisée, Chromium

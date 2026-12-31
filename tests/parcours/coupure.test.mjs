@@ -77,3 +77,37 @@ test('en mode vente seule la confirmation de la première vente acceptée devien
   assert.equal(coupures, 1)
   assert.equal(essais.length, 5)
 })
+
+for (const mode of ['reglement', 'solde']) {
+  test('après un acompte, interrompre uniquement la réponse attendue en mode ' + mode, async t => {
+    const application = createServer(async (req, res) => {
+      let contenu = ''
+      for await (const partie of req) contenu += partie
+      res.writeHead(req.method === 'GET' ? 200 : contenu === 'refus' ? 409 : 201).end('réponse')
+    })
+    t.after(() => application.close())
+    const interne = await local(application)
+    const libre = createServer()
+    const url = new URL('http://127.0.0.1:' + await local(libre))
+    await new Promise(resolve => libre.close(resolve))
+    let coupures = 0
+    t.after(await relayerAvecCoupure(url, interne, () => { coupures++ }, mode))
+    const chemin = '/api/comptabilite/reglements'
+    const lire = (id, type = 'Facture') => fetch(new URL(chemin + '?id=' + id + '&type=' + type, url))
+    const payer = (body = JSON.stringify({ type: 'Facture', id: 3 })) =>
+      fetch(new URL(chemin, url), { method: 'POST', body })
+    assert.equal((await payer('refus')).status, 409)
+    assert.equal((await lire(3)).status, 200)
+    assert.equal(coupures, 0)
+    const premiere = await payer()
+    assert.equal(premiere.status, 201)
+    if (mode === 'reglement') await assert.rejects(premiere.text(), TypeError)
+    else assert.equal(await premiere.text(), 'réponse')
+    assert.equal((await lire(4)).status, 200)
+    assert.equal((await lire(3, 'Achat')).status, 200)
+    assert.equal((await lire(3)).status, mode === 'solde' ? 504 : 200)
+    assert.equal(await (await payer()).text(), 'réponse')
+    assert.equal(await (await lire(3)).text(), 'réponse')
+    assert.equal(coupures, 1)
+  })
+}

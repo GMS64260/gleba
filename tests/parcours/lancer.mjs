@@ -16,15 +16,19 @@ const ici = import.meta.dirname
 const racine = resolve(ici, '../..')
 const groupes = groupesParcours(readdirSync(ici))
 const args = process.argv.slice(2)
-const coupureVente = args.includes('--coupure-vente')
-const coupure = args.includes('--coupure') || coupureVente
-if (coupureVente && args.includes('--coupure')) throw new Error('Choisissez une seule coupure par essai.')
+const modesCoupure = new Map([
+  ['--coupure', 'pesee'], ['--coupure-vente', 'vente'],
+  ['--coupure-reglement', 'reglement'], ['--coupure-solde', 'solde'],
+])
+const incidents = args.filter(a => modesCoupure.has(a))
+if (incidents.length > 1) throw new Error('Choisissez une seule coupure par essai.')
+const coupure = modesCoupure.get(incidents[0])
 const webkit = args.includes('--webkit')
-const [choix = 'rapide', surplus] = args.filter(a => !['--preuves', '--coupure', '--coupure-vente', '--webkit'].includes(a))
+const [choix = 'rapide', surplus] = args.filter(a => !modesCoupure.has(a) && !['--preuves', '--webkit'].includes(a))
 const modes = [...groupes, 'tous', 'manuel']
 if (surplus !== undefined || !modes.includes(choix)) throw new Error('Parcours attendus : ' + modes.join(', '))
 if (choix === 'manuel' && (args.includes('--preuves') || webkit)) throw new Error('Les options --preuves et --webkit concernent uniquement les parcours Playwright.')
-if (choix !== 'manuel' && coupure) throw new Error('Les options --coupure et --coupure-vente nécessitent le mode manuel.')
+if (choix !== 'manuel' && coupure) throw new Error('Les simulations de coupure nécessitent le mode manuel.')
 verifierProjet(racine)
 process.umask(0o077)
 
@@ -86,10 +90,13 @@ async function servir(env) {
   }, racine)
   const url = verifierBanc(env)
   const portNext = coupure ? await portLibre() : Number(url.port)
-  const signaler = () => console.log(coupureVente
-    ? 'Première vente enregistrée. Réponse remplacée par une erreur 504. Vérifiez le lot.'
-    : 'Première pesée enregistrée. Réponse coupée. Reprenez la même pesée.')
-  const fermer = coupure ? await relayerAvecCoupure(url, portNext, signaler, coupureVente ? 'vente' : 'pesee') : null
+  const signaler = () => console.log({
+    vente: 'Première vente enregistrée. Réponse remplacée par une erreur 504. Vérifiez le lot.',
+    pesee: 'Première pesée enregistrée. Réponse coupée. Reprenez la même pesée.',
+    reglement: 'Premier règlement enregistré. Confirmation interrompue. Vérifiez le versement.',
+    solde: 'Règlement confirmé. Lecture du solde interrompue par une erreur 504. Relisez la pièce.',
+  }[coupure])
+  const fermer = coupure ? await relayerAvecCoupure(url, portNext, signaler, coupure) : null
   if (coupure) console.log('Coupure unique activée. Utilisez uniquement l’adresse de connexion indiquée ci-dessous.')
   console.log(`Banc local pendant une heure. Arrêt et suppression avec Ctrl+C.
 Connexion sur ${url.origin}/login
