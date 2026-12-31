@@ -20,6 +20,8 @@ const publiques = [
   'src/app/api/elevage/ventes/route.fiabilite.test.ts',
   'src/app/api/elevage/tournee/route.test.ts',
   'src/app/maraichage/recoltes/saisie/page.test.ts',
+  'src/app/maraichage/recoltes/vente-homonymes.test.ts',
+  'src/app/comptabilite/export/page.test.ts',
   'src/app/comptabilite/factures/page.test.ts',
 ]
 const privees = [
