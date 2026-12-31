@@ -16,6 +16,7 @@ import { enregistrerSeuilGraines, enregistrerStockVariete, seuilGrainesSchema, s
 import { enregistrerInventaireEspece, inventaireEspeceSchema, messageAjustementLots } from '@/lib/stocks/inventaire-espece'
 import { ESPECE_TYPES_MARAICHAGE, ESPECE_TYPES_VERGER } from '@/lib/validations/espece'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { ficheFertilisant, whereFertilisantAccessible } from '@/lib/fertilisation/fertilisant-accessible'
 
 // Ticket FB-PMWX8O — le filtre « légumes » énumérait le triplet historique en
 // dur : les semences, plants et récoltes d'une espèce de type `fleur` étaient
@@ -43,6 +44,44 @@ const especesAvecStock = (userId: string) => [
  * référentiel : l'espèce privée d'un autre compte cochée « se conserve »
  * apparaissait chez tout le monde (revue du 2026-11-04).
  */
+/**
+ * Fertilisants de l'onglet Stocks : les fiches de la ferme et celles du
+ * catalogue Gleba, les siennes d'abord. Une fiche retirée des listes reste
+ * visible tant que la ferme en tient un stock.
+ */
+async function stocksFertilisants(userId: string) {
+  const fiches = await prisma.fertilisant.findMany({
+    where: {
+      AND: [
+        whereFertilisantAccessible(userId),
+        { OR: [{ actif: true }, { userStocks: { some: { userId, stock: { gt: 0 } } } }] },
+      ],
+    },
+    select: {
+      id: true,
+      nom: true,
+      type: true,
+      densite: true,
+      userId: true,
+      actif: true,
+      userStocks: { where: { userId }, select: { stock: true, dateStock: true, prix: true } },
+    },
+  })
+  return fiches
+    .map((f) => ({
+      id: f.id,
+      nom: f.nom,
+      type: f.type,
+      personnel: f.userId === userId,
+      actif: f.actif,
+      stock: f.userStocks[0]?.stock ?? null,
+      dateStock: f.userStocks[0]?.dateStock ?? null,
+      prix: f.userStocks[0]?.prix ?? null,
+      densite: f.densite,
+    }))
+    .sort((a, b) => Number(b.personnel) - Number(a.personnel) || a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base' }))
+}
+
 const whereEspecesStock = (userId: string) => ({
   AND: [visibiliteReferentiel(userId), { OR: especesAvecStock(userId) }],
 })
@@ -149,9 +188,12 @@ async function modifier(request: NextRequest) {
     switch (type) {
 
       case 'fertilisant': {
+        // Une fiche de la ferme ou du catalogue : celle d'un autre compte n'existe pas pour celui-ci.
+        const fiche = await ficheFertilisant(prisma, userId, String(id))
+        if (!fiche) return NextResponse.json({ error: 'Fertilisant introuvable' }, { status: 404 })
         const userStock = await prisma.userStockFertilisant.upsert({
-          where: { userId_fertilisantId: { userId, fertilisantId: id } },
-          create: { userId, fertilisantId: id, stock, dateStock: date },
+          where: { userId_fertilisantId: { userId, fertilisantId: fiche.id } },
+          create: { userId, fertilisantId: fiche.id, stock, dateStock: date },
           update: { stock, dateStock: date },
         })
         return NextResponse.json({ success: true, data: userStock })
@@ -289,28 +331,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (type === 'fertilisants') {
-      const fertilisants = await prisma.fertilisant.findMany({
-        select: {
-          id: true,
-          type: true,
-          densite: true,
-          userStocks: {
-            where: { userId },
-            select: { stock: true, dateStock: true, prix: true },
-          },
-        },
-        orderBy: { id: 'asc' },
-      })
-      return NextResponse.json({
-        data: fertilisants.map(f => ({
-          id: f.id,
-          type: f.type,
-          stock: f.userStocks[0]?.stock ?? null,
-          dateStock: f.userStocks[0]?.dateStock ?? null,
-          prix: f.userStocks[0]?.prix ?? null,
-          densite: f.densite,
-        })),
-      })
+      return NextResponse.json({ data: await stocksFertilisants(userId) })
     }
 
     if (type === 'recoltes') {
@@ -358,17 +379,7 @@ export async function GET(request: NextRequest) {
     // Retourner tous les types
     const [varietes, fertilisants, especes, netsTousTypes] = await Promise.all([
       getAllVarietes(),
-      prisma.fertilisant.findMany({
-        select: {
-          id: true,
-          type: true,
-          userStocks: {
-            where: { userId },
-            select: { stock: true, dateStock: true, prix: true },
-          },
-        },
-        orderBy: { id: 'asc' },
-      }),
+      stocksFertilisants(userId),
       prisma.espece.findMany({
         where: {
           AND: [
@@ -401,13 +412,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       graines: varietes,
       plants: varietes,
-      fertilisants: fertilisants.map(f => ({
-        id: f.id,
-        type: f.type,
-        stock: f.userStocks[0]?.stock ?? null,
-        dateStock: f.userStocks[0]?.dateStock ?? null,
-        prix: f.userStocks[0]?.prix ?? null,
-      })),
+      fertilisants,
       recoltes: especes.map(e => ({
         id: e.id,
         nom: e.nom ?? e.id,

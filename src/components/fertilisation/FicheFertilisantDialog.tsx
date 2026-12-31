@@ -1,0 +1,254 @@
+"use client"
+
+/**
+ * Fiche d'un fertilisant : création (« mon compost », le sac de la coopérative)
+ * ou correction. Les teneurs se saisissent comme sur une étiquette, en % du
+ * produit brut ; un champ laissé vide reste inconnu et n'est pas compté.
+ *
+ * Les nombres partent tels qu'ils sont tapés : le serveur lit « 2,5 », refuse
+ * ce qu'il ne sait pas lire et désigne le champ (`champ`), que le formulaire
+ * signale et où il ramène le curseur.
+ */
+
+import * as React from "react"
+
+import { Button } from "@/components/ui/button"
+import { ChampDecimal } from "@/components/ui/champ-decimal"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { SelectNatif } from "@/components/ui/select-natif"
+import type { FertilisantCatalogue } from "@/lib/fertilisation/apports"
+import { IDS_NATURES, NATURES_FERTILISANT, nDisponibleParDefaut } from "@/lib/fertilisation/natures"
+import { formatNombre } from "@/lib/format-utils"
+import { versChampNombre } from "@/lib/saisie/nombre"
+
+/** Fiche à corriger (avec `id`), ou valeurs de départ d'une création. */
+export interface FicheSaisie {
+  id?: string
+  nom: string
+  type?: string | null
+  n?: number | null
+  p?: number | null
+  k?: number | null
+  densite?: number | null
+  nDisponiblePct?: number | null
+  description?: string | null
+}
+
+const URL_FICHES = "/api/stocks/fertilisants"
+const CHAMPS = ["nom", "type", "n", "p", "k", "densite", "nDisponiblePct", "description"] as const
+type Champ = (typeof CHAMPS)[number]
+type Refus = { message: string; champ: Champ | null }
+
+const estNature = (type: string | null | undefined) => (IDS_NATURES as readonly string[]).includes(type ?? "")
+const partProposee = (type: string) => versChampNombre(nDisponibleParDefaut(type))
+
+function valeursDeDepart(fiche: FicheSaisie | null): Record<Champ, string> {
+  // Une ancienne nature en texte libre reste proposée à la correction ; une création repart des six natures.
+  const type = fiche?.type && (fiche.id || estNature(fiche.type)) ? fiche.type : ""
+  return {
+    nom: fiche?.nom ?? "",
+    type,
+    n: versChampNombre(fiche?.n),
+    p: versChampNombre(fiche?.p),
+    k: versChampNombre(fiche?.k),
+    densite: versChampNombre(fiche?.densite),
+    nDisponiblePct: versChampNombre(fiche?.nDisponiblePct),
+    description: fiche?.description ?? "",
+  }
+}
+
+export function FicheFertilisantDialog({ ouvert, fiche, admin = false, onFerme, onEnregistree }: {
+  ouvert: boolean
+  fiche: FicheSaisie | null
+  /** L'équipe Gleba peut ranger une fiche nouvelle au catalogue commun. */
+  admin?: boolean
+  onFerme: () => void
+  onEnregistree: (fiche: FertilisantCatalogue) => void
+}) {
+  const origine = React.useRef<HTMLElement | null>(null)
+  return (
+    <Dialog open={ouvert} onOpenChange={(ouvre) => { if (!ouvre) onFerme() }}>
+      <DialogContent
+        className="max-w-xl"
+        // Ouvert depuis un bouton de ligne ou depuis un autre formulaire : le curseur y revient à la fermeture.
+        onOpenAutoFocus={() => { origine.current = document.activeElement as HTMLElement | null }}
+        onCloseAutoFocus={(e) => { e.preventDefault(); origine.current?.focus() }}
+      >
+        <DialogHeader>
+          <DialogTitle>{fiche?.id ? "Modifier le fertilisant" : "Nouveau fertilisant"}</DialogTitle>
+          <DialogDescription>
+            Teneurs en % du produit brut, comme sur l’étiquette du sac ou le bulletin d’analyse. Laissez vide ce que vous
+            ne connaissez pas : une teneur inconnue n’est pas comptée, elle ne vaut pas zéro.
+          </DialogDescription>
+        </DialogHeader>
+        {ouvert && <Formulaire fiche={fiche} admin={admin} onEnregistree={onEnregistree} />}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function Formulaire({ fiche, admin, onEnregistree }: {
+  fiche: FicheSaisie | null
+  admin: boolean
+  onEnregistree: (fiche: FertilisantCatalogue) => void
+}) {
+  const id = React.useId()
+  const depart = React.useMemo(() => valeursDeDepart(fiche), [fiche])
+  const [saisie, setSaisie] = React.useState(depart)
+  const [partage, setPartage] = React.useState(false)
+  const [envoi, setEnvoi] = React.useState(false)
+  const [refus, setRefus] = React.useState<Refus | null>(null)
+  const modification = !!fiche?.id
+  const poser = (champ: Champ, valeur: string) => setSaisie((avant) => ({ ...avant, [champ]: valeur }))
+
+  // Le curseur va au champ refusé : le message seul ne dit pas où corriger sur un petit écran.
+  React.useEffect(() => {
+    if (refus?.champ) document.getElementById(`${id}-${refus.champ}`)?.focus()
+  }, [refus, id])
+
+  const choisirNature = (type: string) => {
+    setSaisie((avant) => {
+      // La part d'azote suit la nature tant qu'elle n'a pas été saisie à la main.
+      const suitLaNature = avant.nDisponiblePct === "" || avant.nDisponiblePct === partProposee(avant.type)
+      return { ...avant, type, nDisponiblePct: suitLaNature ? partProposee(type) : avant.nDisponiblePct }
+    })
+  }
+
+  const envoyer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    // Ouvert depuis le formulaire d'une intervention : cet envoi ne doit pas l'enregistrer aussi.
+    e.stopPropagation()
+    if (envoi) return
+    setEnvoi(true)
+    setRefus(null)
+    try {
+      const corps: Record<string, unknown> = { ...saisie, type: saisie.type || null }
+      // Une ancienne nature en texte libre n'est renvoyée que si on la change.
+      if (modification && saisie.type === depart.type) delete corps.type
+      const reponse = await fetch(URL_FICHES, {
+        method: modification ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(modification ? { id: fiche?.id, ...corps } : { ...corps, ...(admin && partage ? { partage: true } : {}) }),
+      })
+      const json = await reponse.json().catch(() => null)
+      if (!reponse.ok || !json?.data) {
+        const champ = CHAMPS.find((c) => c === json?.champ) ?? null
+        setRefus({ message: typeof json?.error === "string" ? json.error : "La fiche n’a pas pu être enregistrée. Réessayez.", champ })
+        return
+      }
+      onEnregistree(json.data as FertilisantCatalogue)
+    } catch {
+      setRefus({ message: "La fiche n’a pas pu être enregistrée : vérifiez votre connexion, puis réessayez.", champ: null })
+    } finally {
+      setEnvoi(false)
+    }
+  }
+
+  const signaler = (champ: Champ) => ({
+    id: `${id}-${champ}`,
+    name: champ,
+    "aria-invalid": refus?.champ === champ || undefined,
+    "aria-describedby": refus?.champ === champ ? `${id}-refus` : undefined,
+  })
+  const refusDe = (champ: Champ) => refus?.champ === champ && (
+    <p id={`${id}-refus`} role="alert" className="mt-1 text-sm text-red-700 break-words">{refus.message}</p>
+  )
+  const teneur = (champ: "n" | "p" | "k", libelle: string, element: string) => (
+    <div>
+      <Label htmlFor={`${id}-${champ}`}>{libelle} <span className="font-normal text-slate-600">({element}), %</span></Label>
+      <ChampDecimal {...signaler(champ)} value={saisie[champ]} onValeur={(v) => poser(champ, v)} />
+    </div>
+  )
+  const ancienneNature = saisie.type !== "" && !estNature(saisie.type)
+  const proposee = nDisponibleParDefaut(saisie.type)
+
+  return (
+    <form onSubmit={envoyer} onChange={() => setRefus(null)} className="space-y-4">
+      <div>
+        <Label htmlFor={`${id}-nom`}>Nom</Label>
+        <Input {...signaler("nom")} value={saisie.nom} onChange={(e) => poser("nom", e.target.value)} required maxLength={100} placeholder="Ex. : Compost du tas nord, Bouchons du commerce" />
+        {refusDe("nom")}
+      </div>
+
+      <div>
+        <Label htmlFor={`${id}-type`}>Nature</Label>
+        <SelectNatif {...signaler("type")} value={saisie.type} onChange={(e) => choisirNature(e.target.value)}>
+          <option value="">Non précisée</option>
+          {ancienneNature && <option value={saisie.type}>{saisie.type} (ancien classement)</option>}
+          {NATURES_FERTILISANT.map((nature) => (
+            <option key={nature.id} value={nature.id}>{nature.libelle} ({nature.exemples})</option>
+          ))}
+        </SelectNatif>
+        {refusDe("type")}
+      </div>
+
+      <fieldset>
+        <legend className="sr-only">Teneurs en % du produit brut</legend>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {teneur("n", "N", "azote")}
+          {teneur("p", "P₂O₅", "phosphore")}
+          {teneur("k", "K₂O", "potasse")}
+        </div>
+        {(["n", "p", "k"] as const).map((champ) => <React.Fragment key={champ}>{refusDe(champ)}</React.Fragment>)}
+      </fieldset>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <Label htmlFor={`${id}-densite`}>Densité <span className="font-normal text-slate-600">(kg par litre)</span></Label>
+          <ChampDecimal {...signaler("densite")} value={saisie.densite} onValeur={(v) => poser("densite", v)} />
+          <p className="mt-1 text-xs text-slate-600">Sert à compter un apport noté en litres, en seaux ou en brouettes.</p>
+          {refusDe("densite")}
+        </div>
+        <div>
+          <Label htmlFor={`${id}-nDisponiblePct`}>Azote disponible la première année <span className="font-normal text-slate-600">(%)</span></Label>
+          <ChampDecimal {...signaler("nDisponiblePct")} value={saisie.nDisponiblePct} onValeur={(v) => poser("nDisponiblePct", v)} />
+          <p className="mt-1 text-xs text-slate-600">
+            {proposee === null
+              ? "Part de l’azote que la culture peut utiliser l’année de l’apport."
+              : `Part de l’azote que la culture peut utiliser l’année de l’apport. Repère pour cette nature : ${formatNombre(proposee)} %.`}
+          </p>
+          {refusDe("nDisponiblePct")}
+        </div>
+      </div>
+
+      <div>
+        <Label htmlFor={`${id}-description`}>Note <span className="font-normal text-slate-600">(facultative)</span></Label>
+        <Input {...signaler("description")} value={saisie.description} onChange={(e) => poser("description", e.target.value)} maxLength={500} placeholder="Ex. : tas de l’an dernier, analyse de mars" />
+        {refusDe("description")}
+      </div>
+
+      {admin && !modification && (
+        <label className="flex items-start gap-2 text-sm text-slate-700">
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={partage} onChange={(e) => setPartage(e.target.checked)} />
+          <span>Ranger cette fiche au catalogue Gleba : toutes les fermes la verront.</span>
+        </label>
+      )}
+
+      {modification && (
+        <p className="text-sm text-slate-600">
+          Corriger une teneur recalcule aussi les apports déjà notés avec cette fiche. Pour un nouveau lot aux teneurs
+          différentes, créez plutôt une autre fiche.
+        </p>
+      )}
+
+      {refus && !refus.champ && (
+        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{refus.message}</div>
+      )}
+
+      <DialogFooter>
+        <DialogClose asChild><Button type="button" variant="outline">Annuler</Button></DialogClose>
+        <Button type="submit" disabled={envoi}>{envoi ? "Enregistrement…" : modification ? "Enregistrer" : "Créer la fiche"}</Button>
+      </DialogFooter>
+    </form>
+  )
+}

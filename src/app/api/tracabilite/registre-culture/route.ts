@@ -37,6 +37,7 @@ import {
   estFertilisation,
   SELECT_FERTILISANT_LU,
   TYPE_FERTILISATION,
+  uniteImportee,
   type Apport,
   type FertilisantLu,
 } from '@/lib/fertilisation/apports'
@@ -393,10 +394,10 @@ export async function GET(request: NextRequest) {
           chronologie.push({
             date: jour(f.date),
             type: 'fertilisation',
-            description: `${f.fertilisant.id} - ${formatNombre(f.quantite, 3)} ${f.fertilisant.type === 'liquide' ? 'L' : 'kg'}`,
+            description: `${f.fertilisant.nom} - ${formatNombre(f.quantite, 3)} ${uniteImportee(f.fertilisant.type)}`,
             precision: elementsApportes(apportImporte({ ...f, plancheId: culture.plancheId ?? '' })),
             details: {
-              fertilisant: f.fertilisant.id,
+              fertilisant: f.fertilisant.nom,
               type: f.fertilisant.type,
               quantite: f.quantite,
               npk: texteTeneurs(f.fertilisant),
@@ -565,7 +566,7 @@ export async function GET(request: NextRequest) {
           fertilisations: fertilisations.map((f) => ({
             id: f.id,
             date: jour(f.date),
-            fertilisant: f.fertilisant.id,
+            fertilisant: f.fertilisant.nom,
             type: f.fertilisant.type,
             quantite: f.quantite,
             npk: texteTeneurs(f.fertilisant),

@@ -48,7 +48,7 @@ interface DelegueReferentiel {
 }
 
 /** Référentiels personnels sans partage à la communauté, et la colonne de leur propriétaire. */
-const PROPRIETAIRE_PARTICULIER: Record<string, ChampProprietaire> = { Aliment: "ownerUserId", Fournisseur: "userId" }
+const PROPRIETAIRE_PARTICULIER: Record<string, ChampProprietaire> = { Aliment: "ownerUserId", Fournisseur: "userId", Fertilisant: "userId" }
 
 /** Champ du propriétaire d'un référentiel personnel, ou null s'il n'en a pas. */
 export function champProprietaire(modele: string, estCommunautaire: boolean): ChampProprietaire | null {
@@ -93,24 +93,28 @@ const CLE_DEPUIS_NOM: Partial<Record<string, (nom: string) => string>> = {
   Espece: normalizeReferentielKey,
   ITP: normalizeReferentielKey,
   Variete: normalizeVarieteName,
-  Fournisseur: cleFournisseur,
+  Fournisseur: cleFicheDeFerme,
+  Fertilisant: cleFicheDeFerme,
 }
 
 /** Un nom sans lettre ni chiffre (« - ») n'a pas de clé : son texte en tient lieu, l'index unique en exige une par fiche. */
-function cleFournisseur(nom: string): string {
+function cleFicheDeFerme(nom: string): string {
   return normalizeReferentielKey(nom) || nom.trim().toLowerCase()
 }
 
 /**
- * Fournisseurs du fichier, nommés. Jusqu'au 2026-12-29 leur identifiant était leur
- * nom, et une sauvegarde de cette époque n'en porte pas d'autre.
+ * Fiches du fichier, nommées. L'identifiant d'un fournisseur était son nom
+ * jusqu'au 2026-12-29, celui d'un fertilisant jusqu'au 2026-12-31 : une
+ * sauvegarde de cette époque n'en porte pas d'autre.
  */
-export function nommerFournisseurs(lignes: readonly Ligne[]): Ligne[] {
+function nommerFiches(lignes: readonly Ligne[]): Ligne[] {
   return lignes.map((ligne) => {
     const nom = typeof ligne.nom === "string" && ligne.nom.trim() ? ligne.nom : String(ligne.id ?? "")
-    return { ...ligne, nom, nomNormalise: cleFournisseur(nom) }
+    return { ...ligne, nom, nomNormalise: cleFicheDeFerme(nom) }
   })
 }
+export const nommerFournisseurs = nommerFiches
+export const nommerFertilisants = nommerFiches
 
 /**
  * Période d'un itinéraire : unique par auteur et par espèce (index
@@ -134,8 +138,8 @@ function criteresHomonyme(modele: string, donnees: Ligne): Ligne[] {
   const nom = typeof donnees.nom === "string" && donnees.nom ? donnees.nom : null
   if (typeof donnees.nomNormalise === "string" && donnees.nomNormalise) {
     criteres.push({ nomNormalise: donnees.nomNormalise })
-    // La clé d'une variété ou d'un fournisseur est obligatoire : aucune entrée ancienne sans clé à chercher.
-    if (nom && modele !== "Variete" && modele !== "Fournisseur") criteres.push({ nomNormalise: null, nom })
+    // La clé d'une variété, d'un fournisseur ou d'un fertilisant est obligatoire : aucune entrée ancienne sans clé à chercher.
+    if (nom && modele !== "Variete" && modele !== "Fournisseur" && modele !== "Fertilisant") criteres.push({ nomNormalise: null, nom })
   } else if (nom) criteres.push({ nom })
   else if (typeof donnees.nomCommun === "string" && donnees.nomCommun) {
     criteres.push({ nomCommun: donnees.nomCommun, ...(typeof donnees.nomLatin === "string" ? { nomLatin: donnees.nomLatin } : {}) })

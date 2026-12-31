@@ -4,7 +4,7 @@
  * Apports d'engrais et d'amendements d'une planche : ce que chacun pèse en
  * azote, en phosphore et en potasse, et le total de chaque année.
  *
- * Un apport qui ne se convertit pas (produit hors catalogue, quantité ou
+ * Un apport qui ne se convertit pas (produit sans fiche, quantité ou
  * densité manquante) reste listé avec sa raison ; il n'est jamais compté pour
  * zéro, le total de l'année est alors donné comme un minimum.
  */
@@ -69,8 +69,8 @@ export function FertilisationsPlanche({ fertilisations, surfaceM2, plancheId, an
 
       {fertilisations.length === 0 ? (
         <p className="max-w-prose text-sm text-slate-600">
-          Aucun apport noté{annee === 'all' ? '' : ` en ${annee}`}. Une fertilisation saisie avec un fertilisant du
-          catalogue s’affiche ici avec l’azote, le phosphore et la potasse qu’elle apporte.
+          Aucun apport noté{annee === 'all' ? '' : ` en ${annee}`}. Une fertilisation saisie avec la fiche d’un
+          fertilisant s’affiche ici avec l’azote, le phosphore et la potasse qu’elle apporte.
         </p>
       ) : (
         <div className="space-y-4">
@@ -140,7 +140,7 @@ export function FertilisationsPlanche({ fertilisations, surfaceM2, plancheId, an
           </div>
 
           <p className="max-w-prose text-xs text-slate-600">
-            Kilos calculés d’après les teneurs du catalogue (N, P₂O₅ et K₂O du produit brut){surfaceM2 ? ' ; 10 g/m² équivalent à 100 kg/ha' : ''}.
+            Kilos calculés d’après les teneurs de chaque fertilisant (N, P₂O₅ et K₂O du produit brut){surfaceM2 ? ' ; 10 g/m² équivalent à 100 kg/ha' : ''}.
             {incomplets && ' Un apport non compté ou une teneur inconnue ne valent pas zéro : le total de l’année est alors un minimum.'}
           </p>
         </div>

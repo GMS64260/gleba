@@ -27,6 +27,9 @@ const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
 const jour = (d: string) => new Date(`${d}T00:00:00.000Z`)
 
+/** Fiche de fertilisant d'essai : depuis le 2026-12-31 une fiche porte un nom distinct de sa clé. */
+const ficheNommee = (id: string) => ({ id, nom: id, nomNormalise: id.toLowerCase() })
+
 describe.skipIf(!active)('charges partagées entre ateliers', () => {
   let userId: string
   beforeEach(async () => {
@@ -156,7 +159,7 @@ describe.skipIf(!active)('charges partagées entre ateliers', () => {
     await depenser(80, { categorie: 'engrais', description: 'Compost', module: null })
     await depenser(45.55, { categorie: 'aliments', description: 'Blé', module: 'elevage' })
     const planche = await prisma.planche.create({ data: { userId, nom: 'P1', largeur: 1, longueur: 10 } })
-    await prisma.fertilisation.create({ data: { userId, plancheId: planche.id, date: jour('2025-04-01'), fertilisantId: (await prisma.fertilisant.create({ data: { id: `compost-${userId}` } })).id, quantite: 10 } })
+    await prisma.fertilisation.create({ data: { userId, plancheId: planche.id, date: jour('2025-04-01'), fertilisantId: (await prisma.fertilisant.create({ data: { ...ficheNommee(`compost-${userId}`) } })).id, quantite: 10 } })
     const { parModule } = await couts()
     const cout = { potager: parModule.potager.couts, verger: parModule.verger.couts, elevage: parModule.elevage.couts, autre: parModule.general.couts }
     for (const [atelier, attendu] of Object.entries(cout)) {

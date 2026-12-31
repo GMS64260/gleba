@@ -29,8 +29,8 @@ import { refusDatesFiltre } from '@/lib/api/dates-filtre'
 import { createDepenseFromIntervention, deleteAutoEntry } from '@/lib/auto-compta'
 import { createInterventionSchema, updateInterventionSchema } from '@/lib/validations/intervention'
 import { verifierReferencesIntervention } from '@/lib/interventions/references'
-import { apportDIntervention, apportImporte, estFertilisation, poidsApport, SELECT_FERTILISANT_LU } from '@/lib/fertilisation/apports'
-import { fertilisantAccessible, libelleFertilisant, lienFertilisant, MESSAGE_FERTILISANT_INTROUVABLE } from '@/lib/fertilisation/catalogue'
+import { apportDIntervention, apportImporte, estFertilisation, poidsApport, SELECT_FERTILISANT_LU, TYPE_FERTILISATION, uniteImportee } from '@/lib/fertilisation/apports'
+import { libelleFertilisant, lienFertilisant } from '@/lib/fertilisation/catalogue'
 import { resoudreOperateurExploitation } from '@/lib/tracabilite/operateur-exploitation'
 import {
   chargerContexteRegistre,
@@ -380,7 +380,7 @@ export async function GET(request: NextRequest) {
       cultureId: null,
       plancheId: f.plancheId,
       arbreId: null,
-      description: `${f.fertilisant?.id || 'Fertilisation'} - ${formatNombre(f.quantite, 3)} ${f.fertilisant?.type === 'liquide' ? 'L' : 'kg'} sur ${f.planche?.nom || '?'}`,
+      description: `${f.fertilisant?.nom || 'Fertilisation'} - ${formatNombre(f.quantite, 3)} ${uniteImportee(f.fertilisant?.type)} sur ${f.planche?.nom || '?'}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
@@ -390,9 +390,9 @@ export async function GET(request: NextRequest) {
       produitPhyto: null, numAMM: null, cibleTraitement: null,
       doseAppliquee: null, uniteDose: null, surfaceTraitee: null,
       dar: null, delaiReentree: null, conditionsMeteo: null,
-      intrantNom: f.fertilisant?.id || null,
+      intrantNom: f.fertilisant?.nom || null,
       intrantQuantite: f.quantite,
-      intrantUnite: f.fertilisant?.type === 'liquide' ? 'L' : 'kg',
+      intrantUnite: uniteImportee(f.fertilisant?.type),
       intrantCout: valeurFertilisation(f),
       intrantNumLot: null,
       notes: f.notes,
@@ -610,7 +610,7 @@ async function creer(request: NextRequest) {
     if ('refus' in phyto) return NextResponse.json({ error: phyto.refus, champ: phyto.champ }, { status: 400 })
     // Fertilisant choisi au catalogue : ses teneurs donneront les kg de N, P2O5
     // et K2O apportés. Il n'accompagne qu'une fertilisation.
-    const lien = await lienFertilisant(prisma, d.type, d.fertilisantId)
+    const lien = await lienFertilisant(prisma, userId, d.type, d.fertilisantId)
     if ('refus' in lien) return NextResponse.json({ error: lien.refus, champ: 'fertilisantId' }, { status: 400 })
     // Produit choisi au référentiel : son nom, son AMM et son DAR sont COPIÉS
     // sur le traitement au jour de la saisie (revue de conformité du
@@ -920,7 +920,7 @@ export async function PATCH(request: NextRequest) {
         ;(data as Record<string, unknown>)[champ] =
           typeof valeur === 'string' && valeur.trim() === '' ? null : valeur ?? null
       }
-      // Fertilisant du catalogue : il suit le type final. Une intervention qui
+      // Fiche de fertilisant : elle suit le type final. Une intervention qui
       // n'est plus une fertilisation perd son lien, le nom noté reste. Un lien
       // inchangé n'est pas recontrôlé : le formulaire renvoie celui qu'il a lu,
       // et corriger une note ne redemande rien au catalogue. Un lien nouveau
@@ -932,8 +932,9 @@ export async function PATCH(request: NextRequest) {
         if (existing.fertilisantId != null || present('fertilisantId')) data.fertilisantId = null
         lienFinal = null
       } else if (present('fertilisantId') && (v.fertilisantId ?? null) !== (existing.fertilisantId ?? null)) {
-        const fiche = v.fertilisantId ? await fertilisantAccessible(tx, v.fertilisantId) : null
-        if (v.fertilisantId && !fiche) throw new RefusModification(MESSAGE_FERTILISANT_INTROUVABLE, 400, 'fertilisantId')
+        const lien = await lienFertilisant(tx, userId, TYPE_FERTILISATION, v.fertilisantId)
+        if ('refus' in lien) throw new RefusModification(lien.refus, 400, 'fertilisantId')
+        const fiche = lien.fertilisant
         data.fertilisantId = lienFinal = fiche?.id ?? null
         nomDeLaFiche = fiche?.libelle ?? null
         // Le produit change : son nom remplace l'ancien, sauf nom saisi dans la requête.

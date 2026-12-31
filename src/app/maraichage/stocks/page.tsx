@@ -56,6 +56,7 @@ import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { lienFicheEspece, lienVarieteFicheEspece } from "@/lib/especes/fiche-url"
 import { accorderGraines, estEnStockSemences, estSousSeuil } from "@/lib/stocks/affichage-stock-variete"
 import { formatNombre, symboleDevise } from "@/lib/format-utils"
+import { libelleNature } from "@/lib/fertilisation/natures"
 import { useDevise } from "@/hooks/use-devise"
 import { formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 
@@ -76,7 +77,13 @@ interface VarieteStock {
 
 interface FertilisantStock {
   id: string
+  /** Nom affiché : l'identifiant d'une fiche de la ferme est un cuid. */
+  nom: string
   type: string | null
+  /** Vrai pour une fiche de la ferme, faux pour une fiche du catalogue Gleba. */
+  personnel?: boolean
+  /** Faux pour une fiche retirée des listes de choix, encore montrée tant qu'elle a du stock. */
+  actif?: boolean
   stock: number | null
   dateStock: string | null
   prix: number | null
@@ -634,7 +641,7 @@ function StocksPageContent() {
 
   const filteredFertilisants = React.useMemo(
     () => (data?.fertilisants ?? []).filter(item =>
-      matchesSearch(searches.fertilisants, [item.id, item.type])
+      matchesSearch(searches.fertilisants, [item.nom, libelleNature(item.type)])
     ),
     [data?.fertilisants, searches.fertilisants]
   )
@@ -1055,7 +1062,10 @@ function StocksPageContent() {
               <CardHeader>
                 <CardTitle>Stock de fertilisants</CardTitle>
                 <CardDescription>
-                  Cliquez sur une valeur pour la modifier. Les modifications sont sauvegardées automatiquement.
+                  Cliquez sur une valeur pour la modifier. Les modifications sont sauvegardées automatiquement.{" "}
+                  <Link href="/maraichage/fertilisation/fertilisants" className="font-medium text-foreground underline underline-offset-2">
+                    Gérer mes fertilisants
+                  </Link>
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -1068,7 +1078,7 @@ function StocksPageContent() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Fertilisant</TableHead>
-                      <TableHead className={GRAND_ECRAN}>Type</TableHead>
+                      <TableHead className={GRAND_ECRAN}>Nature</TableHead>
                       <TableHead>Stock (kg/L)</TableHead>
                       <TableHead className={GRAND_ECRAN}>Prix (euro/kg)</TableHead>
                       <TableHead className={GRAND_ECRAN}>Date MAJ</TableHead>
@@ -1078,16 +1088,18 @@ function StocksPageContent() {
                     {filteredFertilisants.map((f) => (
                       <TableRow key={f.id}>
                         <TableCell className="font-medium">
-                          {f.id}
-                          <SousNom details={[f.type, !!f.prix && `${formatNombre(f.prix, 2)} ${symbole}/kg`, f.dateStock && `noté le ${dateCourte(f.dateStock)}`]} />
+                          {f.nom}
+                          {f.personnel && <span className="ml-2 text-xs font-normal text-muted-foreground">ma fiche</span>}
+                          {f.actif === false && <span className="ml-2 text-xs font-normal text-muted-foreground">retiré des listes</span>}
+                          <SousNom details={[libelleNature(f.type), !!f.prix && `${formatNombre(f.prix, 2)} ${symbole}/kg`, f.dateStock && `noté le ${dateCourte(f.dateStock)}`]} />
                         </TableCell>
-                        <TableCell className={GRAND_ECRAN}>{f.type || "-"}</TableCell>
+                        <TableCell className={GRAND_ECRAN}>{libelleNature(f.type) || "-"}</TableCell>
                         <TableCell>
                           <StockInput
-                            quoi={`${f.id}, stock en kg`}
+                            quoi={`${f.nom}, stock en kg`}
                             value={f.stock}
                             attente={attentes[`fertilisant:${f.id}`]}
-                            onSave={(val) => void enregistrer({ type: "fertilisant", id: f.id, libelle: f.id, unite: () => "kg", confirmee: f.stock }, val)}
+                            onSave={(val) => void enregistrer({ type: "fertilisant", id: f.id, libelle: f.nom, unite: () => "kg", confirmee: f.stock }, val)}
                             unit="kg"
                           />
                         </TableCell>

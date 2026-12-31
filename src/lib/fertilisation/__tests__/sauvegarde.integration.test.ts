@@ -16,6 +16,9 @@ import prisma from '@/lib/prisma'
 const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
 
+/** Fiche de fertilisant d'essai : depuis le 2026-12-31 une fiche porte un nom distinct de sa clé. */
+const ficheNommee = (id: string) => ({ id, nom: id, nomNormalise: id.toLowerCase() })
+
 describe.skipIf(!active)('sauvegarde d’une fertilisation reliée au catalogue, PostgreSQL', () => {
   const comptes: string[] = []
   const fiches: string[] = []
@@ -29,7 +32,7 @@ describe.skipIf(!active)('sauvegarde d’une fertilisation reliée au catalogue,
     const userId = await membre()
     const fertilisant = `Compost fictif ${randomUUID()}`
     fiches.push(fertilisant)
-    await prisma.fertilisant.create({ data: { id: fertilisant, type: 'Amendement', n: 1.5, p: 0.8, k: 1.2 } })
+    await prisma.fertilisant.create({ data: { ...ficheNommee(fertilisant), type: 'Amendement', n: 1.5, p: 0.8, k: 1.2 } })
     const planche = await prisma.planche.create({ data: { userId, nom: 'Nord 1', largeur: 1, longueur: 10 } })
     await prisma.intervention.create({
       data: { userId, type: 'fertilisation', fait: true, date: new Date('2026-03-10T10:00:00.000Z'), plancheId: planche.id, fertilisantId: fertilisant, intrantNom: fertilisant, intrantQuantite: 20, intrantUnite: 'kg' },

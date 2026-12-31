@@ -40,14 +40,65 @@ export const destinations = [
   { id: "Pertes", description: "Pertes (maladies, ravageurs, météo)" },
 ]
 
-export const fertilisants = [
-  { id: "Compost maison", type: "Organique", n: 1.5, p: 0.8, k: 1.2, description: "Compost de déchets verts et cuisine" },
-  { id: "Fumier de cheval", type: "Organique", n: 0.6, p: 0.3, k: 0.5, description: "Bien composté" },
-  { id: "Corne broyée", type: "Organique", n: 13, p: 0, k: 0, description: "Azote à libération lente" },
-  { id: "Sang séché", type: "Organique", n: 12, p: 1, k: 0, description: "Azote rapide" },
-  { id: "Cendres de bois", type: "Minéral", n: 0, p: 2, k: 8, ca: 25, description: "Riche en potasse" },
-  { id: "Purin d'ortie", type: "Organique", n: 2, p: 0.5, k: 3, description: "Stimulant et engrais foliaire" },
-  { id: "BRF", type: "Organique", n: 0.5, p: 0.2, k: 0.3, description: "Bois Raméal Fragmenté" },
+/**
+ * Catalogue Gleba des fertilisants : les fiches proposées à toutes les fermes.
+ * Teneurs N, P2O5 et K2O en % du produit brut ; densité en kg/L pour ce qui
+ * s'épand au volume ; `nDisponiblePct` = part de l'azote disponible l'année de
+ * l'apport. Valeurs moyennes, arrondies : un produit analysé peut s'en écarter.
+ *
+ * Mêmes valeurs que la migration `20261231110000_fertilisants_par_ferme`, qui
+ * fait foi en production (elle passe avant ce jeu de départ, qui ne réécrit
+ * rien) : un test d'intégration compare les deux.
+ */
+export const fertilisants: {
+  id: string
+  nom: string
+  type: string
+  n: number
+  p: number
+  k: number
+  densite: number | null
+  nDisponiblePct: number | null
+  description: string | null
+  ca?: number
+}[] = [
+  { id: "Compost maison", nom: "Compost maison", type: "amendement_organique", n: 0.8, p: 0.4, k: 0.8, densite: 0.6, nDisponiblePct: 10, description: "Compost de jardin mûr" },
+  { id: "Compost de déchets verts mûr", nom: "Compost de déchets verts mûr", type: "amendement_organique", n: 0.9, p: 0.4, k: 0.7, densite: 0.6, nDisponiblePct: 10, description: "Plus de six mois de compostage" },
+  { id: "Compost de déchets verts demi-mûr", nom: "Compost de déchets verts demi-mûr", type: "amendement_organique", n: 0.8, p: 0.35, k: 0.75, densite: 0.5, nDisponiblePct: 5, description: "Moins de six mois de compostage : peut retenir un temps l’azote du sol" },
+  { id: "Compost de champignons", nom: "Compost de champignonnière", type: "amendement_organique", n: 0.7, p: 0.45, k: 0.9, densite: 0.5, nDisponiblePct: 15, description: "Substrat de culture de champignons, après récolte" },
+  { id: "Lombricompost", nom: "Lombricompost", type: "amendement_organique", n: 1.4, p: 1.0, k: 1.3, densite: 0.6, nDisponiblePct: 15, description: null },
+  { id: "Fumier composté", nom: "Fumier composté", type: "amendement_organique", n: 0.7, p: 0.45, k: 1.1, densite: 0.65, nDisponiblePct: 15, description: "Fumier de bovins ou de cheval composté au moins six mois" },
+  { id: "Fumier de vache", nom: "Fumier de vache", type: "amendement_organique", n: 0.55, p: 0.3, k: 0.8, densite: 0.75, nDisponiblePct: 25, description: "Fumier pailleux de bovins" },
+  { id: "Fumier de cheval", nom: "Fumier de cheval", type: "amendement_organique", n: 0.7, p: 0.3, k: 0.8, densite: 0.4, nDisponiblePct: 20, description: "Fumier pailleux" },
+  { id: "Fumier de mouton", nom: "Fumier de mouton", type: "amendement_organique", n: 0.8, p: 0.45, k: 1.2, densite: 0.55, nDisponiblePct: 20, description: "Fumier de bergerie" },
+  { id: "Crottin d’ânes", nom: "Crottin d’âne", type: "amendement_organique", n: 0.7, p: 0.35, k: 0.7, densite: 0.4, nDisponiblePct: 20, description: null },
+  { id: "Fumier de lapin", nom: "Fumier de lapin", type: "amendement_organique", n: 2.0, p: 1.3, k: 1.0, densite: 0.5, nDisponiblePct: 30, description: "Crottes avec peu de litière" },
+  { id: "Fumier de poules", nom: "Fumier de poules", type: "amendement_organique", n: 1.5, p: 1.3, k: 1.0, densite: 0.6, nDisponiblePct: 50, description: "Fientes fraîches avec litière" },
+  { id: "Algues marines", nom: "Algues marines séchées", type: "amendement_organique", n: 1.3, p: 0.3, k: 2.3, densite: null, nDisponiblePct: 30, description: "Farine ou paillettes d’algues" },
+  { id: "Fiente de poules séchées", nom: "Fientes de poules séchées", type: "engrais_organique", n: 4, p: 3, k: 3, densite: 0.7, nDisponiblePct: 60, description: "Granulés ou bouchons du commerce" },
+  { id: "Corne broyée", nom: "Corne broyée", type: "engrais_organique", n: 13, p: 0.5, k: 0, densite: null, nDisponiblePct: 65, description: "Azote à libération lente" },
+  { id: "Copeaux de corne", nom: "Copeaux de corne", type: "engrais_organique", n: 12.5, p: 0.5, k: 0, densite: null, nDisponiblePct: 50, description: "Plus grossiers que la corne broyée : libération plus lente" },
+  { id: "Sang séché", nom: "Sang séché", type: "engrais_organique", n: 12, p: 1, k: 0.5, densite: null, nDisponiblePct: 85, description: "Azote rapide" },
+  { id: "Farine de poisson", nom: "Farine de poisson", type: "engrais_organique", n: 10, p: 6, k: 0.5, densite: null, nDisponiblePct: 75, description: null },
+  { id: "Farine d’os", nom: "Farine d’os", type: "engrais_organique", n: 3, p: 15, k: 0, densite: null, nDisponiblePct: 60, description: "Phosphore à libération lente" },
+  { id: "Guano", nom: "Guano d’oiseaux marins", type: "engrais_organique", n: 11, p: 10, k: 2, densite: null, nDisponiblePct: 90, description: null },
+  { id: "Tourteau de ricin", nom: "Tourteau de ricin", type: "engrais_organique", n: 5, p: 2, k: 1, densite: null, nDisponiblePct: 65, description: null },
+  { id: "Farine de plumes", nom: "Farine de plumes", type: "engrais_organique", n: 13, p: 0, k: 0, densite: null, nDisponiblePct: 75, description: "Plumes hydrolysées" },
+  { id: "Bouchons de luzerne", nom: "Bouchons de luzerne", type: "engrais_organique", n: 2.8, p: 0.6, k: 2.5, densite: 0.65, nDisponiblePct: 35, description: null },
+  { id: "Sulfate de potasse", nom: "Sulfate de potasse", type: "engrais_mineral", n: 0, p: 0, k: 50, densite: null, nDisponiblePct: null, description: null },
+  { id: "Sulfate de potasse et de magnésie", nom: "Sulfate de potasse et de magnésie", type: "engrais_mineral", n: 0, p: 0, k: 30, densite: null, nDisponiblePct: null, description: "Vendu notamment sous le nom Patentkali" },
+  { id: "Cendres de bois", nom: "Cendres de bois", type: "amendement_mineral", n: 0, p: 2, k: 6, densite: 0.6, nDisponiblePct: null, description: "Cendres tamisées, riches en chaux", ca: 25 },
+  { id: "Purin d'ortie", nom: "Purin d’ortie", type: "liquide", n: 0.08, p: 0.02, k: 0.15, densite: 1, nDisponiblePct: 60, description: "Non dilué ; teneurs très variables selon la recette" },
+  { id: "Purin de consoude", nom: "Purin de consoude", type: "liquide", n: 0.08, p: 0.04, k: 0.25, densite: 1, nDisponiblePct: 60, description: "Non dilué" },
+  { id: "Purin de pissenlit", nom: "Purin de pissenlit", type: "liquide", n: 0.06, p: 0.02, k: 0.15, densite: 1, nDisponiblePct: 60, description: "Non dilué" },
+  { id: "Purin de prêle", nom: "Purin de prêle", type: "liquide", n: 0.04, p: 0.01, k: 0.08, densite: 1, nDisponiblePct: 60, description: "Non dilué" },
+  { id: "Urine stockée", nom: "Urine stockée", type: "liquide", n: 0.5, p: 0.1, k: 0.2, densite: 1, nDisponiblePct: 80, description: "Urine humaine stockée, non diluée" },
+  { id: "Vinasse de betterave", nom: "Vinasse de betterave", type: "liquide", n: 3, p: 0.2, k: 6, densite: 1.28, nDisponiblePct: 50, description: "Vinasse concentrée" },
+  { id: "Paille", nom: "Paille", type: "paillage", n: 0.5, p: 0.2, k: 1.2, densite: null, nDisponiblePct: 0, description: "Paille de céréales" },
+  { id: "Foin", nom: "Foin", type: "paillage", n: 1.6, p: 0.5, k: 2.0, densite: null, nDisponiblePct: 20, description: null },
+  { id: "BRF", nom: "BRF (bois raméal fragmenté)", type: "paillage", n: 0.5, p: 0.1, k: 0.3, densite: 0.4, nDisponiblePct: 0, description: "Peut retenir l’azote du sol la première année" },
+  { id: "Broyat de bois", nom: "Broyat de bois", type: "paillage", n: 0.3, p: 0.08, k: 0.25, densite: 0.3, nDisponiblePct: 0, description: "Peut retenir l’azote du sol la première année" },
+  { id: "Broyat de chanvre", nom: "Broyat de chanvre", type: "paillage", n: 0.6, p: 0.2, k: 1.2, densite: null, nDisponiblePct: 0, description: "Chènevotte" },
 ]
 
 // ============================================================

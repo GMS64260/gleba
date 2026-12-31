@@ -24,6 +24,8 @@ import { lienPlanche } from "@/lib/planches/lien"
 
 const SANS_PLANCHE = "Sans planche"
 const LIEN_NOTER = `/interventions?prefill=${encodeURIComponent("type=fertilisation")}`
+/** Les fiches de la ferme et le catalogue Gleba : c'est là qu'une teneur se corrige. */
+const LIEN_FICHES = "/maraichage/fertilisation/fertilisants"
 const AUCUNE_LIGNE: ApportsPlanche[] = []
 
 function CelluleElement({ ligne, element }: { ligne: ApportsPlanche; element: Element }) {
@@ -131,21 +133,22 @@ export function ApportsFerme({ selecteurAnnee = true }: {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="max-w-prose text-sm text-slate-700">
           Azote (N), phosphore (P₂O₅) et potasse (K₂O) reçus par chaque planche, calculés d’après les fertilisations
-          notées dans Interventions et les teneurs du catalogue.
+          notées dans Interventions et les teneurs de vos fertilisants.
         </p>
-        {(selecteurAnnee || peutEcrire) && (
-          <div className="flex items-center gap-2">
-            {selecteurAnnee && <SelecteurAnneePlanification annee={annee} annees={annees} onChange={definirAnnee} />}
-            {peutEcrire && (
-              <Button asChild size="sm">
-                <Link href={LIEN_NOTER}>
-                  <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
-                  Noter une fertilisation
-                </Link>
-              </Button>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {selecteurAnnee && <SelecteurAnneePlanification annee={annee} annees={annees} onChange={definirAnnee} />}
+          <Button asChild size="sm" variant="outline">
+            <Link href={LIEN_FICHES}>Mes fertilisants</Link>
+          </Button>
+          {peutEcrire && (
+            <Button asChild size="sm">
+              <Link href={LIEN_NOTER}>
+                <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+                Noter une fertilisation
+              </Link>
+            </Button>
+          )}
+        </div>
       </div>
 
       {erreur && (

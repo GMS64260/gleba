@@ -1199,10 +1199,9 @@ export async function createDepenseFromFertilisation(
     date?: Date | string | null
   }
 ) {
-  // NB : sur Fertilisant, l'id EST le nom (pas de champ nom, contrairement à Aliment)
   const fertilisant = await prisma.fertilisant.findUnique({
     where: { id: fertilisation.fertilisantId },
-    select: selectPrixFertilisant(userId),
+    select: { nom: true, ...selectPrixFertilisant(userId) },
   })
   const montantTTC = arrondiEuros(valeurFertilisation({ quantite: fertilisation.quantite, fertilisant }) ?? 0)
 
@@ -1218,7 +1217,7 @@ export async function createDepenseFromFertilisation(
         userId,
         date: fertilisation.date ? new Date(fertilisation.date) : new Date(),
         categorie: 'intrants',
-        description: `Fertilisation - ${fertilisation.fertilisantId} (${formatNombre(fertilisation.quantite, 3)} kg)`,
+        description: `Fertilisation - ${fertilisant?.nom ?? fertilisation.fertilisantId} (${formatNombre(fertilisation.quantite, 3)} kg)`,
         tauxTVA: 20,
         montantHT,
         montantTVA,

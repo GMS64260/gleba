@@ -143,7 +143,7 @@ async function main() {
 
   // Fertilisants
   for (const f of fertilisants) {
-    await prisma.fertilisant.upsert({ where: { id: f.id }, update: {}, create: f })
+    await prisma.fertilisant.upsert({ where: { id: f.id }, update: {}, create: { ...f, nomNormalise: normalizeReferentielKey(f.nom) } })
   }
   console.log(`✓ Fertilisants: ${fertilisants.length}`)
 

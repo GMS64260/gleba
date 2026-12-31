@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { apportDIntervention, apportImporte, INTRANT_SANS_NOM, totaliser, totauxParAnnee, uniteImportee, type FertilisantLu } from "./apports"
 
-const fumierDeMouton: FertilisantLu = { id: "Fumier de mouton", type: "Amendement", n: 1.3, p: 0.63, k: 1.3, densite: null }
-const compost: FertilisantLu = { id: "Compost de déchets verts mûr", type: "Amendement", n: 1, p: 0.43, k: 0.75, densite: 0.6 }
+const fumierDeMouton: FertilisantLu = { id: "Fumier de mouton", nom: "Fumier de mouton", type: "Amendement", n: 1.3, p: 0.63, k: 1.3, densite: null }
+const compost: FertilisantLu = { id: "Compost de déchets verts mûr", nom: "Compost de déchets verts mûr", type: "Amendement", n: 1, p: 0.43, k: 0.75, densite: 0.6 }
 const jour = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 
 const saisie = (surcharge: Partial<Parameters<typeof apportDIntervention>[0]> = {}) => ({
@@ -66,7 +66,7 @@ describe("fertilisation importée", () => {
   it("se lit en litres pour un fertilisant liquide, et demande alors sa densité", () => {
     expect(uniteImportee("liquide")).toBe("L")
     expect(uniteImportee("Organique")).toBe("kg")
-    const purin: FertilisantLu = { id: "Purin", type: "liquide", n: 0.2, p: 0.05, k: 0.3, densite: null }
+    const purin: FertilisantLu = { id: "Purin", nom: "Purin", type: "liquide", n: 0.2, p: 0.05, k: 0.3, densite: null }
     expect(apportImporte({ id: 8, date: jour("2026-05-01"), plancheId: "p", quantite: 10, fertilisant: purin }))
       .toMatchObject({ unite: "L", kg: null, nonCalcule: "densite", n: null })
     expect(apportImporte({ id: 8, date: jour("2026-05-01"), plancheId: "p", quantite: 10, fertilisant: { ...purin, densite: 1 } }).kg).toBe(10)

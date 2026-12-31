@@ -118,14 +118,16 @@ export async function exporterDonneesTabulaires(userId: string, dateExport = new
   const { data, avertissements = [] } = await exportAccount(userId)
   // Le carnet de la ferme voyage avec les référentiels, le catalogue commun en
   // moins : sans lui, `fournisseurId` d'une dépense ne renverrait à aucun fichier.
-  const carnet = (data.Fournisseur ?? []).filter((f) => f.userId === userId).map((f) => sansChamps(f, "userId", "nomNormalise"))
+  // De même les fertilisants de la ferme : une fertilisation les désigne par leur identifiant.
+  const fichesDeLaFerme = (modele: string) => (data[modele] ?? []).filter((f) => f.userId === userId).map((f) => sansChamps(f, "userId", "nomNormalise"))
+  const carnets: Record<string, ReturnType<typeof fichesDeLaFerme>> = { Fournisseur: fichesDeLaFerme("Fournisseur"), Fertilisant: fichesDeLaFerme("Fertilisant") }
   const nomsTables = new Map(Prisma.dmmf.datamodel.models.map((m) => [m.name, m.dbName]))
   return {
     ...construireArchiveTabulaire({
-      tables: [...modeles, "Fournisseur"].map((modele) => ({
+      tables: [...modeles, ...Object.keys(carnets)].map((modele) => ({
         modele,
         nomTable: nomsTables.get(modele),
-        rows: modele === "Fournisseur" ? carnet : data[modele] ?? [],
+        rows: carnets[modele] ?? data[modele] ?? [],
       })),
       dateExport,
       avertissements,

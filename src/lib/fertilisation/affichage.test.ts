@@ -37,10 +37,10 @@ describe("poids et doses affichés", () => {
 
   it("explique pourquoi des totaux sont des minimums", () => {
     expect(texteApportsIncomplets(0, 0)).toBeNull()
-    expect(texteApportsIncomplets(1, 0)).toBe("1 apport n’a pas pu être compté (produit hors catalogue, quantité ou densité manquante).")
+    expect(texteApportsIncomplets(1, 0)).toBe("1 apport n’a pas pu être compté (produit sans fiche, quantité ou densité manquante).")
     expect(texteApportsIncomplets(0, 1)).toBe("1 apport emploie un produit dont une teneur n’est pas renseignée.")
     expect(texteApportsIncomplets(2, 3)).toBe(
-      "2 apports n’ont pas pu être comptés (produit hors catalogue, quantité ou densité manquante) ; 3 apports emploient un produit dont une teneur n’est pas renseignée.")
+      "2 apports n’ont pas pu être comptés (produit sans fiche, quantité ou densité manquante) ; 3 apports emploient un produit dont une teneur n’est pas renseignée.")
   })
 
   it("nomme l'élément qui n'a pas pu être compté", () => {
@@ -64,7 +64,7 @@ describe("phrase d'aperçu d'une fertilisation", () => {
     expect(apercuApport({ fertilisant: null, nomLibre: " ", quantite: 20, unite: "kg" }).etat).toBe("vide")
     const libre = apercuApport({ fertilisant: null, nomLibre: "Compost du voisin", quantite: 20, unite: "kg" })
     expect(libre.etat).toBe("hors_catalogue")
-    expect(libre.texte).toContain("hors catalogue")
+    expect(libre.texte).toContain("sans fiche")
   })
 
   it("dit ce qui manque : la quantité, une unité en kilos, la densité", () => {

@@ -39,7 +39,7 @@ export const LIBELLES_ELEMENTS_ASCII: Record<Element, string> = { n: "N", p2o5: 
 
 /**
  * Pourquoi le poids d'un apport ne se calcule pas :
- * - `sans_fertilisant` : intrant saisi librement, hors catalogue ;
+ * - `sans_fertilisant` : produit saisi librement, sans fiche ;
  * - `sans_quantite` : quantité absente, nulle ou négative ;
  * - `unite` : unité sans équivalent en kilos (« unités », sacs, brouettes) ;
  * - `densite` : volume épandu d'un produit dont la densité n'est pas connue.
@@ -47,7 +47,7 @@ export const LIBELLES_ELEMENTS_ASCII: Record<Element, string> = { n: "N", p2o5: 
 export type RaisonNonCalcule = "sans_fertilisant" | "sans_quantite" | "unite" | "densite"
 
 export const LIBELLES_NON_CALCULE: Record<RaisonNonCalcule, string> = {
-  sans_fertilisant: "intrant hors catalogue",
+  sans_fertilisant: "produit sans fiche",
   sans_quantite: "quantité non notée",
   unite: "unité sans équivalent en kilos",
   densite: "densité du produit inconnue",

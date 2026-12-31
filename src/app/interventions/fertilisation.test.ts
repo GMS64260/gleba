@@ -17,9 +17,11 @@ vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null }))
 vi.mock("@/lib/global-dialog", () => ({ confirmDialog: async () => true }))
 
 const CATALOGUE = [
-  { id: "Compost maison", nom: "Compost maison", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null },
-  { id: "Corne broyée", nom: "Corne broyée", type: "Organique", n: 13, p: 0.5, k: 0, densite: null },
+  { id: "Compost maison", nom: "Compost maison", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null, personnel: false },
+  { id: "Corne broyée", nom: "Corne broyée", type: "Organique", n: 13, p: 0.5, k: 0, densite: null, personnel: false },
 ]
+/** Fiches propres à la ferme, lues avec le catalogue quand un essai en pose. */
+let fichesDeLaFerme: object[] = []
 const base = {
   id: 41, date: "2026-03-10T00:00:00.000Z", type: "fertilisation", fait: true, source: "intervention",
   plancheId: "p1", plancheNom: "Nord 1", dureeMinutes: 15, nbPersonnes: 1, version: 0,
@@ -35,10 +37,16 @@ const apercu = () => propre([...document.querySelectorAll('[role="dialog"] p[ari
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/interventions?annee=2026")
+  fichesDeLaFerme = []
   fetchMock.mockReset().mockImplementation(async (url, init) => {
+    if (init?.method === "POST" && String(url) === "/api/stocks/fertilisants") {
+      const fiche = { id: "fiche-neuve", personnel: true, actif: true, ...JSON.parse(init.body as string), n: 1, p: 0.5, k: 0.9, densite: null }
+      fichesDeLaFerme = [fiche]
+      return Response.json({ data: fiche }, { status: 201 })
+    }
     if (init?.method) return Response.json({ id: 41 })
     if (String(url).startsWith("/api/interventions?")) return Response.json({ data: lignes, stats: null })
-    if (String(url).startsWith("/api/stocks/fertilisants")) return Response.json({ data: CATALOGUE })
+    if (String(url).startsWith("/api/stocks/fertilisants")) return Response.json({ data: [...fichesDeLaFerme, ...CATALOGUE] })
     if (String(url).startsWith("/api/planches")) return Response.json({ data: [{ id: "p1", nom: "Nord 1" }] })
     return Response.json({ data: [] })
   })
@@ -103,7 +111,7 @@ describe("fertilisation dans le formulaire d'intervention", () => {
   it("propose la fiche du catalogue à un produit tapé sous son nom, sans la choisir d'office", async () => {
     await modifier({ fertilisantId: null, intrantNom: "compost maison" })
     expect(apercu()).toContain("« Compost maison » est au catalogue.")
-    expect(apercu()).not.toContain("hors catalogue")
+    expect(apercu()).not.toContain("sans fiche")
     expect(champ("fertilisantId")!.value).toBe("")
     fireEvent.click(screen.getByRole("button", { name: "Choisir cette fiche" }))
     expect(champ("fertilisantId")!.value).toBe("Compost maison")
@@ -112,10 +120,44 @@ describe("fertilisation dans le formulaire d'intervention", () => {
     expect(corps()).toMatchObject({ fertilisantId: "Compost maison", intrantNom: "Compost maison" })
   })
 
-  it("prévient qu'un produit absent du catalogue n'est pas compté", async () => {
+  it("prévient qu'un produit sans fiche n'est pas compté", async () => {
     await modifier({ fertilisantId: null, intrantNom: "Compost du voisin" })
-    expect(apercu()).toContain("Produit hors catalogue")
+    expect(apercu()).toContain("Produit sans fiche")
     expect(screen.queryByRole("button", { name: "Choisir cette fiche" })).toBeNull()
+  })
+
+  it("range les fiches de la ferme avant le catalogue, et préfère la sienne à l'homonyme du catalogue", async () => {
+    fichesDeLaFerme = [{ id: "c1", nom: "Compost maison", type: "amendement_organique", n: 0.9, p: 0.4, k: 0.9, densite: 0.6, personnel: true }]
+    await modifier({ fertilisantId: null, intrantNom: "compost maison" })
+    const groupes = [...(champ("fertilisantId") as HTMLSelectElement).querySelectorAll("optgroup")]
+    expect(groupes.map((g) => [g.label, [...g.querySelectorAll("option")].map((o) => o.value)])).toEqual([
+      ["Mes fertilisants", ["c1"]],
+      ["Catalogue Gleba", ["Compost maison", "Corne broyée"]],
+    ])
+    expect(apercu()).toContain("« Compost maison » est dans vos fertilisants.")
+    fireEvent.click(screen.getByRole("button", { name: "Choisir cette fiche" }))
+    expect(champ("fertilisantId")!.value).toBe("c1")
+  })
+
+  it("crée la fiche d'un produit sans quitter la saisie : elle devient le fertilisant choisi, et l'intervention n'est pas envoyée", async () => {
+    await modifier({ fertilisantId: null, intrantNom: "Compost du voisin" })
+    fireEvent.click(screen.getByRole("button", { name: "Créer sa fiche" }))
+    const fiche = await screen.findByRole("dialog", { name: "Nouveau fertilisant" })
+    // Le nom déjà tapé est repris.
+    const nom = fiche.querySelector<HTMLInputElement>('input[name="nom"]')!
+    expect(nom.value).toBe("Compost du voisin")
+    fireEvent.change(fiche.querySelector('input[name="n"]')!, { target: { value: "1" } })
+    fireEvent.submit(fiche.querySelector("form")!)
+
+    await waitFor(() => expect(champ("fertilisantId")!.value).toBe("fiche-neuve"))
+    const envois = fetchMock.mock.calls.filter(([, init]) => init?.method).map(([url, init]) => `${init!.method} ${String(url)}`)
+    expect(envois).toEqual(["POST /api/stocks/fertilisants"])
+    expect(JSON.parse(fetchMock.mock.calls.find(([, init]) => init?.method)![1]!.body as string)).toMatchObject({ nom: "Compost du voisin", n: "1", p: "", type: null })
+    // La liste relue montre la fiche parmi celles de la ferme, et l'apport se calcule.
+    await waitFor(() => expect((champ("fertilisantId") as HTMLSelectElement).querySelector('optgroup[label="Mes fertilisants"] option')?.textContent).toContain("Compost du voisin"))
+    expect(apercu()).toContain("Cet apport : N 0,2 kg")
+    await enregistrer()
+    expect(corps()).toMatchObject({ fertilisantId: "fiche-neuve", intrantNom: "Compost du voisin" })
   })
 
   it("crée une fertilisation depuis le lien de la planche : type, planche et fiche pré-remplis", async () => {

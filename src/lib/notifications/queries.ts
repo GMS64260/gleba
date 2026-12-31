@@ -151,6 +151,7 @@ export async function fetchStocksPourDetection(userId: string): Promise<StocksPo
       select: {
         id: true,
         fertilisantId: true,
+        fertilisant: { select: { nom: true } },
         stock: true,
         stockMin: true,
       },
@@ -184,9 +185,7 @@ export async function fetchStocksPourDetection(userId: string): Promise<StocksPo
     fertilisants: fertilisants.map((stock) => ({
       id: stock.id,
       fertilisantId: stock.fertilisantId,
-      // Le référentiel Fertilisant n'a pas de champ nom : l'identifiant est
-      // actuellement le seul libellé stable disponible.
-      fertilisantNom: stock.fertilisantId,
+      fertilisantNom: stock.fertilisant.nom,
       stock: stock.stock,
       stockMin: stock.stockMin,
     })),

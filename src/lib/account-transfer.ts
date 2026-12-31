@@ -35,7 +35,7 @@ import prisma from "@/lib/prisma"
 import { visibiliteReferentiel } from "@/lib/referentiel-communaute"
 import { whereAlimentAccessible } from "@/lib/elevage/aliment-accessible"
 import {
-  ajouterFichesCitees, champProprietaire, PLAFOND_REFERENTIELS_RECREES, nommerFournisseurs, recreerReferentielPersonnel, referentielsUtilises, remapperCompositionRation,
+  ajouterFichesCitees, champProprietaire, PLAFOND_REFERENTIELS_RECREES, nommerFertilisants, nommerFournisseurs, recreerReferentielPersonnel, referentielsUtilises, remapperCompositionRation,
   type ModeleRestaure,
 } from "@/lib/portabilite/referentiels-personnels"
 import { avertissementConservees, avertissementLiensPerdus, LignesRestantes, reecrireLigne, resteTelleQuelle, vientDuCompte } from "@/lib/portabilite/lignes-restantes"
@@ -45,6 +45,7 @@ import { identifiantsAEcrire } from "@/lib/portabilite/identifiants-pris"
 import { rattacherCatalogueCommun } from "@/lib/portabilite/catalogue-commun"
 import { sansCoordonneesBancaires } from "@/lib/comptabilite/fournisseur-public"
 import { whereFournisseurAccessible } from "@/lib/comptabilite/fournisseur-accessible"
+import { whereFertilisantAccessible } from "@/lib/fertilisation/fertilisant-accessible"
 import { FUSEAU_PAR_DEFAUT, FUSEAUX_PROPOSES, RETENTION_MESURES_JOURS, SEUIL_MESURES_BRUTES_EXPORT } from "@/lib/capteurs/connecteurs"
 import { marquerAgregatsSansBrut } from "@/lib/capteurs/agregats"
 import { marquerEcartementsManuels } from "@/lib/elevage/attente-lait"
@@ -373,6 +374,7 @@ async function decrireBoutiqueNonSauvegardee(userId: string): Promise<string | n
 const VISIBILITE_PARTICULIERE: Readonly<Record<string, (userId: string) => Row>> = {
   Aliment: whereAlimentAccessible,
   Fournisseur: whereFournisseurAccessible,
+  Fertilisant: whereFertilisantAccessible,
 }
 
 /** Lignes d'un référentiel que le compte voit, à l'export comme à la restauration ; `undefined` = toutes. */
@@ -717,6 +719,7 @@ export async function importAccount(
   const manifest = buildManifest()
   const data = { ...(payload?.data ?? {}) }
   if (data.Fournisseur) data.Fournisseur = nommerFournisseurs(data.Fournisseur)
+  if (data.Fertilisant) data.Fertilisant = nommerFertilisants(data.Fertilisant)
   const warnings: string[] = []
   const imported: Record<string, number> = {}
   const skipped: Record<string, number> = {}

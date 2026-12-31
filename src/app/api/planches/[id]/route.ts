@@ -19,6 +19,7 @@ import { masquerItinerairesPrives } from '@/lib/rotations/itp-etapes'
 import { parcelleRefusee } from '@/lib/parcelles/appartenance'
 import { surfaceRetenue } from '@/lib/planches/surface'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { SELECT_FERTILISANT_LU } from '@/lib/fertilisation/apports'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -57,7 +58,8 @@ export async function GET(
           take: 20,
         },
         fertilisations: {
-          include: { fertilisant: true },
+          // Nom et teneurs seulement : ni le propriétaire de la fiche ni sa clé de comparaison.
+          include: { fertilisant: { select: SELECT_FERTILISANT_LU } },
           orderBy: { date: 'desc' },
           take: 10,
         },

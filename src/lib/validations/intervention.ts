@@ -81,7 +81,7 @@ export const createInterventionSchema = z.object({
   intrantUnite: z.string().max(50).nullable().optional(),
   intrantCout: numInput(),
   intrantNumLot: z.string().max(100).nullable().optional(),
-  // Fertilisant du catalogue épandu par une fertilisation ; vide = saisie libre.
+  // Fiche du fertilisant épandu par une fertilisation ; vide = saisie libre.
   fertilisantId: texteFacultatif(200),
   notes: z.string().max(5000).nullable().optional(),
   // PROMPT 11 LOT B/D — Réglementaire phyto + traçabilité PBI

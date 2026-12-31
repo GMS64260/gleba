@@ -58,6 +58,9 @@ const sans = (ligne: Record<string, unknown>, ...champs: string[]) => {
   return reste
 }
 
+/** Fiche de fertilisant d'essai : depuis le 2026-12-31 une fiche porte un nom distinct de sa clé. */
+const ficheNommee = (id: string) => ({ id, nom: id, nomNormalise: id.toLowerCase() })
+
 describe.skipIf(!active)('export JSON puis import sur PostgreSQL', () => {
   const marque = randomUUID().slice(0, 8)
   const especeId = `Espèce fictive ${marque}`
@@ -66,7 +69,7 @@ describe.skipIf(!active)('export JSON puis import sur PostgreSQL', () => {
 
   beforeAll(async () => {
     await prisma.espece.create({ data: { id: especeId, type: 'legume' } })
-    await prisma.fertilisant.create({ data: { id: fertilisantId, prix: 2 } })
+    await prisma.fertilisant.create({ data: { ...ficheNommee(fertilisantId), prix: 2 } })
   })
   afterAll(async () => { await prisma.$disconnect() })
 

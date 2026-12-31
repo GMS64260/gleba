@@ -26,6 +26,9 @@ const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pa
 const jour = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 const propre = (texte?: string) => texte?.replace(/[\u00a0\u202f]/g, ' ')
 
+/** Fiche de fertilisant d'essai : depuis le 2026-12-31 une fiche porte un nom distinct de sa clé. */
+const ficheNommee = (id: string) => ({ id, nom: id, nomNormalise: id.toLowerCase() })
+
 describe.skipIf(!active)('registre de culture : apports de la planche, PostgreSQL', () => {
   const ferme = randomUUID()
   const compost = `Compost fictif ${ferme}`
@@ -46,7 +49,7 @@ describe.skipIf(!active)('registre de culture : apports de la planche, PostgreSQ
   beforeAll(async () => {
     identite.userId = ferme
     await prisma.user.create({ data: { id: ferme, email: `${ferme}@example.invalid` } })
-    await prisma.fertilisant.create({ data: { id: compost, type: 'Organique', n: 1.5, p: 0.8, k: 1.2 } })
+    await prisma.fertilisant.create({ data: { ...ficheNommee(compost), type: 'Organique', n: 1.5, p: 0.8, k: 1.2 } })
     const espece = await prisma.espece.create({ data: { userId: ferme, nom: `Légume fictif ${ferme}` } })
     ids.planche = (await prisma.planche.create({ data: { userId: ferme, nom: 'Nord 1', largeur: 1, longueur: 10 } })).id
     const culture = (dates: Record<string, Date>) =>

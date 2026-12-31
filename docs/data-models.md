@@ -7,7 +7,7 @@
 - **ORM** : Prisma 5.22.0
 - **BDD** : PostgreSQL 16 avec PostGIS 3.4
 - **Multi-tenancy** : Par `userId` sur chaque modèle métier
-- **Référentiels globaux** : Espece, Variete, ITP, Famille, Fournisseur (plus les fiches propres à chaque ferme), Destination, Fertilisant, EspeceAnimale, Aliment
+- **Référentiels globaux** : Espece, Variete, ITP, Famille, Fournisseur et Fertilisant (plus les fiches propres à chaque ferme), Destination, EspeceAnimale, Aliment
 - **Stocks per-user** : UserStockVariete, UserStockFertilisant, UserStockAliment, UserStockEspece
 
 ## Migrations
@@ -71,9 +71,10 @@ Destinations de consommation (marché, AMAP, etc.).
 - **Relations** : consommations[], ventesProduits[]
 
 ### Fertilisant (`fertilisants`)
-Amendements et engrais.
-- **PK** : `id` (String)
-- **Champs** : type, N/P/K/Ca/Mg/S (%), densite, prix, stock. `n`, `p`, `k` suivent la convention des étiquettes : N, P2O5 et K2O en % du produit brut ; une teneur non renseignée est inconnue, pas nulle. Les kilos d'un apport se calculent à chaque lecture d'après la fiche : corriger une teneur corrige aussi les apports déjà notés avec elle
+Amendements et engrais : le catalogue Gleba (`userId` nul, tenu par l'équipe) et les fiches propres à chaque ferme (« mon compost », le sac de la coopérative), visibles d'elle seule. Toute référence reçue passe par `src/lib/fertilisation/fertilisant-accessible.ts`.
+- **PK** : `id` (String). Les fiches d'avant le 2026-12-31 gardent leur ancien nom pour clé ; les nouvelles reçoivent un cuid. Le nom affiché vit dans `nom`, jamais dans la clé
+- **Unicité** : un nom par ferme (`userId`, `nomNormalise`), index partiel posé en SQL ; le catalogue n'en a pas et garde ses doublons historiques, désactivés
+- **Champs** : nom, nomNormalise, userId, type (nature, six identifiants : `src/lib/fertilisation/natures.ts`), N/P/K/Ca/Mg/S (%), densite, nDisponiblePct (part de l'azote disponible l'année de l'apport), actif (faux = retirée des listes de choix, ses apports restent comptés), prix, stock. `n`, `p`, `k` suivent la convention des étiquettes : N, P2O5 et K2O en % du produit brut ; une teneur non renseignée est inconnue, pas nulle. Les kilos d'un apport se calculent à chaque lecture d'après la fiche : corriger une teneur corrige aussi les apports déjà notés avec elle
 - **Relations** : fertilisations[], interventions[], userStocks[]
 
 ---
@@ -302,7 +303,7 @@ Dépenses saisies manuellement.
 ### Intervention (`interventions`)
 Opérations terrain avec traçabilité phytosanitaire.
 - **Champs** : type (semis/plantation/desherbage/.../traitement_phyto), cultureId/plancheId/arbreId, dureeMinutes, nbPersonnes, produitPhyto, numAMM, DAR, delaiReentree, doseAppliquee, surfaceTraitee, intrantNom/intrantQuantite/intrantUnite
-- **FK** : fertilisantId → Fertilisant (SetNull), pour le type `fertilisation` seulement ; `intrantNom` garde le nom noté si la fiche quitte le catalogue
+- **FK** : fertilisantId → Fertilisant (SetNull), pour le type `fertilisation` seulement ; `intrantNom` garde le nom noté si la fiche est effacée
 
 ---
 

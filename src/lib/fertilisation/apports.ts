@@ -12,22 +12,31 @@
  * Lecture en base : `charger-apports.ts`.
  */
 import { anneeCivile } from "@/lib/jour-civil"
+import { NATURE_LIQUIDE } from "./natures"
 import { ELEMENTS, elementsKg, masseKg, type Element, type ElementsKg, type RaisonNonCalcule, type Teneurs } from "./quantites"
 
-/** Ce qu'il faut lire d'un fertilisant pour compter ses apports. */
+/** Ce qu'il faut lire d'un fertilisant pour nommer et compter ses apports. */
 export interface FertilisantLu extends Teneurs {
+  /** Clé technique, jamais affichée : le nom vit dans `nom`. */
   id: string
+  nom: string
   type: string | null
   densite: number | null
 }
 
-/** Un fertilisant tel que le sélecteur d'une saisie le reçoit. */
+/** Une fiche telle que le sélecteur d'une saisie et l'écran des fertilisants la reçoivent. */
 export interface FertilisantCatalogue extends FertilisantLu {
-  nom: string
+  /** Vrai pour une fiche de la ferme, faux pour une fiche du catalogue Gleba. */
+  personnel: boolean
+  /** Part de l'azote disponible l'année de l'apport, en % ; `null` si elle n'est pas renseignée. */
+  nDisponiblePct: number | null
+  description: string | null
+  /** Faux pour une fiche retirée des listes de choix. */
+  actif: boolean
 }
 
 /** Sélection Prisma correspondante. */
-export const SELECT_FERTILISANT_LU = { id: true, type: true, n: true, p: true, k: true, densite: true } as const
+export const SELECT_FERTILISANT_LU = { id: true, nom: true, type: true, n: true, p: true, k: true, densite: true } as const
 
 export interface Apport extends ElementsKg {
   /** Unique entre les deux tables : « intervention:12 », « import:7 ». */
@@ -85,7 +94,7 @@ export function apportDIntervention(i: InterventionFertilisation, plancheId: str
     plancheId,
     cultureId: i.cultureId,
     fertilisantId: i.fertilisant?.id ?? null,
-    libelle: i.fertilisant?.id ?? (i.intrantNom?.trim() || INTRANT_SANS_NOM),
+    libelle: i.fertilisant?.nom ?? (i.intrantNom?.trim() || INTRANT_SANS_NOM),
     quantite: i.intrantQuantite,
     unite: i.intrantUnite,
     kg: masse.kg,
@@ -100,7 +109,7 @@ export function apportDIntervention(i: InterventionFertilisation, plancheId: str
  * déjà appliquée par la liste des interventions et le registre de culture.
  */
 export function uniteImportee(typeFertilisant: string | null | undefined): "L" | "kg" {
-  return typeFertilisant === "liquide" ? "L" : "kg"
+  return typeFertilisant === NATURE_LIQUIDE ? "L" : "kg"
 }
 
 export interface FertilisationImportee {
@@ -122,7 +131,7 @@ export function apportImporte(f: FertilisationImportee): Apport {
     plancheId: f.plancheId,
     cultureId: null,
     fertilisantId: f.fertilisant.id,
-    libelle: f.fertilisant.id,
+    libelle: f.fertilisant.nom,
     quantite: f.quantite,
     unite,
     kg: masse.kg,

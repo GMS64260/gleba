@@ -3,11 +3,11 @@
 /**
  * Nom de l'intrant d'une intervention.
  *
- * Pour une fertilisation, le produit se choisit au catalogue des fertilisants :
- * ses teneurs disent alors, pendant la saisie, les kilos d'azote, de phosphore
- * et de potasse apportés. Un produit absent du catalogue se note toujours à la
- * main ; il n'est simplement pas compté. Les autres interventions gardent leur
- * champ libre.
+ * Pour une fertilisation, le produit se choisit parmi les fiches de la ferme et
+ * celles du catalogue Gleba : ses teneurs disent alors, pendant la saisie, les
+ * kilos d'azote, de phosphore et de potasse apportés. Un produit sans fiche se
+ * note toujours à la main ; il n'est simplement pas compté, et sa fiche se crée
+ * d'ici sans quitter la saisie. Les autres interventions gardent leur champ libre.
  *
  * Le nom noté ne se perd pas en route : celui qu'on a tapé revient si l'on
  * renonce à la fiche essayée, celui d'une ancienne saisie reste lisible sous
@@ -21,6 +21,8 @@
 
 import * as React from "react"
 
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { FicheFertilisantDialog } from "@/components/fertilisation/FicheFertilisantDialog"
 import { ErreurChampIntervention, type ErreurSaisieIntervention } from "@/components/phyto/UtilisationPhytoFields"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -35,7 +37,7 @@ import { normalizeReferentielKey } from "@/lib/normalize"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 
 export interface ValeurNomIntrant {
-  /** Fertilisant du catalogue ; vide pour un produit noté à la main. */
+  /** Fiche de fertilisant (de la ferme ou du catalogue Gleba) ; vide pour un produit noté à la main. */
   fertilisantId: string
   intrantNom: string
 }
@@ -58,9 +60,11 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
   children?: React.ReactNode
 }) {
   const { donnees, erreur: panne, enChargement, recharger } = useChargement(fertilisation ? URL_CATALOGUE : null, lireCatalogue)
-  // Nom propre à la saisie, mis de côté quand une fiche du catalogue prend sa place.
+  // Nom propre à la saisie, mis de côté quand une fiche prend sa place.
   const nomMisDeCote = React.useRef("")
   const id = React.useId()
+  const peutEcrire = usePeutEcrire()
+  const [creation, setCreation] = React.useState(false)
 
   const signaler = (champ: string) => ({
     "aria-invalid": erreur?.champ === champ || undefined,
@@ -103,8 +107,15 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
   // Le nom noté n'est pas le simple libellé de la fiche choisie : il a été tapé, ou vient d'une ancienne saisie.
   const nomPropre = nomNote !== "" && (!choisi || cle(nomNote) !== cle(choisi.nom))
   // Produit tapé à la main sous le nom exact d'une fiche : elle est proposée, jamais choisie d'office.
+  // La fiche de la ferme passe avant celle du catalogue qui porte le même nom.
   const homonymes = valeur.fertilisantId === "" && nomNote !== "" ? catalogue.filter((f) => cle(f.nom) === cle(nomNote)) : []
-  const proposee = homonymes.length === 1 ? homonymes[0] : null
+  const miennes = homonymes.filter((f) => f.personnel)
+  const proposee = miennes.length === 1 ? miennes[0] : homonymes.length === 1 ? homonymes[0] : null
+  const fichesDeLaFerme = catalogue.filter((f) => f.personnel)
+  const fichesDuCatalogue = catalogue.filter((f) => !f.personnel)
+  const options = (fiches: FertilisantCatalogue[]) => fiches.map((f) => (
+    <option key={f.id} value={f.id}>{f.nom} · {texteTeneurs(f)}</option>
+  ))
   const choisir = (fertilisantId: string) => {
     const fiche = catalogue.find((f) => f.id === fertilisantId)
     if (nomPropre) nomMisDeCote.current = valeur.intrantNom
@@ -115,7 +126,7 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
     <>
       <div className="space-y-3">
         <div>
-          <Label htmlFor={`${id}-fertilisant`}>Fertilisant du catalogue</Label>
+          <Label htmlFor={`${id}-fertilisant`}>Fertilisant</Label>
           <SelectNatif
             id={`${id}-fertilisant`}
             name="fertilisantId"
@@ -123,23 +134,31 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
             value={valeur.fertilisantId}
             onChange={(e) => choisir(e.target.value)}
           >
-            <option value="">{enChargement ? "Lecture du catalogue…" : "Choisir au catalogue…"}</option>
-            {horsListe && <option value={valeur.fertilisantId}>{valeur.intrantNom || valeur.fertilisantId}</option>}
-            {catalogue.map((f) => (
-              <option key={f.id} value={f.id}>{f.nom} · {texteTeneurs(f)}</option>
-            ))}
+            <option value="">{enChargement ? "Lecture des fertilisants…" : "Choisir un fertilisant…"}</option>
+            {horsListe && <option value={valeur.fertilisantId}>{valeur.intrantNom || "Fertilisant enregistré"}</option>}
+            {fichesDeLaFerme.length > 0 && <optgroup label="Mes fertilisants">{options(fichesDeLaFerme)}</optgroup>}
+            {fichesDuCatalogue.length > 0 && <optgroup label="Catalogue Gleba">{options(fichesDuCatalogue)}</optgroup>}
           </SelectNatif>
           {choisi && nomPropre && (
             <p className="mt-1 text-xs text-slate-600">Noté « {nomNote} » sur cette intervention.</p>
           )}
           <ErreurChampIntervention champ="fertilisantId" erreur={erreur} />
         </div>
-        {valeur.fertilisantId === "" && nomLibre("Ou autre produit", "Nom du produit, s’il n’est pas au catalogue")}
+        {valeur.fertilisantId === "" && nomLibre("Ou autre produit", "Nom du produit, s’il n’est pas dans la liste")}
+        {valeur.fertilisantId === "" && peutEcrire && !proposee && (
+          <p className="text-xs text-slate-600">
+            Produit absent de la liste ?{" "}
+            <Button type="button" variant="link" className="h-auto p-0 text-xs" onClick={() => setCreation(true)}>
+              Créer sa fiche
+            </Button>{" "}
+            pour compter ce qu’il apporte.
+          </p>
+        )}
       </div>
       {children}
       <div className="space-y-2 sm:col-span-3">
         <ListesNonLues
-          listes={{ nonLues: panne ? ["fertilisants du catalogue"] : [], enCours: enChargement, reessayer: () => void recharger() }}
+          listes={{ nonLues: panne ? ["fertilisants"] : [], enCours: enChargement, reessayer: () => void recharger() }}
           suite="Le produit peut toujours être noté à la main."
         />
         {(proposee || apercu) && (
@@ -149,7 +168,7 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
           >
             {proposee ? (
               <>
-                « {proposee.nom} » est au catalogue.{" "}
+                « {proposee.nom} » est {proposee.personnel ? "dans vos fertilisants" : "au catalogue"}.{" "}
                 <Button type="button" variant="link" className="h-auto p-0 text-sm" onClick={() => choisir(proposee.id)}>
                   Choisir cette fiche
                 </Button>{" "}
@@ -159,6 +178,17 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
           </p>
         )}
       </div>
+      <FicheFertilisantDialog
+        ouvert={creation}
+        fiche={{ nom: nomNote }}
+        onFerme={() => setCreation(false)}
+        onEnregistree={(fiche) => {
+          setCreation(false)
+          // La fiche créée devient le produit de la saisie ; la liste se relit pour la montrer.
+          onChange({ fertilisantId: fiche.id, intrantNom: fiche.nom })
+          void recharger()
+        }}
+      />
     </>
   )
 }

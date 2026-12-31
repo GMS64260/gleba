@@ -38,7 +38,7 @@ export interface FertilisationHistory {
   source: 'intervention' | 'import'
   id: number
   date: Date
-  /** `null` pour un intrant saisi librement, hors catalogue. */
+  /** `null` pour un produit saisi librement, sans fiche. */
   fertilisantId: string | null
   fertilisantNom: string
   quantite: number | null

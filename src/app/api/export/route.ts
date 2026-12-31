@@ -15,6 +15,7 @@ import { exporterDonneesTabulaires } from '@/lib/export-tabulaire'
 import { sansChamps } from '@/lib/sans-champs'
 import { SELECT_FOURNISSEUR_SANS_BANQUE, masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
 import { whereFournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
+import { whereFertilisantAccessible } from '@/lib/fertilisation/fertilisant-accessible'
 
 const NOM_SEUL = { select: { nom: true } } as const
 
@@ -94,7 +95,8 @@ export async function GET(request: NextRequest) {
       prisma.iTP.findMany({ where: visible, orderBy: { id: 'asc' } }),
       prisma.rotation.findMany({ orderBy: { id: 'asc' } }),
       prisma.rotationDetail.findMany({ orderBy: { id: 'asc' } }),
-      prisma.fertilisant.findMany({ orderBy: { id: 'asc' } }),
+      // Le catalogue Gleba et les fiches de la ferme, jamais celles d'un autre compte.
+      prisma.fertilisant.findMany({ where: whereFertilisantAccessible(userId), orderBy: { id: 'asc' } }),
       prisma.association.findMany({ orderBy: { nom: 'asc' } }),
       prisma.associationDetail.findMany({ orderBy: { id: 'asc' } }),
       // Données utilisateur
@@ -134,7 +136,8 @@ export async function GET(request: NextRequest) {
       itps: itps.map((i) => masquerEntree(i, userId)),
       rotations,
       rotationDetails,
-      fertilisants,
+      // `userId` distingue une fiche de la ferme (reprise à l'import) du catalogue.
+      fertilisants: fertilisants.map((f) => sansChamps(f, 'nomNormalise')),
       associations,
       associationDetails,
       // Données utilisateur

@@ -124,7 +124,7 @@ interface Intervention {
   intrantUnite: string | null
   intrantCout: number | null
   intrantNumLot: string | null
-  /** Fertilisant du catalogue épandu par une fertilisation. */
+  /** Fiche du fertilisant épandu par une fertilisation (de la ferme ou du catalogue Gleba). */
   fertilisantId?: string | null
   /** Kilos de N, P2O5 et K2O apportés par une fertilisation, ou la raison de leur absence. */
   apport?: PoidsApport | null

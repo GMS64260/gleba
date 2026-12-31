@@ -1,7 +1,7 @@
 /**
- * Fertilisant du catalogue relié à une fertilisation (/api/interventions) :
- * le lien est contrôlé, ne vaut que pour une fertilisation, et laisse sur la
- * ligne un nom lisible même si la fiche quitte le catalogue.
+ * Fertilisant relié à une fertilisation (/api/interventions) : le lien est
+ * contrôlé parmi les fiches de la ferme et du catalogue, ne vaut que pour une
+ * fertilisation, et laisse sur la ligne un nom lisible même si la fiche disparaît.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   update: vi.fn(),
   fertilisantFindUnique: vi.fn(),
+  fertilisantFindFirst: vi.fn(),
 }))
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -35,7 +36,7 @@ vi.mock('@/lib/prisma', () => {
     produitPhyto: { findUnique: vi.fn(async () => null) },
     membreExploitation: { findFirst: vi.fn(async () => null) },
     observationSante: { findFirst: vi.fn(async () => null) },
-    fertilisant: { findUnique: mocks.fertilisantFindUnique },
+    fertilisant: { findUnique: mocks.fertilisantFindUnique, findFirst: mocks.fertilisantFindFirst },
   }
   db.$transaction = async (fn: (tx: unknown) => unknown) => fn(db)
   return { default: db }
@@ -50,7 +51,9 @@ const requete = (method: string, body: object) =>
     headers: { 'content-type': 'application/json' },
   })
 
-const CATALOGUE = ['Compost maison', 'Corne broyée']
+const CATALOGUE = ['Compost maison', 'Corne broyée', 'Cendre de bois']
+/** Fiches retirées des listes de choix : encore lisibles, plus proposées. */
+const RETIREES = ['Cendre de bois']
 const fertilisation = {
   date: '2026-03-10',
   type: 'fertilisation',
@@ -74,8 +77,11 @@ beforeEach(() => {
   mocks.create.mockImplementation(async ({ data }) => ({ id: 1, ...data }))
   mocks.update.mockImplementation(async ({ data }) => ({ ...enregistree, ...data }))
   mocks.findFirst.mockResolvedValue(enregistree)
+  // Le contrôle d'un lien cherche parmi les fiches visibles de la ferme ; le nom d'une fiche déjà reliée se lit par sa clé.
+  mocks.fertilisantFindFirst.mockImplementation(async ({ where }: { where: { id: string } }) =>
+    CATALOGUE.includes(where.id) ? { id: where.id, nom: where.id, userId: null, actif: !RETIREES.includes(where.id) } : null)
   mocks.fertilisantFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
-    CATALOGUE.includes(where.id) ? { id: where.id } : null)
+    CATALOGUE.includes(where.id) ? { nom: where.id } : null)
 })
 
 describe('type d’intervention enregistré', () => {
@@ -114,7 +120,21 @@ describe('création d’une fertilisation', () => {
   it('ne relie pas un autre type d’intervention, même si un fertilisant est envoyé', async () => {
     await POST(requete('POST', { ...fertilisation, type: 'paillage', fertilisantId: 'Compost maison', intrantNom: 'Paille' }))
     expect(cree()).toMatchObject({ type: 'paillage', fertilisantId: null, intrantNom: 'Paille' })
-    expect(mocks.fertilisantFindUnique).not.toHaveBeenCalled()
+    expect(mocks.fertilisantFindFirst).not.toHaveBeenCalled()
+  })
+
+  it('ne cherche la fiche que parmi celles de la ferme et du catalogue', async () => {
+    await POST(requete('POST', { ...fertilisation, fertilisantId: 'Compost maison' }))
+    expect(mocks.fertilisantFindFirst.mock.calls[0][0].where).toEqual({ id: 'Compost maison', OR: [{ userId: null }, { userId: 'u1' }] })
+  })
+
+  it('refuse une fiche retirée des listes, en le disant', async () => {
+    const res = await POST(requete('POST', { ...fertilisation, fertilisantId: 'Cendre de bois' }))
+    expect(res.status).toBe(400)
+    const corps = await res.json()
+    expect(corps).toMatchObject({ champ: 'fertilisantId' })
+    expect(corps.error).toContain('retiré des listes')
+    expect(mocks.create).not.toHaveBeenCalled()
   })
 })
 
@@ -145,13 +165,21 @@ describe('modification d’une fertilisation', () => {
     expect(res.status).toBe(200)
     expect(modifie()).toMatchObject({ notes: 'Épandu avant la pluie' })
     expect(modifie()).not.toHaveProperty('fertilisantId')
-    expect(mocks.fertilisantFindUnique).not.toHaveBeenCalled()
+    expect(mocks.fertilisantFindFirst).not.toHaveBeenCalled()
+  })
+
+  it('ne recontrôle pas non plus le lien inchangé vers une fiche retirée depuis', async () => {
+    mocks.findFirst.mockResolvedValue({ ...enregistree, fertilisantId: 'Cendre de bois', intrantNom: 'Cendre de bois' })
+    const res = await PATCH(requete('PATCH', { id: 42, fertilisantId: 'Cendre de bois', intrantQuantite: '12' }))
+    expect(res.status).toBe(200)
+    expect(modifie()).toMatchObject({ intrantQuantite: 12 })
+    expect(modifie()).not.toHaveProperty('fertilisantId')
   })
 
   it('refuse le lien renvoyé par un formulaire resté ouvert, quand la fiche a disparu entre-temps', async () => {
     // La suppression de la fiche a déjà vidé le lien en base (clé étrangère SET NULL).
     mocks.findFirst.mockResolvedValue({ ...enregistree, fertilisantId: null })
-    mocks.fertilisantFindUnique.mockResolvedValue(null)
+    mocks.fertilisantFindFirst.mockResolvedValue(null)
     const res = await PATCH(requete('PATCH', { id: 42, fertilisantId: 'Compost maison', intrantNom: 'Compost maison', notes: 'Épandu avant la pluie' }))
     expect(res.status).toBe(400)
     const corps = await res.json()

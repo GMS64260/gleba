@@ -3,7 +3,7 @@
  *
  * Ce que chaque planche a reçu en azote, en phosphore et en potasse sur
  * l'année : fertilisations saisies au journal et lignes importées, converties
- * d'après les teneurs du catalogue (`src/lib/fertilisation/`).
+ * d'après les teneurs des fiches de fertilisant (`src/lib/fertilisation/`).
  */
 import { NextRequest, NextResponse } from 'next/server'
 

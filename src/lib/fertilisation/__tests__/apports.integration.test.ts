@@ -18,6 +18,9 @@ const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pa
 
 const jour = (iso: string) => new Date(`${iso}T10:00:00.000Z`)
 
+/** Fiche de fertilisant d'essai : depuis le 2026-12-31 une fiche porte un nom distinct de sa clé. */
+const ficheNommee = (id: string) => ({ id, nom: id, nomNormalise: id.toLowerCase() })
+
 describe.skipIf(!active)('apports d’une ferme, PostgreSQL', () => {
   const ferme = randomUUID()
   const voisine = randomUUID()
@@ -26,7 +29,7 @@ describe.skipIf(!active)('apports d’une ferme, PostgreSQL', () => {
 
   beforeAll(async () => {
     for (const id of [ferme, voisine]) await prisma.user.create({ data: { id, email: `${id}@example.invalid` } })
-    await prisma.fertilisant.create({ data: { id: compost, type: 'Amendement', n: 1.5, p: 0.8, k: 1.2 } })
+    await prisma.fertilisant.create({ data: { ...ficheNommee(compost), type: 'Amendement', n: 1.5, p: 0.8, k: 1.2 } })
     const espece = await prisma.espece.create({ data: { userId: ferme, nom: 'Courge fictive', uniteRendement: 'kg_m2' } })
     const p1 = await prisma.planche.create({ data: { userId: ferme, nom: 'Nord 1', largeur: 1, longueur: 10 } })
     const p2 = await prisma.planche.create({ data: { userId: ferme, nom: 'Nord 2', surface: 25 } })
@@ -91,7 +94,7 @@ describe.skipIf(!active)('apports d’une ferme, PostgreSQL', () => {
 
   it('un fertilisant retiré du catalogue laisse la saisie, son nom et sa quantité', async () => {
     const autre = `Engrais fictif ${ferme}`
-    await prisma.fertilisant.create({ data: { id: autre, n: 5, p: 3, k: 2 } })
+    await prisma.fertilisant.create({ data: { ...ficheNommee(autre), n: 5, p: 3, k: 2 } })
     const saisie = await prisma.intervention.create({
       data: { userId: ferme, type: 'fertilisation', fait: true, date: jour('2024-03-10'), plancheId: ids.p1, fertilisantId: autre, intrantNom: autre, intrantQuantite: 4, intrantUnite: 'kg' },
     })

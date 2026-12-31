@@ -40,6 +40,9 @@ const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pa
 const MAINTENANT = new Date('2026-12-24T10:00:00.000Z')
 type Route = (requete: NextRequest) => Promise<Response>
 
+/** Fiche de fertilisant d'essai : depuis le 2026-12-31 une fiche porte un nom distinct de sa clé. */
+const ficheNommee = (id: string) => ({ id, nom: id, nomNormalise: id.toLowerCase() })
+
 describe.skipIf(!active)('coûts de production', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: MAINTENANT }) })
   afterEach(() => { vi.useRealTimers() })
@@ -186,7 +189,7 @@ describe.skipIf(!active)('coûts de production', () => {
       const tomate = await f.espece()
       const planche = await f.planche()
       for (let i = 0; i < 3; i++) await f.culture(tomate.id, { plancheId: planche.id })
-      const fertilisant = await prisma.fertilisant.create({ data: { id: `Compost fictif ${f.userId}`, prix: 0.77 } })
+      const fertilisant = await prisma.fertilisant.create({ data: { ...ficheNommee(`Compost fictif ${f.userId}`), prix: 0.77 } })
       await prisma.fertilisation.create({ data: { userId: f.userId, plancheId: planche.id, fertilisantId: fertilisant.id, quantite: 13, date: new Date('2026-04-20') } })
       const aliment = await prisma.aliment.create({ data: { id: `Blé fictif ${f.userId}`, nom: 'Blé fictif', type: 'cereale', prix: 0.333 } })
       await prisma.consommationAliment.create({ data: { userId: f.userId, alimentId: aliment.id, quantite: 10, date: new Date('2026-04-21') } })
@@ -212,7 +215,7 @@ describe.skipIf(!active)('coûts de production', () => {
       await f.culture((await f.espece()).id, { plancheId: cultivee })
       const lireTotal = async () => { const c = await f.lire(); return [f.postes(c), c.totaux.coutTotal, c.totaux.depensesComptables] }
       const epandre = async (plancheId: string, valeur: number) => {
-        const { id: fertilisantId } = await prisma.fertilisant.create({ data: { id: `Compost ${randomUUID()}`, prix: 1 } })
+        const { id: fertilisantId } = await prisma.fertilisant.create({ data: { ...ficheNommee(`Compost ${randomUUID()}`), prix: 1 } })
         await prisma.fertilisation.create({ data: { userId: f.userId, plancheId, fertilisantId, quantite: valeur, date: new Date('2026-04-20') } })
       }
       const nourrir = async (valeur: number) => {

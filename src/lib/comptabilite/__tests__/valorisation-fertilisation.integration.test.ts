@@ -27,6 +27,9 @@ const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pa
 
 const MAINTENANT = new Date('2026-12-24T10:00:00.000Z')
 
+/** Fiche de fertilisant d'essai : depuis le 2026-12-31 une fiche porte un nom distinct de sa clé. */
+const ficheNommee = (id: string) => ({ id, nom: id, nomNormalise: id.toLowerCase() })
+
 describe.skipIf(!active)('valeur d’une fertilisation', () => {
   const fertilisants: string[] = []
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: MAINTENANT }) })
@@ -47,7 +50,7 @@ describe.skipIf(!active)('valeur d’une fertilisation', () => {
     await prisma.user.create({ data: { id: userId, email: `${userId}@example.invalid` } })
     await prisma.exploitation.create({ data: { userId, raisonSociale: 'Ferme fictive', formeJuridique: 'EI', regimeFiscal: 'micro-BA',
       regimeTva: 'reel-normal', territoire: 'METROPOLE', devise: 'EUR', siren: '000000000', adresseSiege: '1 voie fictive', codePostal: '64000', ville: 'Essai', emailContact: 'qa@example.invalid' } })
-    const fertilisant = await prisma.fertilisant.create({ data: { id: `Compost fictif ${userId}`, prix: prix.catalogue,
+    const fertilisant = await prisma.fertilisant.create({ data: { ...ficheNommee(`Compost fictif ${userId}`), prix: prix.catalogue,
       userStocks: { create: { userId, prix: prix.ferme, coutUnitaire: prix.unitaire } } } })
     fertilisants.push(fertilisant.id)
     const espece = await prisma.espece.create({ data: { userId, nom: 'Poireau fictif', uniteRendement: 'kg_m2' } })

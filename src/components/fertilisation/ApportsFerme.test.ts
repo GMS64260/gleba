@@ -41,8 +41,8 @@ describe("export CSV des apports par planche", () => {
 
 describe("apports de la ferme à l'écran", () => {
   const planches = [{ id: "p1", nom: "Nord 1", surfaceM2: 10 }]
-  const compost: FertilisantLu = { id: "Compost maison", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null }
-  const cendres: FertilisantLu = { id: "Cendre de bois", type: "Amendement", n: null, p: 2, k: 5.5, densite: null }
+  const compost: FertilisantLu = { id: "Compost maison", nom: "Compost maison", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null }
+  const cendres: FertilisantLu = { id: "Cendre de bois", nom: "Cendre de bois", type: "Amendement", n: null, p: 2, k: 5.5, densite: null }
   const noter = (id: number, quantite: number, unite: string, fertilisant: FertilisantLu | null) =>
     apportDIntervention({
       id, date: new Date("2026-03-10T00:00:00.000Z"), cultureId: null, intrantNom: "Compost du voisin",
@@ -59,9 +59,9 @@ describe("apports de la ferme à l'écran", () => {
   }
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-  it("n'affirme pas zéro kilo pour un apport hors catalogue", async () => {
+  it("n'affirme pas zéro kilo pour un apport sans fiche", async () => {
     const { phrase, tableau } = await afficher([noter(1, 20, "kg", null)])
-    expect(phrase).toBe("1 apport en 2026 sur 1 planche : N non compté · P₂O₅ non compté · K₂O non compté. 1 apport n’a pas pu être compté (produit hors catalogue, quantité ou densité manquante).")
+    expect(phrase).toBe("1 apport en 2026 sur 1 planche : N non compté · P₂O₅ non compté · K₂O non compté. 1 apport n’a pas pu être compté (produit sans fiche, quantité ou densité manquante).")
     expect(tableau).toContain("non compténon compténon compté")
   })
 

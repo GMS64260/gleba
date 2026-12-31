@@ -34,6 +34,8 @@ import { statutRecolteEnum } from '@/lib/validations/recolte'
 import { achatsArbresImportes } from '@/lib/import/achats-arbres.server'
 import { ecarterValeursRefusees, lireOriginesArbres } from '@/lib/import/origine-arbre.server'
 import type { Prisma } from '@prisma/client'
+import { whereFertilisantAccessible } from '@/lib/fertilisation/fertilisant-accessible'
+import { champsFicheRelue } from '@/lib/validations/fertilisant'
 import { refusCorpsCoupe } from '@/lib/api/corps-coupe'
 import { exerciceClosDans, refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
@@ -137,6 +139,10 @@ interface ImportData {
   }>
   fertilisants?: Array<{
     id: string
+    nom?: string | null
+    userId?: string | null
+    nDisponiblePct?: number | null
+    actif?: boolean | null
     type?: string | null
     n?: number | null
     p?: number | null
@@ -737,10 +743,20 @@ export async function POST(request: NextRequest) {
 
     // 8. Fertilisants
     if (isAdmin && data.fertilisants?.length) {
+      // Le catalogue Gleba seulement : une fiche de ferme (celle du fichier, ou
+      // celle qui porte ici cet identifiant) n'y entre pas et n'est pas réécrite.
+      const deFerme = new Set((await tx.fertilisant.findMany({
+        where: { id: { in: data.fertilisants.map((f) => f.id) }, userId: { not: null } }, select: { id: true },
+      })).map((f) => f.id))
       for (const item of data.fertilisants) {
+        if (item.userId || deFerme.has(item.id)) continue
         await tx.fertilisant.upsert({
           where: { id: item.id },
           update: {
+            // Un export d'avant le 2026-12-31 n'a pas de nom : son identifiant l'était.
+            ...(item.nom ? nomEtCleReferentiel(item.nom) : {}),
+            nDisponiblePct: item.nDisponiblePct,
+            ...(typeof item.actif === 'boolean' ? { actif: item.actif } : {}),
             type: item.type,
             n: item.n,
             p: item.p,
@@ -756,6 +772,9 @@ export async function POST(request: NextRequest) {
           },
           create: {
             id: item.id,
+            ...nomEtCleReferentiel(item.nom || item.id),
+            nDisponiblePct: item.nDisponiblePct,
+            ...(typeof item.actif === 'boolean' ? { actif: item.actif } : {}),
             type: item.type,
             n: item.n,
             p: item.p,
@@ -772,6 +791,53 @@ export async function POST(request: NextRequest) {
         })
         stats.fertilisants++
       }
+    }
+
+    // Fiches du fichier, par identifiant : c'est ainsi qu'une fertilisation les désigne.
+    const fichesFertilisant = new Map((data.fertilisants ?? []).map((f) => [f.id, f]))
+    const fertilisantsDuCompte = new Map<string, string | null>()
+    // Pour le bilan : fiches que ce compte reprend à son nom, et celles qu'il avait déjà.
+    let fichesFertilisantProposees = 0
+    let fichesFertilisantDejaLa = 0
+    /**
+     * Fiche que ce compte cite pour un identifiant du fichier. Une fiche de ferme
+     * se retrouve parmi les siennes (par identifiant, puis par nom) ; une fiche
+     * du catalogue, parmi les siennes et le catalogue d'ici. À défaut, la fiche
+     * décrite par le fichier devient une fiche de la ferme : ses fertilisations
+     * ne se perdent pas. `null` quand rien ne la désigne.
+     */
+    const fertilisantDuCompte = async (idFichier: string): Promise<string | null> => {
+      const connue = fertilisantsDuCompte.get(idFichier)
+      if (connue !== undefined) return connue
+      const fiche = fichesFertilisant.get(idFichier)
+      const { nom, nomNormalise } = nomEtCleReferentiel(fiche?.nom || idFichier)
+      const carnet = fiche?.userId ? { userId } : whereFertilisantAccessible(userId)
+      const trouvee = await tx.fertilisant.findFirst({ where: { id: idFichier, ...carnet }, select: { id: true } })
+        ?? (nomNormalise
+          ? await tx.fertilisant.findFirst({
+            where: { nomNormalise, ...carnet },
+            // La fiche de la ferme avant celle du catalogue, une fiche proposée avant une fiche retirée.
+            orderBy: [{ userId: { sort: 'asc', nulls: 'last' } }, { actif: 'desc' }, { id: 'asc' }],
+            select: { id: true },
+          })
+          : null)
+      let id = trouvee?.id ?? null
+      if (!id && fiche && nomNormalise) {
+        id = (await tx.fertilisant.create({
+          data: { nom, nomNormalise, userId, ...champsFicheRelue(fiche), ...(fiche.actif === false ? { actif: false } : {}) },
+          select: { id: true },
+        })).id
+        stats.fertilisants++
+      }
+      // Le catalogue retrouvé ici ne compte ni comme proposé ni comme déjà présent.
+      if (fiche?.userId && trouvee) fichesFertilisantDejaLa++
+      if (!isAdmin && (fiche?.userId || (!trouvee && id))) fichesFertilisantProposees++
+      fertilisantsDuCompte.set(idFichier, id)
+      return id
+    }
+    // Les fiches de la ferme reviennent même sans fertilisation qui les cite.
+    for (const item of data.fertilisants ?? []) {
+      if (item.userId) await fertilisantDuCompte(item.id)
     }
 
     // 9. Associations
@@ -1145,12 +1211,12 @@ export async function POST(request: NextRequest) {
           ?? (await tx.planche.findFirst({ where: { id: item.plancheId, userId } }))?.id
           ?? (await tx.planche.findUnique({ where: { nom_userId: { nom: item.plancheId, userId } } }))?.id
         if (!plancheId) continue
-        const fertilisantExists = await tx.fertilisant.findUnique({ where: { id: item.fertilisantId } })
-        if (!fertilisantExists) continue
+        const fertilisantId = typeof item.fertilisantId === 'string' ? await fertilisantDuCompte(item.fertilisantId) : null
+        if (!fertilisantId) continue
         const { champs, illisibles } = champsDuFichier('Fertilisation', item)
         const { date, quantite } = champs
         if (!(date instanceof Date) || typeof quantite !== 'number') continue
-        pretes.push({ illisibles, donnees: { ...champs, date, quantite, plancheId, fertilisantId: item.fertilisantId } })
+        pretes.push({ illisibles, donnees: { ...champs, date, quantite, plancheId, fertilisantId } })
       }
       const presentes = dejaPresentes('Fertilisation', await tx.fertilisation.findMany({ where: { userId } }), pretes.map((p) => p.donnees))
       for (const [rang, { illisibles, donnees }] of pretes.entries()) {
@@ -1324,6 +1390,7 @@ export async function POST(request: NextRequest) {
     // Une référence retirée n'est pas un enregistrement importé. Garder ces
     // compteurs dans stats pour les clients existants, mais les sortir du bilan.
     const { culturesItpIgnore, culturesVarieteIgnore, ...enregistrements } = stats
+    dejaPresents += fichesFertilisantDejaLa
     const totalImported = Object.values(enregistrements).reduce((a, b) => a + b, 0)
     // Les référentiels d'un fichier ne sont relus que pour un administrateur.
     // Pour tout autre compte ce ne sont pas des lignes « ignorées » : comptées,
@@ -1334,6 +1401,8 @@ export async function POST(request: NextRequest) {
       .filter((cle) => isAdmin || !clesReferentiel.has(cle))
       .reduce((total, cle) => total + (data[cle]?.length ?? 0), 0)
       + (isAdmin ? (data.associations ?? []).reduce((total, association) => total + (association.details?.length ?? 0), 0) : 0)
+      // Les fiches de fertilisant de la ferme sont ses données, pas le référentiel commun.
+      + fichesFertilisantProposees
     const ignores = totalPropose - totalImported - dejaPresents
     const referencesRetirees = culturesItpIgnore + culturesVarieteIgnore
 

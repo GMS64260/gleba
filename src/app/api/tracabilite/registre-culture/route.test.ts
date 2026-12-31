@@ -490,7 +490,7 @@ describe("Registre de culture : ce qu'une fertilisation apporte", () => {
       type: { equals: "fertilisation", mode: "insensitive" },
       date: { gte: new Date(2027, 0, 1), lte: new Date("2027-04-30T23:59:59.999Z") },
     })
-    expect(lecture.select.fertilisant).toEqual({ select: { id: true, type: true, densite: true, n: true, p: true, k: true } })
+    expect(lecture.select.fertilisant).toEqual({ select: { id: true, nom: true, type: true, densite: true, n: true, p: true, k: true } })
   })
 })
 

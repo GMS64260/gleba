@@ -23,7 +23,7 @@ describe("nom de l'intrant dans le formulaire d'intervention", () => {
 
   it("propose le catalogue pour une fertilisation, et le nom libre tant qu'aucune fiche n'est choisie", () => {
     const html = rendre(true, { fertilisantId: "", intrantNom: "" })
-    expect(html).toContain("Fertilisant du catalogue")
+    expect(html).toContain(">Fertilisant<")
     expect(html).toContain('name="fertilisantId"')
     expect(html).toContain("Ou autre produit")
     expect(html).toContain('name="intrantNom"')

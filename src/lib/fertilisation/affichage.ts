@@ -1,5 +1,5 @@
 /**
- * Ce qu'un écran écrit d'un apport : poids des éléments, teneurs du catalogue,
+ * Ce qu'un écran écrit d'un apport : poids des éléments, teneurs d'une fiche,
  * et la phrase qui dit, pendant la saisie, ce que l'apport représente ou ce qui
  * manque pour le compter.
  */
@@ -56,7 +56,7 @@ export function texteTotal(total: TotalElements): string {
 export function texteApportsIncomplets(nonComptes: number, teneursInconnues: number): string | null {
   const raisons: string[] = []
   if (nonComptes > 0) {
-    raisons.push(`${formatNombre(nonComptes)} apport${nonComptes > 1 ? "s n’ont" : " n’a"} pas pu être compté${nonComptes > 1 ? "s" : ""} (produit hors catalogue, quantité ou densité manquante)`)
+    raisons.push(`${formatNombre(nonComptes)} apport${nonComptes > 1 ? "s n’ont" : " n’a"} pas pu être compté${nonComptes > 1 ? "s" : ""} (produit sans fiche, quantité ou densité manquante)`)
   }
   if (teneursInconnues > 0) {
     raisons.push(`${formatNombre(teneursInconnues)} apport${teneursInconnues > 1 ? "s emploient" : " emploie"} un produit dont une teneur n’est pas renseignée`)
@@ -87,7 +87,7 @@ export function apercuApport(saisie: {
   const { fertilisant } = saisie
   if (!fertilisant) {
     return saisie.nomLibre.trim()
-      ? { etat: "hors_catalogue", texte: "Produit hors catalogue : l’apport est noté, sans compter son azote, son phosphore ni sa potasse." }
+      ? { etat: "hors_catalogue", texte: "Produit sans fiche : l’apport est noté, sans compter son azote, son phosphore ni sa potasse." }
       : { etat: "vide", texte: "Choisissez le fertilisant épandu : Gleba compte l’azote, le phosphore et la potasse apportés." }
   }
   const masse = masseKg({ quantite: saisie.quantite, unite: saisie.unite, densite: fertilisant.densite })

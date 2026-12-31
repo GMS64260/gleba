@@ -34,7 +34,8 @@ export async function GET(request: NextRequest) {
         case 'itps':
           return await prisma.iTP.findMany({ orderBy: { id: 'asc' } })
         case 'fertilisants':
-          return await prisma.fertilisant.findMany({ orderBy: { id: 'asc' } })
+          // Le catalogue Gleba : les fiches d'une ferme ne sont pas un référentiel.
+          return await prisma.fertilisant.findMany({ where: { userId: null }, orderBy: { id: 'asc' } })
         case 'associations':
           const assocs = await prisma.association.findMany({
             include: { details: true },

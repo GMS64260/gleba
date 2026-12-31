@@ -148,7 +148,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       include: {
         fertilisant: true,
       },
-      orderBy: { fertilisantId: 'asc' },
+      orderBy: { fertilisant: { nom: 'asc' } },
     }),
 
     // Récoltes potager en stock : les lots du stock de l'espèce (même règle
@@ -412,7 +412,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       id: `fertilisant-${uf.fertilisantId}`,
       module: 'potager',
       categorie: 'Fertilisants',
-      nom: uf.fertilisant.id,
+      nom: uf.fertilisant.nom,
       stock: uf.stock || 0,
       unite: 'kg',
       stockMin: 10,
