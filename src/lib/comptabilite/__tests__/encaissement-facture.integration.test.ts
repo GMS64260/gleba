@@ -7,7 +7,7 @@
  * `gleba_tests`), sinon la suite est ignorée.
  */
 import { randomUUID } from 'node:crypto'
-import { inflateSync } from 'node:zlib'
+import { textePdf } from './texte-pdf'
 import { NextRequest } from 'next/server'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -32,17 +32,6 @@ const jour = (d: string) => new Date(`${d}T00:00:00.000Z`)
 const legumes = (quantite: number) => {
   const totalHT = quantite * 10, totalTVA = quantite * 0.55, totalTTC = quantite * 10.55
   return { totalHT, totalTVA, totalTTC, lignes: [{ description: 'Légumes', quantite, unite: 'kg', prixUnitaire: 10, tauxTVA: 5.5, montantHT: totalHT, montantTVA: totalTVA, montantTTC: totalTTC }] }
-}
-
-/** Texte imprimé d'un PDF aux polices standard : une ligne par appel de dessin. */
-function textePdf(pdf: Buffer): string {
-  const lignes: string[] = []
-  for (let i = pdf.indexOf('stream\n'); i >= 0; i = pdf.indexOf('stream\n', i + 7)) {
-    let flux: string
-    try { flux = inflateSync(pdf.subarray(i + 7, pdf.indexOf('endstream', i))).toString('latin1') } catch { continue }
-    for (const [, tj] of flux.matchAll(/\[([^\]]*)\] TJ/g)) lignes.push([...tj.matchAll(/<([0-9a-f]*)>/gi)].map(([, hex]) => new TextDecoder('windows-1252').decode(Buffer.from(hex, 'hex'))).join(''))
-  }
-  return lignes.join('\n')
 }
 
 describe.skipIf(!active)('acompte reçu sur une facture', () => {
