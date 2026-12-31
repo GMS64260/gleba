@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../', import.meta.url)).replace(/\/$/, '')
-export default {
+const config = {
   root,
   test: {
     environment: 'node',
@@ -10,3 +10,5 @@ export default {
   },
   resolve: { alias: { '@': root + '/src', 'next/server': root + '/node_modules/next/server.js' } },
 }
+
+export default config

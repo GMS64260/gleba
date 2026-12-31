@@ -74,7 +74,14 @@ du schéma public avant de les lancer.
 
 ## Suites ignorées sur la base commune
 
-Ces suites sont découvertes par les globs, mais restent ignorées sans leur
+Deux cas d’annulation de réservation d’élevage dépendent de la conservation
+du régime de TVA à la vente. Leur garde `CONTEXTE_FISCAL_VENTE_DISPONIBLE`
+se lève dans l’assemblage complet, avec son propre schéma et ses migrations.
+Vérifier alors les deux changements de régime en lançant
+`node scripts/tests-integration.mjs elevage/reservations/route.integration.test.ts`
+sur cette base migrée, avec `TEST_DATABASE_URL`.
+
+Les suites du tableau sont découvertes par les globs, mais restent ignorées sans leur
 variable dédiée. Ne pas faire pointer ces variables vers `gleba_tests` : leurs
 gardes de nom refusent volontairement cette substitution. Utiliser le lanceur
 dédié pour préparer les bases et définir les variables. L’attente lait conserve
@@ -89,7 +96,7 @@ son étape distincte dans `.github/workflows/test.yml`.
 | `verger/__tests__/parcours.integration.test.ts` | `GLEBA_VERGER_QA_DATABASE_URL=DATABASE_URL`, base `gleba_verger_qa_corrige_20261028_<8 hex>` | Parcours complet exigeant une base QA dédiée. |
 | `verger/__tests__/six-points.integration.test.ts` | Même variable et même garde que le parcours verger | Contre-vérification sur les fixtures du banc verger dédié. |
 | `verger/__tests__/transformation.integration.test.ts` | Même variable et même garde que le parcours verger | Transformations et stocks sur le banc verger dédié. |
-| `verger/__tests__/raccords.integration.test.ts` | `GLEBA_VERGER_RACCORDS_QA_DATABASE_URL=DATABASE_URL`, base `gleba_verger_qa_raccords_<8 hex>` | Raccords entre modules sur un banc synthétique distinct. |
+| `verger/__tests__/raccords.integration.test.ts` | `GLEBA_VERGER_RACCORDS_QA_DATABASE_URL=DATABASE_URL`, base `gleba_verger_qa_raccords_<8 hex>` | Raccords entre modules sur un banc synthétique distinct. Avec le module assistant, la création atomique d’un arbre est aussi testée, même si le nom du fichier sort des globs d’intégration. |
 | `../app/api/associations/migration-famille.postgres.test.ts` | `DATABASE_URL` vers une base `gleba_jetable_*` | Rejoue un SQL qui nettoie le référentiel global des associations. |
 | `../app/api/associations/migration-desactivation.postgres.test.ts` | `GLEBA_ASSOCIATIONS_QA_DATABASE_URL=DATABASE_URL`, base `gleba_jetable_associations_ci` | Rejoue deux fois la migration sur trois règles fictives et une règle témoin. |
 | `agroclimat/import-safran.integration.test.ts` | `GLEBA_AGROCLIMAT_QA_DATABASE_URL`, base `gleba_agroclimat_qa_ci` | Import SAFRAN sur une base isolée. |

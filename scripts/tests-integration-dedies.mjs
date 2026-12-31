@@ -32,7 +32,7 @@ export const SUITES = [
   { nom: 'verger-transformation', base: 'gleba_verger_qa_corrige_20261028_c3c3c3c3', variables: ['GLEBA_VERGER_QA_DATABASE_URL'],
     vitest: [...INTEGRATION, 'src/lib/verger/__tests__/transformation.integration.test.ts'] },
   { nom: 'verger-raccords', base: 'gleba_verger_qa_raccords_c1c1c1c1', variables: ['GLEBA_VERGER_RACCORDS_QA_DATABASE_URL'],
-    vitest: [...INTEGRATION, 'src/lib/verger/__tests__/raccords.integration.test.ts'] },
+    vitest: qa('verger-raccords') },
   { nom: 'verger-commercial', base: 'gleba_verger_bl_qa_20261028_c1c1c1c1', variables: ['GLEBA_VERGER_BL_QA_DATABASE_URL'],
     vitest: [...INTEGRATION, 'src/lib/verger/__tests__/suivi-commercial.integration.test.ts'] },
   { nom: 'agroclimat', base: 'gleba_agroclimat_qa_ci', variables: ['GLEBA_AGROCLIMAT_QA_DATABASE_URL'],
