@@ -113,8 +113,14 @@ describe("fertilisation dans le formulaire d'intervention", () => {
     expect(apercu()).toContain("« Compost maison » est au catalogue.")
     expect(apercu()).not.toContain("sans fiche")
     expect(champ("fertilisantId")!.value).toBe("")
-    fireEvent.click(screen.getByRole("button", { name: "Choisir cette fiche" }))
+    const proposition = screen.getByRole("button", { name: "Choisir cette fiche" })
+    // Un lien dans une phrase se reconnaît sans survol, et se tient sous le nom, pas après la quantité et le coût.
+    expect(proposition.className).toContain("underline")
+    expect(champ("intrantNom")!.closest("div")!.parentElement!.contains(proposition)).toBe(true)
+    fireEvent.click(proposition)
     expect(champ("fertilisantId")!.value).toBe("Compost maison")
+    // Le bouton a disparu avec le choix : le curseur est au sélecteur.
+    expect(document.activeElement).toBe(champ("fertilisantId"))
     expect(apercu()).toContain("Cet apport : N 0,3 kg · P₂O₅ 0,16 kg · K₂O 0,24 kg.")
     await enregistrer()
     expect(corps()).toMatchObject({ fertilisantId: "Compost maison", intrantNom: "Compost maison" })

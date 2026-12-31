@@ -44,6 +44,9 @@ export interface FicheSaisie {
   description?: string | null
 }
 
+/** Un champ refusé se voit : `aria-invalid` seul ne dessine rien. */
+const CHAMP_REFUSE = "aria-[invalid=true]:border-red-600 aria-[invalid=true]:ring-1 aria-[invalid=true]:ring-red-600"
+
 const URL_FICHES = "/api/stocks/fertilisants"
 const CHAMPS = ["nom", "type", "n", "p", "k", "densite", "nDisponiblePct", "description"] as const
 type Champ = (typeof CHAMPS)[number]
@@ -178,11 +181,13 @@ function Formulaire({ fiche, admin, onEnregistree }: {
     }
   }
 
-  const signaler = (champ: Champ) => ({
+  /** Identifiant, nom, marque du refus et textes qui décrivent le champ (son refus, puis son aide). */
+  const signaler = (champ: Champ, aide?: string) => ({
     id: `${id}-${champ}`,
     name: champ,
+    className: CHAMP_REFUSE,
     "aria-invalid": refus?.champ === champ || undefined,
-    "aria-describedby": refus?.champ === champ ? `${id}-refus` : undefined,
+    "aria-describedby": [refus?.champ === champ ? `${id}-refus` : null, aide ?? null].filter(Boolean).join(" ") || undefined,
   })
   const refusDe = (champ: Champ) => refus?.champ === champ && (
     <p id={`${id}-refus`} role="alert" className="mt-1 text-sm text-red-700 break-words">{refus.message}</p>
@@ -191,8 +196,16 @@ function Formulaire({ fiche, admin, onEnregistree }: {
     <div>
       <Label htmlFor={`${id}-${champ}`}>{libelle} <span className="font-normal text-slate-600">({element}), %</span></Label>
       <ChampDecimal {...signaler(champ)} value={saisie[champ]} onValeur={(v) => poser(champ, v)} />
+      {/* Sous son champ : au téléphone, les trois teneurs s'empilent. */}
+      {refusDe(champ)}
     </div>
   )
+  // Une fiche qui devient liquide, ou cesse de l'être, change l'unité des fertilisations importées qui la citent.
+  const avertissementUnite = !modification || (saisie.type === NATURE_LIQUIDE) === (depart.type === NATURE_LIQUIDE)
+    ? ""
+    : saisie.type === NATURE_LIQUIDE
+      ? "Les fertilisations importées avec cette fiche seront lues en litres, et comptées seulement si la densité est renseignée."
+      : "Les fertilisations importées avec cette fiche seront lues en kilos, et non plus en litres."
   const ancienneNature = saisie.type !== "" && !estNature(saisie.type)
   const proposee = nDisponibleParDefaut(saisie.type)
 
@@ -200,7 +213,7 @@ function Formulaire({ fiche, admin, onEnregistree }: {
     <form onSubmit={envoyer} onChange={() => setRefus(null)} className="space-y-4">
       <div>
         <Label htmlFor={`${id}-nom`}>Nom</Label>
-        <Input {...signaler("nom")} value={saisie.nom} onChange={(e) => poser("nom", e.target.value)} required maxLength={100} placeholder="Ex. : Compost du tas nord, Bouchons du commerce" />
+        <Input {...signaler("nom")} value={saisie.nom} onChange={(e) => poser("nom", e.target.value)} required maxLength={100} autoComplete="off" placeholder="Ex. : Compost du tas nord, Bouchons du commerce" />
         {refusDe("nom")}
       </div>
 
@@ -214,6 +227,10 @@ function Formulaire({ fiche, admin, onEnregistree }: {
           ))}
         </SelectNatif>
         {refusDe("type")}
+        {/* Zone toujours présente : un lecteur d'écran n'annonce que ce qui change dans une zone qu'il connaît déjà. */}
+        <p role="status" className={avertissementUnite ? "mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" : "sr-only"}>
+          {avertissementUnite}
+        </p>
       </div>
 
       <fieldset>
@@ -223,20 +240,19 @@ function Formulaire({ fiche, admin, onEnregistree }: {
           {teneur("p", "P₂O₅", "phosphore")}
           {teneur("k", "K₂O", "potasse")}
         </div>
-        {(["n", "p", "k"] as const).map((champ) => <React.Fragment key={champ}>{refusDe(champ)}</React.Fragment>)}
       </fieldset>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <Label htmlFor={`${id}-densite`}>Densité <span className="font-normal text-slate-600">(kg par litre)</span></Label>
-          <ChampDecimal {...signaler("densite")} value={saisie.densite} onValeur={(v) => poser("densite", v)} />
-          <p className="mt-1 text-xs text-slate-600">Sert à compter un apport noté en litres ou en mètres cubes.</p>
+          <ChampDecimal {...signaler("densite", `${id}-aide-densite`)} value={saisie.densite} onValeur={(v) => poser("densite", v)} />
+          <p id={`${id}-aide-densite`} className="mt-1 text-xs text-slate-600">Sert à compter un apport noté en litres ou en mètres cubes.</p>
           {refusDe("densite")}
         </div>
         <div>
           <Label htmlFor={`${id}-nDisponiblePct`}>Azote disponible la première année <span className="font-normal text-slate-600">(%)</span></Label>
-          <ChampDecimal {...signaler("nDisponiblePct")} value={saisie.nDisponiblePct} onValeur={(v) => poser("nDisponiblePct", v)} />
-          <p className="mt-1 text-xs text-slate-600">
+          <ChampDecimal {...signaler("nDisponiblePct", `${id}-aide-azote`)} value={saisie.nDisponiblePct} onValeur={(v) => poser("nDisponiblePct", v)} />
+          <p id={`${id}-aide-azote`} className="mt-1 text-xs text-slate-600">
             {proposee === null
               ? "Part de l’azote que la culture peut utiliser l’année de l’apport."
               : `Part de l’azote que la culture peut utiliser l’année de l’apport. Repère pour cette nature : ${formatNombre(proposee)} %.`}
@@ -247,7 +263,7 @@ function Formulaire({ fiche, admin, onEnregistree }: {
 
       <div>
         <Label htmlFor={`${id}-description`}>Note <span className="font-normal text-slate-600">(facultative)</span></Label>
-        <Input {...signaler("description")} value={saisie.description} onChange={(e) => poser("description", e.target.value)} maxLength={500} placeholder="Ex. : tas de l’an dernier, analyse de mars" />
+        <Input {...signaler("description")} value={saisie.description} onChange={(e) => poser("description", e.target.value)} maxLength={500} autoComplete="off" placeholder="Ex. : tas de l’an dernier, analyse de mars" />
         {refusDe("description")}
       </div>
 
@@ -262,14 +278,6 @@ function Formulaire({ fiche, admin, onEnregistree }: {
         <p className="text-sm text-slate-600">
           Corriger une teneur recalcule aussi les apports déjà notés avec cette fiche. Pour un nouveau lot aux teneurs
           différentes, créez plutôt une autre fiche.
-        </p>
-      )}
-
-      {modification && (saisie.type === NATURE_LIQUIDE) !== (depart.type === NATURE_LIQUIDE) && (
-        <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          {saisie.type === NATURE_LIQUIDE
-            ? "Les fertilisations importées avec cette fiche seront lues en litres, et comptées seulement si la densité est renseignée."
-            : "Les fertilisations importées avec cette fiche seront lues en kilos, et non plus en litres."}
         </p>
       )}
 

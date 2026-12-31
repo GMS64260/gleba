@@ -12,6 +12,7 @@
 import Link from 'next/link'
 
 import { usePeutEcrire } from '@/components/exploitation/ZoneSaisie'
+import { Inconnu } from '@/components/fertilisation/Inconnu'
 import { Button } from '@/components/ui/button'
 import { formatGParM2, formatKg, texteTotalElement } from '@/lib/fertilisation/affichage'
 import { totauxParAnnee, type TotalElements } from '@/lib/fertilisation/apports'
@@ -117,7 +118,7 @@ export function FertilisationsPlanche({ fertilisations, surfaceM2, plancheId, an
                     <td className="whitespace-nowrap px-4 py-2 text-sm text-slate-900">{jourAffiche(f.date)}</td>
                     <td className="px-4 py-2 text-sm text-slate-900">{f.fertilisantNom}</td>
                     <td className={NOMBRE}>
-                      {f.quantite === null ? '—' : `${formatNombre(f.quantite, 3)} ${libelleUniteIntrant(f.unite)}`.trim()}
+                      {f.quantite === null ? <Inconnu libelle="quantité non notée" /> : `${formatNombre(f.quantite, 3)} ${libelleUniteIntrant(f.unite)}`.trim()}
                     </td>
                     {f.nonCalcule !== null ? (
                       <td colSpan={ELEMENTS.length} className="px-4 py-2 text-right text-sm text-slate-600">

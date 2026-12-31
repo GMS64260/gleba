@@ -20,12 +20,12 @@ export default function FertilisationPage() {
       <AppHeader current="maraichage" showLune />
       <PageToolbar>
         <div className="flex items-center gap-4 flex-wrap">
-          <Link href="/maraichage?tab=terrain">
-            <Button variant="ghost" size="sm">
-              <ArrowLeft className="h-4 w-4 mr-2" />
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/maraichage?tab=terrain">
+              <ArrowLeft className="h-4 w-4 mr-2" aria-hidden="true" />
               Terrain
-            </Button>
-          </Link>
+            </Link>
+          </Button>
           <div className="flex items-center gap-2">
             <Sprout className="h-6 w-6 text-green-700" aria-hidden="true" />
             <h1 className="text-xl font-bold">Fertilisation</h1>

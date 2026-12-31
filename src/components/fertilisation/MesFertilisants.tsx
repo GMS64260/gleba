@@ -16,6 +16,7 @@ import { useSession } from "next-auth/react"
 
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { FicheFertilisantDialog, type FicheSaisie } from "@/components/fertilisation/FicheFertilisantDialog"
+import { Inconnu } from "@/components/fertilisation/Inconnu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -40,8 +41,7 @@ const lireFiches = (url: string) => async (signal: AbortSignal) =>
 
 /** « 0,8 » ; un tiret lu « non renseigné » pour une valeur inconnue, jamais un zéro. */
 function Valeur({ valeur, decimales = 2 }: { valeur: number | null; decimales?: number }) {
-  if (valeur === null) return <><span aria-hidden="true">–</span><span className="sr-only">non renseigné</span></>
-  return <>{formatNombre(valeur, decimales)}</>
+  return valeur === null ? <Inconnu /> : <>{formatNombre(valeur, decimales)}</>
 }
 
 export function MesFertilisants() {
@@ -62,7 +62,10 @@ export function MesFertilisants() {
   const catalogue = fiches.filter((f) => !f.personnel)
   const nomsMiens = new Set(miennes.map((f) => normalizeReferentielKey(f.nom)))
 
-  const retirer = async (fiche: FertilisantCatalogue) => {
+  // Après un retrait ou une remise, la ligne change et son bouton disparaît : le curseur va à
+  // « Nouveau fertilisant ». Après un refus de la question, il revient au bouton qui l'a posée
+  // (la fenêtre de confirmation n'a pas de déclencheur à qui le rendre).
+  const retirer = async (fiche: FertilisantCatalogue, bouton: HTMLElement | null) => {
     const question = fiche.personnel
       ? `« ${fiche.nom} » ne sera plus proposé dans vos listes. Si une fertilisation ou un stock l’utilise, la fiche est gardée et ses apports restent comptés ; sinon elle est effacée.`
       : `Retirer « ${fiche.nom} » du catalogue Gleba, pour toutes les fermes ? Les apports déjà notés avec cette fiche restent comptés.`
@@ -70,7 +73,10 @@ export function MesFertilisants() {
       title: fiche.personnel ? "Retirer ce fertilisant ?" : "Retirer du catalogue ?",
       confirmLabel: "Retirer",
       variant: "warning",
-    }))) return
+    }))) {
+      bouton?.focus()
+      return
+    }
     try {
       const reponse = await fetch(`${URL_FICHES}?id=${encodeURIComponent(fiche.id)}`, { method: "DELETE" })
       const corps = await reponse.json().catch(() => null)
@@ -78,6 +84,7 @@ export function MesFertilisants() {
       toast(corps?.supprime
         ? { title: "Fertilisant effacé" }
         : { title: "Fertilisant retiré des listes", description: "Ses apports restent comptés. Il se retrouve avec « Afficher les fiches retirées »." })
+      boutonNouveau.current?.focus()
       void recharger()
     } catch (e) {
       toast({ variant: "destructive", title: "Erreur", description: (e instanceof Error && e.message) || "Ce fertilisant n’a pas pu être retiré. Vérifiez votre connexion, puis réessayez." })
@@ -94,6 +101,7 @@ export function MesFertilisants() {
       const corps = await reponse.json().catch(() => null)
       if (!reponse.ok) throw new Error(typeof corps?.error === "string" ? corps.error : "")
       toast({ title: "Fertilisant remis dans les listes" })
+      boutonNouveau.current?.focus()
       void recharger()
     } catch (e) {
       toast({ variant: "destructive", title: "Erreur", description: (e instanceof Error && e.message) || "Ce fertilisant n’a pas pu être remis dans les listes. Réessayez." })
@@ -135,7 +143,7 @@ export function MesFertilisants() {
                 // Rien n'est créé avant l'envoi du formulaire : la ferme y ajuste d'abord les valeurs à son produit.
                 onClick={() => setSaisie({ nom: fiche.nom, type: fiche.type, n: fiche.n, p: fiche.p, k: fiche.k, densite: fiche.densite, nDisponiblePct: fiche.nDisponiblePct, description: fiche.description })}
               >
-                <Plus className="h-4 w-4 sm:mr-1" aria-hidden="true" /><span className="hidden sm:inline">Ajouter aux miens</span>
+                <Plus className="mr-1 h-4 w-4" aria-hidden="true" /><span className="sm:hidden">Ajouter</span><span className="hidden sm:inline">Ajouter aux miens</span>
               </Button>
             )}
             {modifiable && (
@@ -149,7 +157,7 @@ export function MesFertilisants() {
                   <Pencil className="h-4 w-4" aria-hidden="true" />
                 </Button>
                 {fiche.actif && (
-                  <Button variant="ghost" size="sm" className={BOUTON_ICONE} aria-label={`Retirer ${fiche.nom}`} title="Retirer" disabled={!peutEcrire} onClick={() => void retirer(fiche)}>
+                  <Button variant="ghost" size="sm" className={BOUTON_ICONE} aria-label={`Retirer ${fiche.nom}`} title="Retirer" disabled={!peutEcrire} onClick={(e) => void retirer(fiche, e.currentTarget)}>
                     <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
                   </Button>
                 )}

@@ -13,6 +13,7 @@ import { Plus } from "lucide-react"
 import { telechargerCsv } from "@/app/maraichage/planification/export-csv"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { BilanFerme, PrudenceBilan } from "@/components/fertilisation/BilanFumure"
+import { Inconnu } from "@/components/fertilisation/Inconnu"
 import { ErreurChargementPlanification, SelecteurAnneePlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
@@ -59,7 +60,7 @@ const colonnes: ColumnDef<ApportsPlanche>[] = [
     id: "surface",
     accessorFn: (l) => l.surfaceM2 ?? -1,
     header: "Surface",
-    cell: ({ row }) => (row.original.surfaceM2 === null ? "—" : <span className="tabular-nums">{formatNombre(row.original.surfaceM2, 1)} m²</span>),
+    cell: ({ row }) => (row.original.surfaceM2 === null ? <Inconnu libelle="surface inconnue" /> : <span className="tabular-nums">{formatNombre(row.original.surfaceM2, 1)} m²</span>),
   },
   {
     id: "apports",

@@ -145,15 +145,25 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
         )}
       </div>
 
-      {bilan && (
+      {bilan ? (
         <div>
-          <h3 className="mb-3 text-lg font-semibold text-slate-900">Besoins et apports de la campagne {bilan.annee}</h3>
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <h3 className="mb-1 text-lg font-semibold text-slate-900">Besoins et apports de la campagne {bilan.annee}</h3>
+          {selectedYear === 'all' && (
+            <p className="mb-3 text-xs text-slate-600">Campagne la plus récente. Choisissez une année pour voir son bilan.</p>
+          )}
+          <div className="mt-2 rounded-lg border border-slate-200 bg-white p-4">
             <BilanDePlanche bilan={bilan} />
           </div>
           <PrudenceBilan className="mt-2" />
         </div>
-      )}
+      ) : selectedYear !== 'all' ? (
+        <div>
+          <h3 className="mb-1 text-lg font-semibold text-slate-900">Besoins et apports de la campagne {selectedYear}</h3>
+          <p className="max-w-prose text-sm text-slate-600">
+            Aucune culture ni fertilisation cette campagne-là : il n’y a rien à comparer.
+          </p>
+        </div>
+      ) : null}
 
       <FertilisationsPlanche
         fertilisations={filteredFertilisations}

@@ -43,6 +43,8 @@ export interface ValeurNomIntrant {
 }
 
 const URL_CATALOGUE = "/api/stocks/fertilisants"
+/** Un bouton-lien dans une phrase se reconnaît sans survol : souligné au repos (WCAG 1.4.1). */
+const LIEN_DANS_PHRASE = "h-auto p-0 underline underline-offset-2"
 
 const lireCatalogue = async (signal: AbortSignal) =>
   lignesDe<FertilisantCatalogue>(await lireJson<unknown>(URL_CATALOGUE, signal))
@@ -80,6 +82,7 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
         value={valeur.intrantNom}
         onChange={(e) => onChange({ fertilisantId: "", intrantNom: e.target.value })}
         placeholder={placeholder}
+        autoComplete="off"
       />
       <ErreurChampIntervention champ="intrantNom" erreur={erreur} />
     </div>
@@ -148,10 +151,29 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
         {valeur.fertilisantId === "" && peutEcrire && !proposee && (
           <p className="text-xs text-slate-600">
             Produit absent de la liste ?{" "}
-            <Button type="button" variant="link" className="h-auto p-0 text-xs" onClick={() => setCreation(true)}>
+            <Button type="button" variant="link" className={`${LIEN_DANS_PHRASE} text-xs`} onClick={() => setCreation(true)}>
               Créer sa fiche
             </Button>{" "}
             pour compter ce qu’il apporte.
+          </p>
+        )}
+        {/* Sous le nom, là où elle sert : au téléphone, la suite du formulaire l'éloignerait de quatre champs. */}
+        {proposee && (
+          <p aria-live="polite" className="text-sm text-slate-600">
+            « {proposee.nom} » est {proposee.personnel ? "dans vos fertilisants" : "au catalogue"}.{" "}
+            <Button
+              type="button"
+              variant="link"
+              className={`${LIEN_DANS_PHRASE} text-sm`}
+              onClick={() => {
+                choisir(proposee.id)
+                // Ce bouton disparaît avec le choix : le curseur passe au sélecteur, pas au début du formulaire.
+                document.getElementById(`${id}-fertilisant`)?.focus()
+              }}
+            >
+              Choisir cette fiche
+            </Button>{" "}
+            pour compter l’azote, le phosphore et la potasse de l’apport.
           </p>
         )}
       </div>
@@ -161,20 +183,12 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
           listes={{ nonLues: panne ? ["fertilisants"] : [], enCours: enChargement, reessayer: () => void recharger() }}
           suite="Le produit peut toujours être noté à la main."
         />
-        {(proposee || apercu) && (
+        {!proposee && apercu && (
           <p
             aria-live="polite"
-            className={!proposee && apercu?.etat === "calcule" ? "text-sm font-medium text-slate-900 tabular-nums" : "text-sm text-slate-600"}
+            className={apercu.etat === "calcule" ? "text-sm font-medium text-slate-900 tabular-nums" : "text-sm text-slate-600"}
           >
-            {proposee ? (
-              <>
-                « {proposee.nom} » est {proposee.personnel ? "dans vos fertilisants" : "au catalogue"}.{" "}
-                <Button type="button" variant="link" className="h-auto p-0 text-sm" onClick={() => choisir(proposee.id)}>
-                  Choisir cette fiche
-                </Button>{" "}
-                pour compter l’azote, le phosphore et la potasse de l’apport.
-              </>
-            ) : apercu?.texte}
+            {apercu.texte}
           </p>
         )}
       </div>

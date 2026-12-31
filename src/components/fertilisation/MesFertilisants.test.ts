@@ -73,7 +73,10 @@ describe("page Mes fertilisants", () => {
     fiches = CATALOGUE
     rendre()
     expect(await screen.findByText(/Aucune fiche à vous pour l’instant/)).toBeTruthy()
-    expect(screen.getAllByRole("button", { name: /^Ajouter aux miens/ })).toHaveLength(2)
+    const reprises = screen.getAllByRole("button", { name: /^Ajouter aux miens/ })
+    expect(reprises).toHaveLength(2)
+    // Au téléphone le bouton garde un mot (« Ajouter »), pas une icône seule : le message ci-dessus le nomme.
+    expect([...reprises[0].querySelectorAll("span")].map((x) => [x.textContent, x.className])).toEqual([["Ajouter", "sm:hidden"], ["Ajouter aux miens", "hidden sm:inline"]])
   })
 
   it("en consultation, ne propose ni création, ni modification, ni retrait", async () => {
@@ -155,7 +158,11 @@ describe("page Mes fertilisants", () => {
     expect(propre(dialogue.textContent)).toContain("Sert à compter un apport noté en litres ou en mètres cubes.")
     // À la création, aucune fertilisation ne cite encore la fiche : pas d'avertissement d'unité.
     fireEvent.change(champ("type"), { target: { value: "liquide" } })
-    expect(within(dialogue).queryByRole("status")).toBeNull()
+    expect(within(dialogue).getByRole("status").textContent).toBe("")
+    // Les aides sont reliées à leur champ : un lecteur d'écran les annonce avec lui.
+    const aide = (nom: string) => document.getElementById(champ(nom).getAttribute("aria-describedby")!)?.textContent ?? ""
+    expect(propre(aide("densite"))).toContain("Sert à compter un apport noté en litres")
+    expect(propre(aide("nDisponiblePct"))).toContain("Part de l’azote que la culture peut utiliser")
   })
 
   it("prévient qu'une fiche qui devient liquide, ou cesse de l'être, change l'unité des fertilisations importées", async () => {
@@ -163,11 +170,30 @@ describe("page Mes fertilisants", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Modifier Compost du tas nord" }))
     const dialogue = await screen.findByRole("dialog", { name: "Modifier le fertilisant" })
     const nature = dialogue.querySelector<HTMLSelectElement>('[name="type"]')!
-    expect(within(dialogue).queryByRole("status")).toBeNull()
+    // La zone d'annonce existe avant d'avoir quelque chose à dire, et se tient sous « Nature ».
+    const zone = within(dialogue).getByRole("status")
+    expect(zone.textContent).toBe("")
+    expect(nature.parentElement!.contains(zone)).toBe(true)
     fireEvent.change(nature, { target: { value: "liquide" } })
-    expect(propre(within(dialogue).getByRole("status").textContent)).toContain("seront lues en litres, et comptées seulement si la densité est renseignée")
+    expect(propre(zone.textContent)).toContain("seront lues en litres, et comptées seulement si la densité est renseignée")
     fireEvent.change(nature, { target: { value: "engrais_organique" } })
-    expect(within(dialogue).queryByRole("status")).toBeNull()
+    expect(zone.textContent).toBe("")
+  })
+
+  it("montre le refus d'une teneur sous son champ, et marque ce champ", async () => {
+    rendre()
+    fireEvent.click(await screen.findByRole("button", { name: "Nouveau fertilisant" }))
+    const dialogue = await screen.findByRole("dialog", { name: "Nouveau fertilisant" })
+    fireEvent.change(dialogue.querySelector('[name="nom"]')!, { target: { value: "Sac" } })
+    reponseEcriture = () => Response.json({ error: "Teneur en potasse : un pourcentage, 100 au plus.", champ: "k" }, { status: 400 })
+    fireEvent.submit(dialogue.querySelector("form")!)
+    const refus = await within(dialogue).findByRole("alert")
+    const potasse = dialogue.querySelector<HTMLInputElement>('[name="k"]')!
+    // Dans la cellule de la potasse, pas sous la grille des trois teneurs.
+    expect(potasse.parentElement!.contains(refus)).toBe(true)
+    expect(potasse.getAttribute("aria-invalid")).toBe("true")
+    expect(potasse.className).toContain("aria-[invalid=true]:border-red-600")
+    expect(document.activeElement).toBe(potasse)
   })
 
   it("corrige une fiche en n'envoyant sa nature que si elle change, et prévient que les apports sont recalculés", async () => {
@@ -199,6 +225,8 @@ describe("page Mes fertilisants", () => {
     reponseEcriture = () => Response.json({ success: true, supprime: true })
     fireEvent.click(screen.getByRole("button", { name: "Retirer Compost du tas nord" }))
     await waitFor(() => expect(stables.toast).toHaveBeenCalledWith({ title: "Fertilisant effacé" }))
+    // La ligne va disparaître : le curseur est rendu à un bouton qui reste.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Nouveau fertilisant" }))
   })
 
   it("ne retire rien si la question est refusée", async () => {
@@ -207,6 +235,8 @@ describe("page Mes fertilisants", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Retirer Compost du tas nord" }))
     await waitFor(() => expect(stables.confirmer).toHaveBeenCalled())
     expect(ecritures()).toEqual([])
+    // La question refusée, le curseur revient au bouton qui l'a posée.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retirer Compost du tas nord" })))
   })
 
   it("montre les fiches retirées sur demande, et les remet dans les listes", async () => {
@@ -221,6 +251,7 @@ describe("page Mes fertilisants", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remettre Compost du tas nord dans les listes" }))
     await waitFor(() => expect(stables.toast).toHaveBeenCalledWith({ title: "Fertilisant remis dans les listes" }))
     expect(ecritures()).toEqual([{ methode: "PATCH", url: "/api/stocks/fertilisants", corps: { id: "c1", actif: true } }])
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Nouveau fertilisant" }))
   })
 
   it("dit qu'une lecture a échoué au lieu d'afficher une liste vide, et permet de réessayer", async () => {
