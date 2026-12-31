@@ -5,6 +5,7 @@ import { REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
 import { refusVentilationFournie } from '@/lib/comptabilite/ventilation-ttc'
 import { pjUrlSchema } from './justificatif'
 import { categorieDeLAutreSens } from '@/lib/comptabilite/plan-comptable-agricole'
+import { dateReelle } from './jour-reel'
 
 const JOURNAUX = ['VE', 'AC', 'BQ', 'CA', 'OD'] as const
 const MODES_REGLEMENT = ['Espèces', 'Chèque', 'Virement', 'CB', 'Prélèvement', 'À crédit'] as const
@@ -26,7 +27,7 @@ const depenseManuelleBase = z.object({
   refFacture: z.string().max(100).nullable().optional(),
   // Payée sauf mention contraire ; « À crédit » la laisse à régler (voir la création).
   paye: z.boolean().optional(),
-  dateEcheance: z.coerce.date().nullable().optional(),
+  dateEcheance: dateReelle().nullable().optional(),
   notes: z.string().max(5000).nullable().optional(),
   // PROMPT 15A
   journal: z.enum(JOURNAUX).optional().default('AC'),

@@ -41,7 +41,7 @@ const heureInput = () =>
   ).optional()
 
 export const createInterventionSchema = z.object({
-  date: dateReelle(),
+  date: dateReelle({ obligatoire: true }),
   type: z.string().min(1, 'Type requis'),
   cultureId: z.preprocess(coerceNum, z.number().int().nullable()).optional(),
   plancheId: z.string().nullable().optional(),

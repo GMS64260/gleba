@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { dateReelle } from './jour-reel'
 
 export const TRAITES = ['Matin', 'Soir', 'Unique'] as const
 
@@ -17,7 +18,7 @@ const quantiteTraite = z.coerce
 
 export const collecteLaitSchema = z
   .object({
-    date: z.coerce.date(),
+    date: dateReelle(),
     traite: z.enum(TRAITES),
     animalId: z.coerce.number().int().positive().nullable().optional(),
     lotId: z.coerce.number().int().positive().nullable().optional(),
@@ -39,7 +40,7 @@ export const collecteLaitSchema = z
 export const updateCollecteLaitSchema = z
   .object({
     id: z.string().min(1),
-    date: z.coerce.date().optional(),
+    date: dateReelle().optional(),
     traite: z.enum(TRAITES).optional(),
     quantiteLitres: quantiteTraite.optional(),
     mgGpl: z.coerce.number().min(0).max(80).nullable().optional(),
@@ -55,14 +56,14 @@ export const updateCollecteLaitSchema = z
 export const TRAITEMENTS_THERMIQUES = ['cru', 'thermise', 'pasteurise'] as const
 
 export const lotFromageSchema = z.object({
-  dateFabrication: z.coerce.date(),
+  dateFabrication: dateReelle(),
   typeFromage: z.string().min(1).max(100),
   volumeLaitUtiliseL: z.coerce.number().min(0),
   nbPieces: z.coerce.number().int().min(1),
   poidsTotalKg: z.coerce.number().min(0),
   // Date limite : DLC (fromage frais) ou DLUO (fromage affiné), déclarée par l'éleveur.
-  dlc: z.coerce.date().nullable().optional(),
-  dluo: z.coerce.date().nullable().optional(),
+  dlc: dateReelle().nullable().optional(),
+  dluo: dateReelle().nullable().optional(),
   statutBioSnapshot: z.string().nullable().optional(),
   traitementThermique: z.enum(TRAITEMENTS_THERMIQUES).optional().default('cru'),
   allergenes: z.string().max(500).nullable().optional(),

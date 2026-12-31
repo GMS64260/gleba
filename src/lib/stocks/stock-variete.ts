@@ -15,6 +15,7 @@
  */
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 /** Quantités reçues d'un client : nombre positif, entier pour les plants. */
 export const stockVarieteSchema = z.object({
@@ -22,7 +23,7 @@ export const stockVarieteSchema = z.object({
   // Nombre de graines comptées : entier, indépendant du poids en grammes.
   stockNbGraines: z.number().int().min(0).max(2147483647, 'Le nombre de graines ne peut pas dépasser 2 147 483 647').nullable().optional(),
   stockPlants: z.number().int().min(0).nullable().optional(),
-  dateStock: z.coerce.date().nullable().optional(),
+  dateStock: dateReelle().nullable().optional(),
 })
 
 export type StockVarieteSaisi = z.infer<typeof stockVarieteSchema>

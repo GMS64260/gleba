@@ -91,6 +91,7 @@ import {
 } from "@/lib/comptabilite/rattachement-client"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueRecolte, vueVente } from "@/lib/api/etat-vu"
+import { CODE_DAR_A_CONFIRMER } from "@/lib/recolte/sortie-sous-dar"
 
 /** Unité d'une ligne de récolte ; null = kg (lignes antérieures au 2026-08-20). */
 const uniteRecolte = (unite: string | null | undefined): UniteQuantite =>
@@ -551,7 +552,7 @@ export default function RecoltesPage() {
     try {
       // Déjà livré en partie, le lot garde sa fiche avec ses documents : la perte
       // de son reste passe par Consommations, qui la montre et l'annule.
-      const [adresse, requete]: [string, RequestInit] = sortieRecolte.stockDisponibleCommercial != null ? ["/api/consommations", {
+      const requeteDe = (confirmerDar = false): [string, RequestInit] => sortieRecolte.stockDisponibleCommercial != null ? ["/api/consommations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -568,9 +569,25 @@ export default function RecoltesPage() {
           // Aujourd'hui (jour du navigateur) : pas de date, le serveur garde l'instant.
           dateSortie: sortieData.date && sortieData.date !== jourLocalISO(new Date()) ? sortieData.date : undefined,
           ...(sortieData.notes.trim() ? { notes: sortieData.notes.trim() } : {}),
+          ...(confirmerDar ? { confirmerDar: true } : {}),
         }),
       }]
-      const res = await fetch(adresse, requete)
+      let res = await fetch(...requeteDe())
+      // Don ou consommation d'un lot pesé pendant un délai avant récolte : le
+      // serveur montre le délai, et n'enregistre qu'une fois la décision confirmée.
+      if (res.status === 409) {
+        const refus = await res.clone().json().catch(() => null)
+        if (refus?.code === CODE_DAR_A_CONFIRMER) {
+          const confirme = await confirmDialog(refus.error, {
+            title: "Délai avant récolte en cours",
+            confirmLabel: sortieData.motif === "don" ? "Enregistrer le don" : "Enregistrer la consommation",
+            cancelLabel: "Ne rien enregistrer",
+            variant: "warning",
+          })
+          if (!confirme) return
+          res = await fetch(...requeteDe(true))
+        }
+      }
       if (res.ok) {
         setSortieRecolte(null)
         toast({ title: MOTIFS_SORTIE[sortieData.motif].fait })

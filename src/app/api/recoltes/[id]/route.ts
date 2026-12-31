@@ -1,5 +1,5 @@
-import { CODE_LOT_BLOQUE } from '@/lib/blocage/blocage'
-import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
+import { CODE_LOT_BLOQUE, messageBlocage } from '@/lib/blocage/blocage'
+import { chargerBlocages, refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { CHAMPS_HORS_FICHE, FicheModifieeAilleurs, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -10,7 +10,8 @@ import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-re
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { verdictDarLegume } from '@/lib/recolte/dar'
-import { corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
+import { CODE_DAR_EN_COURS, corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
+import { CODE_DAR_A_CONFIRMER, delaisDuVerdict, messageDarAConfirmer, traceSortieSousDar } from '@/lib/recolte/sortie-sous-dar'
 /**
  * API Routes pour une Récolte spécifique
  * GET /api/recoltes/[id] - Détail d'une recolte
@@ -212,6 +213,21 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       ) {
         const jourVente = jourSortie(lot.dateVente).split('-').reverse().join('/')
         throw new ErreurCommerciale(`Ce lot a été vendu le ${jourVente} : la récolte ne peut pas être datée après ce jour. Corrigez la date, ou annulez d’abord sa vente.`, 400)
+      }
+      // Fiche du 2026-12-31 : pesé le 19 pendant un délai avant récolte, la vente
+      // est refusée ; redaté au 20, le lot se vend ; remis au 19, il restait
+      // vendu sans un mot, alors que la même vente refaite était refusée. Le
+      // délai se rejuge au jour corrigé : la vente s'annule d'abord.
+      if (data.date && lot.statut === 'vendu' && jourSortie(data.date) !== jourSortie(lot.date)) {
+        const plancheId = lot.culture?.plancheId ?? null
+        const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
+        const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: lot.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: data.date })
+        if (verdict.traitements.length > 0) {
+          return { ok: false as const, response: NextResponse.json({
+            error: `Date refusée : ce lot est vendu, et une récolte de ce jour tombe dans un délai avant récolte. ${delaisDuVerdict(verdict).join(' ')} Annulez d’abord sa vente, puis corrigez la date.`,
+            champ: 'date', code: CODE_DAR_EN_COURS, traitements: verdict.traitements,
+          }, { status: 409 }) }
+        }
       }
       if (lot.statut === 'vendu' && (
         (data.quantite !== undefined && data.quantite !== lot.quantite) ||
@@ -447,6 +463,22 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
       const blocage = ['consomme', 'don'].includes(String(statut)) && existing.statut === 'en_stock' ? await refusSortieBloquee(tx, userId, 'recolte', recolteId, sortie?.ok ? sortie.date : null) : null
       if (blocage) return refuser(blocage, 409, { code: CODE_LOT_BLOQUE })
+      // Fiche du 2026-12-31 : la vente d'un lot pesé pendant un délai avant
+      // récolte est refusée, son don passait sans un mot depuis l'écran voisin.
+      // Donner ou consommer reste la décision de la ferme, mais prise en le
+      // sachant : le délai est montré, la sortie ne s'enregistre qu'une fois
+      // confirmée, et la confirmation reste écrite sur le lot. Une perte ou une
+      // destruction se note sans cela.
+      let traceDar: string | null = null
+      if ((statut === 'consomme' || statut === 'don') && existing.statut === 'en_stock') {
+        const plancheId = existing.culture?.plancheId ?? null
+        const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
+        const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: existing.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: existing.date })
+        if (verdict.traitements.length > 0) {
+          if (body.confirmerDar !== true) return refuser(messageDarAConfirmer(statut, verdict), 409, { code: CODE_DAR_A_CONFIRMER, traitements: verdict.traitements })
+          traceDar = traceSortieSousDar(statut, verdict, new Date())
+        }
+      }
       if (body.datePeremption !== undefined && jourCivilStocke(donnees.datePeremption) !== jourCivilStocke(existing.datePeremption)) {
         const refusPeremption = refusPeremptionAvantRecolte(existing.date, donnees.datePeremption)
         if (refusPeremption) return refuser(refusPeremption, 400, { champ: 'datePeremption' })
@@ -469,6 +501,14 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
             return refuser('Une vente réelle ne peut pas être datée dans le futur.', 400, { champ: 'dateVente' })
           }
           dateVenteRetenue = instantSortie(jourVente)
+          // Vente déjà notée dont on change le jour : le blocage du lot se relit
+          // à sa nouvelle date, comme pour une vente nouvelle. Une vente du 28
+          // ne se redate pas au 30 sous un blocage du 29 ; la ramener avant le
+          // blocage reste permis (fiche du 2026-12-31, même règle qu'au verger).
+          if (existing.statut === 'vendu') {
+            const bloque = (await chargerBlocages(tx, userId, 'recolte', [recolteId], { le: dateVenteRetenue })).get(recolteId)
+            if (bloque) return refuser(`Date de vente refusée. ${messageBlocage(bloque)}`, 409, { champ: 'dateVente', code: CODE_LOT_BLOQUE })
+          }
         }
       }
       // Revue du 2026-12-24 : la publication refusait un lot périmé, la vente
@@ -558,6 +598,11 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         // La note de la sortie s'ajoute à celle du lot au lieu de l'effacer.
         if (typeof donnees.notes === 'string' && donnees.notes && existing.notes) {
           updateData.notes = `${existing.notes} · ${donnees.notes}`.slice(0, 5000)
+        }
+        // La confirmation d'une sortie sous délai garde sa place : ce sont les notes, si elles débordent, qui cèdent la leur.
+        if (traceDar) {
+          const notes = (typeof updateData.notes === 'string' ? updateData.notes : existing.notes) ?? ''
+          updateData.notes = [notes.slice(0, 5000 - traceDar.length - 3), traceDar].filter(Boolean).join(' · ')
         }
       }
       // Remis en stock ou vendu : le jour de sortie ne décrit plus le lot.

@@ -17,12 +17,17 @@ import { UNITES_QUANTITE, type UniteQuantite } from '@/lib/recolte/projection'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { periodeConsommations } from '@/lib/stocks/periode-consommations'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { MESSAGE_JOUR_INEXISTANT, jourCivilInexistant } from '@/lib/validations/jour-reel'
 
 const JOUR_ISO = /^\d{4}-\d{2}-\d{2}$/
 
 const consommationSchema = z.object({
-  // Jour seul (« 2026-11-24 ») ou instant ISO.
-  date: z.string().refine((v) => JOUR_ISO.test(v) || !Number.isNaN(Date.parse(v)), 'date invalide').optional(),
+  // Jour seul (« 2026-11-24 ») ou instant ISO. Un jour qui n'existe pas est refusé avant tout choix de
+  // lot : « 2026-02-29 », lu comme le 1er mars, prélevait un lot récolté en mars (fiche du 2026-12-31).
+  date: z.string()
+    .refine((v) => JOUR_ISO.test(v) || !Number.isNaN(Date.parse(v)), 'date invalide')
+    .refine((v) => !jourCivilInexistant(v), MESSAGE_JOUR_INEXISTANT)
+    .optional(),
   especeId: z.string().min(1),
   quantite: z.number().positive(),
   // Unité validée contre le stock courant, puis figée sur la sortie.

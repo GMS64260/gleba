@@ -23,7 +23,9 @@ beforeAll(() => {
 })
 beforeEach(() => {
   vi.clearAllMocks()
-  localStorage.clear() // L'onglet ouvert y est mémorisé.
+  // L'onglet ouvert est mémorisé dans l'adresse (#recoltes) : un test ne commence pas sur l'onglet du précédent.
+  window.history.replaceState(null, "", "/verger/71")
+  localStorage.clear()
   etat.session = nouvelleSession()
   panne = null
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {

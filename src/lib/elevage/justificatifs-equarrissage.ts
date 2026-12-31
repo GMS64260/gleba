@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { URL_FICHIER_JUSTIFICATIF } from "./fichier-justificatif"
+import { dateReelle } from "@/lib/validations/jour-reel"
 
 export const TYPES_JUSTIFICATIF_EQUARRISSAGE = [
   "BON_ENLEVEMENT",
@@ -27,7 +28,7 @@ const texteOptionnel = (max: number) =>
 
 export const justificatifEquarrissageInputSchema = z.object({
   typeDocument: z.enum(TYPES_JUSTIFICATIF_EQUARRISSAGE),
-  dateEnlevement: z.coerce.date(),
+  dateEnlevement: dateReelle(),
   animalIds: z.array(z.coerce.number().int().positive()).max(500).default([]),
   nombreAnimauxNonIdentifies: z.coerce.number().int().min(0).max(100_000).default(0),
   typeAnimauxNonIdentifies: texteOptionnel(200),

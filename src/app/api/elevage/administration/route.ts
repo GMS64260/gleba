@@ -10,9 +10,10 @@ import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { sansChamps } from '@/lib/sans-champs'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
-const contratSchema = z.object({ entity: z.literal('contrat'), client: z.string().trim().min(1, 'Client : champ obligatoire.').max(200), production: z.string().trim().min(1, 'Production : champ obligatoire.').max(100), dateDebut: z.coerce.date(), dateFin: z.coerce.date().nullable().optional(), prix: z.string().trim().max(500).nullable().optional(), notes: z.string().trim().max(5000).nullable().optional() })
-const echeanceSchema = z.object({ entity: z.literal('echeance'), ...champsEcheance, dateEcheance: z.coerce.date() })
+const contratSchema = z.object({ entity: z.literal('contrat'), client: z.string().trim().min(1, 'Client : champ obligatoire.').max(200), production: z.string().trim().min(1, 'Production : champ obligatoire.').max(100), dateDebut: dateReelle(), dateFin: dateReelle().nullable().optional(), prix: z.string().trim().max(500).nullable().optional(), notes: z.string().trim().max(5000).nullable().optional() })
+const echeanceSchema = z.object({ entity: z.literal('echeance'), ...champsEcheance, dateEcheance: dateReelle() })
 
 export async function GET() {
   const { session, error } = await requireAuthApi(); if (error) return error

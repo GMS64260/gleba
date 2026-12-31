@@ -11,6 +11,7 @@ import { chargerDeclarationsReglementaires } from "@/lib/elevage/declarations-re
 import { enregistrerSuiviDeclaration } from "@/lib/elevage/suivi-declarations.server"
 import { apresDemain } from '@/lib/interventions/date-realisee'
 import { jourCivilStocke } from "@/lib/jour-civil"
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const currentYear = () => new Date().getUTCFullYear()
 
@@ -20,7 +21,7 @@ const suiviSchema = z.object({
   key: z.string().min(5).max(300),
   year: yearSchema,
   statut: z.enum(["A_DECLARER", "TRANSMISE", "ACCEPTEE", "REJETEE", "ANNULEE"]),
-  transmisAt: z.coerce.date().optional(),
+  transmisAt: dateReelle().optional(),
   canalTransmission: z.string().trim().min(2).max(100).optional(),
   referenceTransmission: z.string().trim().min(2).max(300).optional(),
   notes: z.string().trim().max(2000).nullable().optional(),

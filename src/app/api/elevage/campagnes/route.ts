@@ -15,6 +15,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { dureeGestationEspece, fenetreMiseBasCampagne } from '@/lib/reproduction'
 import { especeAnimaleAccessible } from '@/lib/elevage/espece-accessible'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const TYPES_CONDUITE = [
   'Monte naturelle',
@@ -28,9 +29,9 @@ const campagneSchema = z.object({
   nom: z.string().min(1).max(200),
   typeConduite: z.enum(TYPES_CONDUITE),
   especeAnimaleId: z.string().nullable().optional(),
-  dateDebut: z.coerce.date(),
-  dateFin: z.coerce.date().nullable().optional(),
-  objectifMiseBas: z.coerce.date().nullable().optional(),
+  dateDebut: dateReelle(),
+  dateFin: dateReelle().nullable().optional(),
+  objectifMiseBas: dateReelle().nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
 })
 const updateCampagneSchema = campagneSchema.partial().extend({ id: z.string().min(1) })

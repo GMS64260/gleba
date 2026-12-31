@@ -10,10 +10,11 @@ import { computeStockOeufsParLots } from "@/lib/elevage/stock-oeufs-lots"
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { apresDemain, MESSAGE_SORTIE_STOCK_FUTURE } from '@/lib/interventions/date-realisee'
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const sortieSchema = z.object({
   productionId: z.coerce.number().int().positive(),
-  date: z.coerce.date().optional(),
+  date: dateReelle().optional(),
   type: z.enum(["vente", "autoconsommation", "don", "destruction", "casse", "ajustement"]),
   quantite: z.coerce.number().int().positive().max(100_000),
   notes: z.string().trim().max(1000).nullable().optional(),

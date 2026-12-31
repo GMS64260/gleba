@@ -10,6 +10,9 @@
 --   - utilisée par aucun compte : elle quitte le catalogue ;
 --   - utilisée par plusieurs comptes : rien n'est fait ici, le cas se tranche
 --     à la main.
+-- Une race personnelle créée sur un de ces profils compte pour un usage. Seul
+-- un compte qui existe encore devient propriétaire : une trace laissée par un
+-- compte supprimé (table sans clé étrangère) ne fait pas échouer la migration.
 -- Rejouable sans effet : une entrée déjà privée ou déjà retirée n'est plus
 -- concernée.
 
@@ -31,8 +34,9 @@ WITH usages AS (
   UNION SELECT "espece_animale_id", "user_id" FROM "campagnes_reproduction" WHERE "espece_animale_id" IN ('canard_coureur_jul1210_qa', 'canard_barbarie_a3_1011')
   UNION SELECT "espece_animale_id", "user_id" FROM "prophylaxies_elevage" WHERE "espece_animale_id" IN ('canard_coureur_jul1210_qa', 'canard_barbarie_a3_1011')
   UNION SELECT "espece_animale", "user_id" FROM "affectations_elevage" WHERE "espece_animale" IN ('canard_coureur_jul1210_qa', 'canard_barbarie_a3_1011')
+  UNION SELECT "espece_animale_id", "user_id" FROM "races_animales" WHERE "user_id" IS NOT NULL AND "espece_animale_id" IN ('canard_coureur_jul1210_qa', 'canard_barbarie_a3_1011')
 ), seul AS (
-  SELECT id, min("user_id") AS user_id FROM usages GROUP BY id HAVING count(DISTINCT "user_id") = 1
+  SELECT u.id, min(u."user_id") AS user_id FROM usages u JOIN "users" c ON c."id" = u."user_id" GROUP BY u.id HAVING count(DISTINCT u."user_id") = 1
 ), profils AS (
   UPDATE "especes_animales" e
      SET "user_id" = s.user_id, "partage_communaute" = false, "version" = e."version" + 1
@@ -67,7 +71,7 @@ WITH essais(id) AS (
   UNION SELECT "aliment_id", "user_id" FROM "justificatifs_aliments_elevage" WHERE "aliment_id" IN (SELECT id FROM essais)
   UNION SELECT e.id, p."user_id" FROM "plans_ration" p JOIN essais e ON p."composition" @> jsonb_build_array(jsonb_build_object('alimentId', e.id))
 ), seul AS (
-  SELECT id, min("user_id") AS user_id FROM usages GROUP BY id HAVING count(DISTINCT "user_id") = 1
+  SELECT u.id, min(u."user_id") AS user_id FROM usages u JOIN "users" c ON c."id" = u."user_id" GROUP BY u.id HAVING count(DISTINCT u."user_id") = 1
 )
 UPDATE "aliments" x
    SET "owner_user_id" = s.user_id, "origine" = 'prive'

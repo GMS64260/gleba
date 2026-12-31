@@ -211,6 +211,17 @@ describe('POST /api/consommations — unité du stock', () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error).toMatch(/^Données invalides — unite : /)
   })
+
+  // Fiche du 2026-12-31 : un don daté du « 29 février 2026 » était lu au 1er mars et prélevait un lot récolté en mars.
+  it('refuse un jour qui n’existe pas, avant de choisir un lot', async () => {
+    for (const date of ['2026-02-29', '2026-04-31', '2026-02-30T10:00:00.000Z']) {
+      const res = await POST(post({ especeId: 'Dahlia', quantite: 1, unite: 'tige', date }))
+      expect(res.status, date).toBe(400)
+      expect((await res.json()).error, date).toBe('Données invalides — date : Ce jour n’existe pas au calendrier : vérifiez la date.')
+    }
+    expect(mocks.recolteFindMany).not.toHaveBeenCalled()
+    expect(mocks.consommationCreate).not.toHaveBeenCalled()
+  })
 })
 
 /**

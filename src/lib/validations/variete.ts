@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import { UNITES_PRIX_GRAINE } from '@/lib/semences/cout-semis'
 import { partielSansDefauts } from './partiel'
+import { dateReelle } from './jour-reel'
 
 export const varieteSchema = z.object({
   id: z.string().min(1, "Le nom de la variété est requis").max(100),
@@ -24,7 +25,7 @@ export const varieteSchema = z.object({
   stockGraines: z.number().min(0).nullable().optional(),
   stockNbGraines: z.number().int().min(0).max(2147483647, 'Le nombre de graines ne peut pas dépasser 2 147 483 647').nullable().optional(),
   stockPlants: z.number().int().min(0).nullable().optional(),
-  dateStock: z.coerce.date().nullable().optional(),
+  dateStock: dateReelle().nullable().optional(),
   bio: z.boolean().default(false),
   description: z.string().max(5000).nullable().optional(),
 })

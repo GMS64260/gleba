@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { caseInsensitiveEnum } from './case-insensitive-enum'
 import { modeReglementSchema } from './reglement'
+import { dateReelle } from './jour-reel'
 
 export const venteProduitTypeSchema = caseInsensitiveEnum([
   'oeufs',
@@ -24,7 +25,7 @@ export const venteProduitTypeSchema = caseInsensitiveEnum([
 //  - animalId, si fourni, est validé en API contre le cheptel
 export const venteProduitSchema = z
   .object({
-    date: z.coerce.date().optional(),
+    date: dateReelle().optional(),
     // DEV1 T1 — Résilient à la casse.
     type: venteProduitTypeSchema,
     description: z.string().max(500).nullable().optional(),

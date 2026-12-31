@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { nommerCibles } from '@/lib/elevage/cible.server'
 import prisma from '@/lib/prisma'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const schema = z.object({
   id: z.string().optional(),
@@ -13,7 +14,7 @@ const schema = z.object({
   priorite: z.enum(['basse', 'normale', 'haute', 'urgente']).default('normale'),
   animalId: z.coerce.number().int().positive().nullable().optional(),
   lotId: z.coerce.number().int().positive().nullable().optional(),
-  prochaineEcheance: z.coerce.date(),
+  prochaineEcheance: dateReelle(),
   recurrenceJours: z.coerce.number().int().min(1).max(366).nullable().optional(),
   actif: z.boolean().default(true),
 }).refine((d) => !(d.animalId && d.lotId), { message: 'Ciblez un animal ou un lot, pas les deux.' })

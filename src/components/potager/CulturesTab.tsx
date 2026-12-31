@@ -31,6 +31,7 @@ import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
 import { dureeSansPluie, portionPluie, resumerPluie } from "@/lib/pluie-resume"
 import { formatNombre } from "@/lib/format-utils"
 import { lireJson } from "@/hooks/use-chargement"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 
 const CULTURE_ETATS = [
   { value: "all", label: "Toutes", icon: Leaf },
@@ -120,6 +121,8 @@ export function prochaineEtapeReportable(culture: {
   return prochaine ? { etape: prochaine.etape, date: prochaine.date! } : null
 }
 
+/** La date d'étape que la liste affiche, envoyée avec le report. */
+const CHAMP_DATE_REPORT = { semis: "dateSemis", plantation: "datePlantation", recolte: "dateRecolte" } as const
 const LIBELLE_ETAPE_REPORT: Record<EtapeReportable, string> = {
   semis: "le semis",
   plantation: "la plantation",
@@ -529,11 +532,16 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
       const res = await fetch(`/api/cultures/${reportCible.culture.id}/reporter`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ etape: reportCible.etape, date: reportDate }),
+        // L'échéance telle que la liste la montre : déplacée depuis par un autre poste, le report ne s'applique pas.
+        body: JSON.stringify({ etape: reportCible.etape, date: reportDate, dateVue: reportCible.culture[CHAMP_DATE_REPORT[reportCible.etape]] ?? null }),
       })
       if (!res.ok) {
         const p = await res.json().catch(() => null)
         toast({ variant: "destructive", title: "Report refusé", description: p?.error || "Erreur" })
+        if (p?.code === CODE_FICHE_CHANGEE) {
+          setReportCible(null)
+          fetchData()
+        }
         return
       }
       const payload = await res.json().catch(() => null)

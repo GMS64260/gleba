@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createInterventionSchema, updateInterventionSchema } from '../intervention'
-import { MESSAGE_JOUR_INEXISTANT, jourCivilInexistant } from '../jour-reel'
+import { MESSAGE_DATE_ATTENDUE, MESSAGE_JOUR_INEXISTANT, jourCivilInexistant } from '../jour-reel'
 
 /**
  * Fiche du 2026-12-31 : un binage du « 29 février 2026 » était accepté et
@@ -35,6 +35,22 @@ describe('date d’une intervention', () => {
     expect(updateInterventionSchema.safeParse({ id: 4, dureeMinutes: 45 }).success).toBe(true)
     expect(updateInterventionSchema.safeParse({ id: 4, datePrevue: null }).success).toBe(true)
     expect(updateInterventionSchema.safeParse({ id: 4, datePrevue: '2026-06-31' }).success).toBe(false)
+  })
+
+  // Contre-relecture : le moteur lit aussi « 2026-2-29 » et « 2026/02/29 », et les décale de même.
+  it('refuse aussi le jour inexistant écrit sans zéro ou avec des barres', () => {
+    for (const date of ['2026-2-29', '2026/02/29', '2026/2/30']) expect(binage(date).success, date).toBe(false)
+    const fevrier = binage('2026-2-9')
+    expect(fevrier.success && fevrier.data.date.getDate()).toBe(9)
+  })
+
+  it('une date obligatoire laissée vide n’est pas enregistrée au 1er janvier 1970', () => {
+    for (const date of [null, 0, false, '', undefined]) expect(binage(date).success, String(date)).toBe(false)
+    const vide = binage(null)
+    if (!vide.success) expect(vide.error.flatten().fieldErrors.date).toContain(MESSAGE_DATE_ATTENDUE)
+    expect(updateInterventionSchema.safeParse({ id: 4, date: null }).success).toBe(false)
+    // Un champ facultatif se vide toujours.
+    expect(updateInterventionSchema.safeParse({ id: 4, datePrevue: null, certiphytoValidite: null }).success).toBe(true)
   })
 
   it('ne juge que les jours écrits AAAA-MM-JJ', () => {

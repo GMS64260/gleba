@@ -7,11 +7,12 @@ import prisma from '@/lib/prisma'
 import { prochaineOccurrence } from '@/lib/elevage/recurrence-tache'
 import { fuseauDuTerritoire } from '@/lib/capteurs/connecteurs'
 import { Prisma } from '@prisma/client'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const completeSchema = z.object({
   tacheId: z.string().min(1),
-  dateEcheance: z.coerce.date(),
-  dateRealisation: z.coerce.date().optional(),
+  dateEcheance: dateReelle(),
+  dateRealisation: dateReelle().optional(),
   notes: z.string().max(2000).nullable().optional(),
   clientOperationId: z.string().uuid(),
 })

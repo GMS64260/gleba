@@ -4,13 +4,14 @@ import { z } from "zod"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import { codesEspeceVeterinaire } from "@/lib/elevage/delais-veterinaires"
+import { dateReelle } from "@/lib/validations/jour-reel"
 
 const statutSchema = z.object({
   animalId: z.coerce.number().int().positive().nullable().optional(),
   lotId: z.coerce.number().int().positive().nullable().optional(),
   maladieId: z.string().min(1),
   statut: z.enum(["indemne", "en_cours", "positif", "inconnu"]),
-  dateControle: z.coerce.date().nullable().optional(),
+  dateControle: dateReelle().nullable().optional(),
   laboratoire: z.string().trim().max(200).nullable().optional(),
   numeroAnalyse: z.string().trim().max(100).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),

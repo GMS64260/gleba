@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
+import { dateReelle } from "@/lib/validations/jour-reel"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { champFromagesEcartes } from "@/lib/elevage/fromages-lait-ecarte"
 import { daterInjection } from "@/lib/elevage/injections-protocole"
@@ -14,7 +15,7 @@ import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 const patchSchema = z.object({
   injectionId: z.string().min(1),
   statut: z.enum(["a_faire", "realisee", "annulee"]).optional(),
-  dateRealisee: z.coerce.date().nullable().optional(),
+  dateRealisee: dateReelle().nullable().optional(),
   // C9 : rouvrir ou annuler une injection RÉALISÉE exige une erreur de saisie
   // motivée (`src/lib/elevage/annulation-soin.ts`).
   annulation: annulationSoinSchema.optional(),

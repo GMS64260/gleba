@@ -50,6 +50,7 @@ import { ChampNombre } from "@/components/ui/champ-decimal"
 import { formatNombre, todayLocalISO } from "@/lib/format-utils"
 import { jourLocalISO } from "@/lib/jour-civil"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 
 interface TacheItem {
   id: number
@@ -94,7 +95,7 @@ function TachesContent() {
     | { kind: "recolte"; cultureId: number; especeId: string; label: string; unite?: UniteQuantite }
     | { kind: "annulation-recolte"; cultureId: number; especeId: string; label: string; unite?: UniteQuantite }
     | { kind: "irrigation"; arrosage: ArrosageDuJour; label: string; unite?: undefined }
-    | { kind: "report"; cultureId: number; type: "semis" | "plantation" | "recolte"; label: string; unite?: undefined }
+    | { kind: "report"; cultureId: number; type: "semis" | "plantation" | "recolte"; label: string; unite?: undefined; dateVue: string | null }
     | null
   >(null)
   // Commande qui a ouvert la fenêtre d'action : le focus lui est rendu à la fermeture (D426).
@@ -120,6 +121,17 @@ function TachesContent() {
     ecritureEnCours.current = false
     setActionLoading(false)
   }
+  /**
+   * La fenêtre dont l'écriture vient d'aboutir. Le verrou est rendu avant que
+   * React ait retiré la fenêtre : une Entrée traitée dans l'intervalle, ou la
+   * répétition d'une touche maintenue, repartait avec la saisie déjà enregistrée.
+   */
+  const actionAboutie = React.useRef<unknown>(null)
+  const fermerActionAboutie = () => {
+    actionAboutie.current = pendingAction
+    setPendingAction(null)
+  }
+  const dejaAboutie = () => pendingAction != null && actionAboutie.current === pendingAction
 
   // TICKET cmsoeqjmv — le dashboard peut pointer ici avec ?year= (saison
   // choisie) : la semaine s'ancre alors dans cette année, même règle que
@@ -211,7 +223,7 @@ function TachesContent() {
         return
       }
 
-      if (!commencerEcriture()) return
+      if (dejaAboutie() || !commencerEcriture()) return
       let recolteCreee = false
       let creee: unknown = null
       try {
@@ -245,7 +257,7 @@ function TachesContent() {
         if (!patchRes.ok) {
           toast({ variant: "destructive", title: "Récolte enregistrée mais statut non mis à jour", description: "La quantité est bien notée : ne la saisissez pas une seconde fois." })
           // Fenêtre laissée ouverte, la même récolte était enregistrée deux fois.
-          setPendingAction(null)
+          fermerActionAboutie()
           fetchData()
           return
         }
@@ -254,12 +266,12 @@ function TachesContent() {
           title: "Récolte enregistrée",
           description: `${formatNombre(quantite, 3)} ${libelleUniteQuantite(pendingAction?.unite ?? "kg", quantite)}`,
         })
-        setPendingAction(null)
+        fermerActionAboutie()
         fetchData() // Recharger
       } catch {
         if (recolteCreee) {
           toast({ variant: "destructive", title: "Récolte enregistrée mais statut non mis à jour", description: "La quantité est bien notée : ne la saisissez pas une seconde fois." })
-          setPendingAction(null)
+          fermerActionAboutie()
           // Le serveur a déjà marqué la culture. Relire la liste sans réseau
           // remplacerait ce message par une erreur de lecture.
           setData(prev => prev && { ...prev, recoltes: prev.recoltes.map(t => t.id === cultureId ? { ...t, fait: true } : t) })
@@ -370,6 +382,8 @@ function TachesContent() {
       cultureId: item.id,
       type,
       label: `${LIBELLE_REPORT[type]} — ${item.especeNom ?? item.especeId}`,
+      // L'échéance telle que la liste la montre : le report porte sur elle, pas sur celle qu'un autre poste aurait posée depuis.
+      dateVue: item.date || null,
     })
   }
 
@@ -379,16 +393,21 @@ function TachesContent() {
       toast({ variant: "destructive", title: "Choisissez une date" })
       return
     }
-    if (!commencerEcriture()) return
+    if (dejaAboutie() || !commencerEcriture()) return
     try {
       const res = await fetch(`/api/cultures/${pendingAction.cultureId}/reporter`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ etape: pendingAction.type, date: actionValue }),
+        body: JSON.stringify({ etape: pendingAction.type, date: actionValue, dateVue: pendingAction.dateVue }),
       })
       if (!res.ok) {
         const p = await res.json().catch(() => null)
         toast({ variant: "destructive", title: "Report refusé", description: p?.error || "Erreur" })
+        // Déplacée ailleurs depuis : la fenêtre se ferme sur l'ancienne échéance et la liste se relit.
+        if (p?.code === CODE_FICHE_CHANGEE) {
+          setPendingAction(null)
+          fetchData()
+        }
         return
       }
       const payload = await res.json().catch(() => null)
@@ -405,7 +424,7 @@ function TachesContent() {
           ? `${pendingAction.label} au ${fmt(actionValue)} — le cycle suit : ${suite}.`
           : `${pendingAction.label} au ${fmt(actionValue)}.`,
       })
-      setPendingAction(null)
+      fermerActionAboutie()
       fetchData()
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de reporter l'échéance" })
@@ -796,7 +815,7 @@ function TachesContent() {
                     value={actionValue}
                     onChange={(e) => setActionValue(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") enregistrerRecolte(pendingAction.cultureId, pendingAction.especeId)
+                      if (e.key === "Enter" && !e.repeat) enregistrerRecolte(pendingAction.cultureId, pendingAction.especeId)
                     }}
                     placeholder="0,00"
                     className="h-11 bg-white pr-12 text-base"
@@ -848,7 +867,7 @@ function TachesContent() {
                   value={actionValue}
                   onChange={(e) => setActionValue(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") reporterTache()
+                    if (e.key === "Enter" && !e.repeat) reporterTache()
                   }}
                   className="h-11 bg-white text-base"
                 />

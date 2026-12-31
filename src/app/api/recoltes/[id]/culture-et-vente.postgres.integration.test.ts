@@ -17,6 +17,7 @@ import db from '@/lib/prisma'
 import { GET as LIRE, POST as PESER } from '@/app/api/recoltes/route'
 import { DELETE as SUPPRIMER, PATCH as CHANGER, PUT as CORRIGER } from '@/app/api/recoltes/[id]/route'
 import { avecEtatVu, vueRecolte, vueVente } from '@/lib/api/etat-vu'
+import { bloquerLot } from '@/lib/blocage/blocage.server'
 
 const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
@@ -155,6 +156,72 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     // Relue, la vente de la cantine s'annule.
     await lire(await annuler(await vue()))
     expect((await db.recolte.findUniqueOrThrow({ where: { id: lot.id } })).statut).toBe('en_stock')
+  })
+
+  /** Traitement fictif sous autorisation sur la culture, délai de 3 jours : fait à J-6, une récolte de J-5 ou J-4 ne se vend pas, celle de J-3 oui. */
+  const traiter = (cultureId: number, n = -6) => db.intervention.create({ data: { userId: auth.id, date: midi(n), type: 'traitement_phyto', cultureId, fait: true, produitPhyto: 'Produit fictif', numAMM: '2990001', dar: 3 } })
+  const vendre = (id: number, n: number) => CHANGER(req(`recoltes/${id}`, 'PATCH', { statut: 'vendu', dateVente: jour(n), prixKg: 2, clientNom: 'Marché fictif' }), params(id))
+  const lot = (id: number) => db.recolte.findUniqueOrThrow({ where: { id } })
+
+  // QA-22 : la vente directe au 30 était refusée sous un blocage du 29, mais la vente du 28 se redatait au 30.
+  it('une vente déjà notée ne se redate pas dans le blocage du lot ; la ramener avant reste permis', async () => {
+    const c = await culture()
+    const r = await peser(c.id, 2, -5)
+    await bloquerLot(auth.id, null, { type: 'recolte', id: String(r.id) }, { date: jour(-2), motif: 'Suspicion fictive', avecDerives: true })
+    expect((await lire(await vendre(r.id, -1), 409)).code).toBe('DAR_EN_COURS')
+    await lire(await vendre(r.id, -3))
+    const refus = await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(-1) }), params(r.id)), 409)
+    expect(refus).toMatchObject({ code: 'LOT_BLOQUE', champ: 'dateVente', error: expect.stringMatching(/^Date de vente refusée\. Lot bloqué depuis le /) })
+    expect(jourDe((await lot(r.id)).dateVente)).toBe(jour(-3))
+    // Sans changer de jour, ou vers un jour d'avant le blocage, la vente se corrige encore.
+    await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(-3), notes: 'Calibre contrôlé' }), params(r.id)))
+    await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(-4) }), params(r.id)))
+    expect(jourDe((await lot(r.id)).dateVente)).toBe(jour(-4))
+  })
+
+  // QA-32 : pesé pendant le délai, vente refusée ; redaté après le délai, vendu ; remis dans le délai, il restait vendu.
+  it('un lot vendu ne se redate pas dans un délai avant récolte : sa vente s’annule d’abord', async () => {
+    const c = await culture()
+    await traiter(c.id)
+    const r = await peser(c.id, 2, -4)
+    expect((await lire(await vendre(r.id, 0), 409)).code).toBe('DAR_EN_COURS')
+    await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { date: jour(-3), quantite: 2, notes: null }), params(r.id)))
+    await lire(await vendre(r.id, 0))
+    const refus = await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { date: jour(-4), quantite: 2, notes: null }), params(r.id)), 409)
+    expect(refus).toMatchObject({ code: 'DAR_EN_COURS', champ: 'date', traitements: [{ produit: 'Produit fictif' }] })
+    expect(refus.error).toMatch(/Annulez d’abord sa vente, puis corrigez la date\.$/)
+    expect(await lot(r.id)).toMatchObject({ statut: 'vendu', prixTotal: 4 })
+    expect(jourDe((await lot(r.id)).date)).toBe(jour(-3))
+    // Hors délai, un lot vendu se redate encore ; vente annulée, il reprend son vrai jour et ne se revend pas.
+    await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { date: jour(-2), quantite: 2, notes: null }), params(r.id)))
+    await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'en_stock' }), params(r.id)))
+    await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { date: jour(-4), quantite: 2, notes: null }), params(r.id)))
+    expect((await lire(await vendre(r.id, 0), 409)).code).toBe('DAR_EN_COURS')
+  })
+
+  // QA-33 : la vente du lot était refusée pour son délai, son don passait sans un mot depuis l'écran voisin.
+  it('donner ou consommer un lot pesé pendant un délai se confirme, et la confirmation reste sur le lot', async () => {
+    const c = await culture()
+    await traiter(c.id)
+    const r = await peser(c.id, 2, -4)
+    const sortir = (id: number, statut: string, extras: object = {}) => CHANGER(req(`recoltes/${id}`, 'PATCH', { statut, quantiteSortie: 2, ...extras }), params(id))
+    for (const statut of ['don', 'consomme']) {
+      const refus = await lire(await sortir(r.id, statut), 409)
+      expect(refus).toMatchObject({ code: 'DAR_A_CONFIRMER', traitements: [{ produit: 'Produit fictif' }] })
+      expect(refus.error).toMatch(/^Délai avant récolte en cours sur ce lot\. .*Produit fictif.*notez plutôt une perte\.$/)
+      expect(refus.error).not.toMatch(/ne peut pas être mise en vente/)
+    }
+    expect(await lot(r.id)).toMatchObject({ statut: 'en_stock', notes: null })
+    await lire(await sortir(r.id, 'don', { confirmerDar: true, notes: 'Banque alimentaire fictive' }))
+    const donne = await lot(r.id)
+    expect(donne.statut).toBe('don')
+    expect(donne.notes).toMatch(/^Banque alimentaire fictive · Don confirmé le \d{2}\/\d{2}\/\d{4} pendant un délai avant récolte \(Produit fictif du \d{2}\/\d{2}\/\d{4}, délai jusqu’au \d{2}\/\d{2}\/\d{4}\)\.$/)
+    // Une perte se note sans confirmation ; un lot pesé après le délai se donne sans rien demander.
+    const ecarte = await peser(c.id, 2, -4)
+    await lire(await sortir(ecarte.id, 'perte'))
+    const libre = await peser(c.id, 2, -1)
+    await lire(await sortir(libre.id, 'don'))
+    expect((await lot(libre.id)).notes).toBeNull()
   })
 
   // QA-15 : prix, total et chiffre d'affaires d'une vente facturée s'affichaient « — », même en euros.

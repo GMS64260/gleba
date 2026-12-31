@@ -1,7 +1,8 @@
 import { z } from 'zod'
+import { dateReelle } from './jour-reel'
 
 export const livraisonLaitSchema = z.object({
-  date: z.coerce.date(),
+  date: dateReelle(),
   // Au centilitre, la précision enregistrée : 0,004 L devenait une livraison de 0 L.
   litres: z.coerce.number({ error: 'Volume livré illisible.' }).positive({ message: 'Le volume livré doit être supérieur à zéro.' })
     .refine((v) => Math.round(v * 100) > 0, { message: 'Volume trop petit : la livraison se saisit au centilitre près (0,01 L au moins).' }),

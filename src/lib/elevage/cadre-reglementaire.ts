@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { dateReelle } from "@/lib/validations/jour-reel"
 
 export const TYPES_LIEU_DETENTION = [
   "SITE",
@@ -71,7 +72,7 @@ const texteOptionnel = (max: number) =>
   )
 const dateOptionnelle = z.preprocess(
   (value) => value === "" ? null : value,
-  z.coerce.date().nullable().optional(),
+  dateReelle().nullable().optional(),
 )
 
 export const lieuDetentionInputSchema = z.object({
