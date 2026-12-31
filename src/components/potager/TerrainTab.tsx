@@ -142,7 +142,8 @@ export function TerrainTab() {
         <AssociationsSubTab />
       </TabsContent>
       <TabsContent value="fertilisation">
-        <ApportsFerme />
+        {/* L'année se choisit dans l'en-tête du maraîchage : pas de second sélecteur ici. */}
+        <ApportsFerme selecteurAnnee={false} />
       </TabsContent>
     </Tabs>
   )

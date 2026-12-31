@@ -78,6 +78,14 @@ beforeEach(() => {
     CATALOGUE.includes(where.id) ? { id: where.id } : null)
 })
 
+describe('type d’intervention enregistré', () => {
+  it('s’écrit sans espaces autour : « Fertilisation » entouré de blancs reste une fertilisation, reliée et comptée', async () => {
+    const res = await POST(requete('POST', { ...fertilisation, type: '  Fertilisation ', fertilisantId: 'Compost maison' }))
+    expect(res.status).toBe(201)
+    expect(cree()).toMatchObject({ type: 'Fertilisation', fertilisantId: 'Compost maison', intrantNom: 'Compost maison' })
+  })
+})
+
 describe('création d’une fertilisation', () => {
   it('relie le fertilisant choisi et recopie son nom quand aucun nom n’est saisi', async () => {
     const res = await POST(requete('POST', { ...fertilisation, fertilisantId: 'Compost maison', intrantNom: '' }))
@@ -132,13 +140,35 @@ describe('modification d’une fertilisation', () => {
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
-  it('ne recontrôle pas un lien inchangé : une fiche retirée du catalogue ne bloque pas la correction d’une note', async () => {
-    mocks.fertilisantFindUnique.mockResolvedValue(null)
+  it('ne recontrôle pas un lien inchangé : corriger une note ne redemande rien au catalogue', async () => {
     const res = await PATCH(requete('PATCH', { id: 42, fertilisantId: 'Compost maison', intrantNom: 'Compost maison', notes: 'Épandu avant la pluie' }))
     expect(res.status).toBe(200)
     expect(modifie()).toMatchObject({ notes: 'Épandu avant la pluie' })
     expect(modifie()).not.toHaveProperty('fertilisantId')
     expect(mocks.fertilisantFindUnique).not.toHaveBeenCalled()
+  })
+
+  it('refuse le lien renvoyé par un formulaire resté ouvert, quand la fiche a disparu entre-temps', async () => {
+    // La suppression de la fiche a déjà vidé le lien en base (clé étrangère SET NULL).
+    mocks.findFirst.mockResolvedValue({ ...enregistree, fertilisantId: null })
+    mocks.fertilisantFindUnique.mockResolvedValue(null)
+    const res = await PATCH(requete('PATCH', { id: 42, fertilisantId: 'Compost maison', intrantNom: 'Compost maison', notes: 'Épandu avant la pluie' }))
+    expect(res.status).toBe(400)
+    const corps = await res.json()
+    expect(corps).toMatchObject({ champ: 'fertilisantId' })
+    expect(corps.error).toContain('choisissez-en un autre, ou notez le produit à la main')
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('garde un nom à la fertilisation reliée quand la saisie le vide : celui de sa fiche', async () => {
+    await PATCH(requete('PATCH', { id: 42, intrantNom: '' }))
+    expect(modifie()).toMatchObject({ intrantNom: 'Compost maison' })
+    expect(modifie()).not.toHaveProperty('fertilisantId')
+  })
+
+  it('laisse le nom vide quand le lien est retiré dans la même requête', async () => {
+    await PATCH(requete('PATCH', { id: 42, fertilisantId: '', intrantNom: '' }))
+    expect(modifie()).toMatchObject({ fertilisantId: null, intrantNom: null })
   })
 
   it('retire le lien quand le formulaire revient à un produit libre, en gardant le nom saisi', async () => {

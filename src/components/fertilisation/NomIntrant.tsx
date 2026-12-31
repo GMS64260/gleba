@@ -9,6 +9,11 @@
  * main ; il n'est simplement pas compté. Les autres interventions gardent leur
  * champ libre.
  *
+ * Le nom noté ne se perd pas en route : celui qu'on a tapé revient si l'on
+ * renonce à la fiche essayée, celui d'une ancienne saisie reste lisible sous
+ * la fiche qui la relie, et un produit tapé sous le nom exact d'une fiche se
+ * voit proposer cette fiche.
+ *
  * Le composant rend ses cellules dans la grille du formulaire : le nom, puis
  * `children` (quantité, coût), puis la phrase d'aperçu sur toute la largeur.
  * Il lit lui-même le catalogue, et seulement quand une fertilisation l'affiche.
@@ -17,6 +22,7 @@
 import * as React from "react"
 
 import { ErreurChampIntervention, type ErreurSaisieIntervention } from "@/components/phyto/UtilisationPhytoFields"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
@@ -25,6 +31,7 @@ import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { lignesDe } from "@/hooks/use-listes-de-choix"
 import { apercuApport, texteTeneurs } from "@/lib/fertilisation/affichage"
 import type { FertilisantCatalogue } from "@/lib/fertilisation/apports"
+import { normalizeReferentielKey } from "@/lib/normalize"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 
 export interface ValeurNomIntrant {
@@ -51,6 +58,9 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
   children?: React.ReactNode
 }) {
   const { donnees, erreur: panne, enChargement, recharger } = useChargement(fertilisation ? URL_CATALOGUE : null, lireCatalogue)
+  // Nom propre à la saisie, mis de côté quand une fiche du catalogue prend sa place.
+  const nomMisDeCote = React.useRef("")
+  const id = React.useId()
 
   const signaler = (champ: string) => ({
     "aria-invalid": erreur?.champ === champ || undefined,
@@ -58,8 +68,9 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
   })
   const nomLibre = (libelle: string, placeholder: string) => (
     <div>
-      <Label>{libelle}</Label>
+      <Label htmlFor={`${id}-nom`}>{libelle}</Label>
       <Input
+        id={`${id}-nom`}
         name="intrantNom"
         {...signaler("intrantNom")}
         value={valeur.intrantNom}
@@ -87,20 +98,30 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
   const apercu = horsListe
     ? null
     : apercuApport({ fertilisant: choisi, nomLibre: valeur.intrantNom, quantite: lireNombreSaisi(quantite), unite })
+  const nomNote = valeur.intrantNom.trim()
+  const cle = normalizeReferentielKey
+  // Le nom noté n'est pas le simple libellé de la fiche choisie : il a été tapé, ou vient d'une ancienne saisie.
+  const nomPropre = nomNote !== "" && (!choisi || cle(nomNote) !== cle(choisi.nom))
+  // Produit tapé à la main sous le nom exact d'une fiche : elle est proposée, jamais choisie d'office.
+  const homonymes = valeur.fertilisantId === "" && nomNote !== "" ? catalogue.filter((f) => cle(f.nom) === cle(nomNote)) : []
+  const proposee = homonymes.length === 1 ? homonymes[0] : null
+  const choisir = (fertilisantId: string) => {
+    const fiche = catalogue.find((f) => f.id === fertilisantId)
+    if (nomPropre) nomMisDeCote.current = valeur.intrantNom
+    onChange({ fertilisantId: fiche?.id ?? "", intrantNom: fiche ? fiche.nom : nomMisDeCote.current })
+  }
 
   return (
     <>
       <div className="space-y-3">
         <div>
-          <Label>Fertilisant du catalogue</Label>
+          <Label htmlFor={`${id}-fertilisant`}>Fertilisant du catalogue</Label>
           <SelectNatif
+            id={`${id}-fertilisant`}
             name="fertilisantId"
             {...signaler("fertilisantId")}
             value={valeur.fertilisantId}
-            onChange={(e) => {
-              const fiche = catalogue.find((f) => f.id === e.target.value)
-              onChange({ fertilisantId: fiche?.id ?? "", intrantNom: fiche?.nom ?? "" })
-            }}
+            onChange={(e) => choisir(e.target.value)}
           >
             <option value="">{enChargement ? "Lecture du catalogue…" : "Choisir au catalogue…"}</option>
             {horsListe && <option value={valeur.fertilisantId}>{valeur.intrantNom || valeur.fertilisantId}</option>}
@@ -108,6 +129,9 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
               <option key={f.id} value={f.id}>{f.nom} · {texteTeneurs(f)}</option>
             ))}
           </SelectNatif>
+          {choisi && nomPropre && (
+            <p className="mt-1 text-xs text-slate-600">Noté « {nomNote} » sur cette intervention.</p>
+          )}
           <ErreurChampIntervention champ="fertilisantId" erreur={erreur} />
         </div>
         {valeur.fertilisantId === "" && nomLibre("Ou autre produit", "Nom du produit, s’il n’est pas au catalogue")}
@@ -118,12 +142,20 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
           listes={{ nonLues: panne ? ["fertilisants du catalogue"] : [], enCours: enChargement, reessayer: () => void recharger() }}
           suite="Le produit peut toujours être noté à la main."
         />
-        {apercu && (
+        {(proposee || apercu) && (
           <p
             aria-live="polite"
-            className={apercu.etat === "calcule" ? "text-sm font-medium text-slate-900 tabular-nums" : "text-sm text-slate-600"}
+            className={!proposee && apercu?.etat === "calcule" ? "text-sm font-medium text-slate-900 tabular-nums" : "text-sm text-slate-600"}
           >
-            {apercu.texte}
+            {proposee ? (
+              <>
+                « {proposee.nom} » est au catalogue.{" "}
+                <Button type="button" variant="link" className="h-auto p-0 text-sm" onClick={() => choisir(proposee.id)}>
+                  Choisir cette fiche
+                </Button>{" "}
+                pour compter l’azote, le phosphore et la potasse de l’apport.
+              </>
+            ) : apercu?.texte}
           </p>
         )}
       </div>

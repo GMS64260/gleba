@@ -28,6 +28,8 @@ import { NOTE_SCISSION } from '@/lib/recolte/lignee'
 import { surfaceCultureM2 } from '@/lib/culture-surface'
 import { debutOccupation, estVivaceEnPlace, finDeCycle } from '@/lib/cultures/fenetre-recolte'
 import { POSTE_PAR_NATURE } from '@/lib/comptabilite/conciliation-recoltes'
+import { culturesDuJour } from '@/lib/comptabilite/occupation-du-jour'
+import { chargerOccupantsPlanches } from '@/lib/recolte/prevision-culture'
 import { texteElements, texteTeneurs } from '@/lib/fertilisation/affichage'
 import {
   apportDIntervention,
@@ -204,6 +206,10 @@ export async function GET(request: NextRequest) {
       sortiesParLot.set(m.recolteId, [...(sortiesParLot.get(m.recolteId) ?? []), m])
     }
 
+    // Toutes les cultures des planches du registre, pour savoir laquelle tenait
+    // la planche le jour d'un apport noté sans culture.
+    const occupants = await chargerOccupantsPlanches(prisma, userId, cultures.flatMap((c) => (c.plancheId ? [c.plancheId] : [])))
+
     // Pour chaque culture, compiler l'historique complet
     const registre = await Promise.all(
       cultures.map(async (culture) => {
@@ -224,7 +230,16 @@ export async function GET(request: NextRequest) {
           ? new Date(Date.parse(`${jour(cultureEnd)}T23:59:59.999Z`))
           : endOfYear
         const finApports = cultureEnd >= startOfYear ? finPresence : endOfYear
-        const interventions = await prisma.intervention.findMany({
+        // Un apport noté sur la planche, sans culture nommée, revient à la
+        // culture en place ce jour-là ; sur planche nue, à la suivante, qu'il
+        // prépare (même règle que les coûts de production). Sans cela, le
+        // compost épandu au pied des radis en mars s'inscrivait aussi au cahier
+        // des tomates plantées en juin (contre-revue du 2026-12-31).
+        const enPlaceDes = debutOccupation(culture) ?? cultureStart
+        const occupantsDeLaPlanche = occupants.get(culture.plancheId ?? '') ?? []
+        const apportDeLaCulture = (date: Date) =>
+          (date >= enPlaceDes && date <= finPresence) || culturesDuJour(occupantsDeLaPlanche, date).includes(culture.id)
+        const interventionsLues = await prisma.intervention.findMany({
           where: {
             userId,
             // Une intervention planifiée n'a pas eu lieu : le cahier ne retient
@@ -244,8 +259,10 @@ export async function GET(request: NextRequest) {
                   }, {
                     // Fumure de fond : une fertilisation notée au journal avant
                     // le semis reste sur la culture, comme une fertilisation
-                    // importée (même fenêtre, plus bas).
-                    plancheId: culture.plancheId,
+                    // importée (même fenêtre, plus bas ; `apportDeLaCulture`
+                    // écarte ensuite celles qui visaient une autre culture).
+                    // D'anciennes lignes désignent la planche par son nom.
+                    plancheId: { in: [culture.plancheId, ...(culture.planche?.nom ? [culture.planche.nom] : [])] },
                     cultureId: null,
                     type: { equals: TYPE_FERTILISATION, mode: 'insensitive' as const },
                     date: { gte: startOfYear, lte: finApports },
@@ -258,6 +275,7 @@ export async function GET(request: NextRequest) {
             id: true,
             date: true,
             type: true,
+            cultureId: true,
             description: true,
             produitPhyto: true,
             numAMM: true,
@@ -276,6 +294,8 @@ export async function GET(request: NextRequest) {
             fertilisant: { select: SELECT_FERTILISANT_LU },
           },
         })
+        const interventions = interventionsLues.filter((i) =>
+          i.cultureId !== null || !estFertilisation(i.type) || apportDeLaCulture(i.date))
 
         // Recuperer fertilisations sur la planche
         let fertilisations: {
@@ -286,7 +306,7 @@ export async function GET(request: NextRequest) {
           fertilisant: FertilisantLu
         }[] = []
         if (culture.plancheId) {
-          fertilisations = await prisma.fertilisation.findMany({
+          fertilisations = (await prisma.fertilisation.findMany({
             where: {
               userId,
               plancheId: culture.plancheId,
@@ -295,7 +315,7 @@ export async function GET(request: NextRequest) {
               // fin de culture quand elle tombe dans l'année ; une vivace dont
               // la récolte a fini une année antérieure garde ses apports de
               // l'année, et un apport de fond antérieur au semis reste sur la
-              // culture.
+              // culture, si aucune autre ne tenait la planche ce jour-là.
               date: { gte: startOfYear, lte: finApports },
             },
             orderBy: { date: 'asc' },
@@ -306,7 +326,7 @@ export async function GET(request: NextRequest) {
               notes: true,
               fertilisant: { select: SELECT_FERTILISANT_LU },
             },
-          })
+          })).filter((f) => apportDeLaCulture(f.date))
         }
 
         // Separer traitements phyto des autres interventions

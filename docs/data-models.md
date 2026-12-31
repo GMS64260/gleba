@@ -73,7 +73,7 @@ Destinations de consommation (marché, AMAP, etc.).
 ### Fertilisant (`fertilisants`)
 Amendements et engrais.
 - **PK** : `id` (String)
-- **Champs** : type, N/P/K/Ca/Mg/S (%), densite, prix, stock. `n`, `p`, `k` suivent la convention des étiquettes : N, P2O5 et K2O en % du produit brut ; une teneur non renseignée est inconnue, pas nulle
+- **Champs** : type, N/P/K/Ca/Mg/S (%), densite, prix, stock. `n`, `p`, `k` suivent la convention des étiquettes : N, P2O5 et K2O en % du produit brut ; une teneur non renseignée est inconnue, pas nulle. Les kilos d'un apport se calculent à chaque lecture d'après la fiche : corriger une teneur corrige aussi les apports déjà notés avec elle
 - **Relations** : fertilisations[], interventions[], userStocks[]
 
 ---

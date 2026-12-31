@@ -11,11 +11,12 @@ import { ColumnDef } from "@tanstack/react-table"
 import { Plus } from "lucide-react"
 
 import { telechargerCsv } from "@/app/maraichage/planification/export-csv"
+import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { ErreurChargementPlanification, SelecteurAnneePlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
 import { useAnneePlanification, useChargementPlanification } from "@/hooks/use-annee-planification"
-import { formatGParM2, formatKg, texteElements } from "@/lib/fertilisation/affichage"
+import { formatGParM2, texteApportsIncomplets, texteTotal, texteTotalElement } from "@/lib/fertilisation/affichage"
 import { ELEMENTS, gParM2, LIBELLES_ELEMENTS, LIBELLES_ELEMENTS_ASCII, type Element } from "@/lib/fertilisation/quantites"
 import type { ApportsPlanche, SyntheseApports } from "@/lib/fertilisation/synthese"
 import { formatNombre } from "@/lib/format-utils"
@@ -26,13 +27,12 @@ const LIEN_NOTER = `/interventions?prefill=${encodeURIComponent("type=fertilisat
 const AUCUNE_LIGNE: ApportsPlanche[] = []
 
 function CelluleElement({ ligne, element }: { ligne: ApportsPlanche; element: Element }) {
-  const kg = ligne.total[element]
-  const partiel = ligne.total.partiels.includes(element)
-  if (partiel && kg === 0) return <span className="text-slate-600">non compté</span>
-  const dose = gParM2(kg, ligne.surfaceM2)
+  const { texte, compte } = texteTotalElement(ligne.total, element)
+  if (!compte) return <span className="text-slate-600">{texte}</span>
+  const dose = gParM2(ligne.total[element], ligne.surfaceM2)
   return (
     <span className="tabular-nums">
-      {partiel ? "au moins " : ""}{formatKg(kg)}
+      {texte}
       {dose !== null && <span className="block text-xs text-slate-600">{formatGParM2(dose)}</span>}
     </span>
   )
@@ -80,7 +80,11 @@ const colonnes: ColumnDef<ApportsPlanche>[] = [
 
 const arrondi = (n: number, decimales: number): number => Number(n.toFixed(decimales))
 
-/** Lignes du fichier CSV : une planche par ligne, kilos puis doses au mètre carré. */
+/**
+ * Lignes du fichier CSV : une planche par ligne, kilos puis doses au mètre carré.
+ * Un élément qu'aucun apport n'a permis de compter laisse ses cellules vides :
+ * un zéro entrerait dans les sommes et les moyennes du tableur.
+ */
 export function lignesCsvApports(lignes: readonly ApportsPlanche[]): (string | number | null)[][] {
   return [
     [
@@ -89,22 +93,29 @@ export function lignesCsvApports(lignes: readonly ApportsPlanche[]): (string | n
       ...ELEMENTS.map((e) => `${LIBELLES_ELEMENTS_ASCII[e]} (g/m2)`),
       "Total partiel",
     ],
-    ...lignes.map((l) => [
-      l.plancheNom ?? SANS_PLANCHE,
-      l.surfaceM2 === null ? null : arrondi(l.surfaceM2, 2),
-      l.total.apports,
-      l.nonComptes,
-      ...ELEMENTS.map((e) => arrondi(l.total[e], 3)),
-      ...ELEMENTS.map((e) => {
-        const dose = gParM2(l.total[e], l.surfaceM2)
-        return dose === null ? null : arrondi(dose, 1)
-      }),
-      l.total.partiels.map((e) => LIBELLES_ELEMENTS_ASCII[e]).join(" "),
-    ]),
+    ...lignes.map((l) => {
+      const compte = (e: Element) => texteTotalElement(l.total, e).compte
+      return [
+        l.plancheNom ?? SANS_PLANCHE,
+        l.surfaceM2 === null ? null : arrondi(l.surfaceM2, 2),
+        l.total.apports,
+        l.nonComptes,
+        ...ELEMENTS.map((e) => (compte(e) ? arrondi(l.total[e], 3) : null)),
+        ...ELEMENTS.map((e) => {
+          const dose = compte(e) ? gParM2(l.total[e], l.surfaceM2) : null
+          return dose === null ? null : arrondi(dose, 1)
+        }),
+        l.total.partiels.map((e) => LIBELLES_ELEMENTS_ASCII[e]).join(" "),
+      ]
+    }),
   ]
 }
 
-export function ApportsFerme() {
+export function ApportsFerme({ selecteurAnnee = true }: {
+  /** Faux quand l'écran qui l'accueille propose déjà l'année (onglet Terrain du maraîchage). */
+  selecteurAnnee?: boolean
+}) {
+  const peutEcrire = usePeutEcrire()
   const { annee, definirAnnee, annees, pret } = useAnneePlanification()
   const { resultat, chargement, erreur, recharger } = useChargementPlanification<SyntheseApports>(
     pret ? `/api/maraichage/fertilisation?annee=${annee}` : null,
@@ -112,6 +123,8 @@ export function ApportsFerme() {
   )
   const lignes = resultat?.planches ?? AUCUNE_LIGNE
   const planches = lignes.filter((l) => l.plancheId !== null).length
+  const synthese = resultat && resultat.total.apports > 0 ? resultat : null
+  const incomplets = synthese ? texteApportsIncomplets(synthese.nonComptes, synthese.teneursInconnues) : null
 
   return (
     <div className="space-y-4">
@@ -120,15 +133,19 @@ export function ApportsFerme() {
           Azote (N), phosphore (P₂O₅) et potasse (K₂O) reçus par chaque planche, calculés d’après les fertilisations
           notées dans Interventions et les teneurs du catalogue.
         </p>
-        <div className="flex items-center gap-2">
-          <SelecteurAnneePlanification annee={annee} annees={annees} onChange={definirAnnee} />
-          <Button asChild size="sm">
-            <Link href={LIEN_NOTER}>
-              <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
-              Noter une fertilisation
-            </Link>
-          </Button>
-        </div>
+        {(selecteurAnnee || peutEcrire) && (
+          <div className="flex items-center gap-2">
+            {selecteurAnnee && <SelecteurAnneePlanification annee={annee} annees={annees} onChange={definirAnnee} />}
+            {peutEcrire && (
+              <Button asChild size="sm">
+                <Link href={LIEN_NOTER}>
+                  <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+                  Noter une fertilisation
+                </Link>
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {erreur && (
@@ -139,21 +156,21 @@ export function ApportsFerme() {
         />
       )}
 
-      {resultat && resultat.total.apports > 0 && (
-        <p className="text-sm text-slate-900" aria-live="polite">
-          <span className="font-medium">
-            {formatNombre(resultat.total.apports)} apport{resultat.total.apports > 1 ? "s" : ""} en {resultat.annee}
-            {planches > 0 ? ` sur ${formatNombre(planches)} planche${planches > 1 ? "s" : ""}` : ""} :
-          </span>{" "}
-          <span className="tabular-nums">{texteElements(resultat.total)}</span>.
-          {resultat.nonComptes > 0 && (
-            <span className="text-slate-600">
-              {" "}{formatNombre(resultat.nonComptes)} apport{resultat.nonComptes > 1 ? "s n’ont" : " n’a"} pas pu être compté{resultat.nonComptes > 1 ? "s" : ""} (produit
-              hors catalogue, quantité ou densité manquante) : ces totaux sont des minimums.
-            </span>
-          )}
-        </p>
-      )}
+      {/* Toujours dans la page : un lecteur d'écran n'annonce que ce qui change dans une zone qu'il connaît déjà. */}
+      <p className="text-sm text-slate-900 empty:hidden" aria-live="polite">
+        {synthese ? (
+          <>
+            <span className="font-medium">
+              {formatNombre(synthese.total.apports)} apport{synthese.total.apports > 1 ? "s" : ""} en {synthese.annee}
+              {planches > 0 ? ` sur ${formatNombre(planches)} planche${planches > 1 ? "s" : ""}` : ""} :
+            </span>{" "}
+            <span className="tabular-nums">{texteTotal(synthese.total)}</span>.
+            {incomplets && <span className="text-slate-600"> {incomplets}</span>}
+          </>
+        ) : chargement && !erreur ? (
+          <span className="text-slate-600">Calcul des apports…</span>
+        ) : null}
+      </p>
 
       <DataTable
         columns={colonnes}

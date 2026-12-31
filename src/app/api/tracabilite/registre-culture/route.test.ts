@@ -485,10 +485,100 @@ describe("Registre de culture : ce qu'une fertilisation apporte", () => {
     await lireRegistre2027()
     const lecture = mocks.interventionFindMany.mock.calls.find(([args]) => !args.distinct)?.[0]
     expect(lecture.where.OR).toContainEqual({
-      plancheId: PLANCHE.id, cultureId: null,
+      // Par identifiant, ou par le nom que d'anciennes lignes ont gardé.
+      plancheId: { in: [PLANCHE.id, PLANCHE.nom] }, cultureId: null,
       type: { equals: "fertilisation", mode: "insensitive" },
       date: { gte: new Date(2027, 0, 1), lte: new Date("2027-04-30T23:59:59.999Z") },
     })
     expect(lecture.select.fertilisant).toEqual({ select: { id: true, type: true, densite: true, n: true, p: true, k: true } })
+  })
+})
+
+describe("Registre de culture : à quelle culture revient un apport noté sur la planche", () => {
+  type Bornes = { gte?: Date; lte?: Date; lt?: Date }
+  type Clause = { cultureId?: number | null; plancheId?: string | { in: string[] }; type?: string | { equals: string }; date?: Bornes; NOT?: { type: string; date: Bornes } }
+  type Ligne = { id: number; date: Date; plancheId: string }
+  const dans = (d: Date, b?: Bornes) => !b || ((!b.gte || d >= b.gte) && (!b.lte || d <= b.lte) && (!b.lt || d < b.lt))
+  const le = (jour: string) => new Date(`2027-${jour}T00:00:00.000Z`)
+  const compost = { id: "Compost témoin", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null }
+  const vide = { description: null, produitPhyto: null, numAMM: null, doseAppliquee: null, uniteDose: null, surfaceTraitee: null, dar: null, cibleTraitement: null, conditionsMeteo: null, intrantNumLot: null, dureeMinutes: null, notes: null }
+  const auJournal = (id: number, jour: string, plancheId = PLANCHE.id): Ligne & Record<string, unknown> => ({
+    ...vide, id, date: le(jour), plancheId, cultureId: null, type: "fertilisation",
+    intrantNom: "Compost témoin", intrantQuantite: 20, intrantUnite: "kg", fertilisant: compost,
+  })
+  const importee = (id: number, jour: string) => ({ id, date: le(jour), quantite: 100, notes: null, fertilisant: compost })
+  /** La base ne rend que ce que le filtre envoyé laisse passer, pour des lignes notées sur la planche seule. */
+  const enBase = (journal: ReturnType<typeof auJournal>[], imports: ReturnType<typeof importee>[] = []) => {
+    mocks.interventionFindMany.mockImplementation(async ({ where, distinct }: { where: { date: Bornes; OR: Clause[] }; distinct?: unknown }) => {
+      if (distinct) return []
+      return journal.filter((l) => dans(l.date, where.date) && where.OR.some((c) => {
+        if (c.cultureId !== null) return false
+        const planches = typeof c.plancheId === "string" ? [c.plancheId] : c.plancheId?.in ?? []
+        const type = typeof c.type === "string" ? c.type : c.type?.equals
+        return planches.includes(l.plancheId) && (!type || type === "fertilisation") && dans(l.date, c.date)
+      }))
+    })
+    mocks.fertilisationFindMany.mockImplementation(async ({ where }: { where: { date: Bornes } }) => imports.filter((f) => dans(f.date, where.date)))
+  }
+  const radis = { ...ligneRegistre(1, "Radis", { dateSemis: le("03-01"), datePlantation: null }), dateRecolte: le("04-15"), finRecolte: le("04-30") }
+  const tomate = { ...ligneRegistre(2, "Tomate", { dateSemis: le("06-01"), datePlantation: null }), dateRecolte: le("09-01"), finRecolte: le("09-30") }
+  const poireau = { ...ligneRegistre(3, "Poireau", { dateSemis: le("10-10"), datePlantation: null }), dateRecolte: le("12-20") }
+  const apports = async () => {
+    const { registre, stats } = await lireRegistre2027()
+    const de = (id: number) => registre.find((c: { id: number }) => c.id === id).chronologie
+      .filter((e: { type: string }) => e.type === "fertilisation").map((e: { date: string }) => e.date)
+    return { de, stats }
+  }
+
+  it("le compost épandu au pied des radis en mars ne s'inscrit pas au cahier des tomates semées en juin", async () => {
+    mocks.cultureFindMany.mockResolvedValue([radis, tomate])
+    enBase([auJournal(1, "03-20")], [importee(7, "03-21")])
+    const { de } = await apports()
+    expect(de(1)).toEqual(["2027-03-20", "2027-03-21"])
+    expect(de(2)).toEqual([])
+  })
+
+  it("sur planche nue, l'apport d'avant semis revient à la culture qu'il prépare, pas à celle d'après", async () => {
+    mocks.cultureFindMany.mockResolvedValue([radis, tomate, poireau])
+    // Février : avant toute culture. Mai : entre les radis et les tomates.
+    enBase([auJournal(1, "02-10"), auJournal(2, "05-15")], [importee(7, "05-16")])
+    const { de } = await apports()
+    expect(de(1)).toEqual(["2027-02-10"])
+    expect(de(2)).toEqual(["2027-05-15", "2027-05-16"])
+    expect(de(3)).toEqual([])
+  })
+
+  it("une tomate encore en pépinière ne prend pas l'apport fait sur la culture en place", async () => {
+    const enPepiniere = { ...tomate, dateSemis: le("02-15"), datePlantation: le("06-01") }
+    mocks.cultureFindMany.mockResolvedValue([radis, enPepiniere])
+    enBase([auJournal(1, "03-20"), auJournal(2, "05-15")])
+    const { de } = await apports()
+    expect(de(1)).toEqual(["2027-03-20"])
+    expect(de(2)).toEqual(["2027-05-15"])
+  })
+
+  it("deux cultures qui partagent la planche ce jour-là notent toutes deux l'apport", async () => {
+    const basilic = { ...ligneRegistre(4, "Basilic", { dateSemis: le("06-10"), datePlantation: null }), dateRecolte: le("08-01"), finRecolte: le("09-15") }
+    mocks.cultureFindMany.mockResolvedValue([tomate, basilic])
+    enBase([auJournal(1, "07-01")])
+    const { de } = await apports()
+    expect(de(2)).toEqual(["2027-07-01"])
+    expect(de(4)).toEqual(["2027-07-01"])
+  })
+
+  it("retrouve la fertilisation d'une ancienne ligne qui désigne la planche par son nom", async () => {
+    mocks.cultureFindMany.mockResolvedValue([tomate])
+    enBase([auJournal(1, "06-20", PLANCHE.nom)])
+    const { de } = await apports()
+    expect(de(2)).toEqual(["2027-06-20"])
+  })
+
+  it("garde sur la culture l'apport qu'on lui a expressément attribué, quel que soit le jour", async () => {
+    mocks.cultureFindMany.mockResolvedValue([radis, tomate])
+    mocks.interventionFindMany.mockImplementation(async ({ where, distinct }: { where: { OR: Clause[] }; distinct?: unknown }) =>
+      distinct ? [] : where.OR.some((c) => c.cultureId === 2) ? [{ ...auJournal(1, "03-20"), cultureId: 2 }] : [])
+    const { de } = await apports()
+    expect(de(2)).toEqual(["2027-03-20"])
+    expect(de(1)).toEqual([])
   })
 })

@@ -30,7 +30,7 @@ import { createDepenseFromIntervention, deleteAutoEntry } from '@/lib/auto-compt
 import { createInterventionSchema, updateInterventionSchema } from '@/lib/validations/intervention'
 import { verifierReferencesIntervention } from '@/lib/interventions/references'
 import { apportDIntervention, apportImporte, estFertilisation, poidsApport, SELECT_FERTILISANT_LU } from '@/lib/fertilisation/apports'
-import { fertilisantAccessible, lienFertilisant, MESSAGE_FERTILISANT_INTROUVABLE } from '@/lib/fertilisation/catalogue'
+import { fertilisantAccessible, libelleFertilisant, lienFertilisant, MESSAGE_FERTILISANT_INTROUVABLE } from '@/lib/fertilisation/catalogue'
 import { resoudreOperateurExploitation } from '@/lib/tracabilite/operateur-exploitation'
 import {
   chargerContexteRegistre,
@@ -922,16 +922,27 @@ export async function PATCH(request: NextRequest) {
       }
       // Fertilisant du catalogue : il suit le type final. Une intervention qui
       // n'est plus une fertilisation perd son lien, le nom noté reste. Un lien
-      // inchangé n'est pas recontrôlé : corriger une note ne doit pas buter sur
-      // une fiche retirée du catalogue depuis.
+      // inchangé n'est pas recontrôlé : le formulaire renvoie celui qu'il a lu,
+      // et corriger une note ne redemande rien au catalogue. Un lien nouveau
+      // vers une fiche absente est refusé, même si le formulaire l'avait lue
+      // avant qu'elle disparaisse : mieux vaut le dire que le taire.
+      let lienFinal: string | null = existing.fertilisantId ?? null
+      let nomDeLaFiche: string | null = null
       if (!estFertilisation(present('type') && v.type ? v.type : existing.type)) {
         if (existing.fertilisantId != null || present('fertilisantId')) data.fertilisantId = null
+        lienFinal = null
       } else if (present('fertilisantId') && (v.fertilisantId ?? null) !== (existing.fertilisantId ?? null)) {
         const fiche = v.fertilisantId ? await fertilisantAccessible(tx, v.fertilisantId) : null
         if (v.fertilisantId && !fiche) throw new RefusModification(MESSAGE_FERTILISANT_INTROUVABLE, 400, 'fertilisantId')
-        data.fertilisantId = fiche?.id ?? null
+        data.fertilisantId = lienFinal = fiche?.id ?? null
+        nomDeLaFiche = fiche?.libelle ?? null
         // Le produit change : son nom remplace l'ancien, sauf nom saisi dans la requête.
         if (fiche && !(present('intrantNom') && v.intrantNom?.trim())) data.intrantNom = fiche.libelle
+      }
+      // Une fertilisation reliée garde un nom, comme à la création : celui de
+      // sa fiche quand la saisie le vide. Le registre nomme le produit d'après lui.
+      if (lienFinal !== null && present('intrantNom') && !v.intrantNom?.trim()) {
+        data.intrantNom = nomDeLaFiche ?? (await libelleFertilisant(tx, lienFinal))
       }
       // Le total suit les coûts finaux, même si un seul est envoyé (FB-9TU9GV).
       const coutsEnvoyes: CoutsIntervention = {}

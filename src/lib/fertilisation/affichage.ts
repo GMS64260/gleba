@@ -5,20 +5,22 @@
  */
 import { formatNombre } from "@/lib/format-utils"
 import { libelleUniteIntrant } from "@/lib/interventions/types"
-import { ELEMENTS, LIBELLES_ELEMENTS, elementsKg, masseKg, type ElementsKg, type Teneurs } from "./quantites"
+import type { TotalElements } from "./apports"
+import { ELEMENTS, LIBELLES_ELEMENTS, elementsKg, masseKg, type Element, type ElementsKg, type Teneurs } from "./quantites"
 
-/** Décimales d'un poids en kilos : deux, et trois sous 100 g (24 g ne s'écrivent pas « 0,02 kg »). */
-export function decimalesKg(kg: number): number {
-  return kg !== 0 && Math.abs(kg) < 0.1 ? 3 : 2
-}
-
-/** « 0,3 kg », « 0,024 kg », « 12,5 kg ». */
+/**
+ * « 12,5 kg », « 0,3 kg », puis des grammes sous 100 g (« 24 g ») et « < 1 g »
+ * pour une trace : une quantité connue et non nulle ne s'écrit jamais « 0 kg ».
+ */
 export function formatKg(kg: number): string {
-  return `${formatNombre(kg, decimalesKg(kg))} kg`
+  const grammes = Math.abs(kg) * 1000
+  if (kg === 0 || grammes >= 99.5) return `${formatNombre(kg, 2)} kg`
+  return grammes < 1 ? "< 1 g" : `${formatNombre(kg * 1000, 0)} g`
 }
 
-/** Dose au mètre carré : « 12 g/m² », « 2,4 g/m² ». */
+/** Dose au mètre carré : « 12 g/m² », « 2,4 g/m² », « < 0,1 g/m² » pour une trace. */
 export function formatGParM2(g: number): string {
+  if (g > 0 && g < 0.05) return `< ${formatNombre(0.1, 1)} g/m²`
   return `${formatNombre(g, g < 10 ? 1 : 0)} g/m²`
 }
 
@@ -28,6 +30,38 @@ export function texteElements(elements: ElementsKg): string {
     const kg = elements[e]
     return kg === null ? `${LIBELLES_ELEMENTS[e]} non compté` : `${LIBELLES_ELEMENTS[e]} ${formatKg(kg)}`
   }).join(" · ")
+}
+
+/**
+ * Total d'un élément sur plusieurs apports : « 1,2 kg », « au moins 0,3 kg »
+ * quand un apport n'a pas pu être compté, « non compté » quand aucun ne l'a été.
+ * Un inconnu ne s'écrit jamais zéro.
+ */
+export function texteTotalElement(total: TotalElements, element: Element): { texte: string; compte: boolean } {
+  const partiel = total.partiels.includes(element)
+  if (partiel && total[element] === 0) return { texte: "non compté", compte: false }
+  return { texte: `${partiel ? "au moins " : ""}${formatKg(total[element])}`, compte: true }
+}
+
+/** « N au moins 0,3 kg · P₂O₅ non compté · K₂O 1,2 kg ». */
+export function texteTotal(total: TotalElements): string {
+  return ELEMENTS.map((e) => `${LIBELLES_ELEMENTS[e]} ${texteTotalElement(total, e).texte}`).join(" · ")
+}
+
+/**
+ * Pourquoi des totaux sont des minimums : apports qui n'ont pas pu être
+ * convertis, et apports comptés dont le produit n'a pas toutes ses teneurs.
+ * `null` quand tout est compté.
+ */
+export function texteApportsIncomplets(nonComptes: number, teneursInconnues: number): string | null {
+  const raisons: string[] = []
+  if (nonComptes > 0) {
+    raisons.push(`${formatNombre(nonComptes)} apport${nonComptes > 1 ? "s n’ont" : " n’a"} pas pu être compté${nonComptes > 1 ? "s" : ""} (produit hors catalogue, quantité ou densité manquante)`)
+  }
+  if (teneursInconnues > 0) {
+    raisons.push(`${formatNombre(teneursInconnues)} apport${teneursInconnues > 1 ? "s emploient" : " emploie"} un produit dont une teneur n’est pas renseignée`)
+  }
+  return raisons.length > 0 ? `${raisons.join(" ; ")}.` : null
 }
 
 const teneur = (v: number | null): string => (v === null ? "?" : formatNombre(v, 2))

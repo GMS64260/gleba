@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { fertilisantAccessible, lienFertilisant, listerFertilisants, MESSAGE_FERTILISANT_INTROUVABLE } from "./catalogue"
+import { fertilisantAccessible, libelleFertilisant, lienFertilisant, listerFertilisants, MESSAGE_FERTILISANT_INTROUVABLE } from "./catalogue"
 
 const base = (fiches: { id: string; type?: string | null; n?: number | null; p?: number | null; k?: number | null; densite?: number | null }[]) => {
   const findUnique = vi.fn(async ({ where }: { where: { id: string } }) => fiches.find((f) => f.id === where.id) ?? null)
@@ -25,7 +25,21 @@ describe("fertilisant désigné par une saisie", () => {
     expect(await lienFertilisant(db, "fertilisation", null)).toEqual({ fertilisant: null })
     expect(await lienFertilisant(db, "fertilisation", "")).toEqual({ fertilisant: null })
     expect(findUnique).not.toHaveBeenCalled()
-    expect(await lienFertilisant(db, " Fertilisation ", "Compost maison")).toEqual({ fertilisant: { id: "Compost maison", libelle: "Compost maison" } })
+    expect(await lienFertilisant(db, "Fertilisation", "Compost maison")).toEqual({ fertilisant: { id: "Compost maison", libelle: "Compost maison" } })
+  })
+
+  it("reconnaît le type comme les requêtes : casse ignorée, espaces non", async () => {
+    // La saisie retire les espaces autour du type ; une ligne qui en garderait
+    // n'est comptée par aucun total, elle ne doit donc pas être reliée.
+    const { db, findUnique } = base([{ id: "Compost maison" }])
+    expect(await lienFertilisant(db, " fertilisation ", "Compost maison")).toEqual({ fertilisant: null })
+    expect(findUnique).not.toHaveBeenCalled()
+  })
+
+  it("rend le nom d'une fiche déjà reliée, ou rien si elle n'existe plus", async () => {
+    const { db } = base([{ id: "Compost maison" }])
+    expect(await libelleFertilisant(db, "Compost maison")).toBe("Compost maison")
+    expect(await libelleFertilisant(db, "Disparu")).toBeNull()
   })
 })
 

@@ -64,9 +64,14 @@ export const INTRANT_SANS_NOM = "Intrant non précisé"
 /** Type d'intervention qui porte un apport d'engrais ou d'amendement. */
 export const TYPE_FERTILISATION = "fertilisation"
 
-/** Vrai pour une fertilisation, quelle que soit la casse laissée par un import. */
+/**
+ * Vrai pour une fertilisation, quelle que soit la casse laissée par un import.
+ * Même comparaison que les requêtes (`equals`, casse ignorée) et que la
+ * migration (`lower(type)`) : un écran ne chiffre pas une ligne que les totaux
+ * ignorent. La saisie retire les espaces autour du type (`validations/intervention.ts`).
+ */
 export function estFertilisation(type: string | null | undefined): boolean {
-  return (type ?? "").trim().toLowerCase() === TYPE_FERTILISATION
+  return (type ?? "").toLowerCase() === TYPE_FERTILISATION
 }
 
 /** Une fertilisation du journal, sur la planche que la lecture lui a trouvée. */

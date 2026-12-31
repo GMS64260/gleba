@@ -11,7 +11,7 @@ import { estFertilisation, SELECT_FERTILISANT_LU, type FertilisantCatalogue } fr
 
 type Db = Prisma.TransactionClient | PrismaClient
 
-export const MESSAGE_FERTILISANT_INTROUVABLE = "Fertilisant introuvable au catalogue."
+export const MESSAGE_FERTILISANT_INTROUVABLE = "Fertilisant introuvable au catalogue : choisissez-en un autre, ou notez le produit à la main."
 
 export interface FertilisantChoisi {
   id: string
@@ -23,6 +23,12 @@ export interface FertilisantChoisi {
 export async function fertilisantAccessible(db: Db, id: string): Promise<FertilisantChoisi | null> {
   const fiche = await db.fertilisant.findUnique({ where: { id }, select: { id: true } })
   return fiche ? { id: fiche.id, libelle: fiche.id } : null
+}
+
+/** Nom de la fiche qu'une ligne cite déjà, pour nommer son produit ; `null` si elle n'existe plus. */
+export async function libelleFertilisant(db: Db, id: string): Promise<string | null> {
+  const fiche = await db.fertilisant.findUnique({ where: { id }, select: { id: true } })
+  return fiche?.id ?? null
 }
 
 /**

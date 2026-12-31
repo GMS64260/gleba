@@ -42,6 +42,17 @@ describe("apports regroupés par planche", () => {
     expect(total.n).toBeCloseTo(1.5, 10)
   })
 
+  it("compte à part les apports dont le produit n'a pas toutes ses teneurs", () => {
+    const cendres: FertilisantLu = { id: "Cendres", type: "Amendement", n: null, p: 2, k: 5.5, densite: null }
+    const { planches: lignes, total, nonComptes, teneursInconnues } = syntheseParPlanche(
+      [apport("p2"), apport("p2", { fertilisant: cendres }), apport("p10", { fertilisant: null })], planches)
+    expect({ nonComptes, teneursInconnues }).toEqual({ nonComptes: 1, teneursInconnues: 1 })
+    expect(lignes.map((l) => [l.plancheNom, l.nonComptes, l.teneursInconnues])).toEqual([["B2", 0, 1], ["B10", 1, 0]])
+    // L'azote des cendres est inconnu : celui de la planche est un minimum, pas son phosphore.
+    expect(lignes[0].total.partiels).toEqual(["n"])
+    expect(total.partiels).toEqual(["n", "p2o5", "k2o"])
+  })
+
   it("ne rend aucune ligne sans apport", () => {
     expect(syntheseParPlanche([], planches)).toMatchObject({ planches: [], nonComptes: 0, total: { apports: 0, n: 0 } })
   })

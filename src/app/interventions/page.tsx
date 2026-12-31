@@ -1050,8 +1050,8 @@ export default function InterventionsPage() {
                             ...(e.target.value === "arrosage" && form.intrantUnite === "kg" && !form.intrantQuantite
                               ? { intrantUnite: "L", intrantNom: form.intrantNom || "Eau" }
                               : {}),
-                            // Le fertilisant du catalogue ne suit pas vers un autre type ; le nom noté reste.
-                            ...(estFertilisation(e.target.value) ? {} : { fertilisantId: "" }),
+                            // Le fertilisant choisi reste en mémoire : il revient si le type redevient
+                            // « Fertilisation », et ne part au serveur que pour ce type (envoi du formulaire).
                           })
                         }
                         className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
@@ -2051,7 +2051,7 @@ export default function InterventionsPage() {
                                   </div>
 
                                   {/* Intrant info */}
-                                  {(intervention.intrantNom || intervention.intrantNumLot) && (
+                                  {(intervention.intrantNom || intervention.intrantNumLot || intervention.apport) && (
                                     <div className="space-y-1">
                                       <p className="font-medium text-slate-700">Intrant</p>
                                       {intervention.intrantNom && (

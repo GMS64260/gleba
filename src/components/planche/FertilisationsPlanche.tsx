@@ -11,8 +11,9 @@
 
 import Link from 'next/link'
 
+import { usePeutEcrire } from '@/components/exploitation/ZoneSaisie'
 import { Button } from '@/components/ui/button'
-import { formatGParM2, formatKg } from '@/lib/fertilisation/affichage'
+import { formatGParM2, formatKg, texteTotalElement } from '@/lib/fertilisation/affichage'
 import { totauxParAnnee, type TotalElements } from '@/lib/fertilisation/apports'
 import { ELEMENTS, gParM2, LIBELLES_ELEMENTS, LIBELLES_NON_CALCULE, type Element } from '@/lib/fertilisation/quantites'
 import { formatNombre } from '@/lib/format-utils'
@@ -31,13 +32,12 @@ export function lienNoterFertilisation(plancheId: string): string {
 }
 
 function TotalElement({ total, element, surfaceM2 }: { total: TotalElements; element: Element; surfaceM2: number | null }) {
-  const kg = total[element]
-  const partiel = total.partiels.includes(element)
-  if (partiel && kg === 0) return <td className={NOMBRE_ABSENT}>non compté</td>
-  const dose = gParM2(kg, surfaceM2)
+  const { texte, compte } = texteTotalElement(total, element)
+  if (!compte) return <td className={NOMBRE_ABSENT}>{texte}</td>
+  const dose = gParM2(total[element], surfaceM2)
   return (
     <td className={NOMBRE}>
-      {partiel ? 'au moins ' : ''}{formatKg(kg)}
+      {texte}
       {dose !== null && <span className="block text-xs text-slate-600">{formatGParM2(dose)}</span>}
     </td>
   )
@@ -51,16 +51,20 @@ export function FertilisationsPlanche({ fertilisations, surfaceM2, plancheId, an
   /** Année du filtre de l'historique, pour le message d'une liste vide. */
   annee: number | 'all'
 }) {
+  const peutEcrire = usePeutEcrire()
   const totaux = totauxParAnnee(fertilisations)
-  const nonComptes = fertilisations.filter((f) => f.nonCalcule !== null).length
+  // Apport non converti, ou produit dont une teneur manque : le total de l'année est alors un minimum.
+  const incomplets = fertilisations.some((f) => f.nonCalcule !== null || ELEMENTS.some((e) => f[e] === null))
 
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold text-slate-900">Fertilisations</h3>
-        <Button asChild variant="outline" size="sm">
-          <Link href={lienNoterFertilisation(plancheId)}>Noter une fertilisation</Link>
-        </Button>
+        {peutEcrire && (
+          <Button asChild variant="outline" size="sm">
+            <Link href={lienNoterFertilisation(plancheId)}>Noter une fertilisation</Link>
+          </Button>
+        )}
       </div>
 
       {fertilisations.length === 0 ? (
@@ -137,7 +141,7 @@ export function FertilisationsPlanche({ fertilisations, surfaceM2, plancheId, an
 
           <p className="max-w-prose text-xs text-slate-600">
             Kilos calculés d’après les teneurs du catalogue (N, P₂O₅ et K₂O du produit brut){surfaceM2 ? ' ; 10 g/m² équivalent à 100 kg/ha' : ''}.
-            {nonComptes > 0 && ' Un apport non compté ne vaut pas zéro : le total de son année est un minimum.'}
+            {incomplets && ' Un apport non compté ou une teneur inconnue ne valent pas zéro : le total de l’année est alors un minimum.'}
           </p>
         </div>
       )}

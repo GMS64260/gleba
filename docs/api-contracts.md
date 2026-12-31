@@ -53,7 +53,7 @@
 | POST | `/api/planches` | Créer planche (nom unique per-user, auto-calcul surface) |
 | GET | `/api/planches/[id]` | Détail planche (id=nom, rotation, cultures, fertilisations) |
 | GET | `/api/planches/[id]/history` | Historique de la planche : cultures par année, et `fertilisations` réunissant les fertilisations notées au journal (`source: "intervention"`) et les lignes importées (`source: "import"`), chacune avec `kg`, `n`, `p2o5`, `k2o` en kilos ou `nonCalcule` (`sans_fertilisant`, `sans_quantite`, `unite`, `densite`) ; `surfaceM2` de la planche |
-| GET | `/api/maraichage/fertilisation` | Apports de l'année par planche (`?annee=`) : `planches[]` (`plancheId`, `plancheNom`, `surfaceM2`, `total` en kg de N, P2O5 et K2O avec les éléments `partiels`, `nonComptes`), `total` de la ferme. Un apport non converti n'est jamais compté pour zéro |
+| GET | `/api/maraichage/fertilisation` | Apports de l'année par planche (`?annee=`) : `planches[]` (`plancheId`, `plancheNom`, `surfaceM2`, `total` en kg de N, P2O5 et K2O avec les éléments `partiels`, `nonComptes`, `teneursInconnues`), `total` de la ferme. Un apport non converti, ou un produit dont une teneur manque, n'est jamais compté pour zéro : l'élément concerné est `partiel`, son total est un minimum |
 | PUT | `/api/planches/[id]` | Modifier planche |
 | DELETE | `/api/planches/[id]` | Supprimer (échec si cultures existent) |
 
