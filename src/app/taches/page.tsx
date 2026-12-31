@@ -293,7 +293,7 @@ function TachesContent() {
     // par un PUIS se voyait refuser l'annulation (récolte vendue), et les lots
     // en stock étaient perdus sous un message « Annulation refusée ».
   const annulerRecolte = async (cultureId: number) => {
-      if (!commencerEcriture()) return
+      if (dejaAboutie() || !commencerEcriture()) return
       try {
         const res = await fetch(`/api/cultures/${cultureId}/annuler-recolte`, { method: "POST" })
         if (!res.ok) {
@@ -303,7 +303,7 @@ function TachesContent() {
           throw new Error(detail?.error || "Erreur")
         }
         toast({ title: "Récolte annulée" })
-        setPendingAction(null)
+        fermerActionAboutie()
         fetchData()
       } catch (e) {
         toast({
@@ -437,7 +437,7 @@ function TachesContent() {
   // Avec la quantité versée, le bilan retranche ces litres et la planche peut
   // rester à arroser ; sans, l'arrosage compte comme complet (ticket QA cmv3japsf).
   const marquerIrrigation = async (arrosage: ArrosageDuJour, litres: number | null, notes: string | null) => {
-    if (!commencerEcriture()) return
+    if (dejaAboutie() || !commencerEcriture()) return
     try {
       const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "taches")
       if (!resultat.ok) {
@@ -469,7 +469,7 @@ function TachesContent() {
           fetchData({ silencieux: true })
         },
       })
-      setPendingAction(null)
+      fermerActionAboutie()
     } catch (e) {
       toast({
         variant: "destructive",

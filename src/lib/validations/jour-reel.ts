@@ -35,7 +35,10 @@ export const MESSAGE_DATE_ATTENDUE = 'Indiquez une date.'
 export const dateReelle = ({ obligatoire = false }: { obligatoire?: boolean } = {}) =>
   z.unknown()
     .superRefine((valeur, ctx) => {
-      if (jourCivilInexistant(valeur)) ctx.addIssue({ code: 'custom', message: MESSAGE_JOUR_INEXISTANT })
-      else if (obligatoire && (valeur === null || valeur === false || valeur === 0)) ctx.addIssue({ code: 'custom', message: MESSAGE_DATE_ATTENDUE })
+      // `continue: false` : l'analyse s'arrête sur ce refus. Sans cela zod poursuit, et le contrôle d'un objet
+      // qui compare deux dates (naissance et arrivée d'un animal) reçoit la chaîne d'origine là où il attend
+      // une `Date` : un `TypeError` hors de `safeParse`, donc un 500 au lieu d'un refus de saisie.
+      if (jourCivilInexistant(valeur)) ctx.addIssue({ code: 'custom', message: MESSAGE_JOUR_INEXISTANT, continue: false })
+      else if (obligatoire && (valeur === null || valeur === false || valeur === 0)) ctx.addIssue({ code: 'custom', message: MESSAGE_DATE_ATTENDUE, continue: false })
     })
     .pipe(z.coerce.date())

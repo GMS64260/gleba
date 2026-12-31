@@ -47,6 +47,7 @@ import { zoneEffectiveUser } from '@/lib/terroir'
 import { supprimerCulture } from '@/lib/cultures/suppression'
 import { quantiteCultureApresModification } from '@/lib/cultures/quantite-plants'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { MESSAGE_JOUR_INEXISTANT, jourCivilInexistant } from '@/lib/validations/jour-reel'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -661,6 +662,10 @@ export async function PATCH(
                   { error: `Date invalide pour ${field}` },
                   { status: 400 }
                 )
+              }
+              // « 2026-02-29 » se lit comme le 1er mars : refusé, comme dans les autres saisies datées.
+              if (jourCivilInexistant(body[field])) {
+                return NextResponse.json({ error: MESSAGE_JOUR_INEXISTANT, champ: field }, { status: 400 })
               }
               updateData[field] = parsed
             } else {

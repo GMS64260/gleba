@@ -18,6 +18,7 @@ import { GET as LIRE, POST as PESER } from '@/app/api/recoltes/route'
 import { DELETE as SUPPRIMER, PATCH as CHANGER, PUT as CORRIGER } from '@/app/api/recoltes/[id]/route'
 import { avecEtatVu, vueRecolte, vueVente } from '@/lib/api/etat-vu'
 import { bloquerLot } from '@/lib/blocage/blocage.server'
+import { POST as SORTIR_DU_STOCK } from '@/app/api/consommations/route'
 
 const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
@@ -222,6 +223,63 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     const libre = await peser(c.id, 2, -1)
     await lire(await sortir(libre.id, 'don'))
     expect((await lot(libre.id)).notes).toBeNull()
+  })
+
+  // Contre-relecture : périmé le J-2, le lot vendu le J-3 se redatait au J-1, que la vente directe refuse.
+  it('une vente déjà notée ne se redate pas après la date limite du lot', async () => {
+    const c = await culture()
+    const r = await peser(c.id, 2, -5)
+    await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { datePeremption: jour(-2) }), params(r.id)))
+    expect((await lire(await vendre(r.id, -1), 409)).code).toBe('RECOLTE_PERIMEE')
+    await lire(await vendre(r.id, -3))
+    const refus = await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(-1) }), params(r.id)), 409)
+    expect(refus).toMatchObject({ code: 'RECOLTE_PERIMEE', champ: 'dateVente' })
+    expect(jourDe((await lot(r.id)).dateVente)).toBe(jour(-3))
+    // Sans changer de jour, la vente se corrige encore.
+    await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(-3), notes: 'Calibre contrôlé' }), params(r.id)))
+  })
+
+  // Contre-relecture : donner hors délai puis corriger la date contournait la confirmation demandée au don.
+  it('un lot donné redaté dans un délai garde la trace de la correction', async () => {
+    const c = await culture()
+    await traiter(c.id)
+    const r = await peser(c.id, 2, -3)
+    await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'don', quantiteSortie: 2 }), params(r.id)))
+    expect((await lot(r.id)).notes).toBeNull()
+    await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { date: jour(-4), quantite: 2 }), params(r.id)))
+    expect((await lot(r.id)).notes).toMatch(/^Date de récolte corrigée le \d{2}\/\d{2}\/\d{4} : elle tombe dans un délai avant récolte \(Produit fictif du /)
+    // Redaté hors délai, rien de plus n'est écrit.
+    const notes = (await lot(r.id)).notes
+    await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { date: jour(-3), quantite: 2 }), params(r.id)))
+    expect((await lot(r.id)).notes).toBe(notes)
+  })
+
+  // Contre-relecture : le même don saisi depuis Stocks > Consommations prenait le lot sous délai sans un mot.
+  it('Stocks > Consommations : un don qui prend un lot sous délai se confirme aussi ; une perte non', async () => {
+    for (const id of ['Don', 'Pertes']) await db.destination.upsert({ where: { id }, create: { id }, update: {} })
+    const c = await culture()
+    await traiter(c.id)
+    const r = await peser(c.id, 5, -4)
+    const sortir = (corps: object) => SORTIR_DU_STOCK(req('consommations', 'POST', { especeId, quantite: 2, unite: 'kg', ...corps }))
+    const refus = await lire(await sortir({ destinationId: 'Don' }), 409)
+    expect(refus).toMatchObject({ code: 'DAR_A_CONFIRMER', traitements: [{ produit: 'Produit fictif' }] })
+    expect(refus.error).toMatch(/^Délai avant récolte en cours sur ce lot\. .*Produit fictif/)
+    // Rien n'est sorti : ni en-tête, ni part de lot.
+    expect(await db.consommation.count({ where: { userId: auth.id } })).toBe(0)
+    expect(await lot(r.id)).toMatchObject({ statut: 'en_stock', quantite: 5 })
+    const sortie = await lire(await sortir({ destinationId: 'Don', confirmerDar: true, notes: 'Banque alimentaire fictive' }), 201)
+    expect(sortie.notes).toMatch(/^Banque alimentaire fictive · Don confirmé le \d{2}\/\d{2}\/\d{4} pendant un délai avant récolte \(Produit fictif du /)
+    const part = await db.recolte.findFirstOrThrow({ where: { userId: auth.id, consommationId: sortie.id } })
+    expect(part).toMatchObject({ statut: 'don', quantite: 2 })
+    expect(part.notes).toMatch(/Don confirmé le .* pendant un délai avant récolte/)
+    // Le reste du lot, encore en stock, ne porte pas la trace.
+    expect((await lot(r.id)).notes).toBeNull()
+    // Une perte se note sans confirmation ; un lot pesé après le délai se donne sans rien demander.
+    await lire(await sortir({ destinationId: 'Pertes' }), 201)
+    const libre = await db.culture.create({ data: { userId: auth.id, especeId, annee: Number(jour().slice(0, 4)), dateSemis: midi(-60), semisFait: true, dateRecolte: midi(0) } })
+    await db.recolte.updateMany({ where: { userId: auth.id, statut: 'en_stock' }, data: { statut: 'perte' } })
+    await peser(libre.id, 2, -1)
+    await lire(await sortir({ destinationId: 'Don' }), 201)
   })
 
   // QA-15 : prix, total et chiffre d'affaires d'une vente facturée s'affichaient « — », même en euros.

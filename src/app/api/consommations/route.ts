@@ -37,6 +37,8 @@ const consommationSchema = z.object({
   notes: z.string().max(1000).optional(),
   // Perte d'un lot désigné : ce qu'il reste d'un lot déjà livré en partie.
   recolteId: z.number().int().positive().optional(),
+  // Don ou consommation d'un lot pesé pendant un délai avant récolte : décision confirmée à l'écran.
+  confirmerDar: z.literal(true).optional(),
 })
 
 // GET /api/consommations
@@ -126,7 +128,10 @@ async function creer(request: NextRequest) {
       date: date ? new Date(JOUR_ISO.test(date) ? `${date}T00:00:00.000Z` : date) : null,
     })
     if (!sortie.ok) {
-      return NextResponse.json({ error: sortie.error, ...(sortie.champ ? { champ: sortie.champ } : {}) }, { status: sortie.status })
+      return NextResponse.json({
+        error: sortie.error, ...(sortie.champ ? { champ: sortie.champ } : {}),
+        ...(sortie.code ? { code: sortie.code, traitements: sortie.traitements ?? [] } : {}),
+      }, { status: sortie.status })
     }
 
     const consommation = await prisma.consommation.findUniqueOrThrow({

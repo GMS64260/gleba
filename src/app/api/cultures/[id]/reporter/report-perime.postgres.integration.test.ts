@@ -61,6 +61,16 @@ describe.skipIf(!active)('report d’une échéance déplacée entre-temps', () 
     expect(await cycle()).toEqual([jour(11), jour(19), jour(53)])
   })
 
+  // Contre-relecture : le report appliqué, sa réponse perdue, la même demande recevait « déplacé… rien n'est reporté ».
+  it('le même report redemandé après une réponse perdue répond succès, sans décaler une seconde fois', async () => {
+    const vue = midi(0).toISOString()
+    expect((await reporter({ date: jour(9), dateVue: vue })).status).toBe(200)
+    const repris = await reporter({ date: jour(9), dateVue: vue })
+    expect(repris.status).toBe(200)
+    expect(await repris.json()).toMatchObject({ dejaReportee: true, decalages: [], culture: { id: cultureId } })
+    expect(await cycle()).toEqual([jour(9), jour(17), jour(51)])
+  })
+
   it('sans échéance vue (écran d’avant la mise à jour), le report s’applique comme avant', async () => {
     expect((await reporter({ date: jour(3) })).status).toBe(200)
     expect(await cycle()).toEqual([jour(3), jour(11), jour(45)])

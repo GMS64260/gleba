@@ -41,6 +41,7 @@ import { useToast } from "@/hooks/use-toast"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
+import { CODE_DAR_A_CONFIRMER } from "@/lib/recolte/sortie-sous-dar"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { formatQuantite, saisieQuantite } from "@/lib/recolte/quantites"
@@ -185,10 +186,11 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
 
     setIsSubmitting(true)
     try {
-      const response = await fetch('/api/consommations', {
+      const envoyer = (confirmerDar = false) => fetch('/api/consommations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(confirmerDar ? { confirmerDar: true } : {}),
           especeId: formData.especeId,
           quantite: parseFloat(formData.quantite),
           // L'unité affichée : la route la confronte à celle du stock.
@@ -202,6 +204,22 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
           date: formData.date && formData.date !== jourLocalISO(new Date()) ? formData.date : undefined,
         }),
       })
+      let response = await envoyer()
+      // Don ou consommation qui prendrait un lot pesé pendant un délai avant récolte : le serveur
+      // montre le délai, et n'enregistre la sortie qu'une fois la décision confirmée.
+      if (response.status === 409) {
+        const refus = await response.clone().json().catch(() => null)
+        if (refus?.code === CODE_DAR_A_CONFIRMER) {
+          const confirme = await confirmDialog(refus.error, {
+            title: "Délai avant récolte en cours",
+            confirmLabel: "Enregistrer la sortie",
+            cancelLabel: "Ne rien enregistrer",
+            variant: "warning",
+          })
+          if (!confirme) return
+          response = await envoyer(true)
+        }
+      }
 
       if (!response.ok) {
         const err = await response.json()

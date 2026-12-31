@@ -11,7 +11,7 @@ import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { verdictDarLegume } from '@/lib/recolte/dar'
 import { CODE_DAR_EN_COURS, corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
-import { CODE_DAR_A_CONFIRMER, delaisDuVerdict, messageDarAConfirmer, traceSortieSousDar } from '@/lib/recolte/sortie-sous-dar'
+import { CODE_DAR_A_CONFIRMER, avecTrace, delaisDuVerdict, messageDarAConfirmer, traceRecolteRedateeSousDar, traceSortieSousDar } from '@/lib/recolte/sortie-sous-dar'
 /**
  * API Routes pour une Récolte spécifique
  * GET /api/recoltes/[id] - Détail d'une recolte
@@ -229,6 +229,16 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           }, { status: 409 }) }
         }
       }
+      // Donné ou consommé, le lot se redate encore, mais la correction qui le place dans un délai
+      // avant récolte reste écrite : donner hors délai puis corriger la date ne contourne pas la
+      // confirmation demandée au don.
+      let traceRedate: string | null = null
+      if (data.date && (lot.statut === 'don' || lot.statut === 'consomme') && jourSortie(data.date) !== jourSortie(lot.date)) {
+        const plancheId = lot.culture?.plancheId ?? null
+        const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
+        const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: lot.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: data.date })
+        if (verdict.traitements.length > 0) traceRedate = traceRecolteRedateeSousDar(verdict, new Date())
+      }
       if (lot.statut === 'vendu' && (
         (data.quantite !== undefined && data.quantite !== lot.quantite) ||
         (data.especeId !== undefined && data.especeId !== lot.especeId) ||
@@ -289,6 +299,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         data: {
           ...data,
           ...INCREMENT_VERSION,
+          ...(traceRedate ? { notes: avecTrace(data.notes !== undefined ? data.notes : lot.notes, traceRedate) } : {}),
           ...(statutBioSnapshot !== undefined ? { statutBioSnapshot } : {}),
           // Rattachée à une autre culture ou à une autre espèce, une part n'est
           // plus une part de la récolte d'origine : elle redevient une récolte.
@@ -489,6 +500,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       // même garde l'instant présent, un autre jour est stocké à minuit UTC.
       // Jugé pour une vente nouvelle ou un jour changé seulement.
       let dateVenteRetenue = donnees.dateVente ?? null
+      /** Vente déjà notée dont le jour change : jugée à son nouveau jour, comme une vente nouvelle. */
+      let venteRedatee = false
       if (statut === 'vendu' && body.dateVente != null && donnees.dateVente) {
         const jourVente = jourSortie(donnees.dateVente)
         if (existing.statut === 'vendu' && existing.dateVente && jourSortie(existing.dateVente) === jourVente) {
@@ -506,6 +519,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           // ne se redate pas au 30 sous un blocage du 29 ; la ramener avant le
           // blocage reste permis (fiche du 2026-12-31, même règle qu'au verger).
           if (existing.statut === 'vendu') {
+            venteRedatee = true
             const bloque = (await chargerBlocages(tx, userId, 'recolte', [recolteId], { le: dateVenteRetenue })).get(recolteId)
             if (bloque) return refuser(`Date de vente refusée. ${messageBlocage(bloque)}`, 409, { champ: 'dateVente', code: CODE_LOT_BLOQUE })
           }
@@ -514,8 +528,9 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       // Revue du 2026-12-24 : la publication refusait un lot périmé, la vente
       // directe l'acceptait. Comparé au jour de la vente, pas à celui de la
       // saisie. Comme le délai avant récolte, une vente déjà faite n'est pas
-      // rejugée quand on la corrige.
-      if (statut === 'vendu' && existing.statut !== 'vendu') {
+      // rejugée quand on la corrige, sauf si son jour change : périmé le 29, le lot
+      // vendu le 28 ne se redate pas au 30, que la vente directe refuse.
+      if (statut === 'vendu' && (existing.statut !== 'vendu' || venteRedatee)) {
         const peremption = body.datePeremption !== undefined ? donnees.datePeremption : existing.datePeremption
         const refusPerime = refusVentePeremption(peremption, dateVenteRetenue ?? new Date())
         if (refusPerime) return refuser(refusPerime, 409, { champ: 'dateVente', code: CODE_RECOLTE_PERIMEE })
@@ -600,10 +615,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           updateData.notes = `${existing.notes} · ${donnees.notes}`.slice(0, 5000)
         }
         // La confirmation d'une sortie sous délai garde sa place : ce sont les notes, si elles débordent, qui cèdent la leur.
-        if (traceDar) {
-          const notes = (typeof updateData.notes === 'string' ? updateData.notes : existing.notes) ?? ''
-          updateData.notes = [notes.slice(0, 5000 - traceDar.length - 3), traceDar].filter(Boolean).join(' · ')
-        }
+        if (traceDar) updateData.notes = avecTrace(typeof updateData.notes === 'string' ? updateData.notes : existing.notes, traceDar)
       }
       // Remis en stock ou vendu : le jour de sortie ne décrit plus le lot.
       else if (body.statut !== undefined && !estSortieRecolte(statut)) updateData.dateSortie = null

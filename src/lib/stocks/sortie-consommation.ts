@@ -24,6 +24,10 @@ import type { StatutSortieRecolte } from '@/lib/validations/recolte'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { avertissementSaisieComptee, chargerDatesComptage } from '@/lib/stocks/avertissement-comptage'
+import { chargerVerdictsDarLegumes } from '@/lib/recolte/dar'
+import { CODE_DAR_A_CONFIRMER, avecTrace, messageDarAConfirmer, traceSortieSousDar } from '@/lib/recolte/sortie-sous-dar'
+import type { TraitementDarEnCours, VerdictDarLot } from '@/lib/phyto/delai-avant-recolte'
+import type { Prisma } from '@prisma/client'
 
 /** Destination « Vente » du référentiel : refusée ici, voir `MESSAGE_VENTE_PAR_LOT`. */
 export const DESTINATION_VENTE = 'Vente'
@@ -44,6 +48,42 @@ function messageStockLotsInsuffisant({ disponible, retenu }: StockLotsInsuffisan
   return `Stock insuffisant dans les lots de récolte : ${disponible > 1 ? `${q} peuvent sortir` : `${q} peut sortir`} à cette date `
     + '(lots en stock récoltés au plus tard ce jour, hors part réservée au marché). '
     + 'Si le stock réel est plus grand, enregistrez la récolte manquante, ou recomptez le stock puis saisissez la sortie au jour du comptage ou après.'
+}
+
+type DelaisDesLots = { ids: number[]; verdict: Pick<VerdictDarLot, 'blocages' | 'traitements'> }
+
+/** Un don ou une consommation prend un lot pesé pendant un délai avant récolte : à confirmer. */
+class DarAConfirmer extends Error {
+  constructor(readonly delais: DelaisDesLots) {
+    super(CODE_DAR_A_CONFIRMER)
+  }
+}
+
+/**
+ * Parmi les lots qu'une sortie vient de prendre, ceux pesés pendant un délai
+ * avant récolte, et les traitements en cause. Même verdict que la mise en
+ * vente et que le don depuis Récoltes > Stock (`sortie-sous-dar.ts`) : la
+ * sortie saisie ici prenait ces lots sans un mot (contre-relecture du
+ * 2026-12-31). Un lot bloqué à la main n'est jamais pris, il n'est pas jugé ici.
+ */
+async function delaisDesLotsSortis(tx: Prisma.TransactionClient, userId: string, ids: number[]): Promise<DelaisDesLots | null> {
+  if (!ids.length) return null
+  const lots = await tx.recolte.findMany({
+    where: { userId, id: { in: ids } },
+    select: { id: true, cultureId: true, date: true, culture: { select: { plancheId: true, planche: { select: { parcelleGeoId: true } } } } },
+  })
+  const verdicts = await chargerVerdictsDarLegumes(tx, userId, lots.map((l) => ({
+    id: l.id, cultureId: l.cultureId, plancheId: l.culture?.plancheId ?? null, parcelleId: l.culture?.planche?.parcelleGeoId ?? null, date: l.date,
+  })))
+  const sousDelai = [...verdicts].filter(([, v]) => v.traitements.length > 0)
+  if (!sousDelai.length) return null
+  const traitements = new Map<string, TraitementDarEnCours>()
+  const blocages = new Set<string>()
+  for (const [, v] of sousDelai) {
+    for (const t of v.traitements) traitements.set(`${t.produit}|${t.dateTraitement}|${t.finDelai}`, t)
+    for (const message of v.blocages) if (message !== v.retrait) blocages.add(message)
+  }
+  return { ids: sousDelai.map(([id]) => id), verdict: { blocages: [...blocages], traitements: [...traitements.values()] } }
 }
 
 export const MESSAGE_VENTE_PAR_LOT =
@@ -73,6 +113,8 @@ export type SaisieSortieConsommation = {
   notes?: string | null
   /** Lot de récolte désigné, pour une perte seulement. */
   recolteId?: number | null
+  /** Don ou consommation d'un lot pesé pendant un délai avant récolte : la décision est confirmée. */
+  confirmerDar?: boolean
 }
 
 export type ResultatSortieConsommation =
@@ -88,7 +130,7 @@ export type ResultatSortieConsommation =
       /** Sortie datée du jour du dernier comptage de l'espèce ou d'avant : il l'a peut-être déjà comptée. */
       avertissementComptage?: string
     }
-  | { ok: false; status: 400 | 404 | 409; error: string; champ?: string }
+  | { ok: false; status: 400 | 404 | 409; error: string; champ?: string; code?: typeof CODE_DAR_A_CONFIRMER; traitements?: TraitementDarEnCours[] }
 
 export async function enregistrerSortieConsommation(
   userId: string,
@@ -147,11 +189,30 @@ export async function enregistrerSortieConsommation(
     })
     // Tout ou rien : la transaction annule la consommation et les lots déjà pris.
     if (parLots.horsLots > 0) throw new StockLotsInsuffisant(parLots.couvert, parLots.retenu)
+    // Don ou consommation : un lot pris pendant un délai avant récolte se confirme, et la confirmation
+    // reste écrite sur la sortie et sur les lots concernés. Une perte se note sans cela.
+    if (statut === 'don' || statut === 'consomme') {
+      const delais = await delaisDesLotsSortis(tx, userId, parLots.lots.map((l) => l.id))
+      if (delais) {
+        if (saisie.confirmerDar !== true) throw new DarAConfirmer(delais)
+        const trace = traceSortieSousDar(statut, delais.verdict, maintenant)
+        await tx.consommation.update({ where: { id: consommation.id }, data: { notes: avecTrace(saisie.notes || null, trace, 2000) } })
+        // La part sortie d'un lot porte la trace ; un lot lié à un document sort par le journal, sa fiche n'est pas la sortie.
+        const lignes = await tx.recolte.findMany({ where: { userId, id: { in: delais.ids }, consommationId: consommation.id }, select: { id: true, notes: true } })
+        for (const ligne of lignes) await tx.recolte.update({ where: { id: ligne.id }, data: { notes: avecTrace(ligne.notes, trace) } })
+      }
+    }
     return { consommationId: consommation.id, couvert: parLots.couvert, lots: parLots.lots }
   }).catch((erreur: unknown) => {
-    if (erreur instanceof StockLotsInsuffisant) return erreur
+    if (erreur instanceof StockLotsInsuffisant || erreur instanceof DarAConfirmer) return erreur
     throw erreur
   })
+  if (resultat instanceof DarAConfirmer) {
+    return {
+      ok: false, status: 409, code: CODE_DAR_A_CONFIRMER, traitements: resultat.delais.verdict.traitements,
+      error: messageDarAConfirmer(statut === 'don' ? 'don' : 'consomme', resultat.delais.verdict),
+    }
+  }
   if (resultat instanceof StockLotsInsuffisant) {
     return { ok: false, status: 409, error: messageStockLotsInsuffisant(resultat, preparation.unite, saisie.recolteId != null), champ: 'quantite' }
   }

@@ -102,6 +102,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       if (dateVue !== undefined) {
         const actuelle = culture[CHAMP_DATE_ETAPE[CHAMP_PAR_ETAPE[parse.data.etape]]] ?? null
         const inchangee = dateVue && actuelle ? jourCivilLocal(dateVue) === jourCivilLocal(actuelle) : dateVue === actuelle
+        // Réponse perdue, même report redemandé : l'échéance est déjà au jour voulu, rien n'est décalé une seconde fois.
+        if (!inchangee && actuelle && jourCivilLocal(actuelle) === jourCivilLocal(nouvelleDate)) {
+          const maj = await tx.culture.findUniqueOrThrow({ where: { id: cultureId, userId }, include: { espece: true, variete: true, planche: true } })
+          return { maj, decalages: [], dejaReportee: true }
+        }
         if (!inchangee) {
           return { reponse: NextResponse.json({
             error: `${LIBELLE_ETAPE[parse.data.etape]} a été déplacé${parse.data.etape === 'semis' ? '' : 'e'} depuis l’ouverture du report${actuelle ? ` : ${parse.data.etape === 'semis' ? 'il' : 'elle'} est maintenant au ${jourFr(actuelle)}` : ''}. Rien n’est reporté. Vérifiez le calendrier, puis reportez de nouveau si besoin.`,
@@ -133,6 +138,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     return NextResponse.json({
       culture: masquerReferentielsEmbarques(issue.maj, userId),
       decalages: issue.decalages,
+      ...('dejaReportee' in issue ? { dejaReportee: true } : {}),
     })
   } catch (error) {
     const clos = refusExerciceClos(error)

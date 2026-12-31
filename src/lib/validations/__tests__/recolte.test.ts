@@ -85,9 +85,10 @@ describe('recoltePatchSchema (BUG-07 vendu = prix + date + client)', () => {
  */
 describe('jour inexistant dans les schémas de récolte', () => {
   it('la pesée et sa correction le refusent, sur le champ date', () => {
-    const pesee = recolteSchema.safeParse({ especeId: 'carotte', quantite: 2, date: '2026-02-29' })
+    const pesee = recolteSchema.safeParse({ especeId: 'carotte', cultureId: 5, quantite: 2, date: '2026-02-29' })
     expect(pesee.success).toBe(false)
-    if (!pesee.success) expect(pesee.error.flatten().fieldErrors.date).toContain(MESSAGE_JOUR_INEXISTANT)
+    // Seule erreur de la saisie : le reste de la pesée est valide.
+    if (!pesee.success) expect(pesee.error.flatten().fieldErrors).toEqual({ date: [MESSAGE_JOUR_INEXISTANT] })
     expect(updateRecolteSchema.safeParse({ date: '2026-04-31' }).success).toBe(false)
     expect(updateRecolteSchema.safeParse({ datePeremption: '2026-02-30' }).success).toBe(false)
   })
@@ -98,9 +99,9 @@ describe('jour inexistant dans les schémas de récolte', () => {
   })
 
   it('les formes déjà acceptées le restent : jour réel, instant, date absente ou vidée', () => {
-    const pesee = recolteSchema.safeParse({ especeId: 'carotte', quantite: 2, date: '2028-02-29' })
+    const pesee = recolteSchema.safeParse({ especeId: 'carotte', cultureId: 5, quantite: 2, date: '2028-02-29' })
     expect(pesee.success && pesee.data.date.toISOString()).toBe('2028-02-29T00:00:00.000Z')
-    expect(recolteSchema.safeParse({ especeId: 'carotte', quantite: 2 }).success).toBe(true)
+    expect(recolteSchema.safeParse({ especeId: 'carotte', cultureId: 5, quantite: 2 }).success).toBe(true)
     expect(recoltePatchSchema.safeParse({ statut: 'vendu', prixKg: 2, clientNom: 'Marché fictif', dateVente: '2026-02-28T09:00:00.000Z' }).success).toBe(true)
     expect(recoltePatchSchema.safeParse({ datePeremption: null }).success).toBe(true)
   })

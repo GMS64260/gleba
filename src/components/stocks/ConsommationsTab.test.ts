@@ -75,3 +75,56 @@ describe("Sorties de stock : l'inventaire affiché ailleurs se relit (FB-Q00ECF)
     await waitFor(() => expect(onStockModifie).toHaveBeenCalledTimes(1))
   })
 })
+
+/**
+ * Contre-relecture du 2026-12-31 : le don d'un lot pesé pendant un délai avant récolte demandait une
+ * confirmation depuis Récoltes > Stock, et passait sans un mot depuis cet écran.
+ */
+describe("Sorties de stock : don ou consommation d'un lot sous délai avant récolte", () => {
+  const DELAI = "Délai avant récolte en cours sur ce lot. DAR : récolte du 26/03/2026 avant la fin du délai saisi pour Produit fictif. Sa mise en vente serait refusée ; le donner reste votre décision, à confirmer."
+  const envois: Array<Record<string, unknown>> = []
+  const donner = async () => {
+    envois.length = 0
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        const corps = JSON.parse(String(init.body))
+        envois.push(corps)
+        return corps.confirmerDar
+          ? Response.json({ id: 9, lots: [{ id: 41 }] }, { status: 201 })
+          : Response.json({ error: DELAI, code: "DAR_A_CONFIRMER", traitements: [{ produit: "Produit fictif" }] }, { status: 409 })
+      }
+      if (url.startsWith("/api/especes")) return Response.json({ data: [{ id: "carotte", nom: "Carotte", prixKg: null, uniteRendement: "kg" }] })
+      if (url.startsWith("/api/destinations")) return Response.json({ data: [{ id: "Don", description: "Don" }] })
+      return lireSorties()
+    }))
+    render(React.createElement(ConsommationsTab))
+    fireEvent.click(await screen.findByRole("button", { name: /Nouvelle sortie/ }))
+    await waitFor(() => expect(screen.getByRole("option", { name: /Carotte/ })).toBeTruthy())
+    fireEvent.change(screen.getByLabelText("Espèce *"), { target: { value: "carotte" } })
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "2" } })
+    // Sans destination choisie, la sortie vaut consommation : même confirmation que pour un don.
+    fireEvent.submit(screen.getByLabelText("Espèce *").closest("form")!)
+  }
+
+  it("le délai est montré avant d'enregistrer ; confirmée, la sortie repart avec la confirmation", async () => {
+    m.confirmDialog.mockResolvedValue(true)
+    await donner()
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Sortie enregistrée" })))
+    expect(m.confirmDialog).toHaveBeenCalledWith(DELAI, expect.objectContaining({ title: "Délai avant récolte en cours", confirmLabel: "Enregistrer la sortie", cancelLabel: "Ne rien enregistrer" }))
+    expect(envois).toEqual([
+      expect.objectContaining({ especeId: "carotte", quantite: 2 }),
+      expect.objectContaining({ especeId: "carotte", quantite: 2, confirmerDar: true }),
+    ])
+    expect(envois[0]).not.toHaveProperty("confirmerDar")
+  })
+
+  it("sans confirmation, rien n'est enregistré et la saisie reste ouverte", async () => {
+    m.confirmDialog.mockResolvedValue(false)
+    await donner()
+    await waitFor(() => expect(m.confirmDialog).toHaveBeenCalled())
+    expect(envois).toHaveLength(1)
+    expect(m.toast).not.toHaveBeenCalled()
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2")
+  })
+})
+
