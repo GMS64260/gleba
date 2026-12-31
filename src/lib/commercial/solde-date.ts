@@ -55,13 +55,35 @@ const COLONNE = { fruit: 'fruitId', bois: 'boisId', transforme: 'lotTransformeId
 type TypeDate = keyof typeof COLONNE
 
 /**
+ * Sortie antidatée d'un lot du verger : le solde qui manquerait, et son jour,
+ * si le lot ne couvrait pas `quantite` à cette date ou à un mouvement suivant ;
+ * `null` si tout va bien ou si la sortie est d'aujourd'hui. `courant` : le
+ * reste d'aujourd'hui, lu sous le verrou du lot. Sert aux bons, aux factures,
+ * et aux pertes, usages et transformations du verger : après un retour
+ * enregistré en décembre, un jus daté de septembre remettait lui aussi le
+ * journal en négatif (revue du 2026-12-31).
+ */
+export async function manqueALaDate(tx: Tx, userId: string, type: TypeDate, id: number, courant: number, quantite: number, jourSortie: Date, maintenant = new Date()): Promise<{ quantite: number; jour: string } | null> {
+  const jour = dateIsoFacture(jourSortie)
+  if (jour >= dateIsoFacture(maintenant)) return null
+  const mouvements = await tx.mouvementStockCommercial.findMany({ where: { userId, [COLONNE[type]]: id }, select: { quantite: true, date: true } })
+  const minimal = soldeMinimalDepuis(courant, mouvements, jour)
+  return quantite > minimal.quantite + 1e-6 ? minimal : null
+}
+
+/** « le 1er novembre » ou « ce jour-là », selon que le lot manque au jour de la sortie ou plus tard. */
+export const quandLeLotManque = (manque: { jour: string }, jourSortie: Date) =>
+  (manque.jour !== dateIsoFacture(jourSortie) ? `le ${formatJourPiece(manque.jour)}` : 'ce jour-là')
+
+/**
  * Livraison antidatée : chaque lot du verger doit couvrir la quantité à la
  * date du bon et à chaque date suivante. À appeler sous le verrou des lots,
  * avant la sortie de stock. Une livraison du jour n'a rien à vérifier de plus.
  */
 export async function exigerStockALaDate(tx: Tx, userId: string, lignes: readonly LigneLivree[], livraison: Date, maintenant = new Date()) {
-  const jour = dateIsoFacture(livraison)
-  if (jour >= dateIsoFacture(maintenant)) return
+  // Aucune ligne de stock daté (fruits, bois, transformés) : rien à juger, quelle que soit la date.
+  if (!lignes.some((l) => l.articleStockId && l.articleStockType && l.articleStockType in COLONNE)) return
+  if (dateIsoFacture(livraison) >= dateIsoFacture(maintenant)) return
   // Plusieurs lignes du même lot se jugent ensemble.
   const demandes = new Map<string, { type: TypeDate; id: number; quantite: number; description: string; unite: string }>()
   for (const l of lignes) {
@@ -79,13 +101,11 @@ export async function exigerStockALaDate(tx: Tx, userId: string, lignes: readonl
         : await tx.lotTransforme.findFirst({ where: { id: d.id, userId }, select: { stockDisponibleCommercial: true } }).then((t) => t && t.stockDisponibleCommercial)
     // Lot introuvable : la sortie de stock le dira avec son propre message.
     if (courant == null) continue
-    const mouvements = await tx.mouvementStockCommercial.findMany({ where: { userId, [COLONNE[d.type]]: d.id }, select: { quantite: true, date: true } })
-    const minimal = soldeMinimalDepuis(courant, mouvements, jour)
-    if (d.quantite > minimal.quantite + 1e-6) {
+    const manque = await manqueALaDate(tx, userId, d.type, d.id, courant, d.quantite, livraison, maintenant)
+    if (manque) {
       // Le jour où le lot manquerait, pas forcément celui du bon : 10 kg le 15, 1 kg en novembre.
-      const quand = minimal.jour !== jour ? `le ${formatJourPiece(minimal.jour)}` : 'ce jour-là'
       throw new ErreurCommerciale(
-        `Stock insuffisant pour livrer « ${d.description} » le ${formatJourPiece(livraison)} : ${formatNombre(d.quantite, 3)} ${d.unite} demandé(s), et le lot n’en avait que ${formatNombre(Math.max(0, minimal.quantite), 3)} ${quand}. `
+        `Stock insuffisant pour livrer « ${d.description} » le ${formatJourPiece(livraison)} : ${formatNombre(d.quantite, 3)} ${d.unite} demandé(s), et le lot n’en avait que ${formatNombre(Math.max(0, manque.quantite), 3)} ${quandLeLotManque(manque, livraison)}. `
           + 'Le stock d’aujourd’hui lui est revenu ensuite, par un retour ou une correction. Indiquez la date réelle de cette livraison ; si le retour a eu lieu plus tôt qu’enregistré, c’est sa date qui est à reprendre (« Retour en stock » la demande).',
       )
     }

@@ -31,7 +31,7 @@ import { useDevise } from "@/hooks/use-devise"
 import { recolteArbreAVenir } from "@/lib/verger/statut-recolte-arbre"
 import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { lignesTransformation, nombreSaisi, refusFruitsPerimes } from "@/lib/verger/saisie-transformation"
-import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME } from "@/lib/verger/transformation-options"
+import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME, PRECISION_TAUX_TRANSFORME } from "@/lib/verger/transformation-options"
 import { uniteAccordee } from "@/lib/comptabilite/unites-facture"
 
 interface LotFruit extends LigneCiblee {
@@ -317,7 +317,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
             <div>
               <Label htmlFor="transfo-tva">TVA à la vente</Label>
               <SelectNatif id="transfo-tva" value={form.tauxTVA} onChange={e => setForm(f => ({ ...f, tauxTVA: e.target.value }))}>
-                {TAUX_TVA_PRODUIT_TRANSFORME.map(t => <option key={t} value={String(t)}>{formatNombre(t, 1)} %{t === 20 ? " (boissons alcoolisées : cidre…)" : ""}</option>)}
+                {TAUX_TVA_PRODUIT_TRANSFORME.map(t => <option key={t} value={String(t)}>{formatNombre(t, 1)} %{PRECISION_TAUX_TRANSFORME[t] ? ` (${PRECISION_TAUX_TRANSFORME[t]})` : ""}</option>)}
               </SelectNatif>
             </div>
           </div>

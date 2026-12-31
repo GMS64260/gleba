@@ -59,7 +59,7 @@ export async function recalerReprise(tx: Prisma.TransactionClient, userId: strin
   }
   const recalees = observations.map((o) => {
     const total = plants ?? compte(o)
-    return o.nbVivants === null ? o : { ...o, tauxReprise: total > 0 ? Math.round((o.nbVivants / total) * 1000) / 10 : null }
+    return o.nbVivants == null ? o : { ...o, tauxReprise: total > 0 ? Math.round((o.nbVivants / total) * 1000) / 10 : null }
   })
   for (const [i, o] of recalees.entries()) {
     if (o.tauxReprise !== observations[i].tauxReprise) await tx.observationCampagne.update({ where: { id: o.id, userId }, data: { tauxReprise: o.tauxReprise } })

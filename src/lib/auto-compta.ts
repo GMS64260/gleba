@@ -30,6 +30,7 @@ import { suiviReglementActif, synchroniserReglementSource, verifierSuppressionSo
 import { selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
 import { depensesIntervention, libelleDepenseIntervention, SOURCES_DEPENSE_INTERVENTION, type CoutsIntervention, type DepenseIntervention } from '@/lib/interventions/couts'
 import { formatNombre } from '@/lib/format-utils'
+import { identiteFruit } from '@/lib/verger/identite-fruit'
 
 // ============================================================
 // HELPERS
@@ -293,6 +294,9 @@ export async function createVenteFromRecolteArbre(
     arbre?: { nom?: string; espece?: string | null } | null
     /** Récolte d'un rang suivi en lot : c'est lui qui nomme la vente. */
     lotArbres?: { nom: string; espece: string | null } | null
+    /** Espèce et variété notées à la pesée : le libellé de l'écriture ne suit pas la fiche de l'arbre. */
+    especeSnapshot?: string | null
+    varieteSnapshot?: string | null
     factureId?: number | null
   },
   tx?: AutoComptaTx,
@@ -312,7 +316,7 @@ export async function createVenteFromRecolteArbre(
   const date = recolteArbre.dateVente ? new Date(recolteArbre.dateVente) : new Date()
   const origine = recolteArbre.lotArbres ?? recolteArbre.arbre
   const arbreNom = origine?.nom || 'Fruits'
-  const especeNom = origine?.espece || ''
+  const especeNom = identiteFruit(recolteArbre, origine ?? {}).espece || ''
 
   return inAutoComptaTransaction(tx, async (tx) => {
     // Scopé au compte, comme la lecture du suivi (revue du 2026-10-20).

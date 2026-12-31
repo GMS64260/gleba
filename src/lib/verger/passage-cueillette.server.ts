@@ -19,9 +19,16 @@ export async function chargerPassageCueillette(db: Db, userId: string, jour: str
   // plantation connue, rien n'est écarté. Un lot clos depuis reste listé pour
   // les jours où il était en place.
   const plante = (datePlantation: Date | null) => !refusRecolteAvantPlantation(jour, datePlantation)
+  // Tournée d'un jour passé : ce qui était là ce jour-là, pas ce qui reste aujourd'hui.
+  const passe = jour < new Date().toISOString().slice(0, 10)
+  // Un arbre retiré depuis (le 20 octobre) figurait encore dans la tournée du
+  // 11 septembre : sa récolte de ce jour-là est d'ailleurs acceptée.
+  const presents: Prisma.ArbreWhereInput = passe
+    ? { OR: [filtreArbresVivants(userId), { userId, dateSuppression: { gte: new Date(`${jour}T00:00:00.000Z`) } }] }
+    : filtreArbresVivants(userId)
   const [tousArbres, tousLots] = await Promise.all([
     db.arbre.findMany({
-      where: { AND: [filtreArbresVivants(userId), { type: { in: [...TYPES_ARBRE_FRUITIERS] } }] },
+      where: { AND: [presents, { type: { in: [...TYPES_ARBRE_FRUITIERS] } }] },
       select: { id: true, nom: true, espece: true, variete: true, rang: true, place: true, parcelleGeoId: true, datePlantation: true, parcelleGeo: { select: { nom: true } } },
       orderBy: [{ rang: 'asc' }, { place: 'asc' }, { nom: 'asc' }, { id: 'asc' }],
     }),
@@ -32,11 +39,10 @@ export async function chargerPassageCueillette(db: Db, userId: string, jour: str
     }),
   ])
   const arbres = tousArbres.filter((a) => plante(a.datePlantation))
-  // Tournée d'un jour passé : l'effectif de ce jour-là, pas celui d'aujourd'hui
-  // (un rang vidé par une perte en octobre se cueillait encore en septembre).
-  // Les arbres passés en fiches depuis sont listés un par un : ils ne comptent
-  // pas une seconde fois avec leur lot.
-  const passe = jour < new Date().toISOString().slice(0, 10)
+  // L'effectif de ce jour-là, pas celui d'aujourd'hui (un rang vidé par une
+  // perte en octobre se cueillait encore en septembre). Les arbres passés en
+  // fiches depuis sont listés un par un : ils ne comptent pas une seconde fois
+  // avec leur lot.
   const lots = tousLots.filter((l) => plante(l.datePlantation))
     .map(({ mouvements, ...l }) => ({ ...l, effectif: passe ? effectifAu(l.effectif, mouvements.filter((m) => m.type !== 'individualisation'), jour) : l.effectif }))
     .filter((l) => l.effectif > 0)

@@ -11,6 +11,7 @@ import { normaliserStock, quantiteCanonique, retirerDuStock, stockCouvre } from 
 import { restituerAuLot } from '@/lib/stocks/milliemes-sql'
 import { controlerPromessesBoutique, lirePromessesBoutique } from '@/lib/boutique/stock-promis'
 import { stockEstDenombrable } from '@/lib/commercial/stock-types'
+import { manqueALaDate, quandLeLotManque } from '@/lib/commercial/solde-date'
 import { dateIsoFacture, formatJourPiece } from '@/lib/facture-regles'
 import { DEJA_ENREGISTRE } from '@/lib/creation-cliente'
 import { invalidateKpi } from '@/lib/kpi/cache'
@@ -152,6 +153,14 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
       if (indisponibiliteLotVerger(fruit, jour) === 'perime') {
         throw new ErreurVerger(messageFruitsPerimes(nom, fruit.datePeremption!, jour), 409, 'sources')
       }
+      // Fabrication antidatée : les fruits devaient être là ce jour-là et depuis.
+      const manque = await manqueALaDate(tx, userId, 'fruit', fruit.id, disponible, Math.min(source.quantite, disponible), jour)
+      if (manque) {
+        throw new ErreurVerger(
+          `Le lot ${nom} n’avait que ${formatNombre(Math.max(0, manque.quantite), 3)} kg ${quandLeLotManque(manque, jour)} : son stock d’aujourd’hui lui est revenu ensuite, par un retour ou une correction. Datez la transformation du jour de ce retour, ou d’après.`,
+          409, 'date',
+        )
+      }
       // Même quantité pour le débit et la trace que l'annulation rendra (au plus le reliquat).
       fruits.push({ fruit, disponible, quantite: stockCouvre(disponible, source.quantite) ? quantiteCanonique(source.quantite) : normaliserStock(disponible) })
     }
@@ -270,6 +279,14 @@ export async function noterPerteTransforme(userId: string, id: number, brut: unk
     if (!stockCouvre(lot.stockDisponibleCommercial, quantite)) throw new ErreurVerger(`Il ne reste que ${formatNombre(lot.stockDisponibleCommercial, 3)} ${lot.unite} de ce lot.`, 409, 'quantite')
     if (dateIsoFacture(jour) < dateIsoFacture(lot.date) || dateIsoFacture(jour) > dateIsoFacture(new Date())) {
       throw new ErreurVerger('La perte se date entre la fabrication et aujourd’hui.', 400, 'date')
+    }
+    // Perte antidatée : le lot devait la couvrir à sa date et depuis, comme une livraison.
+    const manque = await manqueALaDate(tx, userId, 'transforme', id, lot.stockDisponibleCommercial, quantite, jour)
+    if (manque) {
+      throw new ErreurVerger(
+        `Ce lot n’avait que ${formatNombre(Math.max(0, manque.quantite), 3)} ${lot.unite} ${quandLeLotManque(manque, jour)} : son stock d’aujourd’hui lui est revenu ensuite, par un retour ou une correction. Datez cette perte du jour de ce retour, ou d’après.`,
+        409, 'date',
+      )
     }
     await tx.lotTransforme.update({ where: { id, userId }, data: { stockDisponibleCommercial: Math.max(0, retirerDuStock(lot.stockDisponibleCommercial, quantite)) } })
     return tx.mouvementStockCommercial.create({ data: {

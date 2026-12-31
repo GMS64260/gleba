@@ -11,6 +11,8 @@ import { TransformesAReclasser, exigerPeremptionApresFabrications, reclasserTran
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { refusRecolteApresRetrait, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { jourCivilStocke } from '@/lib/jour-civil'
+import { ecartIdentiteFruit } from '@/lib/verger/identite-fruit'
+import { formatJourPiece } from '@/lib/facture-regles'
 import { etatSortiesLotVerger, exigerHorsMarche, NATURE_TRANSFORMATION, reliquatApresCorrection } from "@/lib/verger/sortie-stock"
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -272,6 +274,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // lot stocké n'est pas une saisie, sinon un lot automatique ne suivrait
       // jamais un changement d'arbre, de date ou de parcelle (revue cmv2ebsdk).
       let numLot: string | undefined
+      /** Origine du numéro d'un ancien lot, dite par la personne (`numeroLotAncien`). */
+      let origineNumeroApprise: boolean | undefined
       const lotSaisi = typeof body.numLot === "string" ? body.numLot.trim() : ""
       if (lotSaisi && lotSaisi !== existing.numLot) {
         numLot = lotSaisi
@@ -284,31 +288,49 @@ export async function PUT(request: NextRequest, { params }: Params) {
         // Pommier-77 ») était régénéré au premier changement de date. Un lot
         // n'est automatique que s'il porte le préfixe que Gleba aurait généré
         // pour cette récolte (sa date, sa parcelle, son espèce).
+        /** Parcelle du lot après la correction, pour son numéro. */
+        const parcelleDuNumero = async () => {
+          const parcelleIdLot = nouvelleParcelleId !== undefined ? nouvelleParcelleId : existing.parcelleId
+          if (nouvelleParcelleNom || !parcelleIdLot) return nouvelleParcelleNom
+          return (await tx.parcelleGeo.findFirst({ where: { id: parcelleIdLot, userId }, select: { nom: true } }))?.nom ?? null
+        }
         const lotExistantAuto = async () => {
           if (!existing.numLot) return true
           // Noté à la pesée depuis le 2026-12-31 : un numéro saisi sous la forme
           // et le préfixe des numéros générés (« …-Pommier-77 ») était renuméroté.
-          // Un lot d'avant ce suivi reste jugé à sa forme.
+          // Un numéro généré qui porte déjà le jour, la parcelle et l'espèce de
+          // la correction reste : la fiche renvoie le jour du lot à une autre
+          // heure, et « -01 » devenait « -02 » sans que rien ait changé.
+          if (existing.numLotAuto === true) {
+            const dejaAJour = genererNumeroLot({ date: nouvelleDate ?? existing.date, parcelleNom: await parcelleDuNumero(), espece: especeLot }).replace(/\d+$/, "")
+            return !existing.numLot.startsWith(dejaAJour)
+          }
           if (existing.numLotAuto != null) return existing.numLotAuto
           if (!estNumeroLotAuto(existing.numLot)) return false
           const parcelleNomExistante = existing.parcelleId
             ? (await tx.parcelleGeo.findFirst({ where: { id: existing.parcelleId, userId }, select: { nom: true } }))?.nom ?? null
             : null
           const prefixe = genererNumeroLot({ date: existing.date, parcelleNom: parcelleNomExistante, espece: cibleActuelle?.espece ?? null }).replace(/\d+$/, "")
-          return existing.numLot.startsWith(prefixe)
+          if (!existing.numLot.startsWith(prefixe)) return false
+          // Lot d'avant ce suivi, dont le numéro a la forme et le préfixe d'un
+          // numéro généré : rien ne dit s'il a été saisi. Si la correction ne
+          // changerait rien à ce préfixe (même jour, même parcelle, même espèce :
+          // la fiche renvoie toujours la date du lot), le numéro reste et rien
+          // n'est demandé. Sinon la personne tranche une fois, et sa réponse est
+          // notée sur le lot.
+          const prefixeApres = genererNumeroLot({ date: nouvelleDate ?? existing.date, parcelleNom: await parcelleDuNumero(), espece: especeLot }).replace(/\d+$/, "")
+          if (prefixeApres === prefixe) return false
+          if (body.numeroLotAncien === 'garder') { origineNumeroApprise = false; return false }
+          if (body.numeroLotAncien === 'renumeroter') { origineNumeroApprise = true; return true }
+          throw new ErreurVerger(
+            `Le lot porte le numéro « ${existing.numLot} », qui a la forme d’un numéro généré par Gleba. Rien n’est enregistré : indiquez s’il faut le renuméroter avec cette correction, ou le garder s’il a été saisi à la main.`,
+            409, 'numLot', 'NUMERO_LOT_A_CONFIRMER', { numLot: existing.numLot, attendu: { numeroLotAncien: ['renumeroter', 'garder'] } },
+          )
         }
         if ((dateChange || parcelleChange || especeChange) && await lotExistantAuto()) {
-          const dateLot = nouvelleDate ?? existing.date
-          const parcelleIdLot = nouvelleParcelleId !== undefined ? nouvelleParcelleId : existing.parcelleId
-          let parcelleNomLot = nouvelleParcelleNom
-          if (!parcelleNomLot && parcelleIdLot) {
-            parcelleNomLot =
-              (await tx.parcelleGeo.findFirst({ where: { id: parcelleIdLot, userId }, select: { nom: true } }))?.nom ??
-              null
-          }
           numLot = await prochainNumeroLotVerger(tx, userId, {
-            date: dateLot,
-            parcelleNom: parcelleNomLot,
+            date: nouvelleDate ?? existing.date,
+            parcelleNom: await parcelleDuNumero(),
             espece: especeLot,
           })
         }
@@ -335,6 +357,17 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // demande explicite, celles que la fiche de l'arbre porte aujourd'hui.
       const identite = nouvelleCible?.source
         ?? (body.reprendreIdentite === true ? await chargerSourceRecolte(tx, userId, refCible(existing)) : undefined)
+      // Reprise demandée : l'ancienne étiquette reste écrite dans les notes du lot,
+      // elle ne disparaît pas sans trace (les étiquettes déjà imprimées la portent).
+      const etiquetteAvant = body.reprendreIdentite === true && !nouvelleCible && identite ? ecartIdentiteFruit(existing, identite)?.etiquette : null
+      const traceEtiquette = etiquetteAvant
+        ? `Étiquette reprise de la fiche le ${formatJourPiece(new Date())} : elle indiquait « ${[etiquetteAvant.espece, etiquetteAvant.variete].filter(Boolean).join(' · ') || 'rien'} ».`
+        : null
+      const notesSaisies = texteOuNull(body.notes === undefined ? undefined : retirerMarqueSaison(body.notes))
+      // La trace garde sa place : ce sont les notes, si elles débordent, qui cèdent la leur.
+      const notesAvecTrace = traceEtiquette
+        ? [((notesSaisies === undefined ? existing.notes : notesSaisies) ?? '').slice(0, 5000 - traceEtiquette.length - 3), traceEtiquette].filter(Boolean).join(' · ')
+        : notesSaisies
 
       const recolte = await tx.recolteArbre.update({
         where: { id: recolteId },
@@ -347,11 +380,11 @@ export async function PUT(request: NextRequest, { params }: Params) {
           qualite: texteOuNull(body.qualite),
           prixKg: prixFruitApi(body.prixKg, "prixKg"),
           datePeremption: nouvellePeremption,
-          notes: texteOuNull(body.notes === undefined ? undefined : retirerMarqueSaison(body.notes)),
+          notes: notesAvecTrace,
           parcelleId: nouvelleParcelleId,
           numLot,
           // Régénéré : automatique. Saisi différent : manuel. Inchangé : rien ne bouge.
-          numLotAuto: numLot === undefined ? undefined : !(lotSaisi && lotSaisi !== existing.numLot),
+          numLotAuto: numLot === undefined ? origineNumeroApprise : !(lotSaisi && lotSaisi !== existing.numLot),
           ...(identite ? { especeSnapshot: identite.espece, varieteSnapshot: identite.variete } : {}),
           operationArbreId: lienRetire ? null : undefined,
           categorieCommerciale: texteOuNull(body.categorieCommerciale),
@@ -397,7 +430,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
     if (err instanceof FicheModifieeAilleurs) return err.reponse()
     if (err instanceof TransformesAReclasser) return NextResponse.json({ error: err.message, code: err.code, produits: err.produits, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
-    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    // Le code et ses détails sortent aussi : l'écran s'en sert pour poser sa question (numéro d'un ancien lot).
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, code: err.code, ...err.details }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     if (String(err).includes('STOCK_COMMERCIAL_LIE')) return NextResponse.json({ error: 'Ce lot vient d’être lié à un document commercial. Actualisez les stocks.' }, { status: 409 })
     const conflitStock = messageConflitStockCaisse(err)

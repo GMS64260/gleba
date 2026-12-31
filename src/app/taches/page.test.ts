@@ -93,6 +93,38 @@ describe("Tâches : récolte notée", () => {
     expect(recoltesCreees).toBe(1)
   })
 
+  // Fiche du 2026-12-31 : Entrée ne passe pas par le bouton grisé. Pressée deux fois avant la
+  // première réponse, elle enregistrait deux lots de 2,5 kg.
+  it("deux pressions sur Entrée pendant l'envoi n'enregistrent qu'une récolte", async () => {
+    let terminer!: (reponse: Response) => void
+    const lente = new Promise<Response>((resolve) => { terminer = resolve })
+    lecture = () => Response.json(taches({ recoltes: [tache(9, "recolte", "Tomate")] }))
+    vi.mocked(fetch).mockImplementation((async (url: string) => {
+      if (url.startsWith("/api/taches?")) return lecture()
+      if (url === "/api/recoltes") { recoltesCreees += 1; return lente }
+      if (url.startsWith("/api/cultures/")) return marquer()
+      throw new Error(`Requête inattendue : ${url}`)
+    }) as typeof fetch)
+    render(React.createElement(TachesPage))
+    await screen.findByText("Tomate")
+    await cliquer(/Noter/)
+    const champ = await screen.findByLabelText("Quantité récoltée")
+    fireEvent.change(champ, { target: { value: "2,5" } })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await waitFor(() => expect(recoltesCreees).toBe(1))
+    terminer(Response.json({ id: 1 }, { status: 201 }))
+    await dernierMessage("Récolte enregistrée")
+    expect(recoltesCreees).toBe(1)
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/cultures/"))).toHaveLength(1)
+    // Une autre cagette reste possible par une nouvelle saisie.
+    await cliquer(/Noter/)
+    const suivante = await screen.findByLabelText("Quantité récoltée")
+    fireEvent.change(suivante, { target: { value: "1" } })
+    fireEvent.keyDown(suivante, { key: "Enter" })
+    await waitFor(() => expect(recoltesCreees).toBe(2))
+  })
+
   it("le délai avant récolte reste à l'écran après la confirmation", async () => {
     creer = () => Response.json({ id: 1, warnings: ["Récolte avant la fin du délai."] }, { status: 201 })
     await noterTomate()

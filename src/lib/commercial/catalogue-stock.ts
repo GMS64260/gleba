@@ -19,6 +19,7 @@ import { finJourLivraison } from './dates-stock'
 import { quantitesReservees, stockCommandable } from './reservations-boutique'
 import { libelleFruits } from '@/lib/boutique/stock-lie'
 import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
+import { identiteFruit } from '@/lib/verger/identite-fruit'
 
 export type DbStockCommercial = Prisma.TransactionClient
 
@@ -69,7 +70,9 @@ export async function chargerCatalogueStock(userId: string, db: DbStockCommercia
     const dispo = disponibleCommercial(r)
     if (dispo <= 0 || indisponibiliteLotVerger(r, maintenant)) continue
     const origine = cibleDe(r)
-    articles.push({ type: 'fruit', id: String(r.id), nom: `${origine.espece || 'Fruits'} · ${origine.nom}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: tauxFruits, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), ...(r.numLot ? { numLot: r.numLot } : {}), href: origine.href, groupe: libelleFruits(origine), avertissements: avertissementsFruits.get(r.id) })
+    // Le nom proposé sur un bon porte l'espèce notée à la pesée, comme l'étiquette. `groupe`, lui,
+    // relie le lot aux produits de la boutique par la fiche de l'arbre : il ne change pas ici.
+    articles.push({ type: 'fruit', id: String(r.id), nom: `${identiteFruit(r, origine).espece || 'Fruits'} · ${origine.nom}`, categorie: 'Récoltes du verger', disponible: dispo, unite: 'kg', prixTTC: r.prixKg, tauxTVA: tauxFruits, statutBio: r.statutBioSnapshot, dateLot: dateIsoFacture(r.date), ...(r.numLot ? { numLot: r.numLot } : {}), href: origine.href, groupe: libelleFruits(origine), avertissements: avertissementsFruits.get(r.id) })
   }
   for (const b of bois) {
     const q = quantiteBois(b); const dispo = b.stockDisponibleCommercial ?? q.quantite

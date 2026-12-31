@@ -65,11 +65,26 @@ export const messageFicheChangee = (sujet: string, fait: 'supprimé' | 'annulé'
 export const vueLot = (lot: { statut?: string | null; reste: number; sorties: number; version?: number | null }) =>
   empreinteVue({ statut: lot.statut || 'en_stock', reste: lot.reste, sorties: lot.sorties, version: lot.version ?? null })
 
-/** Récolte de légumes : elle se vend et sort par parts, la quantité de la ligne est donc son reste. */
-export const vueRecolte = (r: { statut?: string | null; quantite: number; stockDisponibleCommercial?: number | null }) =>
-  vueLot({ statut: r.statut, reste: r.stockDisponibleCommercial ?? r.quantite, sorties: 0 })
-
 const jourVu = (date: Date | string | null | undefined) => (date ? new Date(date).toISOString() : null)
+
+/**
+ * Récolte de légumes : elle se vend et sort par parts, la quantité de la ligne
+ * est donc son reste. Avec la version de la fiche : un lot périmé dont on
+ * corrige la date limite garde son statut et son poids, et la suppression
+ * confirmée sur l'ancienne fiche emportait le lot redevenu utilisable (fiche
+ * du 2026-12-31).
+ */
+export const vueRecolte = (r: {
+  statut?: string | null; quantite: number; stockDisponibleCommercial?: number | null; version?: number | null
+  clientId?: number | null; clientNom?: string | null; dateVente?: Date | string | null; prixTotal?: number | null; factureId?: number | null
+}) =>
+  empreinteVue({
+    statut: r.statut || 'en_stock', reste: r.stockDisponibleCommercial ?? r.quantite, sorties: 0, version: r.version ?? null,
+    // Une récolte vendue se supprime avec sa vente : celle que la question montrait, pas celle refaite
+    // entre-temps pour un autre client (ni la vente ni son annulation ne font avancer la version).
+    client: r.clientId ?? null, nom: r.clientNom ?? null, le: jourVu(r.dateVente), montant: r.prixTotal ?? null, facture: r.factureId ?? null,
+  })
+
 
 /**
  * Opération du verger : prévue ou faite, ses dates, son produit, sa dépense, et

@@ -20,6 +20,10 @@ import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { chargerMonnaiesVentesBrutes, monnaieVenteBrute } from '@/lib/comptabilite/devise-ecritures'
+import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
+import { repartirAvoirsParLot } from '@/lib/comptabilite/avoirs-bois'
+import { STATUTS_FACTURE_HORS_VENTES } from '@/lib/kpi/compta'
 
 // GET /api/recoltes
 export async function GET(request: NextRequest) {
@@ -169,8 +173,37 @@ export async function GET(request: NextRequest) {
         sortiesParLot.set(m.recolteId, sorties)
       }
     }
+    // Ventes : la devise de chacune (celle, figée, de sa facture ou de son
+    // écriture) et les avoirs émis sur sa facture. Sans devise servie, l'écran
+    // ne déduit rien du profil de la ferme, à raison : une vente facturée
+    // s'affichait « — », prix et total, même en euros (fiche du 2026-12-31).
+    // Seule la devise sort : pas l'instantané de l'émetteur.
+    const vendues = recoltes.filter((r) => r.statut === 'vendu')
+    const deviseCourante = vendues.length
+      ? deviseCouranteExploitation(await prisma.exploitation.findUnique({ where: { userId: session!.user.id }, select: { devise: true, territoire: true } }))
+      : null
+    const monnaies = vendues.length
+      ? await chargerMonnaiesVentesBrutes(session!.user.id, vendues.map((r) => ({ sourceType: 'recolte' as const, id: r.id, factureId: r.factureId })), deviseCourante)
+      : new Map<string, null>()
+    const facturees = vendues.filter((r) => r.factureId != null)
+    const avoirs = facturees.length
+      ? await prisma.facture.findMany({
+          where: { userId: session!.user.id, type: 'avoir', statut: { notIn: STATUTS_FACTURE_HORS_VENTES }, factureOrigineId: { in: [...new Set(facturees.map((r) => r.factureId!))] } },
+          select: { factureOrigineId: true, totalTTC: true },
+        })
+      : []
+    const avoirsParLot = repartirAvoirsParLot(
+      avoirs.map((a) => ({ factureOrigineId: a.factureOrigineId, montant: Number(a.totalTTC) || 0 })),
+      facturees.map((r) => ({ id: r.id, factureId: r.factureId, montant: r.prixTotal ?? 0 })),
+    )
+    const vente = (r: (typeof recoltes)[number]) => r.statut !== 'vendu' ? {} : {
+      monnaie: monnaieVenteBrute(monnaies, { sourceType: 'recolte', id: r.id }, deviseCourante),
+      // Jamais plus que la vente : un avoir peut aussi couvrir d'autres lignes de la facture.
+      avoirsTTC: Math.round(Math.min(r.prixTotal ?? 0, avoirsParLot.get(r.id) ?? 0) * 100) / 100,
+    }
     const recoltesValorisees = recoltes.map((r) => ({
       ...r,
+      ...vente(r),
       ...(sortiesParLot.has(r.id) ? { sorties: sortiesParLot.get(r.id) } : {}),
       blocage: blocages.get(r.id) ?? null,
       horsStock: horsStock.has(r.id),

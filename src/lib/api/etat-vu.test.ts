@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { avecEtatVu, messageFicheChangee, vueLot, vueTravail, vueVente } from './etat-vu'
+import { avecEtatVu, messageFicheChangee, vueLot, vueRecolte, vueTravail, vueVente } from './etat-vu'
 
 /**
  * Revue du verger du 2026-12-31 : trois questions restées ouvertes agissaient
@@ -13,8 +13,27 @@ describe('empreinte d’une récolte ou d’un lot de bois', () => {
     expect(vueLot({ ...lot, version: 1 })).not.toBe(vueLot({ ...lot, version: 0 }))
   })
 
-  it('reste la même des deux côtés sans version (bois, légumes)', () => {
+  it('reste la même des deux côtés sans version (lot de bois)', () => {
     expect(vueLot(lot)).toBe(vueLot({ ...lot, version: null }))
+  })
+})
+
+// Fiches du 2026-12-31 (maraîchage) : la récolte de légumes porte sa version et, vendue, sa vente.
+describe('empreinte d’une récolte de légumes', () => {
+  const recolte = { statut: 'en_stock', quantite: 2, stockDisponibleCommercial: null, version: 0 }
+  const vendue = { ...recolte, statut: 'vendu', clientId: null, clientNom: 'A', dateVente: '2027-02-20T00:00:00.000Z', prixTotal: 4, factureId: null }
+
+  it('change quand la date limite est corrigée à statut et poids égaux', () => {
+    expect(vueRecolte({ ...recolte, version: 1 })).not.toBe(vueRecolte(recolte))
+  })
+
+  it('change quand la vente est refaite pour un autre client, sans que la version bouge', () => {
+    expect(vueRecolte({ ...vendue, clientNom: 'B', prixTotal: 6 })).not.toBe(vueRecolte(vendue))
+    expect(vueRecolte({ ...vendue, factureId: 7 })).not.toBe(vueRecolte(vendue))
+  })
+
+  it('se lit pareil au serveur (dates) et à l’écran (chaînes)', () => {
+    expect(vueRecolte({ ...vendue, dateVente: new Date(vendue.dateVente) })).toBe(vueRecolte(vendue))
   })
 })
 

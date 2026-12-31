@@ -594,13 +594,42 @@ function RecoltesFruitsSubTab() {
         conditionnement: newRecolte.conditionnement || null,
         ...(modification && reprendreIdentite ? { reprendreIdentite: true } : {}),
       }
+      // Lot d'avant le suivi de l'origine des numéros : le serveur demande si son
+      // numéro, à la forme d'un numéro généré, se renumérote ou se garde.
+      // L'accord donné au reclassement des produits transformés est gardé : la
+      // seconde demande ne le fait pas redemander.
+      let accordReclassement = false
+      const modifier = (numeroLotAncien?: "renumeroter" | "garder") => envoyerAvecReclassement((reclasserTransformes) => {
+        accordReclassement ||= reclasserTransformes
+        return fetch(`/api/arbres/recoltes/${editingRecolte!.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          // En modification la parcelle est envoyée telle quelle (vide = retirée).
+          body: JSON.stringify(avecVersionLigne({ ...corps, parcelleId: newRecolte.parcelleId || null, ...(accordReclassement ? { reclasserTransformes: accordReclassement } : {}), ...(numeroLotAncien ? { numeroLotAncien } : {}) }, editingRecolte!)),
+        })
+      })
+      const modifierEnDemandantLeNumero = async () => {
+        const premiere = await modifier()
+        if (!premiere || premiere.status !== 409) return premiere
+        const refus = await premiere.clone().json().catch(() => null)
+        if (refus?.code !== "NUMERO_LOT_A_CONFIRMER") return premiere
+        if (await confirmDialog(
+          `Le lot porte le numéro « ${refus.numLot} », qui a la forme d’un numéro généré par Gleba. Le remplacer par un numéro à jour de cette correction ?`,
+          { title: "Renuméroter ce lot ?", confirmLabel: "Renuméroter", cancelLabel: "Non", variant: "warning" },
+        )) return modifier("renumeroter")
+        // Fermer une question n'enregistre rien : garder le numéro se confirme.
+        const garder = await confirmDialog(
+          `Enregistrer la correction en gardant le numéro « ${refus.numLot} » ? C’est le bon choix s’il a été saisi à la main (référence d’un client, d’une étiquette) : Gleba ne le renumérotera plus.`,
+          { title: "Garder ce numéro ?", confirmLabel: "Garder ce numéro", cancelLabel: "Ne rien enregistrer", variant: "warning" },
+        )
+        if (!garder) {
+          toast({ title: "Correction non enregistrée", description: "Rien n’a été modifié." })
+          return null
+        }
+        return modifier("garder")
+      }
       const res = modification
-        ? await envoyerAvecReclassement((reclasserTransformes) => fetch(`/api/arbres/recoltes/${editingRecolte.id}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            // En modification la parcelle est envoyée telle quelle (vide = retirée).
-            body: JSON.stringify(avecVersionLigne({ ...corps, parcelleId: newRecolte.parcelleId || null, ...(reclasserTransformes ? { reclasserTransformes } : {}) }, editingRecolte)),
-          }))
+        ? await modifierEnDemandantLeNumero()
         : await fetch("/api/arbres/recoltes", {
             method: "POST",
             headers: { "Content-Type": "application/json" },

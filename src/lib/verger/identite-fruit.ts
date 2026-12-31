@@ -7,6 +7,8 @@
  * des Gala (revue du 2026-12-31). Un lot d'avant ce suivi n'a rien de noté : il
  * se lit encore sur l'arbre. Module pur.
  */
+import { normalizeReferentielKey } from '@/lib/normalize'
+
 export interface IdentiteFruit { espece: string | null; variete: string | null }
 
 export function identiteFruit(
@@ -25,6 +27,7 @@ export function ecartIdentiteFruit(
 ): { etiquette: IdentiteFruit; arbre: IdentiteFruit } | null {
   if (!recolte.especeSnapshot && !recolte.varieteSnapshot) return null
   const etiquette = identiteFruit(recolte, cible), arbre = { espece: cible.espece ?? null, variete: cible.variete ?? null }
-  const pareil = (a: string | null, b: string | null) => (a ?? '').trim().toLocaleLowerCase('fr') === (b ?? '').trim().toLocaleLowerCase('fr')
+  // Casse, accents et espaces ne font pas un écart : « Pecher » et « Pêcher » sont le même fruit.
+  const pareil = (a: string | null, b: string | null) => normalizeReferentielKey(a ?? '') === normalizeReferentielKey(b ?? '')
   return pareil(etiquette.espece, arbre.espece) && pareil(etiquette.variete, arbre.variete) ? null : { etiquette, arbre }
 }

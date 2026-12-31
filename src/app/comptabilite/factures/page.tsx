@@ -113,6 +113,8 @@ function identiteFiche(c: ClientFiche): string {
 }
 
 interface FactureEmise {
+  /** Jour de la livraison ou de la vente, quand il diffère de la date de la pièce. */
+  dateLivraison?: string | null
   id: number
   numero: string
   type: string
@@ -183,6 +185,9 @@ export default function FacturesPage() {
   const [facturesEmises, setFacturesEmises] = React.useState<FactureEmise[]>([])
 
   // État formulaire facture
+  // Retour en stock d'une facture : sa date se demande. Daté du jour de la saisie,
+  // le retour interdisait de refaire à sa vraie date une vente saisie par erreur.
+  const [retourFacture, setRetourFacture] = React.useState<{ id: number; date: string } | null>(null)
   const [factureData, setFactureData] = React.useState({
     // QA cmsqln4om — ce champ affichait un numéro TIRÉ AU HASARD, différent à
     // chaque rechargement, jamais envoyé au serveur et jamais retenu. Le numéro
@@ -1096,13 +1101,24 @@ export default function FacturesPage() {
                             {f.type !== 'avoir' && f.montantRegle != null && <p className="mt-1 text-xs text-muted-foreground">Versements : {formatPiece(f.montantRegle, f.emetteurSnapshot, f.date)}</p>}
                           </TableCell>
                           <TableCell className="text-right">
-                            {peutEcrire && !!f.mouvementsStock?.length && (f.mouvementsStock.filter((m) => m.quantite < 0).length === f.mouvementsStock.filter((m) => m.quantite > 0).length ? <span className="block text-xs text-muted-foreground">Stock retourné</span> : <Button size="sm" variant="outline" onClick={async () => {
-                              if (!await confirmDialog('Toutes les quantités liées à cette facture seront remises en stock. Confirmez leur retour physique. La facture reste inchangée : émettez un avoir si un remboursement est dû.', { title: 'Retour en stock de la facture ?' })) return
-                              const r = await fetch(`/api/comptabilite/factures/${f.id}/stock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'retourner' }) })
-                              const j = await r.json()
-                              if (!r.ok) { toast({ variant: 'destructive', title: 'Retour impossible', description: j.error }); return }
-                              toast({ title: 'Quantités remises en stock' }); fetchFacturesEmises()
-                            }}>Retour en stock</Button>)}
+                            {peutEcrire && !!f.mouvementsStock?.length && (f.mouvementsStock.filter((m) => m.quantite < 0).length === f.mouvementsStock.filter((m) => m.quantite > 0).length ? <span className="block text-xs text-muted-foreground">Stock retourné</span> : retourFacture?.id === f.id ? (
+                              <form className="ml-auto flex max-w-xs flex-col items-end gap-1 text-right" onSubmit={async (e) => {
+                                e.preventDefault()
+                                const r = await fetch(`/api/comptabilite/factures/${f.id}/stock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'retourner', dateRetour: retourFacture.date }) })
+                                const j = await r.json().catch(() => null)
+                                if (!r.ok) { toast({ variant: 'destructive', title: 'Retour impossible', description: j?.error }); return }
+                                setRetourFacture(null)
+                                toast({ title: 'Quantités remises en stock' }); fetchFacturesEmises()
+                              }}>
+                                <Label htmlFor={`retour-facture-${f.id}`} className="text-xs">Revenu en stock le</Label>
+                                <Input id={`retour-facture-${f.id}`} type="date" required className="h-8 w-40" min={dateIsoFacture(f.dateLivraison ?? f.date)} max={dateIsoFacture(new Date())} value={retourFacture.date} onChange={(e) => setRetourFacture({ id: f.id, date: e.target.value })} />
+                                <p className="text-xs text-muted-foreground">Toutes les quantités liées à cette facture reviennent en stock à cette date. Pour une vente saisie par erreur, indiquez le jour de la vente. La facture reste inchangée : émettez un avoir si un remboursement est dû.</p>
+                                <div className="flex gap-1">
+                                  <Button size="sm" type="submit">Remettre en stock</Button>
+                                  <Button size="sm" type="button" variant="ghost" onClick={() => setRetourFacture(null)}>Annuler</Button>
+                                </div>
+                              </form>
+                            ) : <Button size="sm" variant="outline" onClick={() => setRetourFacture({ id: f.id, date: dateIsoFacture(new Date()) })}>Retour en stock</Button>)}
                             <div className="flex flex-wrap items-center justify-end gap-1">
                               {['emise', 'payee'].includes(f.statut) && <EnvoyerDocument type="facture" id={f.id} numero={f.numero} />}
                               {f.type !== 'avoir' && ['emise', 'payee'].includes(f.statut) && <ReglementsDialog type="Facture" id={f.id} onChange={relireApresReglement} />}

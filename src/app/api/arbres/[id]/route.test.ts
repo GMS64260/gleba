@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   lotArbresFindMany: vi.fn(),
   recolteFindMany: vi.fn(),
   recolteFindFirst: vi.fn(async () => null as unknown),
+  recolteUpdateMany: vi.fn<(requete: unknown) => Promise<{ count: number }>>(async () => ({ count: 0 })),
   boisFindMany: vi.fn(),
   interventionFindMany: vi.fn(),
   txVenteDeleteMany: vi.fn(),
@@ -50,7 +51,7 @@ vi.mock("@/lib/prisma", () => ({
         $queryRaw: mocks.txQueryRaw,
         depenseManuelle: { deleteMany: mocks.txDepenseDeleteMany, findFirst: mocks.txDepenseFindFirst },
         mouvementStockCommercial: { count: mocks.stockCommercialCount },
-        recolteArbre: { findMany: mocks.recolteFindMany, findFirst: mocks.recolteFindFirst },
+        recolteArbre: { findMany: mocks.recolteFindMany, findFirst: mocks.recolteFindFirst, updateMany: mocks.recolteUpdateMany },
         venteManuelle: { deleteMany: mocks.txVenteDeleteMany },
         productionBois: { findMany: mocks.boisFindMany, update: mocks.txBoisUpdate, findFirst: mocks.txBoisFindFirst },
         greffe: { count: mocks.txGreffeCount, findFirst: mocks.txGreffeFindFirst },
@@ -686,6 +687,23 @@ describe("PUT et DELETE /api/arbres/[id] — revue du 2026-12-31", () => {
     mocks.txArbreDelete.mockResolvedValue({ id: 42 })
   })
   afterAll(sansTrace)
+
+  // CAISSE : les récoltes d'avant le suivi de l'identité gardent ce que la fiche disait.
+  it("variété corrigée : les anciennes récoltes de l'arbre sont figées sur l'ancienne fiche", async () => {
+    mocks.arbreFindUnique.mockResolvedValue({ id: 42, userId: "user-1", nom: "Pommier", espece: "Pommier", variete: "Golden", datePlantation: null, dateSuppression: null })
+    mocks.arbreUpdate.mockResolvedValue({ id: 42, nom: "Pommier", espece: "Pommier", variete: "Gala" })
+    expect((await PUT(request({ variete: "Gala" }) as never, params)).status).toBe(200)
+    expect(mocks.recolteUpdateMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", arbreId: 42, especeSnapshot: null, varieteSnapshot: null },
+      data: { especeSnapshot: "Pommier", varieteSnapshot: "Golden" },
+    })
+  })
+
+  it("sans changement d'espèce ni de variété, aucune récolte n'est touchée", async () => {
+    mocks.arbreUpdate.mockResolvedValue({ id: 42, nom: "Pommier du haut", espece: "Pommier" })
+    expect((await PUT(request({ nom: "Pommier du haut" }) as never, params)).status).toBe(200)
+    expect(mocks.recolteUpdateMany).not.toHaveBeenCalled()
+  })
 
   it("refuse la plantation repoussée après une production de bois (PLANT)", async () => {
     mocks.txBoisFindFirst.mockResolvedValue({ date: new Date("2026-03-01T00:00:00Z"), arbre: { id: 42, nom: "Pommier" }, lotArbres: null })

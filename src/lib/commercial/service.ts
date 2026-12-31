@@ -233,6 +233,7 @@ export async function agirSurDocument(userId: string, id: string, action: string
       await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     }
     if (action === 'retourner') {
+      const avantRetour = new Date()
       await retournerStockCommercial(tx, userId, { documentId: d.id })
       // Retour d'un autre jour qu'aujourd'hui (bon saisi par erreur, marchandise
       // revenue la semaine passée) : ses mouvements portent ce jour-là. Daté du
@@ -242,7 +243,7 @@ export async function agirSurDocument(userId: string, id: string, action: string
       if (jourRetour && jourRetour !== aujourdhui) {
         if (jourRetour > aujourdhui) throw new ErreurCommerciale('Indiquez la date réelle du retour, aujourd’hui ou avant', 400)
         if (d.dateLivraison && jourRetour < dateIsoFacture(d.dateLivraison)) throw new ErreurCommerciale(`Ce bon a été livré le ${formatJourPiece(d.dateLivraison)} : son retour ne peut pas le précéder.`, 400)
-        await tx.mouvementStockCommercial.updateMany({ where: { userId, documentId: d.id, origineRetourId: { not: null } }, data: { date: dateCivile(jourRetour) } })
+        await tx.mouvementStockCommercial.updateMany({ where: { userId, documentId: d.id, origineRetourId: { not: null }, createdAt: { gte: avantRetour } }, data: { date: dateCivile(jourRetour) } })
       }
     }
     if (action === 'livrer' && sertUnAutreClient(d)) {

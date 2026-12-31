@@ -27,6 +27,7 @@ import { requireAuthApi } from "@/lib/auth-utils"
 import { doitInfererParcelle, trouverParcelleGpsProche } from "@/lib/parcelle-gps-utils"
 import { messageErreurCoordonnees } from "@/lib/geolocation"
 import { normaliserLibelle } from "@/lib/libelle-libre"
+import { figerIdentiteDesRecoltes } from "@/lib/verger/identite-fruit.server"
 import { resoudreEspeceArbre } from "@/lib/verger/espece-arbre"
 import { contexteAConserver, noteArbreSupprime, preserverTracesPhytoArbre } from "@/lib/verger/preserver-traces-phyto"
 import { normaliserDateApi } from "@/lib/validations/date-api"
@@ -336,6 +337,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
       },
     })
 
+      // Espèce ou variété corrigée : les anciennes récoltes de l'arbre gardent ce que sa fiche disait.
+      await figerIdentiteDesRecoltes(tx, session!.user.id, { arbreId }, avant, arbre)
       if (empreinteAchat(avant) !== empreinteAchat(arbre)) await createDepenseFromAchatArbre(session!.user.id, arbre, tx)
       // Seule une saisie qui touche au repère, à la parcelle ou à l'état fait relire la place.
       const placeEnJeu = [body.rang, body.place, body.parcelleGeoId, body.etat].some((v) => v !== undefined)

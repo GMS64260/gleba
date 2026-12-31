@@ -105,6 +105,21 @@ function TachesContent() {
   }
   const [actionValue, setActionValue] = React.useState("")
   const [actionLoading, setActionLoading] = React.useState(false)
+  // Une écriture à la fois. Entrée appelle ces fonctions sans passer par le
+  // bouton, que `actionLoading` grise ; et l'état n'est lu qu'au rendu suivant.
+  // Pressée deux fois avant la première réponse, la touche enregistrait deux
+  // récoltes de 2,5 kg sous deux clés (fiche du 2026-12-31).
+  const ecritureEnCours = React.useRef(false)
+  const commencerEcriture = () => {
+    if (ecritureEnCours.current) return false
+    ecritureEnCours.current = true
+    setActionLoading(true)
+    return true
+  }
+  const finirEcriture = () => {
+    ecritureEnCours.current = false
+    setActionLoading(false)
+  }
 
   // TICKET cmsoeqjmv — le dashboard peut pointer ici avec ?year= (saison
   // choisie) : la semaine s'ancre alors dans cette année, même règle que
@@ -196,7 +211,7 @@ function TachesContent() {
         return
       }
 
-      setActionLoading(true)
+      if (!commencerEcriture()) return
       let recolteCreee = false
       let creee: unknown = null
       try {
@@ -255,7 +270,7 @@ function TachesContent() {
         // Un seul message tient à l'écran : la confirmation effaçait aussitôt
         // le délai avant récolte, qui passe donc en dernier.
         if (recolteCreee) signalerAvertissementsRecolte(creee, toast)
-        setActionLoading(false)
+        finirEcriture()
       }
   }
 
@@ -266,7 +281,7 @@ function TachesContent() {
     // par un PUIS se voyait refuser l'annulation (récolte vendue), et les lots
     // en stock étaient perdus sous un message « Annulation refusée ».
   const annulerRecolte = async (cultureId: number) => {
-      setActionLoading(true)
+      if (!commencerEcriture()) return
       try {
         const res = await fetch(`/api/cultures/${cultureId}/annuler-recolte`, { method: "POST" })
         if (!res.ok) {
@@ -285,7 +300,7 @@ function TachesContent() {
           description: e instanceof Error ? e.message : "Erreur",
         })
       } finally {
-        setActionLoading(false)
+        finirEcriture()
       }
   }
 
@@ -364,7 +379,7 @@ function TachesContent() {
       toast({ variant: "destructive", title: "Choisissez une date" })
       return
     }
-    setActionLoading(true)
+    if (!commencerEcriture()) return
     try {
       const res = await fetch(`/api/cultures/${pendingAction.cultureId}/reporter`, {
         method: "POST",
@@ -395,7 +410,7 @@ function TachesContent() {
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de reporter l'échéance" })
     } finally {
-      setActionLoading(false)
+      finirEcriture()
     }
   }
 
@@ -403,7 +418,7 @@ function TachesContent() {
   // Avec la quantité versée, le bilan retranche ces litres et la planche peut
   // rester à arroser ; sans, l'arrosage compte comme complet (ticket QA cmv3japsf).
   const marquerIrrigation = async (arrosage: ArrosageDuJour, litres: number | null, notes: string | null) => {
-    setActionLoading(true)
+    if (!commencerEcriture()) return
     try {
       const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "taches")
       if (!resultat.ok) {
@@ -443,7 +458,7 @@ function TachesContent() {
         description: e instanceof Error && e.message ? e.message : "Impossible de noter l'arrosage",
       })
     } finally {
-      setActionLoading(false)
+      finirEcriture()
     }
   }
 

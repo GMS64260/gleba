@@ -105,17 +105,21 @@ describe("ligneJugeeBio : quelles lignes d'une facture comptent pour la mention"
     expect(ligneJugeeBio({ statutBio: "AB", unite: "forfait" })).toBe(true)
   })
 
-  it("compte des poires saisies à la main au kilo, pas des frais de port ni une prestation", () => {
+  it("compte des poires saisies à la main, même laissées à « unité » ; pas un port ni une prestation au forfait", () => {
     expect(ligneJugeeBio({ statutBio: null, unite: "kg" })).toBe(true)
     expect(ligneJugeeBio({ statutBio: null, unite: "pièce" })).toBe(true)
-    expect(ligneJugeeBio({ statutBio: null, unite: "unité" })).toBe(false)
+    // « unité » est l'unité par défaut du formulaire : un produit tapé à la main la garde.
+    expect(ligneJugeeBio({ statutBio: null, unite: "unité" })).toBe(true)
+    expect(ligneJugeeBio({})).toBe(true)
     expect(ligneJugeeBio({ statutBio: null, unite: "forfait" })).toBe(false)
     expect(ligneJugeeBio({ statutBio: null, unite: "Heure" })).toBe(false)
-    expect(ligneJugeeBio({})).toBe(false)
+    // Les bons laissent l'unité en saisie libre : le pluriel est la même prestation.
+    expect(ligneJugeeBio({ statutBio: null, unite: " heures " })).toBe(false)
+    expect(ligneJugeeBio({ statutBio: null, unite: "jours" })).toBe(false)
   })
 
-  it("des pommes AB et des poires au kilo sans statut : la facture n'est pas « bio »", () => {
-    const lignes = [{ statutBio: "AB", articleStockType: "fruit", unite: "kg" }, { statutBio: null, unite: "kg" }, { statutBio: null, unite: "forfait" }]
+  it("des pommes AB et des poires sans statut, à « unité » : la facture n'est pas « bio »", () => {
+    const lignes = [{ statutBio: "AB", articleStockType: "fruit", unite: "kg" }, { statutBio: null, unite: "unité" }, { statutBio: null, unite: "forfait" }]
     expect(mentionABFacture(lignes.filter(ligneJugeeBio).map((l) => l.statutBio))).toMatchObject({ mode: "mixte", nbAb: 1, nbAutre: 1, total: 2 })
   })
 })

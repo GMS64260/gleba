@@ -3,6 +3,7 @@ import { MESSAGE_AMM_INVALIDE, numAMMValide } from '@/lib/tracabilite/amm'
 import { isValidSiret } from '@/lib/siret'
 import { UTILISATIONS_SEMENCES } from '@/lib/tracabilite/utilisation-semences'
 import { NATURES_PRODUIT_DECLAREES } from '@/lib/phyto/delai-avant-recolte'
+import { dateReelle } from './jour-reel'
 
 /**
  * Les formulaires HTML envoient TOUJOURS des chaînes (`<input type="number">`
@@ -40,7 +41,7 @@ const heureInput = () =>
   ).optional()
 
 export const createInterventionSchema = z.object({
-  date: z.coerce.date(),
+  date: dateReelle(),
   type: z.string().min(1, 'Type requis'),
   cultureId: z.preprocess(coerceNum, z.number().int().nullable()).optional(),
   plancheId: z.string().nullable().optional(),
@@ -50,7 +51,7 @@ export const createInterventionSchema = z.object({
   nbPersonnes: z.preprocess(coerceNum, z.number().int().min(1).nullable()).optional().transform((v) => v ?? 1),
   coutMainOeuvre: numInput(),
   coutTotal: numInput(),
-  datePrevue: z.coerce.date().nullable().optional(),
+  datePrevue: dateReelle().nullable().optional(),
   fait: z.boolean().optional().default(true),
   // Phyto
   produitPhyto: z.string().max(200).nullable().optional(),
@@ -90,7 +91,7 @@ export const createInterventionSchema = z.object({
   hygrometriePct: z.preprocess(coerceNum, z.number().int().min(0).max(100).nullable()).optional(),
   operateurId: z.string().nullable().optional(),
   certiphytoNum: z.string().max(50).nullable().optional(),
-  certiphytoValidite: z.coerce.date().nullable().optional(),
+  certiphytoValidite: dateReelle().nullable().optional(),
   justification: z.string().max(2000).nullable().optional(),
   observationLieeId: z.preprocess(coerceNum, z.number().int().nullable()).optional(),
   // Arrêté du 24 décembre 2025 relatif aux registres d'utilisation des

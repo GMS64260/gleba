@@ -89,6 +89,33 @@ export default function EditRecoltePage() {
     },
   })
 
+  // La fiche telle que le serveur la rend : au chargement, et de nouveau quand
+  // une suppression est refusée parce qu'elle a changé ailleurs.
+  const montrer = React.useCallback((data: Parameters<typeof vueRecolte>[0] & Record<string, any>) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    versionFiche.retenir(data)
+    setRecolteInfo({
+      especeId: data.especeId,
+      especeNom: data.espece?.nom ?? data.especeId,
+      cultureId: data.cultureId,
+      quantite: data.stockDisponibleCommercial ?? data.quantite ?? 0,
+      unite:
+        typeof data.unite === "string" && (UNITES_QUANTITE as readonly string[]).includes(data.unite)
+          ? (data.unite as UniteQuantite)
+          : "kg",
+      vue: vueRecolte(data),
+      vendue: data.statut === "vendu",
+    })
+    form.reset({
+      // Jour civil de la date stockée (minuit UTC = jour saisi). La lecture
+      // locale la faisait reculer d'un jour à l'ouest d'UTC (Antilles,
+      // Guyane) : enregistrer la fiche sans y toucher redatait la récolte.
+      date: jourCivilStocke(data.date) ?? format(new Date(), "yyyy-MM-dd"),
+      quantite: data.quantite || 0,
+      datePeremption: jourCivilStocke(data.datePeremption) ?? "",
+      notes: data.notes || null,
+    })
+  }, [form, versionFiche])
+
   // Charger les données
   React.useEffect(() => {
     fetch(`/api/recoltes/${recolteId}`)
@@ -97,28 +124,7 @@ export default function EditRecoltePage() {
         return res.json()
       })
       .then((data) => {
-        versionFiche.retenir(data)
-        setRecolteInfo({
-          especeId: data.especeId,
-          especeNom: data.espece?.nom ?? data.especeId,
-          cultureId: data.cultureId,
-          quantite: data.stockDisponibleCommercial ?? data.quantite ?? 0,
-          unite:
-            typeof data.unite === "string" && (UNITES_QUANTITE as readonly string[]).includes(data.unite)
-              ? (data.unite as UniteQuantite)
-              : "kg",
-          vue: vueRecolte(data),
-          vendue: data.statut === "vendu",
-        })
-        form.reset({
-          // Jour civil de la date stockée (minuit UTC = jour saisi). La lecture
-          // locale la faisait reculer d'un jour à l'ouest d'UTC (Antilles,
-          // Guyane) : enregistrer la fiche sans y toucher redatait la récolte.
-          date: jourCivilStocke(data.date) ?? format(new Date(), "yyyy-MM-dd"),
-          quantite: data.quantite || 0,
-          datePeremption: jourCivilStocke(data.datePeremption) ?? "",
-          notes: data.notes || null,
-        })
+        montrer(data)
         setIsLoading(false)
       })
       .catch((error) => {
@@ -129,7 +135,7 @@ export default function EditRecoltePage() {
         })
         router.push("/maraichage/recoltes")
       })
-  }, [recolteId, form, router, toast, versionFiche])
+  }, [recolteId, montrer, router, toast])
 
   const onSubmit = async (data: RecolteFormData, event?: React.BaseSyntheticEvent) => {
     // QA cmv2r0qua — filet FormData, comme la saisie : la date visible dans le
@@ -210,6 +216,23 @@ export default function EditRecoltePage() {
         method: "DELETE",
       })
 
+      if (response.status === 409) {
+        // Corrigée ou vendue ailleurs depuis l'ouverture de la fiche : elle est
+        // relue ici, sans quoi chaque nouvel essai repartait de l'ancienne
+        // empreinte et butait sur le même refus.
+        const refus = await response.json().catch(() => null)
+        const relue = await fetch(`/api/recoltes/${recolteId}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+        if (relue) montrer(relue)
+        toast({
+          variant: "destructive",
+          title: "Suppression refusée",
+          description: relue
+            ? "Cette récolte a changé depuis l’ouverture de sa fiche : rien n’a été supprimé. La fiche vient d’être relue, vérifiez-la puis recommencez."
+            : refus?.error || "Cette récolte a changé : rechargez la page avant de recommencer.",
+          duration: 15_000,
+        })
+        return
+      }
       if (!response.ok) {
         const error = await response.json().catch(() => null)
         throw new Error(error?.error || "Erreur lors de la suppression")

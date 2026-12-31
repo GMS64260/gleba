@@ -17,6 +17,7 @@ import { avecCloture } from '@/lib/comptabilite/avec-cloture'
 import prisma from '@/lib/prisma'
 import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
 import { chargerTauxEcritsFruits } from '@/lib/comptabilite/tva-vente'
+import { identiteFruit } from '@/lib/verger/identite-fruit'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type FecInputDepense, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
 import { ecrituresBiens } from '@/lib/comptabilite/ecritures-biens'
@@ -289,7 +290,7 @@ async function exporterFec(request: NextRequest) {
     const tauxTVA = tauxDeLaSource('recolte_arbre', r.id, tauxEcritsFruits.get(r.id) ?? tauxReduitAlimentaire(exploitation?.territoire))
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     const origine = r.arbre ?? r.lotArbres
-    const desc = `Vente fruits — ${origine?.espece || origine?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
+    const desc = `Vente fruits — ${identiteFruit(r, origine ?? {}).espece || origine?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
     ventesIn.push({
       id: 2_000_000 + r.id,
       date: r.dateVente ?? r.date,

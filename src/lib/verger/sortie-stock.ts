@@ -5,6 +5,7 @@ import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { normaliserStock, plafonnerStock, quantiteCanonique, retirerDuStock, stockCouvre } from '@/lib/stocks/milliemes'
 import { restituerAuLot } from '@/lib/stocks/milliemes-sql'
 import { quantiteBois } from '@/lib/commercial/stock-types'
+import { manqueALaDate, quandLeLotManque } from '@/lib/commercial/solde-date'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { dateRecolteApi } from './creation-recolte'
@@ -141,6 +142,14 @@ export async function sortirReliquatVerger(tx: Prisma.TransactionClient, userId:
   const date = dateRecolteApi(saisie.date, 'date', new Date())!
   if (dateIsoFacture(date) < dateIsoFacture(lot.date) || dateIsoFacture(date) > dateIsoFacture(new Date())) {
     throw new ErreurVerger('La sortie doit être datée entre la production et aujourd’hui.', 400, 'date')
+  }
+  // Sortie antidatée : le lot devait la couvrir à sa date et depuis, pas seulement aujourd'hui.
+  const manque = await manqueALaDate(tx, userId, type, lot.id, disponible, quantite, date)
+  if (manque) {
+    throw new ErreurVerger(
+      `Ce lot n’avait que ${formatNombre(Math.max(0, manque.quantite), 3)} ${q.unite} ${quandLeLotManque(manque, date)} : son stock d’aujourd’hui lui est revenu ensuite, par un retour ou une correction. Datez cette sortie du jour de ce retour, ou d’après.`,
+      409, 'date',
+    )
   }
   const blocage = nature === 'perte' ? null : await refusSortieBloquee(tx, userId, type, lot.id, date)
   if (blocage) throw new ErreurVerger(blocage, 409)

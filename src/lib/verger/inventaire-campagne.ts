@@ -243,7 +243,8 @@ const DE_LA_CAMPAGNE = (campagneId: number) => ({ ligneCampagne: { campagneId } 
  * perdue : le jour le plus porté par les fiches en tient lieu.
  *
  * - Fiches à l'ancienne date : rien ne s'écrit sans réponse, `suivre` les
- *   redate, `garder` les laisse. La question les nomme.
+ *   redate, `garder` les laisse. La question les nomme, et dit si l'une d'elles
+ *   a une récolte avant la nouvelle date.
  * - Une fiche ne se redate pas après une de ses récoltes, de ses greffes, ni
  *   après son retrait. Quand l'ancienne date est connue, la campagne ne passe
  *   pas non plus après la récolte d'une fiche plantée avec elle, quel que soit
@@ -274,9 +275,19 @@ export async function accorderFichesALaPlantation(tx: Tx, userId: string, campag
   if (choix === 'garder') return
   if (choix !== 'suivre') {
     const noms = [...lots, ...arbres].map((f) => f.nom)
+    // Étape rouverte : rien ne prouve que ces fiches ont été plantées avec la
+    // campagne, une de leurs récoltes avant la nouvelle date n'est donc pas un
+    // refus. Mais la question la nomme : la personne décide en le sachant.
+    const recolte = connu ? null : await tx.recolteArbre.findFirst({
+      where: { userId, date: { lt: new Date(`${jour}T00:00:00.000Z`) }, OR: [{ arbreId: { in: arbres.map((a) => a.id) } }, { lotArbresId: { in: lots.map((l) => l.id) } }] },
+      orderBy: { date: 'asc' }, select: { date: true, arbre: { select: { nom: true } }, lotArbres: { select: { nom: true } } },
+    })
+    const recolteAvant = recolte ? { nom: recolte.arbre?.nom ?? recolte.lotArbres?.nom ?? 'une fiche', date: jourCivilStocke(recolte.date) } : null
     throw new ErreurVerger(
-      `${nombre} fiche${nombre > 1 ? 's' : ''} de cette campagne porte${nombre > 1 ? 'nt' : ''} la date de plantation du ${formatJourPiece(reference)}. Rien n’est enregistré : indiquez si ${nombre > 1 ? 'elles suivent' : 'elle suit'} la nouvelle date ou garde${nombre > 1 ? 'nt' : ''} la ${nombre > 1 ? 'leur' : 'sienne'}.`,
-      409, 'datePlantation', 'FICHES_LIEES', { fichesLiees: nombre, datesFichesLiees: [reference], nomsFichesLiees: noms.slice(0, NOMS_FICHES_LIEES) },
+      `${nombre} fiche${nombre > 1 ? 's' : ''} de cette campagne porte${nombre > 1 ? 'nt' : ''} la date de plantation du ${formatJourPiece(reference)}. Rien n’est enregistré : indiquez si ${nombre > 1 ? 'elles suivent' : 'elle suit'} la nouvelle date ou garde${nombre > 1 ? 'nt' : ''} la ${nombre > 1 ? 'leur' : 'sienne'}.`
+        + (recolteAvant ? ` Attention : « ${recolteAvant.nom} » a déjà une récolte du ${formatJourPiece(recolte!.date)}, avant cette nouvelle date.` : ''),
+      409, 'datePlantation', 'FICHES_LIEES',
+      { fichesLiees: nombre, datesFichesLiees: [reference], nomsFichesLiees: noms.slice(0, NOMS_FICHES_LIEES), ...(recolteAvant ? { recolteAvant } : {}) },
     )
   }
   // Une fiche retirée ou un lot clos avant la nouvelle date ne peut pas y avoir été planté.

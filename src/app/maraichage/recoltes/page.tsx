@@ -3,7 +3,8 @@
 import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
 import { LIBELLES_SORTIE_A_PART, sortiesAPart } from "@/lib/recolte/sorties-a-part"
 import { refusVenteBloquee, repereBlocage, type BlocageActif } from "@/lib/blocage/blocage"
-import { devisePieceAffichage, formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
+import { devisePieceAffichage, formatMontantPiece, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
+import { lignesRevenus, totauxRevenus } from "@/components/verger/SuiviVenteCommerciale"
 import { listeVide } from "@/lib/elevage/liste-non-chargee"
 import { useDevise } from "@/hooks/use-devise"
 import { lectureRatee } from "@/hooks/use-listes-de-choix"
@@ -63,6 +64,7 @@ import { getAvailableYears } from "@/components/year-selector"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { refusVentePeremption } from "@/lib/recolte/peremption"
 import { symboleDevise, formatMontantDevise } from "@/lib/format-utils"
+import type { Devise } from "@/lib/territoires"
 import { formatPrixUnitaire } from "@/lib/comptabilite/prix-unitaire"
 import {
   libelleCourtValorisation,
@@ -88,7 +90,7 @@ import {
   type FicheAChoisir,
 } from "@/lib/comptabilite/rattachement-client"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
-import { avecEtatVu, vueRecolte } from "@/lib/api/etat-vu"
+import { avecEtatVu, CODE_FICHE_CHANGEE, vueRecolte, vueVente } from "@/lib/api/etat-vu"
 
 /** Unité d'une ligne de récolte ; null = kg (lignes antérieures au 2026-08-20). */
 const uniteRecolte = (unite: string | null | undefined): UniteQuantite =>
@@ -111,6 +113,10 @@ const MOTIFS_SORTIE: Record<MotifSortie, { libelle: string; fait: string; badge:
 }
 
 interface RecolteWithRelations extends PieceAvecDevise {
+  /** Avoirs émis sur la facture de cette vente, pour sa part : son chiffre d'affaires en est net. */
+  avoirsTTC?: number
+  /** Version de la fiche : toute correction la change. */
+  version?: number
   id: number
   especeId: string
   cultureId: number
@@ -346,7 +352,11 @@ export default function RecoltesPage() {
     )
   const stockParUnite = ventiler(stockRecoltes)
   const venduParUnite = ventiler(venduRecoltes)
-  const totalVentes = venduRecoltes.reduce((sum, r) => sum + (r.prixTotal || 0), 0)
+  // Chiffre d'affaires par devise, net des avoirs. Une vente à la devise inconnue
+  // se signale à part : elle ne masque plus le total des autres.
+  const revenusVentes = devise === null ? null : totauxRevenus(
+    venduRecoltes.map((r) => ({ montant: (r.prixTotal || 0) - (r.avoirsTTC || 0), devise: devisePieceAffichage(r, devise) })), [], devise)
+  const avoirsVentes = venduRecoltes.reduce((sum, r) => sum + (r.avoirsTTC || 0), 0)
   // Ticket cmvnvaal2 — la valeur d'un lot vient du serveur (`valoriserLot`),
   // jamais de `quantité × Espece.prixKg` : ce prix de catalogue est en €/kg
   // (dahlia à 30) et faisait valoir 30 € à une tige. Même règle et même
@@ -497,11 +507,24 @@ export default function RecoltesPage() {
         fetchData()
       } else {
         const payload = await res.json().catch(() => null)
+        // Fiche client renommée pendant la saisie : rien n'est vendu. La liste des
+        // clients est relue, le champ prend le nom du moment, et la vente se valide à nouveau.
+        const renomme = payload?.code === "CLIENT_CHANGE" && typeof payload.clientNomActuel === "string"
         toast({
           variant: "destructive",
-          title: "Erreur",
+          title: renomme ? "Client renommé" : "Erreur",
           description: payload?.error || "La vente n'a pas pu être enregistrée",
+          ...(renomme ? { duration: 15_000 } : {}),
         })
+        if (renomme) {
+          // La fiche prend son nom du moment ici même : si la relecture échoue,
+          // le champ ne doit pas porter un nom qu'aucune fiche de la liste ne
+          // porte, la vente partirait alors sans fiche (ni SIRET, ni adresse,
+          // ni exonération). Fiche absente de la liste : le champ se vide.
+          setClients((liste) => liste.map((c) => (c.id === client?.id ? { ...c, nom: payload.clientNomActuel } : c)))
+          setVenteData((v) => ({ ...v, client: client ? payload.clientNomActuel : "" }))
+          void fetchData()
+        }
       }
     } catch {
       toast({ title: "Erreur", variant: "destructive" })
@@ -565,17 +588,23 @@ export default function RecoltesPage() {
 
   // Une vente saisie par erreur s'annule ici, comme au verger ; facturée, elle se corrige par un avoir.
   const handleAnnulerVente = async (recolte: RecolteWithRelations) => {
-    if (!(await confirmDialog("Annuler cette vente ? Le lot revient en stock et sa recette est retirée de la comptabilité.", { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
+    // La question peut rester ouverte : la réponse vaut pour la vente affichée ici,
+    // pas pour celle qu'un autre poste aurait refaite entre-temps.
+    const vu = vueVente({ statut: recolte.statut, version: recolte.version, clientId: recolte.clientId, clientNom: recolte.clientNom, dateVente: recolte.dateVente, montant: recolte.prixTotal, factureId: recolte.factureId })
+    const quoi = `la vente de ${formatQuantite(recolte.quantite, uniteRecolte(recolte.unite))} de ${nomEspece({ id: recolte.especeId, nom: recolte.espece?.nom })}${recolte.clientNom ? ` à ${recolte.clientNom}` : ""}${recolte.dateVente ? `, du ${format(jourLocal(jourCivilStocke(recolte.dateVente) ?? recolte.dateVente), "dd/MM/yyyy", { locale: fr })}` : ""}`
+    if (!(await confirmDialog(`Annuler ${quoi} ? Le lot revient en stock et sa recette est retirée de la comptabilité.`, { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
     try {
       const res = await fetch(`/api/recoltes/${recolte.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         // Rien de la vente ne reste sur le lot : son prix servait ensuite à valoriser le stock.
-        body: JSON.stringify({ statut: "en_stock", prixKg: null, prixTotal: null, dateVente: null, clientId: null, clientNom: null }),
+        body: JSON.stringify({ statut: "en_stock", prixKg: null, prixTotal: null, dateVente: null, clientId: null, clientNom: null, vu }),
       })
       if (!res.ok) {
         const payload = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Annulation refusée", description: payload?.error || "La vente n’a pas pu être annulée." })
+        toast({ variant: "destructive", title: "Annulation refusée", description: payload?.error || "La vente n’a pas pu être annulée.", ...(payload?.code === CODE_FICHE_CHANGEE ? { duration: 15_000 } : {}) })
+        // Vente refaite ailleurs : la liste montre celle du moment avant toute nouvelle question.
+        if (payload?.code === CODE_FICHE_CHANGEE) fetchData()
         return
       }
       toast({ title: "Vente annulée", description: "Le lot est revenu en stock." })
@@ -586,19 +615,23 @@ export default function RecoltesPage() {
   }
 
   const handleRemettreEnStock = async (recolte: RecolteWithRelations) => {
+    // Même garde que l'annulation d'une vente : remis en stock puis vendu ailleurs
+    // pendant que la question reste ouverte, le lot n'est plus celui-là.
+    const vu = vueVente({ statut: recolte.statut, version: recolte.version, clientId: recolte.clientId, clientNom: recolte.clientNom, dateVente: recolte.dateVente, montant: recolte.prixTotal, factureId: recolte.factureId })
     if (!(await confirmDialog("Remettre ce lot en stock ? La sortie sera annulée."))) return
     try {
       const res = await fetch(`/api/recoltes/${recolte.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ statut: "en_stock" }),
+        body: JSON.stringify({ statut: "en_stock", vu }),
       })
       if (res.ok) {
         toast({ title: "Lot remis en stock" })
         fetchData()
       } else {
         const payload = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: payload?.error || "Le lot n'a pas pu être remis en stock" })
+        toast({ variant: "destructive", title: "Erreur", description: payload?.error || "Le lot n'a pas pu être remis en stock", ...(payload?.code === CODE_FICHE_CHANGEE ? { duration: 15_000 } : {}) })
+        if (payload?.code === CODE_FICHE_CHANGEE) fetchData()
       }
     } catch {
       toast({ title: "Erreur", variant: "destructive" })
@@ -715,7 +748,15 @@ export default function RecoltesPage() {
                 <Euro className="h-4 w-4 text-emerald-600" />
                 <p className="text-sm text-emerald-700">CA Ventes</p>
               </div>
-              <p className="text-2xl font-bold text-emerald-800">{totalDansDeviseCourante(venduRecoltes, devise) ? formatMontant(totalVentes) : "—"}</p>
+              {revenusVentes === null ? <p className="text-2xl font-bold text-emerald-800">—</p> : (
+                <div data-testid="ca-ventes">
+                  {lignesRevenus(revenusVentes.montants, devise!).map(([monnaie, montant]) => (
+                    <p key={monnaie} className="text-2xl font-bold text-emerald-800">{formatMontantDevise(montant, monnaie as Devise)}</p>
+                  ))}
+                  {avoirsVentes > 0 && <p className="text-[11px] text-emerald-700/80">Net des avoirs émis sur ces ventes</p>}
+                  {revenusVentes.aVerifier > 0 && <p className="text-[11px] text-amber-800">{revenusVentes.aVerifier} vente(s) hors total : devise à vérifier</p>}
+                </div>
+              )}
               {historiqueTronque !== null && (
                 <p className="text-[11px] text-emerald-700/80">
                   Sur les {PLAFOND_HISTORIQUE} sorties les plus récentes ({historiqueTronque} au total) : choisissez une année pour le détail.
@@ -1002,6 +1043,7 @@ export default function RecoltesPage() {
                           </TableCell>
                           <TableCell className="text-right font-medium text-green-600">
                             {r.prixTotal ? formatMontantPiece(r.prixTotal, r, devise) : "-"}
+                            {!!r.avoirsTTC && <span className="block text-xs font-normal text-muted-foreground">dont {formatMontantPiece(r.avoirsTTC, r, devise)} d’avoir</span>}
                           </TableCell>
                           <TableCell>{r.clientNom || "-"}</TableCell>
                           <TableCell>

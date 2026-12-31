@@ -89,9 +89,11 @@ describe("PUT étape Plantation d'une campagne", () => {
     vi.setSystemTime(new Date("2026-12-01T15:00:00.000Z"))
     await put({ fait: true })
     expect(m.campagne).toMatchObject({ tauxReprise: 100, dateDernObservation: observation.date })
-    // La requête ne remonte pas au-delà de la veille du jour de plantation.
-    const where = (m.tx.observationCampagne.findMany.mock.calls.at(-1) as unknown as [{ where: { date: { gte: Date } } }])[0].where
-    expect(where.date.gte.toISOString()).toBe("2026-11-30T00:00:00.000Z")
+    // Le relevé de la veille ne parle pas de cette plantation : seul, il ne donne aucun taux.
+    m.tx.observationCampagne.findMany.mockResolvedValue([veille])
+    await put({ fait: false })
+    await put({ fait: true })
+    expect(m.campagne).toMatchObject({ tauxReprise: null, dateDernObservation: null })
   })
 
   it("rejouer un cochage sans date conserve sa date et son miroir", async () => {

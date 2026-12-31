@@ -16,6 +16,7 @@ import { momentDeCloture, ROUVERTURE_IMPOSSIBLE } from "@/lib/verger/mouvements-
 import { INCREMENT_VERSION } from "@/lib/api/version-fiche"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
+import { figerIdentiteDesRecoltes } from "@/lib/verger/identite-fruit.server"
 
 const include = { parcelleGeo: { select: { id: true, nom: true, usage: true, couches: true } } } as const
 
@@ -138,6 +139,8 @@ export async function PATCH(request: NextRequest) {
       const jour = [jourLocalISO(new Date()), ...(closLe ? [jourCivilStocke(closLe)!] : [])].sort()[0]
       await tx.mouvementLotArbres.create({ data: { userId, lotArbresId: id, date: new Date(`${jour}T00:00:00.000Z`), type: "correction", quantite: effectif - existing.effectif, effectifApres: effectif } })
     }
+    // Espèce ou variété corrigée : les anciennes récoltes du rang gardent ce que sa fiche disait.
+    await figerIdentiteDesRecoltes(tx, userId, { lotArbresId: id }, existing, { espece, variete: merged.variete?.trim() || null })
     return NextResponse.json(await tx.lotArbres.update({ where: { id, userId }, data: {
       nom: String(merged.nom).trim(), espece, effectif, parcelleGeoId,
       variete: merged.variete?.trim() || null, datePlantation, closLe,

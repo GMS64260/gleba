@@ -312,11 +312,12 @@ describe('Avoir : répartition annoncée et date', () => {
     expect(creer.disabled).toBe(false)
   })
   it('émise le soir en Martinique, la facture porte déjà le lendemain : l’avoir proposé part de cette date', async () => {
-    const demain = new Date(Date.now() + 24 * 3_600_000).toISOString()
-    factures = [{ ...facture(), date: demain }]
+    // Le navigateur affiche encore le 18 à 19 h 30. À Paris, il est déjà 0 h 30 le 19.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 18, 19, 30) })
+    factures = [{ ...facture(), date: '2026-11-18T19:30:00-04:00' }]
     await ouvrir()
     const panneau = await remplirAvoir('25')
-    expect(panneau.getByLabelText<HTMLInputElement>('Date').value).toBe(dateIsoFacture(demain))
+    expect(panneau.getByLabelText<HTMLInputElement>('Date').value).toBe('2026-11-19')
     expect(panneau.queryByRole('alert')).toBeNull()
     expect(panneau.getByRole<HTMLButtonElement>('button', { name: "Créer l'avoir" }).disabled).toBe(false)
   })
@@ -568,7 +569,15 @@ describe('Factures : actualisation des créances après mutation', () => {
     factures = [{ ...facture(), mouvementsStock: [{ quantite: -1 }] }]
     await ouvrir()
     fireEvent.click(onglet('Factures émises').getByRole('button', { name: 'Retour en stock' }))
+    // La date du retour se demande (revue du 2026-12-31) : aujourd'hui par défaut, jamais avant la vente.
+    const jour = onglet('Factures émises').getByLabelText<HTMLInputElement>('Revenu en stock le')
+    expect(jour.value).toBe(dateIsoFacture(new Date()))
+    expect(jour.min).toBe(dateIsoFacture(facture().date))
+    fireEvent.change(jour, { target: { value: dateIsoFacture(facture().date) } })
+    fireEvent.click(onglet('Factures émises').getByRole('button', { name: 'Remettre en stock' }))
     expect(await screen.findByText('Stock retourné')).toBeTruthy()
+    const envoi = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/stock') && init?.method === 'POST')!
+    expect(JSON.parse(String(envoi[1]!.body))).toEqual({ action: 'retourner', dateRetour: dateIsoFacture(facture().date) })
     await montantDu('100,00')
     expect(lecturesImpayees()).toBe(1)
     expect(lecturesEmises()).toBe(2)

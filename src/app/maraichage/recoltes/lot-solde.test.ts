@@ -9,7 +9,10 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import RecoltesPage from "./page"
 
-vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
+// Fonction stable, comme le vrai hook : le chargement de la page en dépend, une nouvelle
+// fonction à chaque rendu le relançait sans fin.
+const stables = vi.hoisted(() => ({ toast: vi.fn() }))
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: stables.toast }) }))
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 vi.mock("@/lib/global-dialog", () => ({ confirmDialog: vi.fn(async () => true) }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "acteur-fictif" } }, status: "authenticated" }) }))

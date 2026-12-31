@@ -83,15 +83,17 @@ export type MentionABFacture =
   | { mode: "conversion"; niveau: "C1" | "C2" | "C3" } // toutes en conversion homogène
   | { mode: "mixte"; nbAb: number; nbConv: number; nbConv2: number; nbConv3: number; nbAutre: number; total: number }
 
-/** Unités d'une ligne saisie à la main qui ne désignent pas une marchandise : port, prestation. */
-const UNITES_SANS_MARCHANDISE = new Set(["", "unité", "unite", "heure", "h", "forfait", "jour", "km"])
+/** Unités d'une ligne saisie à la main qui désignent une prestation ou un port, pas une marchandise. */
+const UNITES_SANS_MARCHANDISE = new Set(["heure", "heures", "h", "forfait", "forfaits", "jour", "jours", "journée", "journées", "km"])
 
 /**
- * Cette ligne de facture compte-t-elle pour la mention bio ? Une ligne liée à
- * un stock ou portant un statut, toujours. Une ligne saisie à la main sans
- * statut, si elle se vend au poids, au volume ou à la pièce : des poires
- * tapées à la main à côté de pommes AB ne sont pas des frais de port (revue du
- * 2026-12-31). Une ligne « unité », « heure » ou « forfait » ne compte pas.
+ * Cette ligne de facture compte-t-elle pour la mention bio ? Toute ligne, sauf
+ * celle saisie à la main, sans statut, dans une unité de prestation (forfait,
+ * heure, jour, km) : des frais de port au forfait ne rendent pas mixte une
+ * facture AB. Des poires tapées à la main à côté de pommes AB comptent, même
+ * laissées à « unité », l'unité que le formulaire propose par défaut : la
+ * mention bio globale ne s'imprime pas sur un produit sans statut (revue du
+ * 2026-12-31). Dans le doute, la pièce est dite mixte plutôt que bio.
  */
 export function ligneJugeeBio(ligne: { statutBio?: string | null; articleStockType?: string | null; unite?: string | null }): boolean {
   return !!(ligne.articleStockType || ligne.statutBio) || !UNITES_SANS_MARCHANDISE.has((ligne.unite ?? "").trim().toLowerCase())

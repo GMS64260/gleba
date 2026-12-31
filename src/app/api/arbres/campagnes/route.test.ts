@@ -176,7 +176,10 @@ describe("date réelle d'une campagne et fiches qui en sont nées (PLAN)", () =>
   it("étape rouverte, autre jour : la question est posée, « garder » reste permis, « suivre » pas après une récolte", async () => {
     plantee(null)
     recolte("2026-09-10")
-    expect(await (await put({ datePlantationReelle: "2026-11-05" })).json()).toMatchObject({ code: "FICHES_LIEES", fichesLiees: 3 })
+    // La question dit la récolte : « garder » se décide en le sachant.
+    expect(await (await put({ datePlantationReelle: "2026-11-05" })).json()).toMatchObject({
+      code: "FICHES_LIEES", fichesLiees: 3, recolteAvant: { nom: "Pommier 1", date: "2026-09-10" }, error: expect.stringContaining("récolte du 10/09/2026"),
+    })
     const suivre = await put({ datePlantationReelle: "2026-11-05", fichesLiees: "suivre" })
     expect(suivre.status).toBe(409)
     expect((await suivre.json()).error).toContain("10/09/2026")

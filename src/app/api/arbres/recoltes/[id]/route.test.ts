@@ -125,7 +125,8 @@ describe("PUT /api/arbres/recoltes/[id] — changement d'arbre", () => {
   it("régénère un lot automatique quand l'espèce change avec l'arbre", async () => {
     mocks.arbreFindFirst.mockResolvedValue({ id: 30, espece: "Pommier" })
 
-    await modifier({ arbreId: 30 })
+    // Lot d'avant le suivi de l'origine des numéros : la personne a répondu « renuméroter ».
+    await modifier({ arbreId: 30, numeroLotAncien: "renumeroter" })
 
     const data = mocks.recolteUpdate.mock.calls[0][0].data
     expect(data.arbreId).toBe(30)
@@ -138,7 +139,7 @@ describe("PUT /api/arbres/recoltes/[id] — changement d'arbre", () => {
     mocks.arbreFindFirst.mockResolvedValue({ id: 30, espece: "Pommier" })
     mocks.parcelleFindFirst.mockResolvedValue({ id: "parc-1", nom: "Verger" })
 
-    await modifier({ arbreId: 30, numLot: RECOLTE.numLot, notes: null, parcelleId: "parc-1" })
+    await modifier({ arbreId: 30, numLot: RECOLTE.numLot, notes: null, parcelleId: "parc-1", numeroLotAncien: "renumeroter" })
 
     expect(mocks.recolteUpdate.mock.calls[0][0].data.numLot).toBe("20261010-Verger-Pommier-01")
   })
@@ -163,7 +164,7 @@ describe("PUT /api/arbres/recoltes/[id] — changement d'arbre", () => {
   it("régénère toujours le lot automatique de la récolte quand la date change (D354)", async () => {
     mocks.parcelleFindFirst.mockResolvedValue({ id: "parc-1", nom: "Verger" })
 
-    await modifier({ arbreId: 10, numLot: RECOLTE.numLot, date: "2026-10-11T12:00:00.000Z" })
+    await modifier({ arbreId: 10, numLot: RECOLTE.numLot, date: "2026-10-11T12:00:00.000Z", numeroLotAncien: "renumeroter" })
 
     expect(mocks.recolteUpdate.mock.calls[0][0].data.numLot).toBe("20261011-Verger-Prunier-01")
   })
@@ -267,7 +268,7 @@ describe("PUT /api/arbres/recoltes/[id] — la péremption ne précède pas la r
   })
 
   it("accepte la récolte redatée au jour de la péremption", async () => {
-    expect((await modifier({ date: "2026-10-12", quantite: 5 })).status).toBe(200)
+    expect((await modifier({ date: "2026-10-12", quantite: 5, numeroLotAncien: "garder" })).status).toBe(200)
   })
 
   it("refuse une péremption ramenée avant la récolte", async () => {
@@ -329,7 +330,7 @@ describe("PUT /api/arbres/recoltes/[id] — revue du 2026-12-31", () => {
     mocks.fabrications = []
     mocks.marche = new Map()
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "u1" } } })
-    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, quantite: 10, stockDisponibleCommercial: null, numLotAuto: null, operationArbreId: null, statutBioSnapshot: null, effectifConcerne: null, lotArbresId: null })
+    mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, quantite: 10, stockDisponibleCommercial: null, numLotAuto: true, operationArbreId: null, statutBioSnapshot: null, effectifConcerne: null, lotArbresId: null })
     mocks.recolteUpdate.mockImplementation(async ({ data }) => ({ ...RECOLTE, ...Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) }))
     mocks.recolteCount.mockResolvedValue(0)
     mocks.arbreFindFirst.mockResolvedValue(ARBRE)
@@ -337,7 +338,7 @@ describe("PUT /api/arbres/recoltes/[id] — revue du 2026-12-31", () => {
     mocks.parcelleFindFirst.mockResolvedValue({ id: "parc-1", nom: "Verger", statutBio: "AB", dateDebutConversion: null })
     mocks.varieteFindMany.mockResolvedValue([])
   })
-  const existant = (over: Record<string, unknown>) => mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, quantite: 10, stockDisponibleCommercial: null, numLotAuto: null, operationArbreId: null, statutBioSnapshot: null, effectifConcerne: null, lotArbresId: null, ...over })
+  const existant = (over: Record<string, unknown>) => mocks.recolteFindUnique.mockResolvedValue({ ...RECOLTE, quantite: 10, stockDisponibleCommercial: null, numLotAuto: true, operationArbreId: null, statutBioSnapshot: null, effectifConcerne: null, lotArbresId: null, ...over })
 
   describe("numéro de lot saisi à la main (RÉF)", () => {
     it("ne renumérote pas un numéro noté « saisi », même sous la forme d’un numéro généré", async () => {
@@ -353,10 +354,49 @@ describe("PUT /api/arbres/recoltes/[id] — revue du 2026-12-31", () => {
       expect(ecrit()).toMatchObject({ numLot: "20261011-Verger-Prunier-01", numLotAuto: true })
     })
 
+    it("un numéro généré déjà à jour ne change pas pour une heure différente du même jour", async () => {
+      existant({ numLotAuto: true })
+      expect((await modifier({ date: "2026-10-10", quantite: 7 })).status).toBe(200)
+      expect(ecrit().numLot).toBeUndefined()
+    })
+
     it("note « saisi » le numéro tapé dans le formulaire", async () => {
       existant({ numLotAuto: true })
       await modifier({ numLot: "ETIQUETTE-42" })
       expect(ecrit()).toMatchObject({ numLot: "ETIQUETTE-42", numLotAuto: false })
+    })
+
+    // Lot d'avant ce suivi (origine inconnue), au numéro de la forme et du préfixe d'un numéro généré.
+    it("ancien lot : rien ne s'écrit sans réponse, et la question nomme le numéro", async () => {
+      existant({ numLotAuto: null })
+      const res = await modifier({ date: "2026-10-11T12:00:00.000Z" })
+      expect(res.status).toBe(409)
+      expect(await res.json()).toMatchObject({ code: "NUMERO_LOT_A_CONFIRMER", champ: "numLot", numLot: RECOLTE.numLot, attendu: { numeroLotAncien: ["renumeroter", "garder"] } })
+      expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+    })
+
+    it("ancien lot : « garder » laisse le numéro et le note saisi, « renuméroter » le note généré", async () => {
+      existant({ numLotAuto: null })
+      expect((await modifier({ date: "2026-10-11T12:00:00.000Z", numeroLotAncien: "garder" })).status).toBe(200)
+      expect(ecrit().numLot).toBeUndefined()
+      expect(ecrit().numLotAuto).toBe(false)
+      mocks.recolteUpdate.mockClear()
+      expect((await modifier({ date: "2026-10-11T12:00:00.000Z", numeroLotAncien: "renumeroter" })).status).toBe(200)
+      expect(ecrit()).toMatchObject({ numLot: "20261011-Verger-Prunier-01", numLotAuto: true })
+    })
+
+    it("ancien lot : une correction qui ne touche ni la date, ni la parcelle, ni l'arbre ne demande rien", async () => {
+      existant({ numLotAuto: null })
+      expect((await modifier({ notes: "Calibre moyen" })).status).toBe(200)
+    })
+
+    it("ancien lot : la fiche renvoie son jour à une autre heure, le numéro reste et rien n'est demandé", async () => {
+      existant({ numLotAuto: null })
+      // Même jour civil que le lot, autre instant : le préfixe du numéro ne changerait pas.
+      const res = await modifier({ date: "2026-10-10", quantite: 7 })
+      expect(res.status).toBe(200)
+      expect(ecrit().numLot).toBeUndefined()
+      expect(ecrit().numLotAuto).toBeUndefined()
     })
   })
 
@@ -450,6 +490,21 @@ describe("PUT /api/arbres/recoltes/[id] — revue du 2026-12-31", () => {
       mocks.arbreFindFirst.mockResolvedValue({ ...ARBRE, espece: "Pommier", variete: "Gala" })
       await modifier({ reprendreIdentite: true })
       expect(ecrit()).toMatchObject({ especeSnapshot: "Pommier", varieteSnapshot: "Gala" })
+    })
+
+    it("garde dans les notes l’étiquette d’avant la reprise", async () => {
+      existant({ especeSnapshot: "Pommier", varieteSnapshot: "Golden", notes: "Calibre moyen" })
+      mocks.arbreFindFirst.mockResolvedValue({ ...ARBRE, espece: "Pommier", variete: "Gala" })
+      await modifier({ reprendreIdentite: true })
+      expect(ecrit()).toMatchObject({ varieteSnapshot: "Gala" })
+      expect(ecrit().notes).toMatch(/^Calibre moyen · Étiquette reprise de la fiche le \d{2}\/\d{2}\/\d{4} : elle indiquait « Pommier · Golden »\.$/)
+    })
+
+    it("ne trace rien quand la fiche dit déjà ce que porte l’étiquette", async () => {
+      existant({ especeSnapshot: "Pommier", varieteSnapshot: "Gala", notes: "Calibre moyen" })
+      mocks.arbreFindFirst.mockResolvedValue({ ...ARBRE, espece: "Pommier", variete: "Gala" })
+      await modifier({ reprendreIdentite: true })
+      expect(ecrit().notes).toBeUndefined()
     })
 
     it("prend celles du nouvel arbre quand la récolte change d’arbre", async () => {

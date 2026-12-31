@@ -103,4 +103,23 @@ describe.skipIf(!active)('où cueillir', () => {
     expect((await passer('2027-01-10')).parcelles).toEqual([])
     await passer('2027-02-31', 400)
   })
+
+  // Revue du 2026-12-31 (TOUR) : la tournée d'un jour passé montre ce qui était là ce jour-là.
+  it('tournée passée : sans l’arbre planté depuis ni le lot passé en fiches, avec l’arbre retiré depuis et le rang vidé depuis', async () => {
+    const verger = await parcelle('Verger')
+    await arbre(verger, { nom: 'Planté en novembre', variete: 'Gala', datePlantation: le('2026-11-15') })
+    const retire = await arbre(verger, { nom: 'Retiré en octobre', variete: 'Boskoop', datePlantation: le('2020-03-01'), dateSuppression: le('2026-10-20'), etat: 'mort' })
+    const perte = (lotArbresId: number, type: string, quantite: number) => db.mouvementLotArbres.create({ data: { userId: auth.id, lotArbresId, date: le('2026-10-12'), type, quantite, effectifApres: 0 } })
+    const vide = await lot(verger, { nom: 'Rang vidé', effectif: 0, closLe: le('2026-10-12'), datePlantation: le('2020-03-01') })
+    await perte(vide.id, 'perte', 20)
+    const enFiches = await lot(verger, { nom: 'Rang passé en fiches', effectif: 0, closLe: le('2026-10-12'), datePlantation: le('2020-03-01') })
+    await perte(enFiches.id, 'individualisation', 3)
+    const groupes = (await passer('2026-09-11')).parcelles.flatMap((p) => p.groupes)
+    expect(groupes.map((g) => g.nom)).not.toContain('Rang passé en fiches')
+    expect(groupes.find((g) => g.nom === 'Rang vidé')).toMatchObject({ effectif: 20 })
+    const arbres = groupes.flatMap((g) => g.arbres.map((a) => a.id))
+    expect(arbres).toEqual([retire.id])
+    // Le lendemain de son retrait, l'arbre n'est plus de la tournée.
+    expect((await passer('2026-10-21')).parcelles.flatMap((p) => p.groupes).flatMap((g) => g.arbres)).toEqual([])
+  })
 })

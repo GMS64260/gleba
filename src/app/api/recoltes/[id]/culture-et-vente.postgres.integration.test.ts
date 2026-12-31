@@ -1,0 +1,111 @@
+/**
+ * Récoltes de légumes : ce que la culture sait de sa récolte après une
+ * correction, et ce que le registre montre d'une vente facturée. Sur
+ * PostgreSQL, par les routes de l'écran ; seule l'identité est simulée.
+ * Base jetable uniquement : DATABASE_URL = TEST_DATABASE_URL (base `gleba_tests`).
+ */
+import { randomUUID } from 'node:crypto'
+import { NextRequest } from 'next/server'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const auth = vi.hoisted(() => ({ id: '' }))
+vi.mock('@/lib/auth-utils', () => ({
+  requireAuthApi: async () => ({ error: null, session: { user: { id: auth.id, name: 'Camille Essai', acteurId: auth.id, role: 'USER', peutEcrireExploitation: true, estProprietaireExploitation: true } } }),
+}))
+
+import db from '@/lib/prisma'
+import { GET as LIRE, POST as PESER } from '@/app/api/recoltes/route'
+import { PATCH as CHANGER, PUT as CORRIGER } from '@/app/api/recoltes/[id]/route'
+
+const url = process.env.DATABASE_URL
+const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
+const comptes: string[] = []
+const jour = (n = 0) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' })
+const midi = (n: number) => new Date(`${jour(n)}T12:00:00Z`)
+const jourDe = (d: Date | null | undefined) => (d ? d.toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' }) : null)
+const req = (chemin: string, method = 'GET', corps?: object) => new NextRequest(`http://localhost/api/${chemin}`, { method, ...(corps && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(corps) }) })
+const lire = async (r: Response, statut = 200) => { const c = await r.json(); expect(r.status, JSON.stringify(c)).toBe(statut); return c }
+const params = (id: number) => ({ params: Promise.resolve({ id: String(id) }) })
+
+describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', () => {
+  let especeId: string
+  beforeEach(async () => {
+    auth.id = randomUUID(); comptes.push(auth.id)
+    await db.user.create({ data: { id: auth.id, email: `${auth.id}@example.invalid` } })
+    await db.exploitation.create({ data: { userId: auth.id, raisonSociale: 'Ferme fictive', formeJuridique: 'EI', regimeFiscal: 'micro-BA', regimeTva: 'reel-normal', territoire: 'METROPOLE', devise: 'EUR', adresseSiege: '1 rue fictive', codePostal: '64000', ville: 'Essai', emailContact: 'qa@example.invalid' } })
+    especeId = `radis-${auth.id.slice(0, 8)}`
+    await db.espece.create({ data: { id: especeId, nom: 'Radis fictif', userId: auth.id } })
+  })
+  afterAll(async () => { await db.user.deleteMany({ where: { id: { in: comptes } } }).catch(() => null); await db.$disconnect() })
+
+  /** Culture semée il y a deux mois, récolte prévue aujourd'hui, encore sans pesée. */
+  const culture = () => db.culture.create({ data: { userId: auth.id, especeId, annee: Number(jour().slice(0, 4)), dateSemis: midi(-60), semisFait: true, dateRecolte: midi(0) } })
+  const peser = async (cultureId: number, quantite: number, n: number): Promise<{ id: number }> => {
+    const corps = await lire(await PESER(req('recoltes', 'POST', { especeId, cultureId, quantite, date: jour(n) })), 201)
+    return Array.isArray(corps) ? corps[0] : corps.data ?? corps
+  }
+  const etat = async (id: number) => {
+    const c = await db.culture.findUniqueOrThrow({ where: { id } })
+    return { faite: c.recolteFaite, debut: jourDe(c.dateRecolte), plan: jourDe(c.dateRecoltePlan) }
+  }
+
+  // QA-16 : la pesée du 27 corrigée au 30 laissait un début de récolte au 27, sans plus aucune pesée ce jour-là.
+  it('redater la première pesée ramène le début de récolte à la première pesée restante, plan gardé', async () => {
+    const c = await culture()
+    const premiere = await peser(c.id, 2, -4)
+    await peser(c.id, 3, -2)
+    expect(await etat(c.id)).toEqual({ faite: true, debut: jour(-4), plan: jour(0) })
+    await lire(await CORRIGER(req(`recoltes/${premiere.id}`, 'PUT', { date: jour(-1), quantite: 2, notes: null }), params(premiere.id)))
+    expect(await etat(c.id)).toEqual({ faite: true, debut: jour(-2), plan: jour(0) })
+    // Ramenée avant les autres, elle redevient le début.
+    await lire(await CORRIGER(req(`recoltes/${premiere.id}`, 'PUT', { date: jour(-5), quantite: 2, notes: null }), params(premiere.id)))
+    expect((await etat(c.id)).debut).toBe(jour(-5))
+  })
+
+  it('un début de récolte choisi à la main n’est pas touché par la correction d’une pesée', async () => {
+    const c = await culture()
+    const premiere = await peser(c.id, 2, -4)
+    await peser(c.id, 3, -2)
+    // La personne a daté elle-même le début : il ne vient plus de la pesée.
+    await db.culture.update({ where: { id: c.id }, data: { dateRecolte: midi(-6) } })
+    await lire(await CORRIGER(req(`recoltes/${premiere.id}`, 'PUT', { date: jour(-1), quantite: 2, notes: null }), params(premiere.id)))
+    expect((await etat(c.id)).debut).toBe(jour(-6))
+  })
+
+  // QA-17 : la culture qui reçoit une pesée restait « à récolter », et la suivante datait son début trop tard.
+  it('une pesée rattachée à une autre culture la marque récoltée à son jour ; la culture quittée reprend ses propres pesées', async () => {
+    const [a, b] = [await culture(), await culture()]
+    const lot = await peser(a.id, 3, -4)
+    await peser(a.id, 1, -1)
+    await lire(await CORRIGER(req(`recoltes/${lot.id}`, 'PUT', { cultureId: b.id, especeId }), params(lot.id)))
+    expect(await etat(b.id)).toEqual({ faite: true, debut: jour(-4), plan: jour(0) })
+    // A n'a plus que sa pesée d'hier : son début la suit.
+    expect(await etat(a.id)).toEqual({ faite: true, debut: jour(-1), plan: jour(0) })
+    // Une pesée suivante sur B ne repousse pas son début.
+    await peser(b.id, 1, -2)
+    expect((await etat(b.id)).debut).toBe(jour(-4))
+  })
+
+  // QA-15 : prix, total et chiffre d'affaires d'une vente facturée s'affichaient « — », même en euros.
+  it('le registre sert la devise d’une vente facturée, et les avoirs émis sur sa facture', async () => {
+    const c = await culture()
+    const lot = await peser(c.id, 6, -1)
+    const client = await db.client.create({ data: { userId: auth.id, nom: 'Épicerie fictive' } })
+    const vendu = await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(), prixKg: 2, prixTotal: 12, quantiteVendue: 6, clientId: client.id, clientNom: client.nom, creerFacture: true }), params(lot.id)))
+    expect(vendu.factureId).toBeTruthy()
+    const ventes = async () => (await lire(await LIRE(req('recoltes?statut=vendu')))).data as Array<{ id: number; monnaie?: string | null; avoirsTTC?: number; emetteurSnapshot?: unknown }>
+    expect(await ventes()).toMatchObject([{ id: lot.id, monnaie: 'EUR', avoirsTTC: 0 }])
+    // Seule la devise sort, pas l'instantané de l'émetteur.
+    expect((await ventes())[0]).not.toHaveProperty('emetteurSnapshot')
+    // Avoir de 5 € émis sur la facture : la vente en porte sa part.
+    const facture = await db.facture.findUniqueOrThrow({ where: { id: vendu.factureId } })
+    // Même pièce, en avoir : les champs vides et les clés uniques ne se recopient pas.
+    const copie = Object.fromEntries(Object.entries(facture).filter(([cle, valeur]) => valeur !== null && !['id', 'numero', 'cleCreationStock', 'createdAt', 'updatedAt'].includes(cle)))
+    await db.facture.create({ data: { ...copie, numero: `AV-ESSAI-${auth.id.slice(0, 8)}`, type: 'avoir', statut: 'emise', factureOrigineId: facture.id, totalHT: 4.74, totalTVA: 0.26, totalTTC: 5 } as never })
+    expect(await ventes()).toMatchObject([{ id: lot.id, monnaie: 'EUR', avoirsTTC: 5 }])
+    // Un lot en stock ne porte pas de devise de vente.
+    const stock = await peser(c.id, 1, -1)
+    const lignes = (await lire(await LIRE(req('recoltes')))).data as Array<{ id: number; monnaie?: string }>
+    expect(lignes.find((l) => l.id === stock.id)).not.toHaveProperty('monnaie')
+  })
+})
