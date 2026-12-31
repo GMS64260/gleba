@@ -22,6 +22,7 @@ test('du champ au FEC sur la ferme témoin', async ({ db, ferme, ecran }) => {
   await telephone.goto(saisie, { waitUntil: 'domcontentloaded' })
   const lot = await test.step('Le jour limite, récolter 10 kg malgré une réponse perdue', () =>
     repriseApresRechargement(telephone, db, ferme, cultureId))
+  await telephone.close()
   await bureau.goto(stock, { waitUntil: 'domcontentloaded' })
   await test.step('Refuser la survente, vendre 6 kg, contrôler le FEC et annuler', () =>
     vendreEtAnnuler(bureau, db, ferme, lot))

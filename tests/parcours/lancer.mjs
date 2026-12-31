@@ -1,5 +1,5 @@
 /**
- * Depuis un clone de test, node tests/parcours/lancer.mjs [rapide|tous|manuel|…] [--preuves].
+ * Depuis un clone de test, node tests/parcours/lancer.mjs [rapide|tous|manuel|…] [--preuves] [--webkit].
  * Aucun serveur, cookie, compte ou identifiant de base n'est fourni par l'appelant.
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -10,18 +10,21 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { groupesParcours, verifierBanc, verifierProjet } from './garde.mjs'
-import { couperPremierePesee } from './coupure.mjs'
+import { relayerAvecCoupure } from './coupure.mjs'
 
 const ici = import.meta.dirname
 const racine = resolve(ici, '../..')
 const groupes = groupesParcours(readdirSync(ici))
 const args = process.argv.slice(2)
-const coupure = args.includes('--coupure')
-const [choix = 'rapide', surplus] = args.filter(a => !['--preuves', '--coupure'].includes(a))
+const coupureVente = args.includes('--coupure-vente')
+const coupure = args.includes('--coupure') || coupureVente
+if (coupureVente && args.includes('--coupure')) throw new Error('Choisissez une seule coupure par essai.')
+const webkit = args.includes('--webkit')
+const [choix = 'rapide', surplus] = args.filter(a => !['--preuves', '--coupure', '--coupure-vente', '--webkit'].includes(a))
 const modes = [...groupes, 'tous', 'manuel']
 if (surplus !== undefined || !modes.includes(choix)) throw new Error('Parcours attendus : ' + modes.join(', '))
-if (choix === 'manuel' && args.includes('--preuves')) throw new Error('Captures automatiques uniquement pour les parcours Playwright.')
-if (choix !== 'manuel' && coupure) throw new Error('Utilisez manuel --coupure pour simuler la coupure sur un appareil.')
+if (choix === 'manuel' && (args.includes('--preuves') || webkit)) throw new Error('Les options --preuves et --webkit concernent uniquement les parcours Playwright.')
+if (choix !== 'manuel' && coupure) throw new Error('Les options --coupure et --coupure-vente nécessitent le mode manuel.')
 verifierProjet(racine)
 process.umask(0o077)
 
@@ -83,8 +86,10 @@ async function servir(env) {
   }, racine)
   const url = verifierBanc(env)
   const portNext = coupure ? await portLibre() : Number(url.port)
-  const fermer = coupure ? await couperPremierePesee(url, portNext, () =>
-    console.log('Première pesée enregistrée. Réponse coupée. Reprenez la même pesée.')) : null
+  const signaler = () => console.log(coupureVente
+    ? 'Première vente enregistrée. Réponse remplacée par une erreur 504. Vérifiez le lot.'
+    : 'Première pesée enregistrée. Réponse coupée. Reprenez la même pesée.')
+  const fermer = coupure ? await relayerAvecCoupure(url, portNext, signaler, coupureVente ? 'vente' : 'pesee') : null
   if (coupure) console.log('Coupure unique activée. Utilisez uniquement l’adresse de connexion indiquée ci-dessous.')
   console.log(`Banc local pendant une heure. Arrêt et suppression avec Ctrl+C.
 Connexion sur ${url.origin}/login
@@ -146,14 +151,21 @@ try {
   await executer(prisma, ['migrate', 'status'], env, racine)
   if (args.includes('--preuves')) {
     env.GLEBA_PARCOURS_PREUVES = mkdtempSync(join(tmpdir(), 'gleba-preuves-'))
-    console.log('Captures locales de données fictives dans', env.GLEBA_PARCOURS_PREUVES)
+    console.log('Preuves locales de données fictives dans', env.GLEBA_PARCOURS_PREUVES)
   }
   if (choix === 'manuel') {
     await servir(env)
   } else {
+    const moteur = webkit ? 'webkit' : 'chromium'
+    console.log('Navigateur', moteur)
     for (const groupe of choix === 'tous' ? groupes : [choix]) {
       console.log('Parcours', groupe)
-      await executer(join(ici, 'node_modules/@playwright/test/cli.js'), ['test', '(^|/)' + groupe + '\\.spec\\.ts$'], env, ici)
+      await executer(join(ici, 'node_modules/@playwright/test/cli.js'), ['test', '(^|/)' + groupe + '\\.spec\\.ts$'], {
+        ...env, GLEBA_PARCOURS_GROUPE: groupe, GLEBA_PARCOURS_MOTEUR: moteur,
+        // Des installations locales de WebKit fournissent les bibliothèques
+        // au navigateur sans les inscrire dans le cache système de ldconfig.
+        PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS: process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS,
+      }, ici)
     }
   }
 } finally {

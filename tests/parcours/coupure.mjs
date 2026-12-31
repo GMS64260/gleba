@@ -4,10 +4,11 @@ import { connect } from 'node:net'
 
 /**
  * Pour un vrai téléphone, le réseau peut disparaître trop tôt ou trop tard.
- * Ce relais local supprime une seule réponse, après le 201 de la pesée.
+ * Ce relais local coupe une confirmation de pesée ou de vente acceptée.
  * Les autres échanges, y compris les refus et les reprises, passent tels quels.
  */
-export async function couperPremierePesee(url, portNext, signaler) {
+export async function relayerAvecCoupure(url, portNext, signaler, mode = 'pesee') {
+  if (!['pesee', 'vente'].includes(mode)) throw new Error('Choisissez une pesée ou une vente.')
   const local = '127.0.0.1'
   if (url.hostname !== local || url.protocol !== 'http:' || !url.port ||
       !Number.isInteger(portNext) || portNext < 1 || portNext > 65535 || portNext === Number(url.port)) {
@@ -17,11 +18,36 @@ export async function couperPremierePesee(url, portNext, signaler) {
   const accepte = requete => requete.headers.host === url.host && /^\/(?!\/)/.test(requete.url)
   const serveur = createServer((entree, sortie) => {
     if (!accepte(entree)) return sortie.writeHead(400).end()
+    const chemin = entree.url.split('?')[0]
+    // Reconnaître la vente sans retenir les autres formulaires (connexion,
+    // notamment). Une annulation et une autre sortie ne sont pas des ventes.
+    let vente = false
+    if (!coupee && mode === 'vente' && entree.method === 'PATCH' && /^\/api\/recoltes\/\d+$/.test(chemin)) {
+      let contenu = ''
+      entree.on('data', bloc => { if (contenu.length < 32768) contenu += bloc })
+      entree.on('end', () => {
+        try {
+          const demande = JSON.parse(contenu)
+          vente = demande.statut === 'vendu' && demande.quantiteVendue != null
+        } catch { /* La requête reste intacte, le serveur décidera du refus. */ }
+      })
+    }
     const appel = request({
       host: local, port: portNext, method: entree.method, path: entree.url, headers: entree.headers,
     }, reponse => {
       reponse.on('error', () => sortie.destroy())
-      if (!coupee && entree.method === 'POST' && entree.url.split('?')[0] === '/api/recoltes' &&
+      if (!coupee && vente && reponse.statusCode === 200) {
+        coupee = true
+        // Une passerelle peut perdre le succès après la transaction. Un 504
+        // parvient au navigateur, qui ne réessaie pas lui-même le PATCH.
+        reponse.on('end', () => {
+          sortie.writeHead(504, { 'Cache-Control': 'no-store' }).end()
+          signaler()
+        })
+        reponse.resume()
+        return
+      }
+      if (!coupee && mode === 'pesee' && entree.method === 'POST' && chemin === '/api/recoltes' &&
           reponse.statusCode === 201 && !reponse.headers['x-creation-deja-faite']) {
         coupee = true
         // Si aucune donnée n'arrive sur une connexion réutilisée, Chromium

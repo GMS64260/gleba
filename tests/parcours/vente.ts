@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import type { PrismaClient } from '@prisma/client'
-import { appuyer, bouton, chemin, expect, preuve, requete, type Ferme } from './ferme'
+import { appuyer, bouton, chemin, expect, garderDocument, preuve, requete, type Ferme } from './ferme'
 import { lots } from './pesee'
 
 export const stock = '/maraichage/recoltes'
@@ -28,7 +28,10 @@ export async function exporter(page: Page, montant: number, nom: string, exercic
     page.waitForEvent('download'),
     appuyer(bouton(page, 'Télécharger le FEC')),
   ])
-  const contenu = await readFile(await fichier.path(), 'utf8')
+  const annee = await page.getByLabel('Exercice', { exact: true }).inputValue()
+  expect(fichier.suggestedFilename()).toBe(`000000000FEC${annee}1231.txt`)
+  const octets = await readFile(await fichier.path())
+  const contenu = octets.toString('utf8')
   const [entete, ...lignes] = contenu.replace(/^\uFEFF/, '').replace(/[\r\n]+$/, '').split(/\r?\n/).map(x => x.split('\t'))
   expect(entete).toEqual([
     'JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib',
@@ -56,6 +59,7 @@ export async function exporter(page: Page, montant: number, nom: string, exercic
   })
   expect(total).toBe(Math.round(montant * 100))
   for (const [cle, solde] of soldes) expect(solde, cle).toBe(0)
+  await garderDocument(nom + '.txt', octets)
   return pieces
 }
 

@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { verifierBanc } from './garde.mjs'
 
 const url = verifierBanc(process.env)
+const moteur = process.env.GLEBA_PARCOURS_MOTEUR === 'webkit' ? 'webkit' : 'chromium'
 const copie = process.env.GLEBA_PARCOURS_COPIE!
 const cli = resolve(__dirname, '../../node_modules/next/dist/bin/next')
 
@@ -11,7 +12,9 @@ export default defineConfig({
   testMatch: '*.spec.ts',
   testIgnore: '**/.banc-*/**',
   outputDir: join(copie, 'resultats'),
-  reporter: [['list'], ['./verification.mjs']],
+  reporter: [['list'], ['./verification.mjs', {
+    dossier: process.env.GLEBA_PARCOURS_PREUVES, groupe: process.env.GLEBA_PARCOURS_GROUPE, moteur,
+  }]],
   workers: 1,
   retries: 0,
   forbidOnly: true,
@@ -19,7 +22,7 @@ export default defineConfig({
   expect: { timeout: 20_000 },
   use: {
     baseURL: url.origin,
-    browserName: 'chromium',
+    browserName: moteur,
     locale: 'fr-FR',
     timezoneId: 'Europe/Paris',
     actionTimeout: 25_000,

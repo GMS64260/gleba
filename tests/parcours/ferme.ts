@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test as base, devices, expect, type BrowserContext, type Locator, type Page, type Response } from '@playwright/test'
 import { PrismaClient } from '@prisma/client'
@@ -47,10 +48,17 @@ export async function ouvrir(page: Page, ferme: Ferme, destination: string) {
   if (await refuser.isVisible()) await appuyer(refuser)
 }
 
+export async function garderDocument(nom: string, contenu: Buffer) {
+  if (!process.env.GLEBA_PARCOURS_PREUVES) return
+  if (!/^[a-z0-9-]+\.(txt|pdf|png)$/.test(nom)) throw new Error('Nom de preuve inattendu')
+  const fichier = join(process.env.GLEBA_PARCOURS_PREUVES, test.info().testId + '-' + nom)
+  await writeFile(fichier, contenu, { mode: 0o600, flag: 'wx' })
+}
+
 export async function preuve(page: Page, etape: string) {
   if (!process.env.GLEBA_PARCOURS_PREUVES || chemin(page) === '/login') return
-  const path = join(process.env.GLEBA_PARCOURS_PREUVES, test.info().testId + '-' + etape + '.png')
-  await page.screenshot({ animations: 'disabled', scale: 'css', path, timeout: 8000 })
+  const capture = await page.screenshot({ animations: 'disabled', scale: 'css', timeout: 8000 })
+  await garderDocument(etape + '.png', capture)
 }
 
 export const test = base.extend<Fixtures>({
@@ -69,8 +77,9 @@ export const test = base.extend<Fixtures>({
     const erreurs: string[] = []
     const refus: Response[] = []
     await fournir(async (format, options) => {
+      const modele = browser.browserType().name() === 'webkit' ? 'iPhone 13' : 'Pixel 7'
       const contexte = await browser.newContext({
-        ...(format === 'telephone' ? devices['Pixel 7'] : { viewport: { width: 1440, height: 900 } }),
+        ...(format === 'telephone' ? devices[modele] : { viewport: { width: 1440, height: 900 } }),
         baseURL, locale: 'fr-FR', timezoneId: 'Europe/Paris', serviceWorkers: options?.pwa ? 'allow' : 'block', acceptDownloads: true,
       })
       ouverts.push(contexte)

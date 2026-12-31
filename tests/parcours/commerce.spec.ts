@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises'
+import { textePdf } from '../../src/lib/comptabilite/__tests__/texte-pdf'
 import { homonymes } from './donnees'
-import { appuyer, bouton, chemin, expect, iso, ouvrir, preuve, radisPrets, requete, test } from './ferme'
+import { appuyer, bouton, chemin, expect, garderDocument, iso, ouvrir, preuve, radisPrets, requete, test } from './ferme'
 import { confirmer, remplir, lots, saisie } from './pesee'
 import { exporter, stock } from './vente'
 
@@ -40,7 +42,35 @@ test('deux clients homonymes, une vente facturée, un avoir puis le retour physi
     await appuyer(page.getByRole('option', { name: /Camille Témoin.*Pau/ }))
     await expect(champ).toHaveValue(/Camille Témoin.*Pau/)
     await preuve(page, 'facturation')
-    await requete(page, 'PATCH', route, 200, () => appuyer(bouton(page, 'Confirmer la vente')))
+  })
+
+  await test.step('La facture existe mais sa confirmation se perd, relire au lieu de renvoyer', async () => {
+    const ventes: string[] = []
+    page.on('request', r => { if (r.method() === 'PATCH' && chemin(r) === route) ventes.push(r.url()) })
+    let statut: number | undefined
+    await page.route('**' + route, async interception => {
+      const reponse = await interception.fetch({ maxRedirects: 0 })
+      statut = reponse.status()
+      await interception.abort('connectionreset')
+    }, { times: 1 })
+    await appuyer(bouton(page, 'Confirmer la vente'))
+    const dialogue = page.getByRole('dialog', { name: 'Vendre cette récolte' })
+    await expect(dialogue.getByRole('alert')).toContainText('Vente à vérifier')
+    expect(statut).toBe(200)
+    expect(await pieces()).toMatchObject([{ clientId: client.id, totalTTC: 12 }])
+    await expect(bouton(page, 'Confirmer la vente')).toHaveCount(0)
+    await preuve(page, 'vente-incertaine')
+    const lecture = await requete(page, 'GET', route, 200, () => appuyer(bouton(page, 'Vérifier le lot')))
+    expect(await lecture.json()).toMatchObject({ id, statut: 'vendu', quantite: 6, prixTotal: 12 })
+    await expect(dialogue).toBeHidden()
+    await expect(page.getByRole('tab', { name: /Vendu \(1\)/, selected: true })).toBeVisible()
+    await expect(page.getByText('Lot déjà vendu', { exact: true }).first()).toBeVisible()
+    await preuve(page, 'vente-retrouvee')
+    expect(ventes).toHaveLength(1)
+    expect(await lots(db, ferme)).toMatchObject([
+      { id, quantite: 6, statut: 'vendu', prixTotal: 12 },
+      { quantite: 4, statut: 'en_stock', prixTotal: null },
+    ])
   })
 
   const documents = await pieces()
@@ -63,7 +93,11 @@ test('deux clients homonymes, une vente facturée, un avoir puis le retour physi
 
   await test.step('Émettre un avoir intégral et vérifier le PDF produit', async () => {
     await page.goto('/comptabilite/factures', { waitUntil: 'domcontentloaded' })
-    await appuyer(page.getByRole('tab', { name: /Factures émises/ }))
+    // Le libellé existe déjà dans le HTML serveur. Attendre la facture
+    // chargée par le client pour éviter un clic avant l’hydratation.
+    const emises = page.getByRole('tab', { name: /Factures émises\s*1$/ })
+    await appuyer(emises)
+    await expect(emises).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('row').filter({ hasText: facture.numero })).toContainText(nom)
     await appuyer(page.getByRole('tab', { name: 'Avoir', exact: true }))
     await appuyer(page.getByText('Sélectionner une facture émise…', { exact: true }))
@@ -72,14 +106,32 @@ test('deux clients homonymes, une vente facturée, un avoir puis le retour physi
     await appuyer(bouton(page, /^Tout créditer/))
     await page.getByPlaceholder(/Marchandise retournée/).fill('Lot retourné au marché')
     await preuve(page, 'avoir')
-    const [rep, pdf] = await Promise.all([
+    const [rep, pdf, apercu] = await Promise.all([
       requete(page, 'POST', factures, 201, () => appuyer(bouton(page, "Créer l'avoir"))),
       page.context().waitForEvent('response', r => chemin(r).startsWith(factures + '/') && chemin(r).endsWith('/pdf')),
+      page.context().waitForEvent('page'),
     ])
     const avoir = (await rep.json()).data
     expect(chemin(pdf)).toBe(factures + '/' + avoir.id + '/pdf')
     expect(pdf.status()).toBe(200)
     expect(pdf.headers()['content-type']).toContain('application/pdf')
+    await expect(apercu.getByText(/^Aperçu — .*PDF/)).toBeVisible()
+    const lien = apercu.getByRole('link', { name: 'Télécharger', exact: true })
+    await expect(lien).toHaveAttribute('href', factures + '/' + avoir.id + '/pdf?telecharger=1')
+    const [fichier] = await Promise.all([apercu.waitForEvent('download'), appuyer(lien)])
+    expect(fichier.suggestedFilename()).toBe(avoir.numero + '.pdf')
+    const document = await readFile(await fichier.path())
+    expect(document.subarray(0, 5).toString('ascii')).toBe('%PDF-')
+    expect(document.subarray(-32).toString('ascii').trimEnd()).toMatch(/%%EOF$/)
+    await garderDocument('avoir.pdf', document)
+    const texte = textePdf(document)
+    expect(texte).toContain(avoir.numero)
+    expect(texte).toContain(facture.numero)
+    expect(texte).toContain(nom)
+    expect(texte).toContain('64000, Pau')
+    expect(texte).toMatch(/Total avoir TTC\n12,00 €/)
+    expect(texte).not.toMatch(/à payer|Règlement par virement/i)
+    await apercu.close()
     expect(await pieces()).toMatchObject([{ id: facture.id }, {
       id: avoir.id, factureOrigineId: facture.id, type: 'avoir', clientId: client.id, totalTTC: 12,
     }])
@@ -148,4 +200,59 @@ test('récolte du 31 décembre, vente du 1er janvier et arrondi au centime', asy
     ['RECOLTE-' + id, jour, jour, '445700', '0,00', '0,56'],
     ['RECOLTE-' + id, jour, jour, '701100', '0,00', '10,12'],
   ])
+})
+
+test('deux appareils ouvrent le même lot, la seconde vente ne consomme pas le reliquat', async ({ db, ferme, ecran }) => {
+  const cultureId = await radisPrets(db, ferme)
+  const mobile = await ecran('telephone')
+  await ouvrir(mobile, ferme, saisie)
+  await remplir(mobile, cultureId, '10')
+  const { id } = await (await confirmer(mobile)).json()
+  const route = '/api/recoltes/' + id
+  const bureau = await ecran('ordinateur')
+  await ouvrir(bureau, ferme, stock)
+  await mobile.goto(stock, { waitUntil: 'domcontentloaded' })
+  for (const [page, client, poids] of [[bureau, 'Client bureau', '3'], [mobile, 'Client marché', '6']] as const) {
+    await appuyer(bouton(page, 'Vendre'))
+    await page.locator('#vente-client').fill(client)
+    await page.locator('#vente-prix').fill('2')
+    const quantite = page.locator('#vente-quantite')
+    await expect(quantite).toHaveValue(/^10([,.]0+)?$/)
+    await quantite.fill(poids)
+  }
+  await requete(mobile, 'PATCH', route, 200, () => appuyer(bouton(mobile, 'Confirmer la vente')))
+  await expect(mobile.getByRole('tab', { name: /Vendu \(1\)/ })).toBeVisible()
+  const refus = await requete(bureau, 'PATCH', route, 409, () => appuyer(bouton(bureau, 'Confirmer la vente')))
+  await expect(bureau.getByText((await refus.json()).error, { exact: true }).first()).toBeVisible()
+  await preuve(bureau, 'vente-deja-faite')
+  expect(await lots(db, ferme)).toMatchObject([
+    { id, quantite: 6, statut: 'vendu', prixTotal: 12 },
+    { quantite: 4, statut: 'en_stock', prixTotal: null },
+  ])
+  expect(await db.recolte.findUnique({ where: { id } })).toMatchObject({ clientNom: 'Client marché' })
+  expect(await db.facture.count({ where: { userId: ferme.userId } })).toBe(0)
+  const lignes = await exporter(bureau, 12, 'fec-concurrence')
+  expect(lignes).toHaveLength(3)
+  expect(new Set(lignes.map(l => l.PieceRef))).toEqual(new Set(['RECOLTE-' + id]))
+})
+
+test('téléphone étroit, le FEC refusé faute de SIREN reste une erreur lisible sans fichier', async ({ db, ferme, ecran }) => {
+  await db.exploitation.update({ where: { userId: ferme.userId }, data: { siren: null } })
+  const page = await ecran('telephone')
+  await page.setViewportSize({ width: 360, height: 640 })
+  await ouvrir(page, ferme, '/comptabilite/export')
+  const recus: string[] = []
+  page.on('download', fichier => recus.push(fichier.suggestedFilename()))
+  const telecharger = bouton(page, 'Télécharger le FEC')
+  await expect(telecharger).toBeEnabled()
+  await requete(page, 'GET', '/api/comptabilite/export/fec', 409, () => appuyer(telecharger))
+  const erreur = page.getByRole('alert').filter({ hasText: 'SIREN invalide' })
+  await expect(erreur).toContainText('9 chiffres')
+  await expect(telecharger).toBeEnabled()
+  await erreur.scrollIntoViewIfNeeded()
+  await expect(erreur).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+  expect(page.context().pages()).toHaveLength(1)
+  expect(recus).toEqual([])
+  await preuve(page, 'fec-refuse')
 })
