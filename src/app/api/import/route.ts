@@ -34,6 +34,7 @@ import { statutRecolteEnum } from '@/lib/validations/recolte'
 import { achatsArbresImportes } from '@/lib/import/achats-arbres.server'
 import { ecarterValeursRefusees, lireOriginesArbres } from '@/lib/import/origine-arbre.server'
 import type { Prisma } from '@prisma/client'
+import { DOUBLONS_DU_CATALOGUE } from '@/lib/fertilisation/catalogue'
 import { whereFertilisantAccessible } from '@/lib/fertilisation/fertilisant-accessible'
 import { champsFicheRelue } from '@/lib/validations/fertilisant'
 import { refusCorpsCoupe } from '@/lib/api/corps-coupe'
@@ -742,14 +743,22 @@ export async function POST(request: NextRequest) {
     }
 
     // 8. Fertilisants
-    if (isAdmin && data.fertilisants?.length) {
+    // Une ligne abîmée (ni objet, ni identifiant en texte) est écartée : elle ne fait pas échouer tout l'import.
+    const lignesFertilisant = (Array.isArray(data.fertilisants) ? data.fertilisants : [])
+      .filter((f) => !!f && typeof f === 'object' && typeof f.id === 'string' && f.id !== '')
+      .map((f) => ({ ...f, nom: typeof f.nom === 'string' && f.nom.trim() ? f.nom : null }))
+    if (isAdmin && lignesFertilisant.length) {
       // Le catalogue Gleba seulement : une fiche de ferme (celle du fichier, ou
       // celle qui porte ici cet identifiant) n'y entre pas et n'est pas réécrite.
-      const deFerme = new Set((await tx.fertilisant.findMany({
-        where: { id: { in: data.fertilisants.map((f) => f.id) }, userId: { not: null } }, select: { id: true },
-      })).map((f) => f.id))
-      for (const item of data.fertilisants) {
-        if (item.userId || deFerme.has(item.id)) continue
+      const presentes = new Map((await tx.fertilisant.findMany({
+        where: { id: { in: lignesFertilisant.map((f) => f.id) } }, select: { id: true, userId: true },
+      })).map((f) => [f.id, f]))
+      for (const item of lignesFertilisant) {
+        if (item.userId || presentes.get(item.id)?.userId) continue
+        // Un fichier d'avant le 2026-12-31 (fiche sans nom) porte les teneurs d'avant la remise
+        // d'aplomb du catalogue : il ne réécrit pas une fiche présente, ni ne ranime un doublon.
+        const ancienne = item.nom === null
+        if (ancienne && presentes.has(item.id)) continue
         await tx.fertilisant.upsert({
           where: { id: item.id },
           update: {
@@ -774,7 +783,7 @@ export async function POST(request: NextRequest) {
             id: item.id,
             ...nomEtCleReferentiel(item.nom || item.id),
             nDisponiblePct: item.nDisponiblePct,
-            ...(typeof item.actif === 'boolean' ? { actif: item.actif } : {}),
+            ...(typeof item.actif === 'boolean' ? { actif: item.actif } : ancienne && DOUBLONS_DU_CATALOGUE.has(item.id) ? { actif: false } : {}),
             type: item.type,
             n: item.n,
             p: item.p,
@@ -794,7 +803,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Fiches du fichier, par identifiant : c'est ainsi qu'une fertilisation les désigne.
-    const fichesFertilisant = new Map((data.fertilisants ?? []).map((f) => [f.id, f]))
+    const fichesFertilisant = new Map(lignesFertilisant.map((f) => [f.id, f]))
     const fertilisantsDuCompte = new Map<string, string | null>()
     // Pour le bilan : fiches que ce compte reprend à son nom, et celles qu'il avait déjà.
     let fichesFertilisantProposees = 0
@@ -816,8 +825,9 @@ export async function POST(request: NextRequest) {
         ?? (nomNormalise
           ? await tx.fertilisant.findFirst({
             where: { nomNormalise, ...carnet },
-            // La fiche de la ferme avant celle du catalogue, une fiche proposée avant une fiche retirée.
-            orderBy: [{ userId: { sort: 'asc', nulls: 'last' } }, { actif: 'desc' }, { id: 'asc' }],
+            // Une fiche du catalogue se retrouve d'abord au catalogue : l'homonyme de la ferme n'a pas
+            // ses teneurs. Une fiche proposée passe avant une fiche retirée.
+            orderBy: [{ userId: { sort: 'asc', nulls: 'first' } }, { actif: 'desc' }, { id: 'asc' }],
             select: { id: true },
           })
           : null)
@@ -836,7 +846,7 @@ export async function POST(request: NextRequest) {
       return id
     }
     // Les fiches de la ferme reviennent même sans fertilisation qui les cite.
-    for (const item of data.fertilisants ?? []) {
+    for (const item of lignesFertilisant) {
       if (item.userId) await fertilisantDuCompte(item.id)
     }
 

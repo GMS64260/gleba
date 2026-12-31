@@ -21,8 +21,17 @@
 -- d'après les nouvelles teneurs. `prix`, `stock`, `ca`, `mg` et `s` ne sont pas
 -- touchés. Valeurs moyennes : un produit analysé peut s'en écarter.
 --
+-- Une fiche rangée sous la nature « liquide » fait lire en litres les
+-- fertilisations IMPORTÉES qui la citent (la table n'a pas de colonne d'unité) ;
+-- les purins du catalogue, de densité 1, gardent donc la même masse.
+--
 -- Retour arrière des données : les anciennes teneurs ne sont pas conservées ;
 -- la sauvegarde d'avant bascule fait foi.
+-- Retour arrière du code : la base doit revenir avec lui. L'ancien code ne
+-- connaît pas `user_id` : il montrerait à toutes les fermes les fiches créées
+-- depuis par chacune. À défaut de restaurer la base, retirer d'abord ces
+-- fiches (après avoir délié leurs fertilisations) :
+--   DELETE FROM "fertilisants" WHERE "user_id" IS NOT NULL;
 
 ALTER TABLE "fertilisants"
   ADD COLUMN "nom" TEXT,
@@ -122,16 +131,23 @@ ON CONFLICT ("fertilisant") DO UPDATE
 
 -- Reprise des fertilisations notées à la main : le lien posé le 2026-12-31
 -- exigeait le nom exact de la clé. Avec la clé de comparaison, « purin
--- d’ortie » ou « Compost  maison » retrouvent leur fiche du catalogue, si une
--- seule fiche active porte ce nom. Le nom saisi n'est pas réécrit.
+-- d’ortie » ou « Compost  maison » retrouvent leur fiche du catalogue, par son
+-- nom affiché comme par son ancienne clé (« crottin d'ânes », « Fiente de
+-- poules sechees »), si une seule fiche active y répond. Le nom saisi n'est
+-- pas réécrit.
 UPDATE "interventions" i
-   SET "fertilisant_id" = f."fertilisant"
-  FROM "fertilisants" f
+   SET "fertilisant_id" = c."fertilisant"
+  FROM (
+    SELECT n."cle", min(n."fertilisant") AS "fertilisant"
+      FROM (
+        SELECT "fertilisant", "nom_normalise" AS "cle" FROM "fertilisants" WHERE "user_id" IS NULL AND "actif"
+        UNION
+        SELECT "fertilisant", gleba_cle_referentiel("fertilisant") FROM "fertilisants" WHERE "user_id" IS NULL AND "actif"
+      ) n
+     GROUP BY n."cle"
+    HAVING count(DISTINCT n."fertilisant") = 1
+  ) c
  WHERE lower(i."type") = 'fertilisation'
    AND i."fertilisant_id" IS NULL
    AND i."intrant_nom" IS NOT NULL
-   AND f."user_id" IS NULL
-   AND f."actif"
-   AND f."nom_normalise" = gleba_cle_referentiel(i."intrant_nom")
-   AND (SELECT count(*) FROM "fertilisants" g
-         WHERE g."user_id" IS NULL AND g."actif" AND g."nom_normalise" = f."nom_normalise") = 1;
+   AND c."cle" = gleba_cle_referentiel(i."intrant_nom");

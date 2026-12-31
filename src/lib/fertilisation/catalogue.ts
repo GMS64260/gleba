@@ -13,6 +13,13 @@ import { ficheFertilisant, whereFertilisantAccessible } from "./fertilisant-acce
 
 type Db = Prisma.TransactionClient | PrismaClient
 
+/**
+ * Clés des doublons historiques du catalogue, retirés des listes le 2026-12-31
+ * (migration `fertilisants_par_ferme`). Un fichier d'avant cette date ne les
+ * ranime pas sur une instance qui ne les a pas.
+ */
+export const DOUBLONS_DU_CATALOGUE: ReadonlySet<string> = new Set(["Cendre de bois", "Farine de sang", "Purin d’ortie"])
+
 export const MESSAGE_FERTILISANT_INTROUVABLE = "Fertilisant introuvable au catalogue : choisissez-en un autre, ou notez le produit à la main."
 export const MESSAGE_FERTILISANT_RETIRE = "Ce fertilisant a été retiré des listes : choisissez-en un autre, ou notez le produit à la main."
 

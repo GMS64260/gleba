@@ -60,13 +60,20 @@ describe("page Mes fertilisants", () => {
     expect(propre(corne.textContent)).toContain("Engrais organique")
     expect(within(corne).getAllByText("non renseigné").length).toBeGreaterThan(0)
     expect(propre(screen.getByText("Cendres de bois").closest("tr")!.textContent)).toContain("N-P₂O₅-K₂O 0-2-6")
+    // Sous la largeur d'un ordinateur, tout se lit sous le nom : densité, azote disponible et note comprises.
+    const mien = screen.getByText("Compost du tas nord").closest("tr")!
+    const resume = mien.querySelector(".lg\\:hidden")!
+    expect(propre(resume.textContent)).toBe("Amendement organique · N-P₂O₅-K₂O 0,9-0,45-0,9 · densité 0,6 kg/L · azote disponible 10 %")
+    expect(within(mien).getByText("Tas de 2025").className).not.toContain("hidden")
+    // Aucune colonne ne reste montrée entre téléphone et ordinateur sans son résumé.
+    expect(screen.getByRole("table").innerHTML).not.toContain("md:table-cell")
   })
 
   it("explique quoi créer quand la ferme n'a encore aucune fiche", async () => {
     fiches = CATALOGUE
     rendre()
     expect(await screen.findByText(/Aucune fiche à vous pour l’instant/)).toBeTruthy()
-    expect(screen.getAllByRole("button", { name: /à mes fertilisants$/ })).toHaveLength(2)
+    expect(screen.getAllByRole("button", { name: /^Ajouter aux miens/ })).toHaveLength(2)
   })
 
   it("en consultation, ne propose ni création, ni modification, ni retrait", async () => {
@@ -75,7 +82,7 @@ describe("page Mes fertilisants", () => {
     expect(screen.queryByRole("button", { name: "Nouveau fertilisant" })).toBeNull()
     expect(screen.queryByRole("button", { name: /^Modifier/ })).toBeNull()
     expect(screen.queryByRole("button", { name: /^Retirer/ })).toBeNull()
-    expect(screen.queryByRole("button", { name: /à mes fertilisants$/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Ajouter aux miens/ })).toBeNull()
   })
 
   it("ne laisse modifier que ses fiches ; l'équipe Gleba corrige aussi le catalogue", async () => {
@@ -91,7 +98,8 @@ describe("page Mes fertilisants", () => {
 
   it("reprend une fiche du catalogue à son compte, valeurs préremplies, et ne la propose plus ensuite", async () => {
     rendre()
-    fireEvent.click(await screen.findByRole("button", { name: "Ajouter Corne broyée à mes fertilisants" }))
+    // Le nom accessible commence par le texte visible du bouton (commande vocale).
+    fireEvent.click(await screen.findByRole("button", { name: "Ajouter aux miens : Corne broyée" }))
     const dialogue = await screen.findByRole("dialog", { name: "Nouveau fertilisant" })
     const champ = (nom: string) => dialogue.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${nom}"]`)!
     expect([champ("nom").value, champ("type").value, champ("n").value, champ("p").value, champ("nDisponiblePct").value]).toEqual(["Corne broyée", "engrais_organique", "13", "0,5", "65"])
@@ -105,7 +113,9 @@ describe("page Mes fertilisants", () => {
     expect(ecritures()).toEqual([{ methode: "POST", url: "/api/stocks/fertilisants", corps: expect.objectContaining({ nom: "Corne broyée", type: "engrais_organique", n: "12,5", k: "0", densite: "" }) }])
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     await waitFor(() => expect(lignesDuGroupe(0)).toHaveLength(2))
-    expect(screen.queryByRole("button", { name: "Ajouter Corne broyée à mes fertilisants" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Ajouter aux miens : Corne broyée" })).toBeNull()
+    // Le bouton qui avait ouvert le dialogue a disparu : le curseur revient à « Nouveau fertilisant », pas au début de la page.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Nouveau fertilisant" })))
   })
 
   it("rend le refus du serveur au champ qu'il désigne, et y ramène le curseur", async () => {
@@ -141,6 +151,23 @@ describe("page Mes fertilisants", () => {
     fireEvent.change(champ("type"), { target: { value: "paillage" } })
     expect(champ("nDisponiblePct").value).toBe("8")
     expect(propre(dialogue.textContent)).toContain("Repère pour cette nature : 0 %.")
+    // L'aide de la densité ne promet que les unités que le formulaire d'intervention propose.
+    expect(propre(dialogue.textContent)).toContain("Sert à compter un apport noté en litres ou en mètres cubes.")
+    // À la création, aucune fertilisation ne cite encore la fiche : pas d'avertissement d'unité.
+    fireEvent.change(champ("type"), { target: { value: "liquide" } })
+    expect(within(dialogue).queryByRole("status")).toBeNull()
+  })
+
+  it("prévient qu'une fiche qui devient liquide, ou cesse de l'être, change l'unité des fertilisations importées", async () => {
+    rendre()
+    fireEvent.click(await screen.findByRole("button", { name: "Modifier Compost du tas nord" }))
+    const dialogue = await screen.findByRole("dialog", { name: "Modifier le fertilisant" })
+    const nature = dialogue.querySelector<HTMLSelectElement>('[name="type"]')!
+    expect(within(dialogue).queryByRole("status")).toBeNull()
+    fireEvent.change(nature, { target: { value: "liquide" } })
+    expect(propre(within(dialogue).getByRole("status").textContent)).toContain("seront lues en litres, et comptées seulement si la densité est renseignée")
+    fireEvent.change(nature, { target: { value: "engrais_organique" } })
+    expect(within(dialogue).queryByRole("status")).toBeNull()
   })
 
   it("corrige une fiche en n'envoyant sa nature que si elle change, et prévient que les apports sont recalculés", async () => {

@@ -68,10 +68,14 @@ describe.skipIf(!active)('sauvegarde d’une fertilisation reliée au catalogue,
 
     const saisie = await prisma.intervention.findFirstOrThrow({ where: { userId: cible } })
     expect(saisie).toMatchObject({ type: 'fertilisation', intrantNom: fertilisant, intrantQuantite: 20, intrantUnite: 'kg' })
-    // Un compte ne recrée pas une fiche du catalogue commun : la saisie arrive sans lien, non comptée.
-    expect(saisie.fertilisantId).toBeNull()
+    // Le catalogue d'ici n'est pas touché : la fiche citée revient comme fiche de la ferme,
+    // avec ses teneurs, et la saisie reste comptée.
     expect(await prisma.fertilisant.findUnique({ where: { id: fertilisant } })).toBeNull()
+    const reprise = await prisma.fertilisant.findFirstOrThrow({ where: { userId: cible }, select: { id: true, nom: true, n: true } })
+    expect(reprise).toMatchObject({ nom: fertilisant, n: 1.5 })
+    expect(saisie.fertilisantId).toBe(reprise.id)
     const [apport] = await chargerApports(prisma, cible, { annee: 2026 })
-    expect(apport).toMatchObject({ libelle: fertilisant, kg: 20, nonCalcule: 'sans_fertilisant', n: null })
+    expect(apport).toMatchObject({ libelle: fertilisant, kg: 20, nonCalcule: null })
+    expect(apport.n).toBeCloseTo(0.3, 10)
   })
 })

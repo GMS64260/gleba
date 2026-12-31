@@ -65,7 +65,7 @@ function refusHomonyme(proprietaire: string | null, fiche: { id: string; nom: st
   const nom = fiche ? `« ${fiche.nom} »` : 'de ce nom'
   const ou = proprietaire ? `Vous avez déjà un fertilisant ${nom}` : `Le catalogue Gleba a déjà un fertilisant ${nom}`
   return NextResponse.json(
-    { error: fiche && !fiche.actif ? `${ou}, retiré des listes : remettez-le depuis « Afficher les fiches retirées ».` : `${ou}.`, champ: 'nom', conflit: fiche?.id },
+    { error: fiche && !fiche.actif ? `${ou}, retiré des listes : remettez-le depuis la page « Mes fertilisants », case « Afficher les fiches retirées ».` : `${ou}.`, champ: 'nom', conflit: fiche?.id },
     { status: 409 },
   )
 }
@@ -77,7 +77,7 @@ const estDoublon = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestE
 function ficheVisee(userId: string, id: string) {
   return prisma.fertilisant.findFirst({
     where: { id, ...whereFertilisantAccessible(userId) },
-    select: { id: true, nom: true, userId: true, n: true, p: true, k: true },
+    select: { id: true, nom: true, nomNormalise: true, userId: true, n: true, p: true, k: true },
   })
 }
 
@@ -171,6 +171,13 @@ export async function PATCH(request: NextRequest) {
       if (!renommage.nomNormalise) return NextResponse.json({ error: 'Nom requis', champ: 'nom' }, { status: 400 })
       const autre = await homonyme(proprietaire, renommage.nomNormalise, id)
       if (autre) return refusHomonyme(proprietaire, autre)
+    }
+
+    // Remettre une fiche du catalogue dans les listes à côté d'une autre du même nom rendrait ce nom
+    // ambigu : il ne serait plus proposé à une saisie. Les doublons historiques restent donc retirés.
+    if (envoyes.actif === true && proprietaire === null && !renommage) {
+      const autre = await homonyme(null, existante.nomNormalise, id)
+      if (autre) return refusHomonyme(null, autre)
     }
 
     const teneurs = {

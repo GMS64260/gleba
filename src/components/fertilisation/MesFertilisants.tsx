@@ -55,6 +55,7 @@ export function MesFertilisants() {
   const { donnees, erreur, enChargement, recharger } = useChargement(url, lecteur)
   // `null` : dialogue fermé ; sinon la fiche à corriger, ou les valeurs de départ d'une création.
   const [saisie, setSaisie] = React.useState<FicheSaisie | null>(null)
+  const boutonNouveau = React.useRef<HTMLButtonElement>(null)
 
   const fiches = donnees ?? []
   const miennes = fiches.filter((f) => f.personnel)
@@ -102,8 +103,13 @@ export function MesFertilisants() {
   const ligne = (fiche: FertilisantCatalogue) => {
     const modifiable = peutEcrire && (fiche.personnel || admin)
     const nature = libelleNature(fiche.type)
-    // Au téléphone, les colonnes masquées se lisent sous le nom.
-    const resume = [nature, `N-P₂O₅-K₂O ${texteTeneurs(fiche)}`].filter(Boolean).join(" · ")
+    // Sous la largeur d'un ordinateur, les colonnes masquées se lisent sous le nom.
+    const resume = [
+      nature,
+      `N-P₂O₅-K₂O ${texteTeneurs(fiche)}`,
+      fiche.densite !== null && `densité ${formatNombre(fiche.densite, 2)} kg/L`,
+      fiche.nDisponiblePct !== null && `azote disponible ${formatNombre(fiche.nDisponiblePct)} %`,
+    ].filter(Boolean).join(" · ")
     return (
       <TableRow key={fiche.id} className={fiche.actif ? "" : "text-muted-foreground"}>
         <TableCell className="max-w-0 font-medium md:max-w-none">
@@ -111,13 +117,13 @@ export function MesFertilisants() {
             <span className="break-words [overflow-wrap:anywhere]">{fiche.nom}</span>
             {!fiche.actif && <Badge variant="outline">Retirée des listes</Badge>}
           </div>
-          <div className="mt-0.5 break-words text-xs font-normal text-muted-foreground [overflow-wrap:anywhere] md:hidden">{resume}</div>
-          {fiche.description && <div className="mt-0.5 hidden break-words text-xs font-normal text-muted-foreground md:block">{fiche.description}</div>}
+          <div className="mt-0.5 break-words text-xs font-normal text-muted-foreground [overflow-wrap:anywhere] lg:hidden">{resume}</div>
+          {fiche.description && <div className="mt-0.5 break-words text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]">{fiche.description}</div>}
         </TableCell>
-        <TableCell className="hidden md:table-cell">{nature || <Valeur valeur={null} />}</TableCell>
-        <TableCell className="hidden text-right tabular-nums md:table-cell"><Valeur valeur={fiche.n} /></TableCell>
-        <TableCell className="hidden text-right tabular-nums md:table-cell"><Valeur valeur={fiche.p} /></TableCell>
-        <TableCell className="hidden text-right tabular-nums md:table-cell"><Valeur valeur={fiche.k} /></TableCell>
+        <TableCell className="hidden lg:table-cell">{nature || <Valeur valeur={null} />}</TableCell>
+        <TableCell className="hidden text-right tabular-nums lg:table-cell"><Valeur valeur={fiche.n} /></TableCell>
+        <TableCell className="hidden text-right tabular-nums lg:table-cell"><Valeur valeur={fiche.p} /></TableCell>
+        <TableCell className="hidden text-right tabular-nums lg:table-cell"><Valeur valeur={fiche.k} /></TableCell>
         <TableCell className="hidden text-right tabular-nums lg:table-cell"><Valeur valeur={fiche.densite} /></TableCell>
         <TableCell className="hidden text-right tabular-nums lg:table-cell"><Valeur valeur={fiche.nDisponiblePct} decimales={0} /></TableCell>
         <TableCell className="w-px whitespace-nowrap text-right">
@@ -125,7 +131,7 @@ export function MesFertilisants() {
             {!fiche.personnel && peutEcrire && !nomsMiens.has(normalizeReferentielKey(fiche.nom)) && (
               <Button
                 variant="outline" size="sm" className="min-h-11 sm:min-h-9"
-                aria-label={`Ajouter ${fiche.nom} à mes fertilisants`}
+                aria-label={`Ajouter aux miens : ${fiche.nom}`}
                 // Rien n'est créé avant l'envoi du formulaire : la ferme y ajuste d'abord les valeurs à son produit.
                 onClick={() => setSaisie({ nom: fiche.nom, type: fiche.type, n: fiche.n, p: fiche.p, k: fiche.k, densite: fiche.densite, nDisponiblePct: fiche.nDisponiblePct, description: fiche.description })}
               >
@@ -177,7 +183,7 @@ export function MesFertilisants() {
           fertilisation notée avec elle. Elles se lisent en % du produit brut, comme sur une étiquette.
         </p>
         {peutEcrire && (
-          <Button size="sm" onClick={() => setSaisie({ nom: "" })}>
+          <Button ref={boutonNouveau} size="sm" onClick={() => setSaisie({ nom: "" })}>
             <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
             Nouveau fertilisant
           </Button>
@@ -201,10 +207,10 @@ export function MesFertilisants() {
             <TableHeader>
               <TableRow>
                 <TableHead>Fertilisant</TableHead>
-                <TableHead className="hidden md:table-cell">Nature</TableHead>
-                <TableHead className="hidden text-right md:table-cell">N, %</TableHead>
-                <TableHead className="hidden text-right md:table-cell">P₂O₅, %</TableHead>
-                <TableHead className="hidden text-right md:table-cell">K₂O, %</TableHead>
+                <TableHead className="hidden lg:table-cell">Nature</TableHead>
+                <TableHead className="hidden text-right lg:table-cell">N, %</TableHead>
+                <TableHead className="hidden text-right lg:table-cell">P₂O₅, %</TableHead>
+                <TableHead className="hidden text-right lg:table-cell">K₂O, %</TableHead>
                 <TableHead className="hidden text-right lg:table-cell">Densité, kg/L</TableHead>
                 <TableHead className="hidden text-right lg:table-cell">N disponible, %</TableHead>
                 <TableHead className="w-px"><span className="sr-only">Actions</span></TableHead>
@@ -233,6 +239,7 @@ export function MesFertilisants() {
         ouvert={saisie !== null}
         fiche={saisie}
         admin={admin}
+        retour={() => boutonNouveau.current}
         onFerme={() => setSaisie(null)}
         onEnregistree={(fiche) => {
           toast({ title: saisie?.id ? "Fertilisant modifié" : "Fertilisant créé", description: fiche.nom })

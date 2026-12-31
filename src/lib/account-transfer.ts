@@ -45,6 +45,7 @@ import { identifiantsAEcrire } from "@/lib/portabilite/identifiants-pris"
 import { rattacherCatalogueCommun } from "@/lib/portabilite/catalogue-commun"
 import { sansCoordonneesBancaires } from "@/lib/comptabilite/fournisseur-public"
 import { whereFournisseurAccessible } from "@/lib/comptabilite/fournisseur-accessible"
+import { DOUBLONS_DU_CATALOGUE } from "@/lib/fertilisation/catalogue"
 import { whereFertilisantAccessible } from "@/lib/fertilisation/fertilisant-accessible"
 import { FUSEAU_PAR_DEFAUT, FUSEAUX_PROPOSES, RETENTION_MESURES_JOURS, SEUIL_MESURES_BRUTES_EXPORT } from "@/lib/capteurs/connecteurs"
 import { marquerAgregatsSansBrut } from "@/lib/capteurs/agregats"
@@ -369,6 +370,14 @@ async function decrireBoutiqueNonSauvegardee(userId: string): Promise<string | n
   const pluriel = (n: number, mot: string) => `${n.toLocaleString("fr-FR")} ${mot}${n > 1 ? "s" : ""}`
   return `Boutique en ligne non incluse : ${pluriel(produits, "produit")} et leur stock, ${pluriel(commandes, "commande")}. Ces données ne seront pas restaurées par ce fichier.`
 }
+
+/**
+ * Référentiels dont une fiche du catalogue, citée par les données du compte et
+ * absente de l'instance d'arrivée, est recréée comme fiche de la ferme. Une
+ * fertilisation importée ne peut pas se passer de son fertilisant : sans cela
+ * la ligne était abandonnée, sous un avertissement qui disait l'inverse.
+ */
+const OFFICIELS_RECREES_SI_CITES: ReadonlySet<string> = new Set(["Fertilisant"])
 
 /** Référentiels personnels sans partage à la communauté : officiel, ou propre au compte. */
 const VISIBILITE_PARTICULIERE: Readonly<Record<string, (userId: string) => Row>> = {
@@ -719,6 +728,9 @@ export async function importAccount(
   const manifest = buildManifest()
   const data = { ...(payload?.data ?? {}) }
   if (data.Fournisseur) data.Fournisseur = nommerFournisseurs(data.Fournisseur)
+  // Fiches de fertilisant sans nom : le fichier date d'avant le 2026-12-31, et porte les teneurs
+  // d'avant la remise d'aplomb du catalogue. Relevées avant que l'identifiant leur serve de nom.
+  const fertilisantsDAvant = new Set((data.Fertilisant ?? []).filter((f) => !(typeof f.nom === "string" && f.nom.trim())).map((f) => f.id))
   if (data.Fertilisant) data.Fertilisant = nommerFertilisants(data.Fertilisant)
   const warnings: string[] = []
   const imported: Record<string, number> = {}
@@ -826,6 +838,16 @@ export async function importAccount(
       }
       const reecriture = new Set(aReecrire.filter((row) => !dUnAutre.has(`${meta.name}:${String(row[pkField])}`) && !parents.some((rel) => absentes.has(row[rel.fkField]))))
 
+      // Un vieux fichier ne défait pas le catalogue des fertilisants : une fiche déjà là garde ses
+      // valeurs corrigées, et un doublon historique absent ne revient pas dans les listes.
+      const anciennes = meta.name === "Fertilisant" ? fertilisantsDAvant : new Set<unknown>()
+      const dejaLa = anciennes.size > 0
+        ? new Set((await tx.fertilisant.findMany({ where: { id: { in: [...anciennes].map(String) } }, select: { id: true } })).map((f) => f.id as unknown))
+        : new Set<unknown>()
+      // Sa propre fiche, effacée puis recréée sous le même nom : l'identifiant du fichier n'existe
+      // plus, et son nom est pris. Elle est reprise plus bas par son nom, pas abandonnée.
+      const aReprendre = new Set<Row>()
+
       // Les siennes d'abord : la copie d'une fiche du même nom ne prend pas leur place.
       let reecrites = 0
       for (const row of reecriture) {
@@ -834,6 +856,13 @@ export async function importAccount(
         const createData = buildScalarData(meta, row)
         const updateData = { ...createData }
         delete (updateData as Row)[pkField]
+        if (anciennes.has(row[pkField])) {
+          if (dejaLa.has(pk)) {
+            if (!aCopier.has(row[pkField])) map.set(pk, pk)
+            continue
+          }
+          if (DOUBLONS_DU_CATALOGUE.has(String(pk))) (createData as Row).actif = false
+        }
         try {
           await tx.$executeRawUnsafe("SAVEPOINT sp_ref")
           await delegue(tx, meta.delegate).upsert({
@@ -849,15 +878,20 @@ export async function importAccount(
           // (25P02) et les upserts suivants échouaient en silence → faux
           // succès (audit 2026-07 #50). On rétablit l'état et on continue.
           await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT sp_ref").catch(() => {})
-          warnings.push(
-            `Référentiel ${meta.name} #${String(pk)} ignoré : ${(e as Error).message.split("\n")[0]}`,
-          )
+          const nomPris = e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002"
+          if (nomPris && proprietaire && row[proprietaire] === userId) {
+            aReprendre.add(row)
+            continue
+          }
+          // Le message de Prisma commence par une ligne vide.
+          const motif = (e as Error).message.split("\n").find((ligne) => ligne.trim())?.trim() ?? "écriture refusée"
+          warnings.push(`Référentiel ${meta.name} #${String(pk)} ignoré : ${motif}`)
         }
       }
 
       // Les fiches du compte d'abord : elles gardent leur nom, un homonyme est renommé.
       const duCompte = (row: Row) => !!proprietaire && row[proprietaire] === payload?.sourceUserId
-      const restantes = lignes.filter((row) => !reecriture.has(row) || aCopier.has(row[pkField]))
+      const restantes = lignes.filter((row) => !reecriture.has(row) || aCopier.has(row[pkField]) || aReprendre.has(row))
       const rows = [...restantes.filter(duCompte), ...restantes.filter((row) => !duCompte(row))]
       let recreees = 0
       if (rows.length > 0) {
@@ -903,9 +937,11 @@ export async function importAccount(
             for (const row of rows) {
               const ancien = row[pkField]
               if (ancien === null || ancien === undefined || map.has(ancien)) continue
-              // Une fiche officielle absente n'est pas recréée, sauf celle d'une espèce copiée
-              // ou dont un autre membre a repris l'identifiant.
-              if ((row[proprietaire] === null || row[proprietaire] === undefined) && !aCopier.has(ancien) && !dUnAutre.has(`${meta.name}:${String(ancien)}`)) continue
+              // Une fiche officielle absente n'est pas recréée, sauf celle d'une espèce copiée,
+              // celle dont un autre membre a repris l'identifiant, ou un fertilisant que les
+              // données citent : sa référence est obligatoire, la fertilisation serait perdue.
+              const citeeObligatoire = OFFICIELS_RECREES_SI_CITES.has(meta.name) && !!utiles?.has(ancien)
+              if ((row[proprietaire] === null || row[proprietaire] === undefined) && !aCopier.has(ancien) && !dUnAutre.has(`${meta.name}:${String(ancien)}`) && !citeeObligatoire) continue
               // Seulement ce qui sert au compte : ses propres entrées et celles que
               // ses données utilisent. Le reste du catalogue partagé de l'instance
               // d'origine, embarqué par l'export, n'est pas recopié.

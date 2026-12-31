@@ -150,6 +150,8 @@ describe("fertilisation dans le formulaire d'intervention", () => {
     fireEvent.submit(fiche.querySelector("form")!)
 
     await waitFor(() => expect(champ("fertilisantId")!.value).toBe("fiche-neuve"))
+    // « Créer sa fiche » a disparu avec le choix de la fiche : le curseur revient au sélecteur, pas au début du formulaire.
+    await waitFor(() => expect(document.activeElement).toBe(champ("fertilisantId")))
     const envois = fetchMock.mock.calls.filter(([, init]) => init?.method).map(([url, init]) => `${init!.method} ${String(url)}`)
     expect(envois).toEqual(["POST /api/stocks/fertilisants"])
     expect(JSON.parse(fetchMock.mock.calls.find(([, init]) => init?.method)![1]!.body as string)).toMatchObject({ nom: "Compost du voisin", n: "1", p: "", type: null })

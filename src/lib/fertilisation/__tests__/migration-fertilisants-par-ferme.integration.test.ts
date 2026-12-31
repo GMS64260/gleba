@@ -41,6 +41,8 @@ const AVANT: { id: string; extra?: Record<string, unknown> }[] = [
   { id: 'Sang séché', extra: { type: 'Organique', n: 12, p: 1, k: 0 } },
   { id: 'Lombricompost', extra: { description: 'Note de la ferme pilote' } },
   { id: 'BRF', extra: { type: 'Organique', n: 0.5 } },
+  { id: 'Fiente de poules séchées', extra: { type: 'Organique', n: 4 } },
+  { id: 'Crottin d’ânes', extra: { n: 0.7 } },
   // Inconnues du catalogue livré : elles restent telles quelles.
   { id: 'Engrais du voisin', extra: { type: 'Organique', n: 3, p: 2, k: 1 } },
   { id: 'COMPOST MAISON', extra: { n: 9 } },
@@ -54,6 +56,11 @@ const SAISIES: [string, string | null, string | null][] = [
   ['fertilisation', 'Cendre de bois', 'Cendre de bois'],
   ['fertilisation', 'Poudre inconnue', null],
   ['fertilisation', null, null],
+  // Notées sous l'ANCIENNE clé de fiches renommées depuis, sans accent ou avec l'apostrophe droite.
+  ['fertilisation', 'Fiente de poules sechees', null],
+  ['fertilisation', "crottin d'ânes", null],
+  // Et sous leur nouveau nom.
+  ['fertilisation', 'fientes de poules séchées', null],
 ]
 
 describe.skipIf(!active)('Migration des fertilisants par ferme, PostgreSQL', () => {
@@ -142,6 +149,9 @@ describe.skipIf(!active)('Migration des fertilisants par ferme, PostgreSQL', () 
       'Cendre de bois',    // lien déjà posé : pas réécrit
       null,                // produit inconnu du catalogue
       null,                // rien de noté
+      'Fiente de poules séchées', // ancienne clé, sans accent
+      'Crottin d’ânes',           // ancienne clé, apostrophe droite
+      'Fiente de poules séchées', // nouveau nom affiché
     ])
   })
 

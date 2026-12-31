@@ -181,6 +181,7 @@ export function NomIntrant({ fertilisation, valeur, quantite, unite, erreur, onC
       <FicheFertilisantDialog
         ouvert={creation}
         fiche={{ nom: nomNote }}
+        retour={() => document.getElementById(`${id}-fertilisant`)}
         onFerme={() => setCreation(false)}
         onEnregistree={(fiche) => {
           setCreation(false)

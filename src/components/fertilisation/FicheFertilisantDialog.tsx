@@ -27,7 +27,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { SelectNatif } from "@/components/ui/select-natif"
 import type { FertilisantCatalogue } from "@/lib/fertilisation/apports"
-import { IDS_NATURES, NATURES_FERTILISANT, nDisponibleParDefaut } from "@/lib/fertilisation/natures"
+import { IDS_NATURES, NATURE_LIQUIDE, NATURES_FERTILISANT, nDisponibleParDefaut } from "@/lib/fertilisation/natures"
 import { formatNombre } from "@/lib/format-utils"
 import { versChampNombre } from "@/lib/saisie/nombre"
 
@@ -67,22 +67,37 @@ function valeursDeDepart(fiche: FicheSaisie | null): Record<Champ, string> {
   }
 }
 
-export function FicheFertilisantDialog({ ouvert, fiche, admin = false, onFerme, onEnregistree }: {
+export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, onFerme, onEnregistree }: {
   ouvert: boolean
   fiche: FicheSaisie | null
   /** L'équipe Gleba peut ranger une fiche nouvelle au catalogue commun. */
   admin?: boolean
+  /**
+   * Où rendre le curseur après une création : le bouton qui a ouvert le
+   * dialogue va disparaître (« Créer sa fiche » une fois la fiche choisie,
+   * « Ajouter aux miens » une fois la liste relue), et le curseur avec lui.
+   */
+  retour?: () => HTMLElement | null
   onFerme: () => void
   onEnregistree: (fiche: FertilisantCatalogue) => void
 }) {
   const origine = React.useRef<HTMLElement | null>(null)
+  const creee = React.useRef(false)
   return (
     <Dialog open={ouvert} onOpenChange={(ouvre) => { if (!ouvre) onFerme() }}>
       <DialogContent
         className="max-w-xl"
         // Ouvert depuis un bouton de ligne ou depuis un autre formulaire : le curseur y revient à la fermeture.
-        onOpenAutoFocus={() => { origine.current = document.activeElement as HTMLElement | null }}
-        onCloseAutoFocus={(e) => { e.preventDefault(); origine.current?.focus() }}
+        onOpenAutoFocus={() => {
+          origine.current = document.activeElement as HTMLElement | null
+          creee.current = false
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault()
+          const encoreLa = origine.current && document.contains(origine.current) ? origine.current : null
+          const cible = creee.current ? retour?.() ?? encoreLa : encoreLa ?? retour?.() ?? null
+          cible?.focus()
+        }}
       >
         <DialogHeader>
           <DialogTitle>{fiche?.id ? "Modifier le fertilisant" : "Nouveau fertilisant"}</DialogTitle>
@@ -91,7 +106,16 @@ export function FicheFertilisantDialog({ ouvert, fiche, admin = false, onFerme, 
             ne connaissez pas : une teneur inconnue n’est pas comptée, elle ne vaut pas zéro.
           </DialogDescription>
         </DialogHeader>
-        {ouvert && <Formulaire fiche={fiche} admin={admin} onEnregistree={onEnregistree} />}
+        {ouvert && (
+          <Formulaire
+            fiche={fiche}
+            admin={admin}
+            onEnregistree={(enregistree) => {
+              creee.current = !fiche?.id
+              onEnregistree(enregistree)
+            }}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )
@@ -206,7 +230,7 @@ function Formulaire({ fiche, admin, onEnregistree }: {
         <div>
           <Label htmlFor={`${id}-densite`}>Densité <span className="font-normal text-slate-600">(kg par litre)</span></Label>
           <ChampDecimal {...signaler("densite")} value={saisie.densite} onValeur={(v) => poser("densite", v)} />
-          <p className="mt-1 text-xs text-slate-600">Sert à compter un apport noté en litres, en seaux ou en brouettes.</p>
+          <p className="mt-1 text-xs text-slate-600">Sert à compter un apport noté en litres ou en mètres cubes.</p>
           {refusDe("densite")}
         </div>
         <div>
@@ -238,6 +262,14 @@ function Formulaire({ fiche, admin, onEnregistree }: {
         <p className="text-sm text-slate-600">
           Corriger une teneur recalcule aussi les apports déjà notés avec cette fiche. Pour un nouveau lot aux teneurs
           différentes, créez plutôt une autre fiche.
+        </p>
+      )}
+
+      {modification && (saisie.type === NATURE_LIQUIDE) !== (depart.type === NATURE_LIQUIDE) && (
+        <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          {saisie.type === NATURE_LIQUIDE
+            ? "Les fertilisations importées avec cette fiche seront lues en litres, et comptées seulement si la densité est renseignée."
+            : "Les fertilisations importées avec cette fiche seront lues en kilos, et non plus en litres."}
         </p>
       )}
 

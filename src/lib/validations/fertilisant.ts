@@ -7,9 +7,12 @@ import { IDS_NATURES } from '@/lib/fertilisation/natures'
  * zéro : une teneur inconnue ne se compte pas.
  */
 const nombreSaisi = (v: unknown): unknown => {
-  if (v === '' || v === null || v === undefined) return null
+  if (v === null || v === undefined) return null
   if (typeof v === 'string') {
-    const n = Number(v.replace(',', '.').trim())
+    // Des espaces seuls, insécables compris, ne sont pas un zéro : `Number(" ")` vaut 0.
+    const texte = v.trim()
+    if (texte === '') return null
+    const n = Number(texte.replace(',', '.'))
     return Number.isNaN(n) ? v : n
   }
   return v

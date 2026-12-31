@@ -12,6 +12,7 @@ import { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { requireAdminApi } from '@/lib/auth-utils'
 import { nomEtCleReferentiel } from '@/lib/normalize'
+import { DOUBLONS_DU_CATALOGUE } from '@/lib/fertilisation/catalogue'
 import { sansChamps } from '@/lib/sans-champs'
 import { refusCorpsCoupe } from '@/lib/api/corps-coupe'
 
@@ -174,12 +175,15 @@ export async function POST(request: NextRequest) {
           // ni celle qui porte ici cet identifiant.
           const existant = await db.fertilisant.findUnique({ where: { id: item.id }, select: { userId: true } })
           if (item.userId || existant?.userId) continue
+          // Un fichier d'avant le 2026-12-31 (fiche sans nom) porte les teneurs d'avant la remise
+          // d'aplomb du catalogue : il ne réécrit pas une fiche présente, ni ne ranime un doublon.
+          const ancienne = !item.nom
+          if (ancienne && existant) continue
           const champs = { ...sansChamps(item, 'nom', 'userId'), nomNormalise: undefined }
           await db.fertilisant.upsert({
             where: { id: item.id },
-            // Un fichier d'avant le 2026-12-31 n'a pas de nom : son identifiant l'était.
             update: { ...champs, ...(item.nom ? nomEtCleReferentiel(item.nom) : {}) },
-            create: { ...champs, ...nomEtCleReferentiel(item.nom || item.id) },
+            create: { ...champs, ...nomEtCleReferentiel(item.nom || item.id), ...(ancienne && DOUBLONS_DU_CATALOGUE.has(item.id) ? { actif: false } : {}) },
           })
           stats.fertilisants++
         }
