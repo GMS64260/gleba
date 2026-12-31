@@ -18,21 +18,31 @@ it("décochée, elle quitte la grille ; un travail planifié y reste", async () 
     arbre: { id: 9, nom: "Pommier fictif", type: "fruitier", espece: "Pommier", parcelleGeo: null },
   })
   const operations = [operation(1, "Bouillie proposée", true), operation(2, "Savon noir planifié", false)]
+  const modifications: object[] = []
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const id = Number(/operations\/(\d+)/.exec(url)?.[1])
-    if (init?.method) return Response.json({ ...operations.find((o) => o.id === id)!, fait: false })
+    if (init?.method) {
+      const corps = JSON.parse(String(init.body))
+      modifications.push({ url, methode: init.method, corps })
+      return Response.json({ ...operations.find((o) => o.id === id), ...corps })
+    }
     return Response.json(url.startsWith("/api/arbres/operations?") ? operations : [])
   }))
   render(createElement(VergerCalendarView, { year: jour.getFullYear() }))
   // Le jour s'ouvre par son bouton (ordinateur), le premier de la case.
   fireEvent.click((await screen.findAllByRole("button", { name: /\(2\)/ }))[0])
   const coches = () => screen.queryAllByRole("button", { name: /^Fait : / }).map((b) => b.closest("div")!.textContent)
-  await waitFor(() => expect(coches()).toHaveLength(2))
-  for (const nom of ["proposée", "planifié"]) {
-    fireEvent.click(screen.getAllByRole("button", { name: /^Fait : / }).find((b) => b.closest("div")!.textContent!.includes(nom))!)
-    await waitFor(() => expect(coches().join()).not.toContain(nom === "proposée" ? "proposée" : "introuvable"))
-  }
+  const faits = () => screen.getAllByRole("button", { name: /^Fait : /, pressed: true })
+  expect(faits()).toHaveLength(2)
+  fireEvent.click(faits().find((b) => b.closest("div")!.textContent!.includes("Bouillie proposée"))!)
+  await waitFor(() => expect(coches()).toEqual([expect.stringContaining("Savon noir planifié")]))
+  fireEvent.click(screen.getByRole("button", { name: /^Fait : /, pressed: true }))
+  await screen.findByRole("button", { name: /^Fait : /, pressed: false })
   expect(coches()).toEqual([expect.stringContaining("Savon noir planifié")])
+  expect(modifications).toEqual([
+    { url: "/api/arbres/operations/1", methode: "PUT", corps: { fait: false } },
+    { url: "/api/arbres/operations/2", methode: "PUT", corps: { fait: false } },
+  ])
 })
 
 it("la légende n’affiche que les types choisis, puis tout de nouveau (ticket du 2026-08-16)", async () => {

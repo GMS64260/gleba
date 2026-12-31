@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createElement } from "react"
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import TourneePage from "./page"
 import { ContexteDroitEcriture } from "@/components/exploitation/ZoneSaisie"
@@ -220,16 +220,18 @@ describe("Tournée : « Fait » dit ce que le serveur a répondu (FB-MEN7W7)", (
     // Le premier envoi emporte les deux tâches et reçoit le refus de la seconde ; le suivant trouve la file vide.
     let finir!: () => void
     const premier = new Promise<void>((r) => { finir = r })
+    let finirSecond!: () => void
+    const second = new Promise<void>((r) => { finirSecond = r })
     vi.mocked(synchroniserOperations)
       .mockImplementationOnce(async () => { await premier; return { envoyees: 1, restantes: 0, rejetees: 1, refus: [{ clientOperationId: ops[1].clientOperationId, message: "Cette tâche a été supprimée" }] } })
-      .mockImplementationOnce(async () => { await premier; await new Promise((r) => setTimeout(r, 0)); return { envoyees: 0, restantes: 0, rejetees: 0 } })
+      .mockImplementationOnce(async () => { await second; return { envoyees: 0, restantes: 0, rejetees: 0 } })
     toast.mockClear()
     boutons.forEach((b) => fireEvent.click(b))
     await waitFor(() => expect(ops).toHaveLength(2))
     const lectures = vi.mocked(lireFile).mock.calls.length
-    finir()
+    await act(async () => { finir() })
+    await act(async () => { finirSecond() })
     await waitFor(() => expect(vi.mocked(lireFile).mock.calls.length).toBeGreaterThanOrEqual(lectures + 2))
-    await new Promise((r) => setTimeout(r, 20))
     expect(toast.mock.calls.map(([t]) => t)).toEqual([expect.objectContaining({ title: "Tâche non enregistrée", description: "Cette tâche a été supprimée" })])
   })
 
@@ -270,14 +272,15 @@ describe("Tournée : l'animal visé et l'animal cherché", () => {
   })
 
   it("une réponse en retard ne remplace pas la recherche suivante, et un numéro inconnu le dit", async () => {
-    let premiere: (r: Response) => void = () => {}
+    let premiere!: (r: Response) => void
     surScan(async (url) => (url.endsWith("LENT") ? new Promise<Response>((r) => { premiere = r }) : Response.json({ error: "introuvable" }, { status: 404 })))
     render(createElement(TourneePage))
     chercher("LENT")
+    expect(premiere).toBeTypeOf("function")
     chercher("INCONNU")
     expect(await screen.findByText("Aucun animal ne porte le numéro INCONNU.")).toBeTruthy()
-    premiere(trouve("Trop tard"))
-    await new Promise((r) => setTimeout(r, 20))
+    await act(async () => { premiere(trouve("Trop tard")) })
+    expect(screen.getByText("Aucun animal ne porte le numéro INCONNU.")).toBeTruthy()
     expect(screen.queryByText(/Trop tard/)).toBeNull()
   })
 

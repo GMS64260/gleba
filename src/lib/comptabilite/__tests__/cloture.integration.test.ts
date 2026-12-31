@@ -22,6 +22,7 @@ import { GET as statsRoute } from '@/app/api/comptabilite/stats/route'
 import { GET as ca3Route } from '@/app/api/comptabilite/tva/ca3/route'
 import { GET as tvaRoute } from '@/app/api/comptabilite/tva/route'
 import { DELETE as supprimerVente, PATCH as modifierVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { PATCH as vendreRecolte } from '@/app/api/recoltes/[id]/route'
 import { PUT as corrigerRegimes } from '@/app/api/exploitation/regimes-tva/route'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { abandonnerCloture, verrouillerExercice } from '@/lib/comptabilite/cloture.server'
@@ -35,12 +36,12 @@ const C = 'comptabilite/clotures', V = 'comptabilite/ventes-manuelles', D = 'com
 const au = (jour: string) => vi.setSystemTime(new Date(`${jour}T10:00:00.000Z`))
 const jour = (j: string) => new Date(`${j}T00:00:00.000Z`)
 const vendre = async (corps: object = {}) => {
-  await appeler(creerVente, V, 'POST', { date: '2025-12-10', categorie: 'legumes', description: 'Paniers', quantite: null, unite: null, prixUnitaire: null, montant: 120, clientNom: 'Client fictif', module: 'potager', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
-  return prisma.venteManuelle.findFirstOrThrow({ orderBy: { id: 'desc' } })
+  const { id } = await appeler(creerVente, V, 'POST', { date: '2025-12-10', categorie: 'legumes', description: 'Paniers', quantite: null, unite: null, prixUnitaire: null, montant: 120, clientNom: 'Client fictif', module: 'potager', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
+  return prisma.venteManuelle.findUniqueOrThrow({ where: { id } })
 }
 const depenser = async (corps: object = {}) => {
-  await appeler(creerDepense, D, 'POST', { date: '2025-12-05', categorie: 'semences', description: 'Graines', montant: 50, fournisseurNom: null, module: 'potager', paye: true, tauxTVA: 0, journal: 'AC', modeReglement: 'Virement', numeroPiece: null, pjUrl: null, ...corps })
-  return prisma.depenseManuelle.findFirstOrThrow({ orderBy: { id: 'desc' } })
+  const { id } = await appeler(creerDepense, D, 'POST', { date: '2025-12-05', categorie: 'semences', description: 'Graines', montant: 50, fournisseurNom: null, module: 'potager', paye: true, tauxTVA: 0, journal: 'AC', modeReglement: 'Virement', numeroPiece: null, pjUrl: null, ...corps })
+  return prisma.depenseManuelle.findUniqueOrThrow({ where: { id } })
 }
 const cloreAnnee = async (annee: number): Promise<number> => {
   const { controles } = (await appeler(lister, `${C}?controles=${annee}`)).data
@@ -48,7 +49,13 @@ const cloreAnnee = async (annee: number): Promise<number> => {
 }
 const rouvrirAnnee = (id: number, motif = 'Facture oubliée') => appeler(rouvrir, `${C}/x/reouverture`, 'POST', { motif }, String(id))
 const lireEditionDe = async (id: number) => (await appeler(edition, `${C}/x`, 'GET', undefined, String(id))).data
-const fecTexte = async (annee: number) => (await (fecRoute as unknown as (r: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/comptabilite/export/fec?exercice=${annee}`))).text()
+const fecTexte = async (annee: number) => {
+  const r = await (fecRoute as unknown as (r: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/comptabilite/export/fec?exercice=${annee}`))
+  expect(r.status).toBe(200)
+  const texte = await r.text()
+  expect(texte).toContain('JournalCode')
+  return texte
+}
 const etats = async (annee: number) => [await appeler(bilanRoute, `comptabilite/bilan?year=${annee}`), await appeler(statsRoute, `comptabilite/stats?year=${annee}`), await appeler(tvaRoute, `comptabilite/tva?year=${annee}`), await fecTexte(annee)]
 const encaisser = (userId: string, id: number, date: string, montant = '120.00', plus: object = {}) => enregistrerReglement(userId, userId, { type: 'VenteManuelle', id, montant, devise: 'EUR', date: jour(date), modeReglement: 'Virement', cleIdempotence: randomUUID(), ...plus } as Parameters<typeof enregistrerReglement>[2])
 const CLOS = /L’exercice 2025 est clos/
@@ -62,6 +69,7 @@ describe.skipIf(!BASE_JETABLE)('clôture d’un exercice', () => {
   it('décembre clos, la créance encaissée en janvier : 2025 ne bouge pas, 2026 s’ouvre dessus et ne compte aucune vente', async () => {
     const vente = await vendre(); await depenser()
     const id = await cloreAnnee(2025), avant = await etats(2025)
+    expect(avant[1].stats.revenus).toBe(120)
     expect(avant[0]).toMatchObject({ passif: { resultatExercice: 70 }, actif: { creances: 120 }, cloture: { id, edition: 1 } })
 
     au('2026-01-20')
@@ -69,7 +77,49 @@ describe.skipIf(!BASE_JETABLE)('clôture d’un exercice', () => {
     expect(await etats(2025)).toEqual(avant)
     expect(await soldesFec(2026)).toMatchObject({ '120000': -70, '411000': 0, '512100': 70 })
     const [bilan, stats] = await etats(2026)
-    expect([stats.stats.ventes?.total ?? stats.stats.revenus?.total ?? 0, bilan.passif.resultatExercice, bilan.passif.reportANouveau, bilan.actif.creances]).toEqual([0, 0, 70, 0])
+    expect([stats.stats.revenus, bilan.passif.resultatExercice, bilan.passif.reportANouveau, bilan.actif.creances]).toEqual([0, 0, 70, 0])
+  })
+
+  it('après clôture, corriger ou annuler une vente de récolte ne change ni les lots ni le FEC', async () => {
+    const espece = await prisma.espece.create({ data: { userId, nom: 'Carotte fictive' } })
+    const culture = await prisma.culture.create({ data: { userId, especeId: espece.id, annee: 2025 } })
+    const lot = await prisma.recolte.create({ data: {
+      userId, especeId: espece.id, cultureId: culture.id, date: jour('2025-12-10'), quantite: 10, unite: 'kg',
+    } })
+    const modifier = (corps: object) => vendreRecolte(new NextRequest(`http://localhost/api/recoltes/${lot.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps),
+    }), { params: Promise.resolve({ id: String(lot.id) }) })
+    const vente = await modifier({ statut: 'vendu', prixKg: 2, quantiteVendue: 6, dateVente: '2025-12-20', clientNom: 'Marché fictif' })
+    expect(vente.status).toBe(200)
+    await cloreAnnee(2025)
+    const fec = await fecTexte(2025)
+    expect(fec).toContain(`RECOLTE-${lot.id}`)
+    for (const corps of [
+      { prixKg: 3 },
+      { statut: 'en_stock', dateVente: null, prixKg: null, prixTotal: null, clientNom: null },
+    ]) {
+      const refus = await modifier(corps)
+      expect(refus.status).toBe(409)
+      expect(await refus.json()).toMatchObject({ code: 'EXERCICE_CLOS', exercice: 2025 })
+      expect(await prisma.recolte.findMany({ where: { userId }, orderBy: { id: 'asc' } })).toMatchObject([
+        { id: lot.id, quantite: 6, statut: 'vendu', prixTotal: 12 },
+        { recolteOrigineId: lot.id, quantite: 4, statut: 'en_stock' },
+      ])
+      expect(await prisma.venteManuelle.findMany({ where: { userId } })).toMatchObject([
+        { sourceType: 'recolte', sourceId: lot.id, montant: 12 },
+      ])
+      expect(await fecTexte(2025)).toEqual(fec)
+    }
+  })
+
+  it('une autre ferme ne peut lire ni une édition ni les écritures de clôture', async () => {
+    await vendre()
+    const id = await cloreAnnee(2025)
+    await creerFerme()
+    for (const format of ['', '?format=fec']) {
+      const r = await edition(new NextRequest(`http://localhost/api/${C}/${id}${format}`), { params: Promise.resolve({ id: String(id) }) })
+      expect(r.status).toBe(404)
+    }
   })
 
   it('rien de 2025 ne change plus : montant, date, suppression, écriture nouvelle, paiement antidaté', async () => {

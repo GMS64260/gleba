@@ -9,7 +9,6 @@ import { construireImpayees } from '@/lib/comptabilite/impayees'
 import { detaillerImpayees, projeterDevisesImpayees } from '@/lib/comptabilite/ventilation-impayees'
 import type { Devise } from '@/lib/territoires'
 import { refusPlafondsAvoir } from '@/lib/comptabilite/plafonds-avoir'
-import { dateIsoFacture } from '@/lib/facture-regles'
 
 const { toast, ouvrirApercu } = vi.hoisted(() => ({ toast: vi.fn(), ouvrirApercu: vi.fn() }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
@@ -312,11 +311,12 @@ describe('Avoir : répartition annoncée et date', () => {
     expect(creer.disabled).toBe(false)
   })
   it('émise le soir en Martinique, la facture porte déjà le lendemain : l’avoir proposé part de cette date', async () => {
-    const demain = new Date(Date.now() + 24 * 3_600_000).toISOString()
-    factures = [{ ...facture(), date: demain }]
+    // Le navigateur affiche encore le 18 à 19 h 30. À Paris, il est déjà 0 h 30 le 19.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 18, 19, 30) })
+    factures = [{ ...facture(), date: '2026-11-18T19:30:00-04:00' }]
     await ouvrir()
     const panneau = await remplirAvoir('25')
-    expect(panneau.getByLabelText<HTMLInputElement>('Date').value).toBe(dateIsoFacture(demain))
+    expect(panneau.getByLabelText<HTMLInputElement>('Date').value).toBe('2026-11-19')
     expect(panneau.queryByRole('alert')).toBeNull()
     expect(panneau.getByRole<HTMLButtonElement>('button', { name: "Créer l'avoir" }).disabled).toBe(false)
   })

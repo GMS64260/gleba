@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Calendrier du verger : un lot par échéance, une saison soldée à la fois, une grille qui met les listes à jour. */
 import { createElement } from "react"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { CalendrierTab } from "./CalendrierTab"
 import { OperationsTab } from "./OperationsTab"
@@ -126,8 +126,7 @@ it("une lecture partie avant la validation ne ramène pas l'opération validée,
   await waitFor(() => expect(screen.getAllByRole("button", { name: /^Fait$/ })).toHaveLength(1))
   reponses[1]([deux, trois])
   await waitFor(() => expect(screen.getAllByRole("button", { name: /^Fait$/ })).toHaveLength(2))
-  reponses[0]([un, deux, trois])
-  await new Promise((r) => setTimeout(r, 50))
+  await act(async () => { reponses[0]([un, deux, trois]) })
   expect(screen.getAllByRole("button", { name: /^Fait$/ })).toHaveLength(2)
 })
 

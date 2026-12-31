@@ -29,8 +29,8 @@ import { appeler, BASE_JETABLE, creerFerme, soldesFec } from './fixtures/ferme-c
 
 const B = 'comptabilite/immobilisations', P = 'comptabilite/emprunts'
 const acheter = async (corps: object = {}) => {
-  await appeler(creerDepense, 'comptabilite/depenses-manuelles', 'POST', { date: '2026-01-01', categorie: 'materiel', description: 'Tracteur fictif', montant: 6000, fournisseurNom: null, module: 'autre', paye: false, tauxTVA: 0, journal: 'AC', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
-  return prisma.depenseManuelle.findFirstOrThrow({ orderBy: { id: 'desc' } })
+  const { id } = await appeler(creerDepense, 'comptabilite/depenses-manuelles', 'POST', { date: '2026-01-01', categorie: 'materiel', description: 'Tracteur fictif', montant: 6000, fournisseurNom: null, module: 'autre', paye: false, tauxTVA: 0, journal: 'AC', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
+  return prisma.depenseManuelle.findUniqueOrThrow({ where: { id } })
 }
 const bien = (depenseId: number | null, plus: object = {}) => ({ libelle: 'Tracteur', nature: 'materiel', depenseId, montant: 6000, dateAcquisition: '2026-01-01', miseEnService: '2026-01-01', dureeMois: 60, reprise: null, ateliers: [{ atelier: 'potager', part: 50 }, { atelier: 'verger', part: 30 }, { atelier: 'elevage', part: 20 }], notes: null, ...plus })
 const suivre = async (depenseId: number | null, plus: object = {}): Promise<number> => (await appeler(creerBien, B, 'POST', bien(depenseId, plus))).data.id
@@ -41,8 +41,8 @@ const prets = async () => (await appeler(lirePrets, P)).data
 const regler = (id: number, corps: object = {}) => appeler(payer, `${P}/echeances/x/paiement`, 'POST', { date: '2026-02-05', modeReglement: 'Prélèvement', cleIdempotence: randomUUID(), ...corps }, String(id))
 const bilan = (annee = 2026) => appeler(bilanRoute, `comptabilite/bilan?year=${annee}`)
 const vendre = async (corps: object = {}) => {
-  await appeler(creerVente, 'comptabilite/ventes-manuelles', 'POST', { date: '2026-06-30', categorie: 'cession_materiel', description: 'Vente du tracteur', quantite: null, unite: null, prixUnitaire: null, montant: 3500, clientNom: null, module: 'verger', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
-  return prisma.venteManuelle.findFirstOrThrow({ orderBy: { id: 'desc' } })
+  const { id } = await appeler(creerVente, 'comptabilite/ventes-manuelles', 'POST', { date: '2026-06-30', categorie: 'cession_materiel', description: 'Vente du tracteur', quantite: null, unite: null, prixUnitaire: null, montant: 3500, clientNom: null, module: 'verger', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
+  return prisma.venteManuelle.findUniqueOrThrow({ where: { id } })
 }
 const au = (jour: string) => vi.setSystemTime(new Date(`${jour}T10:00:00.000Z`))
 const refuse = async (geste: Promise<unknown>, texte: RegExp) => expect(geste).rejects.toThrow(texte)

@@ -24,8 +24,14 @@ sa base dédiée. Avant le 2026-11-19, la CI ne lançait que l’attente lait et
 suites `*.postgres.test.ts` dépendaient d’une variable définie nulle part : elles
 n’avaient jamais tourné. Aucun accès externe ni donnée réelle n’est requis.
 
-Le rejeu sous fuseau UTC (`scripts/test-tz.mjs`) n’est branché ni en CI ni dans
-un script npm : il se lance à la main.
+## Dates et fuseaux
+
+La CI lance `npm test` avec `TZ=Europe/Paris`, puis `node scripts/test-tz.mjs UTC`
+pour les tests sensibles au changement de jour ou d’exercice. Ce second passage
+exige les fichiers publics et inclut les suites privées présentes localement.
+Conserver le pool `forks` pour les tests qui changent `process.env.TZ`. Dans les
+threads Node, ce changement ne modifie pas le fuseau utilisé par `Date`.
+Le banc PostgreSQL commun utilise un thread avec le fuseau fixé au démarrage.
 
 ## Suites à base dédiée
 
@@ -41,9 +47,26 @@ un délai avant récolte), corrigés le même jour, et aucun défaut de l’appl
 
 Les quatre fichiers `src/lib/__tests__/integration/*.postgres.ts`, hors des
 globs, passent par leurs configurations `scripts/qa/vitest-*.config.mjs`.
-Reste hors CI : le bloc « base peuplée » de
-`app/api/associations/desactivation.postgres.test.ts`, qui exige le référentiel
-d’associations de production (`GLEBA_PR73_REFERENTIEL_PEUPLE=1`).
+Un filtre sans correspondance échoue avant la création du modèle. Chaque fichier
+des bancs dédiés doit s’exécuter sans test ignoré. Le contrôle
+`scripts/qa/exiger-tests-executes.mjs` ne s’applique pas au banc commun qui
+découvre aussi les fichiers réservés aux autres bases.
+
+### Vérifier le parcours du champ à la comptabilité
+
+Avec `TEST_ADMIN_DATABASE_URL` défini pour le serveur PostGIS local jetable,
+lancer `node scripts/tests-integration-dedies.mjs parcours-maraichage`.
+Le scénario crée la parcelle, la planche et la culture par les routes, enregistre
+un binage puis suit la récolte. À la vente partielle, à la correction du prix,
+au rejeu et à l’annulation, il compare le stock, la marge de la culture, la TVA
+et les lignes du fichier des écritures comptables (FEC). D’autres cas vérifient
+la saisie après une coupure, la date de récolte par rapport au traitement et
+la vente sur l’exercice suivant.
+
+Pour les droits d’un invité et la protection d’un exercice clos, lancer aussi
+`node scripts/tests-integration.mjs membres/recoltes.integration.test.ts cloture.integration.test.ts`
+avec `TEST_DATABASE_URL` sur la base commune migrée. Les routes sont appelées
+directement avec des identités fictives, sans navigateur ni serveur de messagerie.
 
 Avec un client Prisma généré depuis un schéma privé (assemblage), ces suites
 échouent sur des colonnes absentes des migrations publiques : générer le client
@@ -53,9 +76,9 @@ du schéma public avant de les lancer.
 
 Ces suites sont découvertes par les globs, mais restent ignorées sans leur
 variable dédiée. Ne pas faire pointer ces variables vers `gleba_tests` : leurs
-gardes de nom refusent volontairement cette substitution. Avant un rejeu dédié,
-créer et migrer la base correspondante, puis utiliser `DATABASE_URL` identique
-à la variable indiquée et lancer Vitest directement sous `lourd`.
+gardes de nom refusent volontairement cette substitution. Utiliser le lanceur
+dédié pour préparer les bases et définir les variables. L’attente lait conserve
+son étape distincte dans `.github/workflows/test.yml`.
 
 | Suite (sous `src/lib/`) | Condition d’activation et garde | Raison du maintien hors base commune |
 | --- | --- | --- |
@@ -68,7 +91,8 @@ créer et migrer la base correspondante, puis utiliser `DATABASE_URL` identique
 | `verger/__tests__/transformation.integration.test.ts` | Même variable et même garde que le parcours verger | Transformations et stocks sur le banc verger dédié. |
 | `verger/__tests__/raccords.integration.test.ts` | `GLEBA_VERGER_RACCORDS_QA_DATABASE_URL=DATABASE_URL`, base `gleba_verger_qa_raccords_<8 hex>` | Raccords entre modules sur un banc synthétique distinct. |
 | `../app/api/associations/migration-famille.postgres.test.ts` | `DATABASE_URL` vers une base `gleba_jetable_*` | Rejoue un SQL qui nettoie le référentiel global des associations. |
-| `../app/api/associations/desactivation.postgres.test.ts` (bloc « base peuplée ») | `GLEBA_PR73_REFERENTIEL_PEUPLE=1` et base `gleba_jetable_*` | Exige le référentiel d’associations de production chargé. |
+| `../app/api/associations/migration-desactivation.postgres.test.ts` | `GLEBA_ASSOCIATIONS_QA_DATABASE_URL=DATABASE_URL`, base `gleba_jetable_associations_ci` | Rejoue deux fois la migration sur trois règles fictives et une règle témoin. |
+| `agroclimat/import-safran.integration.test.ts` | `GLEBA_AGROCLIMAT_QA_DATABASE_URL`, base `gleba_agroclimat_qa_ci` | Import SAFRAN sur une base isolée. |
 | `verger/__tests__/suivi-commercial.integration.test.ts` | `GLEBA_VERGER_BL_QA_DATABASE_URL=DATABASE_URL`, base `gleba_verger_bl_qa_20261028_<8 hex>` | Documents commerciaux et stocks sur un banc distinct. |
 
 Les suites de caisse présentes dans l’arbre privé sont activées par
@@ -85,18 +109,6 @@ La suite DOM `socle-clavier-palette-taches.test.ts` n’a plus de condition
 facultative : `jsdom` et `@testing-library/dom` sont des devDependencies ; une
 installation incomplète doit faire échouer le test plutôt que masquer sa recette.
 
-## Dépendances DOM dans la livraison publique
-
-`package.json` est une surcharge privée : la livraison publique doit reporter
-uniquement le script `test:integration` et les deux devDependencies nécessaires
-au socle DOM, `@testing-library/dom: ^10.4.1` et `jsdom: ^26.1.0`, dans le manifeste
-public. Ne pas publier le manifeste privé complet. Le verrou public contient déjà
-ces deux dépendances ; leur présence dans le verrou seul ne les fait pas installer
-par `npm ci` si le manifeste les omet.
-
-Vérifier ce report dans un arbre public avec une installation neuve (`npm ci
---legacy-peer-deps` comme en CI), puis lancer
-`npm test -- src/components/__tests__/socle-clavier-palette-taches.test.ts
---pool=threads --maxWorkers=1`. Les quatre tests doivent
-passer sans ignorer de suite. Les `node_modules` partagés ne prouvent pas que les
-dépendances sont installées par le manifeste public.
+Vérifier ces dépendances avec une installation neuve (`npm ci --legacy-peer-deps`
+comme en CI), puis lancer
+`npm test -- src/components/__tests__/socle-clavier-palette-taches.test.ts --maxWorkers=1`.

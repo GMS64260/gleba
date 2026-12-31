@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createElement } from "react"
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import InterventionsPage from "./page"
 import { createInterventionSchema, updateInterventionSchema } from "@/lib/validations/intervention"
@@ -321,7 +321,7 @@ describe("Interventions : période, année et détail au clavier", () => {
 
   it("une année en cours de frappe n'est pas demandée, et la dernière demande gagne (suites de FB-VCOODJ)", async () => {
     const habituel = fetchMock.getMockImplementation()!
-    let repondreAncienne: (r: Response) => void = () => {}
+    let repondreAncienne!: (r: Response) => void
     fetchMock.mockImplementation(async (url, init) => {
       const demande = new URL(String(url), "http://localhost")
       if (demande.pathname !== "/api/interventions") return habituel(url, init)
@@ -336,8 +336,7 @@ describe("Interventions : période, année et détail au clavier", () => {
     for (const saisie of ["0002-12-19", "0020-12-19", "0202-12-19", "2026-12-19"]) fireEvent.change(champ, { target: { value: saisie } })
     expect(await screen.findByText("20/12/2026")).toBeTruthy()
     expect(lectures().map((l) => l.get("dateFrom"))).toEqual([null, "2026-12-19"])
-    repondreAncienne(Response.json({ data: [{ ...intervention, id: 89, date: "2026-03-05T00:00:00.000Z" }], stats: null }))
-    await new Promise((r) => setTimeout(r, 20))
+    await act(async () => { repondreAncienne(Response.json({ data: [{ ...intervention, id: 89, date: "2026-03-05T00:00:00.000Z" }], stats: null })) })
     expect(screen.queryByText("05/03/2026")).toBeNull()
     expect(screen.getByText("20/12/2026")).toBeTruthy()
   })

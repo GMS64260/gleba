@@ -5,7 +5,7 @@
  * journal, le lot garde son statut) y figure à son jour.
  *
  * Base jetable du banc uniquement :
- *   TEST_DATABASE_URL=… npm run test:integration -- src/app/api/tracabilite/registre-culture/route.integration.test.ts
+ *   TEST_DATABASE_URL=… node scripts/tests-integration.mjs src/app/api/tracabilite/registre-culture/route.integration.test.ts
  */
 import { randomUUID } from 'node:crypto'
 import { NextRequest } from 'next/server'

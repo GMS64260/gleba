@@ -6,9 +6,7 @@
  * supprimée mais désactivée. Elle garde ses détails et son historique, n'alerte
  * plus, n'est plus listée, et se réactive par PUT { active: true }.
  *
- * Second bloc : sur une base peuplée puis migrée (script de preuve du lot,
- * base jetable `gleba_jetable_*`), les trois règles du référentiel sont
- * désactivées avec tous leurs détails et « Romarin ! » se réactive.
+ * La migration du référentiel est testée dans migration-desactivation.postgres.test.ts.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
@@ -24,11 +22,6 @@ import { GET } from './route'
 import { PUT } from './[id]/route'
 import { alertesAssociations } from '@/lib/associations-alertes'
 
-const baseAutorisee = () => {
-  const nom = new URL(process.env.DATABASE_URL || '').pathname
-  return (nom === '/gleba_tests' && process.env.DATABASE_URL === process.env.TEST_DATABASE_URL)
-    || nom.startsWith('/gleba_jetable_')
-}
 const put = (id: string, body: object) => PUT(
   new NextRequest(`http://localhost/api/associations/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   { params: Promise.resolve({ id }) })
@@ -46,7 +39,6 @@ describe.skipIf(!active)('associations désactivées : conservées, exclues, ré
   const associationId = `asso-pr73-desactivation-${suffixe}`
 
   beforeAll(async () => {
-    if (!baseAutorisee()) throw new Error('Base gleba_tests ou gleba_jetable_* obligatoire')
     user = await db.user.create({ data: { email: `pr73-associations-${randomUUID()}@example.invalid`, emailVerified: true } })
     auth.userId = user.id
     await db.espece.createMany({ data: [{ id: pivot, nom: pivot }, { id: partenaire, nom: partenaire }] })
@@ -96,41 +88,5 @@ describe.skipIf(!active)('associations désactivées : conservées, exclues, ré
     expect(await details()).toEqual(lignes)
     expect((await alertes()).length).toBeGreaterThan(0)
     expect(await liste()).toContain(associationId)
-  })
-})
-
-const REFERENTIEL = {
-  'cml1gbd2q00422vbmgnu2yzu8': 6, // Romarin !
-  'cml1gbcxi003o2vbmhxl2zvnm': 2, // Poivron piment !
-  'cml1gbbum00032vbm1wd9zeyz': 6, // Ail !
-}
-
-describe.skipIf(process.env.GLEBA_PR73_REFERENTIEL_PEUPLE !== '1')('base peuplée puis migrée : les trois règles du référentiel', () => {
-  beforeAll(() => {
-    if (!new URL(process.env.DATABASE_URL || '').pathname.startsWith('/gleba_jetable_')) {
-      throw new Error('Base jetable gleba_jetable_* obligatoire')
-    }
-  })
-  afterAll(async () => { await db.$disconnect() })
-
-  it('sont désactivées avec tous leurs détails, et « Romarin ! » se réactive puis se désactive', async () => {
-    const regles = await db.association.findMany({ where: { id: { in: Object.keys(REFERENTIEL) } },
-      include: { _count: { select: { details: true } } } })
-    expect(Object.fromEntries(regles.map((r) => [r.id, r._count.details]))).toEqual(REFERENTIEL)
-    for (const r of regles) {
-      expect(r.desactiveeLe).toBeInstanceOf(Date)
-      expect(r.motifDesactivation).toMatch(/désactivée/)
-    }
-
-    const romarin = 'cml1gbd2q00422vbmgnu2yzu8'
-    expect((await put(romarin, { active: true })).status).toBe(200)
-    const reactivee = await db.association.findUniqueOrThrow({ where: { id: romarin }, include: { _count: { select: { details: true } } } })
-    expect(reactivee.desactiveeLe).toBeNull()
-    expect(reactivee._count.details).toBe(6)
-
-    expect((await put(romarin, { active: false, motifDesactivation: 'Retour à l’état de la décision du 2026-11-15' })).status).toBe(200)
-    const redesactivee = await db.association.findUniqueOrThrow({ where: { id: romarin }, include: { _count: { select: { details: true } } } })
-    expect(redesactivee.desactiveeLe).toBeInstanceOf(Date)
-    expect(redesactivee._count.details).toBe(6)
   })
 })

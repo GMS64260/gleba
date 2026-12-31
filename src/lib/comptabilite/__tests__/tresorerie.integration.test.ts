@@ -29,12 +29,12 @@ const solde = (montant: number, jour: string, poche: object = { type: 'nouveau',
 const prevision = async (plus: object): Promise<string> => (await appeler(prevoir, `${T}/previsions`, 'POST', { libelle: 'Plants', nature: 'plants', montant: 1600, jour: '2027-02-10', rythme: 'unique', jusquAu: null, engagee: false, atelier: 'potager', notes: null, ...plus })).data.id
 const geste = (corps: object) => appeler(traiter, `${T}/occurrences`, 'PUT', corps)
 const depenser = async (corps: object = {}) => {
-  await appeler(creerDepense, 'comptabilite/depenses-manuelles', 'POST', { date: '2027-02-10', categorie: 'plants', description: 'Plants livrés', montant: 1600, fournisseurNom: null, module: 'potager', paye: true, tauxTVA: 0, journal: 'AC', modeReglement: 'Virement', numeroPiece: null, pjUrl: null, ...corps })
-  return prisma.depenseManuelle.findFirstOrThrow({ orderBy: { id: 'desc' } })
+  const { id } = await appeler(creerDepense, 'comptabilite/depenses-manuelles', 'POST', { date: '2027-02-10', categorie: 'plants', description: 'Plants livrés', montant: 1600, fournisseurNom: null, module: 'potager', paye: true, tauxTVA: 0, journal: 'AC', modeReglement: 'Virement', numeroPiece: null, pjUrl: null, ...corps })
+  return prisma.depenseManuelle.findUniqueOrThrow({ where: { id } })
 }
 const vendre = async (corps: object = {}) => {
-  await appeler(creerVente, 'comptabilite/ventes-manuelles', 'POST', { date: '2027-01-05', categorie: 'fruits', description: 'Pommes', quantite: null, unite: null, prixUnitaire: null, montant: 300, clientNom: null, module: 'verger', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
-  return prisma.venteManuelle.findFirstOrThrow({ orderBy: { id: 'desc' } })
+  const { id } = await appeler(creerVente, 'comptabilite/ventes-manuelles', 'POST', { date: '2027-01-05', categorie: 'fruits', description: 'Pommes', quantite: null, unite: null, prixUnitaire: null, montant: 300, clientNom: null, module: 'verger', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null, ...corps })
+  return prisma.venteManuelle.findUniqueOrThrow({ where: { id } })
 }
 const operation = (userId: string, compteId: string, jour: string, montant: number, plus: object = {}) => prisma.operationBancaire.create({ data: { userId, compteId, referenceExterne: randomUUID(), date: new Date(`${jour}T00:00:00.000Z`), libelle: 'Ligne du relevé', montantCentimes: BigInt(montant), brutCentimes: BigInt(montant), ...plus } })
 

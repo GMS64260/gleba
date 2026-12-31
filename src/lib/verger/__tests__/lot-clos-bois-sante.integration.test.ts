@@ -206,7 +206,8 @@ describe.skipIf(!active)('un lot d’arbres clos, son bois et ses traitements', 
       const recolte = await recolter({ prixKg: 2 })
       const vente = await lire(await VENDRE(req(`/api/arbres/recoltes/${recolte.id}`, 'PATCH', { statut: 'vendu', prixKg: 2, prixTotal: 170, clientNom: 'Client fictif' }), params(recolte.id)), 409)
       expect(vente.code).toBe('DAR_EN_COURS')
-      expect(JSON.stringify(await lire(await CUIVRE(req('/api/phyto/cuivre', 'GET')), 200))).toContain('Verger nord')
+      const cuivre = await lire(await CUIVRE(), 200)
+      expect(cuivre.parcelles).toMatchObject([{ parcelleId, parcelleNom: 'Verger nord', nbTraitements7ans: 1 }])
     })
 
     it('corrigé, le registre suit : arbres traités, puis arbre au lieu du lot', async () => {
@@ -292,7 +293,10 @@ describe.skipIf(!active)('un lot d’arbres clos, son bois et ses traitements', 
       await modifierLot({ parcelleGeoId: autre.id }, 400)
     })
 
-    it('Interventions ne montre plus les travaux prévus d’un lot clos, et garde ceux qui sont faits', async () => {
+    it('Interventions ne montre plus les travaux prévus d’un lot clos, et garde ceux qui sont faits', async ({ onTestFinished }) => {
+      // Les deux gestes doivent rester dans l'année filtrée, même début janvier.
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 6, 15, 12) })
+      onTestFinished(() => { vi.useRealTimers() })
       await operer({ date: jour(-3) })
       await operer({ type: 'greffe', datePrevue: jour(), date: undefined, fait: false })
       const listees = async () => (await lire(await INTERVENTIONS(req(`/api/interventions?annee=${new Date().getFullYear()}`, 'GET')), 200)).data.filter((l: { source: string }) => l.source === 'operation_arbre').map((l: { fait: boolean }) => l.fait).sort()
