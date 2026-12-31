@@ -9,7 +9,7 @@ import type { BilanPlancheNomme } from "@/lib/fertilisation/charger-bilan"
 import { BilanDePlanche, BilanFerme, PrudenceBilan } from "./BilanFumure"
 
 const ligne = (extra: Partial<BilanElement> = {}): BilanElement =>
-  ({ besoin: 1.2, besoinPartiel: false, besoinInconnu: false, sansCulture: false, apport: 0.8, apportPartiel: false, ecart: -0.4, ...extra })
+  ({ besoin: 1.2, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansCulture: false, apport: 0.8, apportsComptes: 1, apportPartiel: false, ecart: -0.4, ...extra })
 const propre = (texte: string) => texte.replace(/[\u00a0\u202f]/g, " ").replace(/&#x27;/g, "'")
 const lire = (b: BilanElement) => { const l = lectureBilan(b); return { ...l, titre: propre(l.titre), detail: propre(l.detail) } }
 const bilan = (extra: Partial<BilanPlancheNomme> = {}): BilanPlancheNomme => ({
@@ -40,12 +40,17 @@ describe("une ligne du bilan, en mots", () => {
     expect(lire(ligne({ besoinPartiel: true }))).toMatchObject({ titre: "Il manque au moins 0,4 kg", detail: "besoin d’au moins 1,2 kg · apport de 0,8 kg" })
     expect(lire(ligne({ besoinPartiel: true, apportPartiel: true }))).toMatchObject({ titre: "Écart non calculable", etat: "inconnu" })
     expect(lire(ligne({ apport: 1.7, ecart: 0.5, apportPartiel: true })).titre).toBe("Au moins 0,5 kg de plus que le besoin")
-    expect(lire(ligne({ apport: 1.7, ecart: 0.5, besoinPartiel: true })).titre).toBe("Au plus 0,5 kg de plus que le besoin")
+    // Une culture sans repère a pu consommer le reste : pas d'« excédent », seulement « couvert pour ce qui est connu ».
+    expect(lire(ligne({ apport: 1.7, ecart: 0.5, besoinPartiel: true }))).toMatchObject({ titre: "Couvert pour les cultures renseignées", etat: "couvert" })
     expect(lire(ligne({ apport: 1.2, ecart: 0, besoinPartiel: true })).titre).toBe("Couvert pour les cultures renseignées")
   })
 
   it("ne confond ni « besoin non renseigné » ni « aucune culture » avec un besoin nul", () => {
     expect(lire(ligne({ besoinInconnu: true, besoin: 0, ecart: null }))).toEqual({ titre: "Besoin non renseigné", detail: "apport de 0,8 kg", etat: "inconnu" })
+    // Le repère existe, c'est la surface de la planche qui manque : le dire, puisque cela se corrige.
+    expect(lire(ligne({ besoinInconnu: true, surfaceInconnue: true, besoin: 0, ecart: null })).titre).toBe("Surface de la planche inconnue")
+    // Rien n'a pu être compté : « non compté », pas « au moins 0 kg ».
+    expect(lire(ligne({ apport: 0, apportsComptes: 0, apportPartiel: true, ecart: -1.2 })).detail).toBe("besoin de 1,2 kg · apport non compté")
     expect(lire(ligne({ sansCulture: true, besoin: 0, ecart: null }))).toEqual({ titre: "Aucune culture", detail: "apport de 0,8 kg", etat: "inconnu" })
     // Un vrai besoin nul (engrais vert, légumineuse pour l'azote) se lit, lui.
     expect(lire(ligne({ besoin: 0, apport: 0, ecart: 0 })).titre).toBe("Besoin couvert")
@@ -92,15 +97,22 @@ describe("bilan affiché", () => {
     expect(html).toContain("pas une dose à épandre")
     expect(html).toContain("ni analyse de sol, ni reliquat, ni engrais vert")
     expect(html).toContain("azote disponible")
+    // La règle de campagne est dite : sans elle, les kilos du bilan et ceux du tableau de l'année semblent se contredire.
+    expect(html).toContain("la fumure d’automne sert la culture du printemps")
   })
 })
 
 describe("origine de l'état du sol", () => {
   it("dit d'où vient chaque état", () => {
     expect(origineEtatDuSol(undefined)).toContain("Estimation tirée des cultures des trois dernières années")
-    expect(origineEtatDuSol({ n: "bilan", p: "bilan", k: "bilan" })).toMatch(/^D’après le bilan de fumure des trois dernières campagnes/)
-    const mixte = origineEtatDuSol({ n: "bilan", p: "cultures", k: "cultures" })
-    expect(mixte).toContain("Pour l’azote : bilan de fumure")
-    expect(mixte).toContain("Pour le phosphore et la potasse : estimation tirée des seules cultures")
+    // Phosphore et potasse viennent du bilan ; l'azote jamais, et la raison est dite.
+    const bilan = origineEtatDuSol({ n: "cultures", p: "bilan", k: "bilan" })
+    expect(bilan).toContain("Pour le phosphore et la potasse : bilan de fumure des trois dernières campagnes")
+    expect(bilan).toContain("Pour l’azote : estimation tirée des cultures. L’azote se raisonne culture par culture")
+    const mixte = origineEtatDuSol({ n: "cultures", p: "bilan", k: "cultures" })
+    expect(mixte).toContain("Pour le phosphore : bilan de fumure")
+    expect(mixte).toContain("Pour l’azote et la potasse : estimation tirée des cultures.")
+    // Sans élément lu sur le bilan, la phrase d'avant reste.
+    expect(origineEtatDuSol({ n: "cultures", p: "cultures", k: "cultures" })).toBe(origineEtatDuSol(undefined))
   })
 })

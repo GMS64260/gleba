@@ -86,7 +86,7 @@ Espèces cultivables (135+).
 - **PK** : `id` (String)
 - **FK** : familleId → Famille
 - **Champs** : type (legume/arbre_fruitier/petit_fruit/aromatique/engrais_vert), nomLatin, rendement (kg/m²), vivace, besoinN/P/K/Eau (notes de 1 à 5, pour la rotation), irrigation, conservation, prixKg, objectifAnnuel
-- **Repères de fumure** : besoinNKgHa, besoinP2o5KgHa, besoinK2oKgHa (kg/ha de N, P2O5, K2O) et besoinRendementRef (kg/m² pour lesquels ils valent). `null` = inconnu, jamais zéro par défaut ; un engrais vert vaut 0. Ordres de grandeur pour un sol normalement pourvu, lus par le bilan de fumure (`src/lib/fertilisation/bilan.ts`) ; table du catalogue dans `src/lib/fertilisation/reperes-especes.ts`
+- **Repères de fumure** : besoinNKgHa, besoinP2o5KgHa, besoinK2oKgHa (kg/ha de N, P2O5, K2O) et besoinRendementRef (kg/m² pour lesquels ils valent). `null` = inconnu, jamais zéro par défaut ; un engrais vert vaut 0. Ordres de grandeur pour un sol normalement pourvu, lus par le bilan de fumure (`src/lib/fertilisation/bilan.ts`) ; table du catalogue dans `src/lib/fertilisation/reperes-especes.ts`. Une ferme renseigne ceux de ses propres espèces dans leur fiche (bloc « Repères de fumure »)
 - **Relations** : varietes[], cultures[], recoltes[], itps[], arbres[], userStocks[]
 
 ### Variete (`varietes`)

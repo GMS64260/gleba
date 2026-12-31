@@ -103,10 +103,14 @@ export async function conseilRotationPlanche(
     }
   }
 
-  // État du sol : le bilan de fumure des trois campagnes précédentes, quand il est sûr.
-  const [bilan] = await chargerBilansDePlanche(prisma, userId, planche.id, [targetYear - 1])
+  // État du sol en phosphore et en potasse : le bilan de fumure des trois campagnes précédentes,
+  // quand il prouve quelque chose. L'azote reste sur l'estimation par les cultures : il se raisonne
+  // à la culture et ne s'accumule pas (arrière-effet d'un compost, fixation d'une légumineuse).
+  // Une campagne qui n'a pas commencé a des besoins prévus et aucun apport : elle ne compte pas.
+  const derniereCampagne = Math.min(targetYear - 1, new Date().getFullYear())
+  const [bilan] = await chargerBilansDePlanche(prisma, userId, planche.id, [derniereCampagne])
   const etatsDuBilan = bilan
-    ? { n: etatDuSol(bilan.cumul.elements.n), p2o5: etatDuSol(bilan.cumul.elements.p2o5), k2o: etatDuSol(bilan.cumul.elements.k2o) }
+    ? { n: null, p2o5: etatDuSol(bilan.cumul.elements.p2o5), k2o: etatDuSol(bilan.cumul.elements.k2o) }
     : undefined
 
   const advice = calculateRotationAdvice({

@@ -133,8 +133,16 @@ export async function GET(request: NextRequest, { params }: Params) {
       ...fertilisationsHistory.flatMap((f) => anneeCivile(f.date) ?? []),
     ])].sort((a, b) => b - a)
 
-    // Bilan de fumure de chaque campagne affichable : besoins des cultures, apports, écart.
-    const bilans = includeFertilisations ? await chargerBilansDePlanche(prisma, session!.user.id, planche.id, yearsAvailable) : []
+    // Bilan de fumure de chaque campagne affichable : besoins des cultures, apports, écart. La campagne
+    // en cours s'y ajoute quand elle a quelque chose à dire : une vivace plantée il y a trois ans n'a de
+    // ligne qu'à son année de plantation, et demande pourtant sa fumure cette année.
+    const candidates = [...new Set([...yearsAvailable, currentYear])].sort((a, b) => b - a)
+    const calcules = includeFertilisations ? await chargerBilansDePlanche(prisma, session!.user.id, planche.id, candidates) : []
+    const bilans = calcules.filter((b) => yearsAvailable.includes(b.annee) || b.cultures.length > 0 || b.apports > 0)
+    if (bilans.some((b) => b.annee === currentYear) && !yearsAvailable.includes(currentYear)) {
+      yearsAvailable.push(currentYear)
+      yearsAvailable.sort((a, b) => b - a)
+    }
 
     const response: PlancheHistory = {
       plancheId: planche.nom,

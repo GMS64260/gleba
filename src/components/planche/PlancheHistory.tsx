@@ -59,9 +59,15 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
       ? history.cultures
       : history.cultures.filter((c) => c.annee === selectedYear)
 
-  // Bilan de fumure de l'année choisie ; sans filtre, celui de la campagne la plus récente.
-  const anneeDuBilan = selectedYear === 'all' ? history.yearsAvailable[0] : selectedYear
-  const bilan = (history.bilans ?? []).find((b) => b.annee === anneeDuBilan && (b.cultures.length > 0 || b.apports > 0)) ?? null
+  // Bilan de fumure de l'année choisie ; sans filtre, celui de la campagne en cours, sinon de la
+  // dernière campagne commencée : une culture prévue dans deux ans n'a encore rien reçu.
+  const bilansUtiles = (history.bilans ?? []).filter((b) => b.cultures.length > 0 || b.apports > 0)
+  const anneeCourante = new Date().getFullYear()
+  const bilan = selectedYear === 'all'
+    ? bilansUtiles.find((b) => b.annee === anneeCourante)
+      ?? [...bilansUtiles].sort((a, b) => b.annee - a.annee).find((b) => b.annee < anneeCourante)
+      ?? bilansUtiles[0] ?? null
+    : bilansUtiles.find((b) => b.annee === selectedYear) ?? null
 
   const filteredFertilisations =
     selectedYear === 'all'
@@ -149,7 +155,9 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
         <div>
           <h3 className="mb-1 text-lg font-semibold text-slate-900">Besoins et apports de la campagne {bilan.annee}</h3>
           {selectedYear === 'all' && (
-            <p className="mb-3 text-xs text-slate-600">Campagne la plus récente. Choisissez une année pour voir son bilan.</p>
+            <p className="mb-3 text-xs text-slate-600">
+              {bilan.annee === anneeCourante ? 'Campagne en cours.' : 'Dernière campagne connue.'} Choisissez une année pour voir son bilan.
+            </p>
           )}
           <div className="mt-2 rounded-lg border border-slate-200 bg-white p-4">
             <BilanDePlanche bilan={bilan} />

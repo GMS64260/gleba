@@ -18,6 +18,7 @@ vi.mock('@/lib/auth-utils', async (original) => ({
 
 import { GET as lireFertilisation } from '@/app/api/maraichage/fertilisation/route'
 import { GET as lireHistorique } from '@/app/api/planches/[id]/history/route'
+import { PUT as modifierEspece } from '@/app/api/especes/[id]/route'
 import { lectureBilan } from '@/lib/fertilisation/affichage'
 import { chargerBilan, chargerBilansDePlanche } from '@/lib/fertilisation/charger-bilan'
 import { conseilRotationPlanche } from '@/lib/rotation/planche-advice'
@@ -162,8 +163,8 @@ describe.skipIf(!active)('bilan de fumure, PostgreSQL', () => {
   })
 
   it('l’état du sol lit le bilan des trois campagnes précédentes quand il est sûr', async () => {
-    // Visée 2027 : campagnes 2024 à 2026. Azote : un apport non compté en 2026, donc pas sûr. Phosphore et potasse : sûrs.
-    // (le purin sans fiche rend aussi P et K partiels : l'apport n'est compté pour aucun élément.)
+    // Visée 2027 : campagnes 2024 à 2026. Le purin sans fiche de 2026 n'est compté pour aucun élément :
+    // le cumul est partiel, il ne prouve rien.
     const conseil = await conseilRotationPlanche(ids.planche, ferme, 2027)
     expect(conseil?.advice.soilStatus.sources).toBeUndefined()
 
@@ -171,8 +172,30 @@ describe.skipIf(!active)('bilan de fumure, PostgreSQL', () => {
     const purin = await prisma.fertilisant.create({ data: { userId: ferme, nom: `Purin ${marque}`, nomNormalise: `purin ${marque}`, type: 'liquide', n: 0.08, p: 0.02, k: 0.15, densite: 1, nDisponiblePct: 60 } })
     await prisma.intervention.updateMany({ where: { userId: ferme, intrantNom: 'Purin du voisin' }, data: { fertilisantId: purin.id } })
     const apres = await conseilRotationPlanche(ids.planche, ferme, 2027)
-    // Azote : besoins 2,2 kg, reçus 0,9 kg et des poussières : sous la moitié, le sol s'appauvrit.
-    // Potasse : besoins 5,2 kg, reçus 1 kg : appauvri aussi. Phosphore : 1,2 kg demandés, 0,5 reçus : appauvri.
-    expect(apres?.advice.soilStatus).toMatchObject({ estimatedN: 'depleted', estimatedP: 'depleted', estimatedK: 'depleted', sources: { n: 'bilan', p: 'bilan', k: 'bilan' } })
+    // Potasse : besoins 5,2 kg, reçus 1 kg : appauvri. Phosphore : 1,2 kg demandés, 0,5 reçus : appauvri.
+    // L'azote ne se lit pas sur un cumul : il reste sur l'estimation par les cultures.
+    expect(apres?.advice.soilStatus).toMatchObject({ estimatedN: 'normal', estimatedP: 'depleted', estimatedK: 'depleted', sources: { n: 'cultures', p: 'bilan', k: 'bilan' } })
+  })
+
+  it('une ferme renseigne la fumure de sa propre espèce : son besoin cesse d’être inconnu', async () => {
+    session.userId = ferme
+    const crosne = await prisma.espece.findFirstOrThrow({ where: { userId: ferme, nom: { startsWith: 'Crosne fictif' } }, select: { id: true, version: true, type: true, vivace: true, aPlanifier: true } })
+    const corps = { type: crosne.type, vivace: crosne.vivace, aPlanifier: crosne.aPlanifier, version: crosne.version, besoinNKgHa: 80, besoinP2o5KgHa: 40, besoinK2oKgHa: 120, besoinRendementRef: 2 }
+    const reponse = await modifierEspece(
+      new NextRequest(`http://localhost/api/especes/${crosne.id}`, { method: 'PUT', body: JSON.stringify(corps), headers: { 'content-type': 'application/json' } }),
+      { params: Promise.resolve({ id: crosne.id }) },
+    )
+    expect(reponse.status, JSON.stringify(await reponse.clone().json()).slice(0, 300)).toBe(200)
+    const nord2 = (await chargerBilan(prisma, ferme, 2026)).planches.find((p) => p.plancheNom === 'Nord 2')!
+    // 80 kg/ha sur 20 m² : 0,16 kg d'azote, là où le bilan disait « Besoin non renseigné ».
+    expect(nord2.elements.n).toMatchObject({ besoinInconnu: false, besoinPartiel: false })
+    expect(nord2.elements.n.besoin).toBeCloseTo(0.16, 6)
+    expect(nord2.cultures[0].rendementRef).toBe(2)
+    // Un repère négatif ou démesuré est refusé, avec un message.
+    const refus = await modifierEspece(
+      new NextRequest(`http://localhost/api/especes/${crosne.id}`, { method: 'PUT', body: JSON.stringify({ ...corps, version: crosne.version + 1, besoinNKgHa: -5 }), headers: { 'content-type': 'application/json' } }),
+      { params: Promise.resolve({ id: crosne.id }) },
+    )
+    expect(refus.status).toBe(400)
   })
 })

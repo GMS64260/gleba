@@ -8,6 +8,7 @@ import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { ReperesFumureChamps } from "@/components/especes/ReperesFumureChamps"
 import { ChampsStockVariete } from "./champsStockVariete"
 import { useDevise } from "@/hooks/use-devise"
 import { symboleDevise } from "@/lib/format-utils"
@@ -320,6 +321,10 @@ export default function EditEspecePage() {
       besoinP: null,
       besoinK: null,
       besoinEau: null,
+      besoinNKgHa: null,
+      besoinP2o5KgHa: null,
+      besoinK2oKgHa: null,
+      besoinRendementRef: null,
       aPlanifier: true,
       couleur: null,
       description: null,
@@ -534,6 +539,10 @@ export default function EditEspecePage() {
           besoinP: especeData.besoinP ?? null,
           besoinK: especeData.besoinK ?? null,
           besoinEau: especeData.besoinEau ?? null,
+          besoinNKgHa: especeData.besoinNKgHa ?? null,
+          besoinP2o5KgHa: especeData.besoinP2o5KgHa ?? null,
+          besoinK2oKgHa: especeData.besoinK2oKgHa ?? null,
+          besoinRendementRef: especeData.besoinRendementRef ?? null,
           aPlanifier: especeData.aPlanifier ?? true,
           couleur: especeData.couleur || null,
           // Ticket QA cmvnu7ad8 — une sentinelle d'import (« NON_TROUVE ») ne
@@ -1355,6 +1364,8 @@ export default function EditEspecePage() {
                         )}
                       />
                     </div>
+
+                    <ReperesFumureChamps control={form.control} />
 
                     <FormField
                       control={form.control}

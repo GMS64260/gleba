@@ -9,6 +9,13 @@
  * espèce absente de cette table n'a pas de repère : son besoin est inconnu,
  * pas nul. Mêmes valeurs que la migration `20261231120000_besoins_especes`,
  * qui fait foi en production ; un test d'intégration compare les deux.
+ *
+ * Le jeu de départ, rejoué à chaque démarrage, repose ces valeurs sur une
+ * espèce du catalogue dont les trois repères sont vides, jamais par-dessus une
+ * valeur corrigée. Pour qu'une espèce du catalogue redevienne « sans repère »,
+ * la retirer de cette table : vider sa fiche ne tient que jusqu'au démarrage
+ * suivant. Une espèce propre à une ferme n'est pas concernée : ses repères se
+ * saisissent dans sa fiche.
  */
 export type RepereEspece = readonly [espece: string, nKgHa: number, p2o5KgHa: number, k2oKgHa: number, rendementKgM2: number]
 
@@ -69,7 +76,7 @@ export const REPERES_ESPECES: readonly RepereEspece[] = [
   ["Patate douce", 80, 50, 160, 3],
   ["Persil", 100, 40, 160, 2.5],
   ["Petit pois", 20, 50, 210, 1],
-  ["Piment", 160, 50, 250, 6],
+  ["Piment", 110, 20, 100, 2.5],
   ["Poireau", 190, 50, 200, 3.5],
   ["Pois", 20, 50, 210, 1],
   ["Poivron", 130, 35, 170, 4],

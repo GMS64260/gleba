@@ -25,9 +25,10 @@ export function PrudenceBilan({ className = "" }: { className?: string }) {
   return (
     <p className={`max-w-prose text-xs text-slate-600 ${className}`}>
       Repères moyens pour un sol normalement pourvu : des ordres de grandeur, pas une dose à épandre. Le bilan ne lit ni
-      analyse de sol, ni reliquat, ni engrais vert. L’azote est compté en azote disponible l’année de l’apport ; le
-      phosphore et la potasse se jugent sur plusieurs campagnes. Il ne remplace ni un plan de fumure, ni le cahier
-      d’enregistrement d’une zone vulnérable.
+      analyse de sol, ni reliquat, ni engrais vert. Un apport compte pour la campagne de la culture qu’il sert : celle
+      en place ce jour-là, sinon la suivante (la fumure d’automne sert la culture du printemps). L’azote est compté en
+      azote disponible l’année de l’apport ; le phosphore et la potasse se jugent sur plusieurs campagnes. Il ne
+      remplace ni un plan de fumure, ni le cahier d’enregistrement d’une zone vulnérable.
     </p>
   )
 }

@@ -120,9 +120,15 @@ export interface LectureBilan {
  */
 export function lectureBilan(b: BilanElement): LectureBilan {
   const { etat } = lireBilan(b)
-  const apport = `apport ${b.apportPartiel ? "d’au moins " : "de "}${formatKg(b.apport)}`
+  // Rien de compté : « non compté », comme partout ailleurs, plutôt qu'un « au moins 0 kg ».
+  const apport = b.apportPartiel && b.apportsComptes === 0
+    ? "apport non compté"
+    : `apport ${b.apportPartiel ? "d’au moins " : "de "}${formatKg(b.apport)}`
   if (b.sansCulture) return { titre: "Aucune culture", detail: apport, etat: "inconnu" }
-  if (etat === "inconnu") return { titre: "Besoin non renseigné", detail: apport, etat }
+  if (etat === "inconnu") {
+    // Le repère de l'espèce existe : c'est la surface de la planche qui manque, et cela se corrige.
+    return { titre: b.surfaceInconnue ? "Surface de la planche inconnue" : "Besoin non renseigné", detail: apport, etat }
+  }
   const detail = `besoin ${b.besoinPartiel ? "d’au moins " : "de "}${formatKg(b.besoin)} · ${apport}`
   if (b.besoinPartiel && b.apportPartiel) return { titre: "Écart non calculable", detail, etat: "inconnu" }
   const ecart = formatKg(Math.abs(b.ecart ?? 0))
@@ -130,9 +136,8 @@ export function lectureBilan(b: BilanElement): LectureBilan {
     // Un apport non compté réduit le manque réel ; une culture sans repère l'augmente.
     return { titre: `Il manque ${b.apportPartiel ? "au plus " : b.besoinPartiel ? "au moins " : ""}${ecart}`, detail, etat }
   }
-  if (etat === "excedent") {
-    const borne = b.apportPartiel ? "Au moins " : b.besoinPartiel ? "Au plus " : ""
-    return { titre: `${borne}${ecart} de plus que le besoin`, detail, etat }
-  }
-  return { titre: b.besoinPartiel ? "Couvert pour les cultures renseignées" : "Besoin couvert", detail, etat }
+  // Une culture sans repère a pu consommer le reste : on ne parle pas d'excédent, seulement des cultures connues.
+  if (b.besoinPartiel) return { titre: "Couvert pour les cultures renseignées", detail, etat: "couvert" }
+  if (etat === "excedent") return { titre: `${b.apportPartiel ? "Au moins " : ""}${ecart} de plus que le besoin`, detail, etat }
+  return { titre: "Besoin couvert", detail, etat }
 }

@@ -14,19 +14,21 @@ interface RotationAdviceProps {
   year?: number
 }
 
-const ELEMENTS_DU_SOL = [['n', 'l’azote'], ['p', 'le phosphore'], ['k', 'la potasse']] as const
+const ELEMENTS_DU_BILAN = [['p', 'le phosphore'], ['k', 'la potasse']] as const
+const ESTIMATION = 'Estimation tirée des cultures des trois dernières années, sans les apports de fertilisants : ils se lisent dans l’onglet Historique.'
 
-/** D'où vient l'état affiché : du bilan de fumure quand il est calculable, sinon des seules cultures. */
+/**
+ * D'où vient l'état affiché. Le phosphore et la potasse se lisent sur le bilan
+ * de fumure quand des apports sont notés et que tout est compté ; l'azote reste
+ * une estimation par les cultures, parce qu'il ne s'accumule pas dans le sol.
+ */
 export function origineEtatDuSol(sources: SoilAnalysis['sources']): string {
-  const duBilan = ELEMENTS_DU_SOL.filter(([cle]) => sources?.[cle] === 'bilan').map(([, nom]) => nom)
-  const estimes = ELEMENTS_DU_SOL.filter(([cle]) => sources?.[cle] !== 'bilan').map(([, nom]) => nom)
+  const duBilan = ELEMENTS_DU_BILAN.filter(([cle]) => sources?.[cle] === 'bilan').map(([, nom]) => nom)
+  if (duBilan.length === 0) return ESTIMATION
+  const estimes = ['l’azote', ...ELEMENTS_DU_BILAN.filter(([cle]) => sources?.[cle] !== 'bilan').map(([, nom]) => nom)]
   const liste = (noms: readonly string[]) => (noms.length > 1 ? `${noms.slice(0, -1).join(', ')} et ${noms[noms.length - 1]}` : noms[0])
-  if (duBilan.length === 0) {
-    return 'Estimation tirée des cultures des trois dernières années, sans les apports de fertilisants : ils se lisent dans l’onglet Historique.'
-  }
-  const bilan = 'bilan de fumure des trois dernières campagnes (besoins des cultures et apports notés, détail dans l’onglet Historique)'
-  if (estimes.length === 0) return `D’après le ${bilan}.`
-  return `Pour ${liste(duBilan)} : ${bilan}. Pour ${liste(estimes)} : estimation tirée des seules cultures, faute de repère ou d’apport compté.`
+  return `Pour ${liste(duBilan)} : bilan de fumure des trois dernières campagnes (besoins des cultures et apports notés, détail dans l’onglet Historique). `
+    + `Pour ${liste(estimes)} : estimation tirée des cultures. L’azote se raisonne culture par culture, il ne s’accumule pas d’une année à l’autre.`
 }
 
 export function RotationAdvice({ plancheId, year }: RotationAdviceProps) {

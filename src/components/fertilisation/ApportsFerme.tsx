@@ -129,6 +129,7 @@ export function ApportsFerme({ selecteurAnnee = true }: {
     null,
   )
   const lignes = resultat?.planches ?? AUCUNE_LIGNE
+  const sansPlanche = lignes.find((l) => l.plancheId === null) ?? null
   const planches = lignes.filter((l) => l.plancheId !== null).length
   const synthese = resultat && resultat.total.apports > 0 ? resultat : null
   const incomplets = synthese ? texteApportsIncomplets(synthese.nonComptes, synthese.teneursInconnues) : null
@@ -169,10 +170,20 @@ export function ApportsFerme({ selecteurAnnee = true }: {
         {resultat?.bilan
           ? <BilanFerme planches={resultat.bilan.planches} annee={resultat.bilan.annee} />
           : chargement && !erreur && <Skeleton className="h-28 w-full" />}
+        {sansPlanche && sansPlanche.total.apports > 0 && (
+          <p className="max-w-prose text-sm text-slate-700">
+            {formatNombre(sansPlanche.total.apports)} apport{sansPlanche.total.apports > 1 ? "s notés sans planche ne sont comptés" : " noté sans planche n’est compté"} dans
+            le bilan d’aucune planche : {sansPlanche.total.apports > 1 ? "ils figurent" : "il figure"} seulement dans le tableau ci-dessous.
+          </p>
+        )}
         <PrudenceBilan />
       </section>
 
       <h2 className="pt-2 text-base font-semibold text-slate-900">Apports notés en {annee}</h2>
+      <p className="max-w-prose text-xs text-slate-600">
+        Par année civile, azote total compris : les kilos peuvent différer de ceux du bilan, qui range un apport dans la
+        campagne de la culture qu’il sert et ne compte de l’azote que la part disponible.
+      </p>
 
       {/* Toujours dans la page : un lecteur d'écran n'annonce que ce qui change dans une zone qu'il connaît déjà. */}
       <p className="text-sm text-slate-900 empty:hidden" aria-live="polite">

@@ -101,7 +101,7 @@ describe('conseilRotationPlanche — état du sol', () => {
     famille: { id: 'Solanaceae', intervalle: 4, couleur: null }, besoinN: 5, besoinP: 5, besoinK: 5,
   }
   const ligne = (besoin: number, apport: number, extra = {}) =>
-    ({ besoin, besoinPartiel: false, besoinInconnu: false, sansCulture: false, apport, apportPartiel: false, ecart: apport - besoin, ...extra })
+    ({ besoin, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansCulture: false, apport, apportsComptes: 1, apportPartiel: false, ecart: apport - besoin, ...extra })
 
   beforeEach(() => {
     mocks.cultureFindMany.mockResolvedValue([2024, 2025, 2026].map((annee) => ({ annee, especeId: 'Tomate', espece: gourmande })))
@@ -115,18 +115,33 @@ describe('conseilRotationPlanche — état du sol', () => {
     expect(mocks.chargerBilansDePlanche).toHaveBeenCalledWith(expect.anything(), 'exploitation-1', 'planche-1', [2026])
   })
 
-  it('lit le bilan élément par élément quand il est sûr, et garde le reste en estimation', async () => {
+  it('lit le phosphore et la potasse sur le bilan quand il est sûr ; l’azote reste une estimation', async () => {
     mocks.chargerBilansDePlanche.mockResolvedValue([{ cumul: { campagnes: [2024, 2025, 2026], elements: {
-      n: ligne(3, 3.2),                                // besoins couverts : équilibré
+      n: ligne(3, 3.2),                                // même couvert, l'azote ne se lit pas sur un cumul
       p2o5: ligne(1, 2),                               // deux fois les besoins : enrichi
       k2o: ligne(4, 1, { apportPartiel: true }),       // un apport non compté : pas sûr
     } } }])
     const conseil = await conseilRotationPlanche('planche-1', 'exploitation-1', 2027)
     expect(conseil?.advice.soilStatus).toMatchObject({
-      estimatedN: 'normal', estimatedP: 'enriched', estimatedK: 'depleted',
-      sources: { n: 'bilan', p: 'bilan', k: 'cultures' },
-      suggestion: 'Sol équilibré - continuez les rotations variées',
+      estimatedN: 'depleted', estimatedP: 'enriched', estimatedK: 'depleted',
+      sources: { n: 'cultures', p: 'bilan', k: 'cultures' },
+      suggestion: 'Sol appauvri en azote — privilégiez les légumineuses (Fabacées) pour régénérer',
     })
+  })
+
+  it('ne conclut rien d’un bilan sans aucune fertilisation notée : ne pas noter n’est pas ne rien épandre', async () => {
+    const rienDeNote = ligne(3, 0, { apportsComptes: 0 })
+    mocks.chargerBilansDePlanche.mockResolvedValue([{ cumul: { campagnes: [2024, 2025, 2026], elements: { n: rienDeNote, p2o5: rienDeNote, k2o: rienDeNote } } }])
+    const conseil = await conseilRotationPlanche('planche-1', 'exploitation-1', 2027)
+    expect(conseil?.advice.soilStatus.sources).toBeUndefined()
+  })
+
+  it('ne lit jamais une campagne qui n’a pas commencé', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T10:00:00.000Z') })
+    try {
+      await conseilRotationPlanche('planche-1', 'exploitation-1', 2030)
+      expect(mocks.chargerBilansDePlanche).toHaveBeenLastCalledWith(expect.anything(), 'exploitation-1', 'planche-1', [2026])
+    } finally { vi.useRealTimers() }
   })
 
   it("un bilan sans aucun élément sûr ne change rien, et n'annonce pas de source", async () => {

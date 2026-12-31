@@ -72,6 +72,10 @@ interface ImportData {
     besoinP?: number | null
     besoinK?: number | null
     besoinEau?: number | null
+    besoinNKgHa?: number | null
+    besoinP2o5KgHa?: number | null
+    besoinK2oKgHa?: number | null
+    besoinRendementRef?: number | null
     aPlanifier?: boolean
     couleur?: string | null
     description?: string | null
@@ -499,6 +503,10 @@ export async function POST(request: NextRequest) {
             besoinP: item.besoinP,
             besoinK: item.besoinK,
             besoinEau: item.besoinEau,
+            besoinNKgHa: item.besoinNKgHa,
+            besoinP2o5KgHa: item.besoinP2o5KgHa,
+            besoinK2oKgHa: item.besoinK2oKgHa,
+            besoinRendementRef: item.besoinRendementRef,
             aPlanifier: item.aPlanifier,
             couleur: item.couleur,
             description: item.description,
@@ -530,6 +538,10 @@ export async function POST(request: NextRequest) {
             besoinP: item.besoinP,
             besoinK: item.besoinK,
             besoinEau: item.besoinEau,
+            besoinNKgHa: item.besoinNKgHa,
+            besoinP2o5KgHa: item.besoinP2o5KgHa,
+            besoinK2oKgHa: item.besoinK2oKgHa,
+            besoinRendementRef: item.besoinRendementRef,
             aPlanifier: item.aPlanifier ?? true,
             couleur: item.couleur,
             description: item.description,

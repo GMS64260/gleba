@@ -12,7 +12,7 @@ const culture = (extra: Partial<CultureDuBilan> = {}): CultureDuBilan => ({
   espece: { vivace: false }, ...extra,
 })
 const apport = (extra: Partial<ApportDeCampagne> = {}): ApportDeCampagne => ({ plancheId: "p1", annee: 2026, n: 0.8, p2o5: 0.4, k2o: 0.9, ...extra })
-const ligne = (extra: Partial<BilanElement> = {}): BilanElement => ({ besoin: 1, besoinPartiel: false, besoinInconnu: false, sansCulture: false, apport: 1, apportPartiel: false, ecart: 0, ...extra })
+const ligne = (extra: Partial<BilanElement> = {}): BilanElement => ({ besoin: 1, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansCulture: false, apport: 1, apportsComptes: 1, apportPartiel: false, ecart: 0, ...extra })
 
 describe("besoin d'une culture", () => {
   it("vaut le repère de l'espèce rapporté à la surface occupée", () => {
@@ -52,11 +52,15 @@ describe("campagne d'une culture", () => {
 
   it("retient les cultures de l'année, les vivaces encore en place, et écarte les lignes « non significatives »", () => {
     const fraisier = culture({ id: 2, annee: 2023, especeNom: "Fraisier", datePlantation: jour("2023-04-01"), dateRecolte: jour("2023-06-01"), finRecolte: null, espece: { vivace: true } })
-    const arrache = culture({ id: 3, annee: 2023, espece: { vivace: true }, terminee: "x" })
+    // Arrachée à l'automne 2024 : elle a compté jusque-là, plus après.
+    const arrache = culture({ id: 3, annee: 2023, datePlantation: jour("2023-04-01"), espece: { vivace: true }, terminee: "x", closeLe: jour("2024-10-01") })
     const ancienne = culture({ id: 4, annee: 2025 })
     const ecartee = culture({ id: 5, terminee: "NS" })
     const future = culture({ id: 6, annee: 2027, espece: { vivace: true }, datePlantation: jour("2027-03-01") })
     expect(culturesDeLaCampagne([culture(), fraisier, arrache, ancienne, ecartee, future], 2026).map((c) => c.id)).toEqual([1, 2])
+    // Clore une vivace ne réécrit pas les années où elle était là.
+    expect(culturesDeLaCampagne([fraisier, arrache], 2024).map((c) => c.id)).toEqual([2, 3])
+    expect(culturesDeLaCampagne([arrache], 2025)).toEqual([])
   })
 })
 
