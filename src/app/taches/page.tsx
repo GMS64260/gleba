@@ -431,7 +431,8 @@ function TachesContent() {
         detail: detailArrosageNote(arrosage.plancheNom ?? arrosage.especes, litres),
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
-          if (!annule.ok) throw new Error(annule.erreur)
+          // Refusée (arrosage corrigé ailleurs depuis) : la liste se relit aussi, elle montre ce qu'il porte.
+          if (!annule.ok) { fetchData({ silencieux: true }); throw new Error(annule.erreur) }
           fetchData({ silencieux: true })
         },
       })

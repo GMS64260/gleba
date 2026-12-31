@@ -83,7 +83,8 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
       const { empreinte: premiere, reponse, interrompue } = ligne.data as Trace
       if (reponse) {
         if (encoreLa && reponse.statut < 300 && !(await encoreLa(reponse.corps, session.user.id))) {
-          await oublier()
+          // Seulement la trace lue : un envoi simultané a pu déjà la remplacer par la sienne.
+          await prisma.genericCache.deleteMany({ where: { key, createdAt: ligne.createdAt } }).catch((e) => console.error('Clé de création non libérée :', e))
           continue
         }
         if (premiere === empreinte) return NextResponse.json(reponse.corps, { status: reponse.statut, headers: { [ENTETE_DEJA_CREE]: ligne.createdAt.toISOString() } })

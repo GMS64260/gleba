@@ -298,7 +298,8 @@ function CulturesIrriguerContent() {
         detail: detailArrosageNote(culture.planche?.nom || culture.espece?.nom || culture.especeId, litres),
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
-          if (!annule.ok) throw new Error(annule.erreur)
+          // Refusée (arrosage corrigé ailleurs depuis) : la liste se relit aussi, elle montre ce qu'il porte.
+          if (!annule.ok) { void relire.current(true); throw new Error(annule.erreur) }
           await relire.current(true)
         },
       })
@@ -347,7 +348,8 @@ function CulturesIrriguerContent() {
         detail: `${ilot} · arrosage complet de ${nbPlanches} planche${nbPlanches > 1 ? "s" : ""}, consigné dans les interventions.`,
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
-          if (!annule.ok) throw new Error(annule.erreur)
+          // Refusée (arrosage corrigé ailleurs depuis) : la liste se relit aussi, elle montre ce qu'il porte.
+          if (!annule.ok) { void relire.current(true); throw new Error(annule.erreur) }
           await relire.current(true)
         },
       })

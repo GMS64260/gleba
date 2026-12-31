@@ -61,18 +61,22 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       const e = envois[i]
       if (!e.enVol && e.expiration !== undefined && e.expiration <= Date.now()) envois.splice(i, 1)
     }
+    // Sous la même adresse, deux planches ne se confondent pas : l'envoi d'une planche ne reprend que les
+    // envois de sa portée, ou ceux qu'un écran sans portée a laissés. Sinon l'arrosage de la planche B
+    // reprenait la clé de la planche A (faux refus), ou celui de A, après rechargement, la clé de B (100 L).
+    const parents = portee ? envois.filter((e) => !e.portee || e.portee === portee) : envois
     // Même contenu d'abord ; à défaut, le plus ancien resté sans réponse : corrigé
     // entre-temps, il ne doit pas non plus créer un second enregistrement.
-    const libres = envois.filter((e) => !e.enVol)
+    const libres = parents.filter((e) => !e.enVol)
     let envoi = libres.find((e) => e.corps === init.body) ?? libres[0]
     if (!envoi) {
       // La même pesée est déjà partie et attend sa réponse (écran quitté puis
       // rouvert pendant un envoi lent) : elle garde sa clé, sous une entrée à
       // part, et le serveur attend le premier envoi. Une clé neuve créait un
       // second lot (contre-revue du 2026-12-31).
-      const enVol = portee ? envois.find((e) => e.enVol && e.corps === init.body) : undefined
+      const enVol = portee ? parents.find((e) => e.enVol && e.corps === init.body) : undefined
       const cle = enVol ? { cle: enVol.cle, expiration: enVol.expiration, portee: enVol.portee }
-        : portee && !envois.length ? { ...commencerPesee(portee), portee } : { cle: crypto.randomUUID() }
+        : portee && !parents.length ? { ...commencerPesee(portee), portee } : { cle: crypto.randomUUID() }
       envoi = { ...cle, corps: init.body, enVol: true }
       envois.push(envoi)
     }

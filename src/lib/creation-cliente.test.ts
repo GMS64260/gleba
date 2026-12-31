@@ -111,6 +111,34 @@ describe('clé d’un arrosage resté sans réponse', () => {
     expect(cles[2]).toBe(cles[0])
   })
 
+  // Seconde contre-relecture : deux planches sous la même adresse se confondaient.
+  it('deux planches : rechargée, la planche A reprend sa propre clé même si l’envoi de B n’est pas parti', async () => {
+    const cles: string[] = []
+    const avant = page(cles)
+    avant.reseau(perdue)
+    await expect(avant.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))).rejects.toThrow()
+    const apres = page(cles)
+    apres.reseau(perdue)
+    await expect(apres.envoyer('/api/cultures/irriguer', arrosage(30, 'portee-planche-b', [3]))).rejects.toThrow()
+    apres.reseau(note)
+    await apres.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))
+    expect(cles[2]).toBe(cles[0])
+    expect(cles[1]).not.toBe(cles[0])
+  })
+
+  it('deux planches, sans recharger : l’arrosage de B ne reprend pas la clé de A', async () => {
+    const cles: string[] = []
+    const ecran = page(cles)
+    ecran.reseau(perdue)
+    await expect(ecran.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))).rejects.toThrow()
+    ecran.reseau(note)
+    await ecran.envoyer('/api/cultures/irriguer', arrosage(30, 'portee-planche-b', [3]))
+    expect(cles[1]).not.toBe(cles[0])
+    // L'envoi de A reste à reprendre, sous sa clé.
+    await ecran.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))
+    expect(cles[2]).toBe(cles[0])
+  })
+
   it('une réponse sans l’intervention créée ne vaut pas confirmation', async () => {
     const ecran = page([])
     ecran.reseau(() => Response.json({ success: true }))

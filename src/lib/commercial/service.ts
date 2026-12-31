@@ -146,7 +146,8 @@ export async function creerDocument(userId: string, cle: string, contenu: Conten
     const existant = await tx.documentCommercial.findUnique({ where: { userId_cleCreation: { userId, cleCreation: cle } }, include: relationsDocument })
     // Réponse perdue, puis formulaire corrigé : le brouillon reprend la dernière
     // saisie. Le premier contenu était rendu comme s'il venait d'être enregistré.
-    if (existant) return existant.statut === 'brouillon' && existant.type === contenu.type ? remplacerBrouillon(tx, userId, existant, contenu) : existant
+    // Mais seulement tant que personne ne l'a modifié depuis (`rejeu`).
+    if (existant) return existant.statut === 'brouillon' && existant.type === contenu.type ? remplacerBrouillon(tx, userId, existant, contenu, true) : existant
     if (commande) await verifierCommandeALivrer(tx, userId, commande, contenu)
     const { lignes, ...data } = await preparer(tx, userId, contenu)
     const cree = await tx.documentCommercial.create({ data: {
@@ -160,11 +161,32 @@ export async function creerDocument(userId: string, cle: string, contenu: Conten
   }, { timeout: 15_000 })
 }
 
-async function remplacerBrouillon(tx: Tx, userId: string, d: DocumentComplet, contenu: ContenuDocument) {
+/** Ce que la personne a saisi, tel qu'il s'enregistre : reconnaît un envoi répété à l'identique. */
+const saisie = (
+  d: { clientId: number | null; date: Date; dateValidite?: Date | null; dateLivraison?: Date | null; objet?: string | null; notes?: string | null; categorieOperation?: string | null; adresseLivraison?: string | null; totalTTC: number },
+  lignes: ReadonlyArray<{ description: string; quantite: number; unite: string; prixUnitaire: number; tauxTVA: number; articleStockType?: string | null; articleStockId?: string | null }>,
+) => JSON.stringify([
+  d.clientId, d.date.toISOString(), d.dateValidite?.toISOString() ?? null, d.dateLivraison?.toISOString() ?? null, d.objet ?? null, d.notes ?? null, d.categorieOperation ?? null, d.adresseLivraison ?? null, d.totalTTC,
+  lignes.map((l) => [l.description, l.quantite, l.unite, l.prixUnitaire, l.tauxTVA, l.articleStockType ?? null, l.articleStockId ?? null]),
+])
+
+/**
+ * `rejeu` : l'envoi de création répété (même clé), après une réponse perdue.
+ * Identique au brouillon, il le rend tel quel. Différent, il ne le remplace que
+ * si personne ne l'a modifié depuis sa création : le formulaire corrigé sur le
+ * même poste. Modifié entre-temps (au bureau, pendant que le téléphone
+ * attendait), le réessai du téléphone ramenait 5 kg à 2 kg sans un mot (fiche
+ * du 2026-12-31) : il est refusé, et la correction se fait sur le brouillon relu.
+ */
+async function remplacerBrouillon(tx: Tx, userId: string, d: DocumentComplet, contenu: ContenuDocument, rejeu = false) {
   // La commande avant le stock, que `preparer` verrouille : même ordre qu'à la livraison d'un bon.
   if (d.commandeId) await verrouillerCommande(tx, userId, d.commandeId)
   verifierClientDeLaCommande(d.commandeClient, contenu.clientId)
   const { lignes, ...data } = await preparer(tx, userId, contenu)
+  if (rejeu) {
+    if (saisie(d, d.lignes) === saisie(data, lignes)) return d
+    if (d.version > 0) throw new ErreurCommerciale('Votre premier envoi était bien enregistré, et ce brouillon a été modifié depuis. Rien n’est remplacé : rouvrez-le depuis la liste pour le vérifier, puis corrigez-le avec « Modifier ».')
+  }
   if (d.commandeId) await noterBonDeCommande(tx, userId, d.commandeId)
   return tx.documentCommercial.update({ where: { id: d.id }, data: { ...data, ...INCREMENT_VERSION, lignes: { deleteMany: {}, create: lignes } }, include: relationsDocument })
 }
@@ -189,10 +211,13 @@ const sertUnAutreClient = (d: DocumentComplet) => !!d.commandeClient?.clientId &
  * (revue du 2026-12-19) ; `stockPromis` : d'un stock promis à la boutique ;
  * `misDeCote` : d'un lot gardé pour une autre commande.
  */
-export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean; misDeCote?: boolean } = {}): Promise<DocumentComplet> {
+export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean; misDeCote?: boolean } = {}, versionLue?: VersionLue): Promise<DocumentComplet> {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
+    // La confirmation vaut pour le document affiché : émis sur le téléphone à 6 €, le bon corrigé entre-temps
+    // au bureau partait numéroté à 15 € (fiche du 2026-12-31). Sans version (ancien écran), comme avant.
+    if (versionFichePerimee(versionLue, d)) throw new FicheModifieeAilleurs('Document', d.version)
     const statut = transitionDocument(d, action)
     // Tant qu'un écart de TVA se corrige : avant le numéro, puis avant la sortie de stock.
     if (action === 'emettre' && await tvaChangee(tx, userId, d))

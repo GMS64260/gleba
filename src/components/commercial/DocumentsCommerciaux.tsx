@@ -139,7 +139,11 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     if (verrou.current) return
     verrou.current = true; setActionEnCours(true); setErreur('')
     try { await action(); actualiser() }
-    catch (e) { setErreur(e instanceof Error ? e.message : 'Action impossible') }
+    catch (e) {
+      setErreur(e instanceof Error ? e.message : 'Action impossible')
+      // Modifié sur un autre poste depuis l'affichage : la liste se relit, la décision se reprend sur le document à jour.
+      if ((e as { code?: string } | null)?.code === 'MODIFIE_AILLEURS') actualiser()
+    }
     finally { verrou.current = false; setActionEnCours(false) }
   }
 
@@ -154,7 +158,9 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     }
     const [titre, description] = descriptions[action]
     if (!await confirmDialog(description, { title: titre, variant: action === 'annuler' ? 'destructive' : 'default' })) return
-    await mutation(async () => { await requete(`/api/comptabilite/documents/${d.id}`, 'PATCH', { action }) })
+    // La réponse vaut pour le document affiché : sa version part avec l'action.
+    const versionLue = (d as { version?: unknown }).version
+    await mutation(async () => { await requete(`/api/comptabilite/documents/${d.id}`, 'PATCH', typeof versionLue === 'number' ? { action, versionLue } : { action }) })
   }
 
   function fermerFacturation() { setFacturation(null); setTauxDemandes([]); setErreur('') }
