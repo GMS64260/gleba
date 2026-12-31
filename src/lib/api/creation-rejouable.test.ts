@@ -141,6 +141,41 @@ describe('une création dont la réponse se perd (fiche du 2026-12-27)', () => {
   })
 })
 
+// Contre-relecture du 2026-12-31 : 50 L notés, réponse perdue ; la ligne est supprimée au bureau ; les
+// mêmes 50 L renvoyés avec la clé gardée étaient annoncés « déjà enregistrés », et rien n'était créé.
+describe('une création rejouée après la suppression de ce qu’elle avait créé', () => {
+  const POST_VERIFIEE = creationRejouable(creer, { encoreLa: async (corps) => lots.some((lot) => lot.id === (corps as { id: number }).id) })
+  const envoi = (quantite: number) => POST_VERIFIEE(new NextRequest('http://localhost/api/cultures/irriguer', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cle-creation': 'cle-arrosage-fictive-0001' }, body: JSON.stringify({ quantite }),
+  }))
+
+  it('encore là : la première réponse est rendue, rien n’est créé', async () => {
+    await envoi(50)
+    const reprise = await envoi(50)
+    expect(reprise.headers.get('x-creation-deja-faite')).toBeTruthy()
+    expect(lots).toHaveLength(1)
+  })
+
+  it('supprimée depuis : le même envoi la recrée, sans l’annoncer déjà enregistrée', async () => {
+    await envoi(50)
+    lots.length = 0
+    const reprise = await envoi(50)
+    expect(reprise.status).toBe(201)
+    expect(reprise.headers.get('x-creation-deja-faite')).toBeNull()
+    expect(lots).toHaveLength(1)
+    // Et la nouvelle réponse est gardée à son tour.
+    expect((await envoi(50)).headers.get('x-creation-deja-faite')).toBeTruthy()
+    expect(lots).toHaveLength(1)
+  })
+
+  it('supprimée depuis, puis corrigée : pas de « votre envoi précédent avait bien été enregistré »', async () => {
+    await envoi(50)
+    lots.length = 0
+    expect((await envoi(30)).status).toBe(201)
+    expect(lots).toEqual([{ id: 1, quantite: 30 }])
+  })
+})
+
 describe('saisie rapide après rechargement du navigateur', () => {
   const traces = new Map<string, string>()
   const portee = 'a'.repeat(64)

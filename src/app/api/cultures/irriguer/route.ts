@@ -9,7 +9,6 @@
  * deux affichent les mêmes chiffres.
  */
 
-import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { getUserId, refusSiLectureSeule } from '@/lib/exploitation/garde-session'
@@ -28,6 +27,8 @@ import { tourneeDuJour } from '@/lib/irrigation/a-arroser'
 import { AccesServiceRefuse } from '@/lib/abonnement/serveur'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { getActeurId } from '@/lib/exploitation/garde-session'
+import { clePlancheArrosee, porteeArrosage } from '@/lib/irrigation/portee-arrosage'
+import { lireVersionLue } from '@/lib/api/version-fiche'
 
 // ── GET ─────────────────────────────────────────────────────
 
@@ -49,14 +50,12 @@ export async function GET(request: NextRequest) {
     // Les regroupements `parIlot` et `parTypeIrrigation` du conseil répètent
     // chaque culture : la page regroupe elle-même `data`, ils ne partent donc
     // pas sur le réseau.
-    // Portée opaque (personne, ferme, culture) sous laquelle l'écran garde la
-    // clé d'un arrosage envoyé, le temps d'en recevoir la réponse : ni
-    // identifiant ni quantité ne restent dans le navigateur.
+    // Portée opaque sous laquelle l'écran garde la clé d'un arrosage envoyé (`portee-arrosage.ts`).
     const acteurId = getActeurId(session)
     return NextResponse.json({
       data: conseil.data.map((culture) => ({
         ...culture,
-        porteeArrosage: createHash('sha256').update(JSON.stringify(['arrosage', acteurId, userId, culture.id])).digest('hex'),
+        porteeArrosage: porteeArrosage(acteurId, userId, clePlancheArrosee(culture.planche?.id, culture.id)),
       })),
       stats: conseil.stats,
       annee: conseil.annee,
@@ -110,10 +109,10 @@ export async function PATCH(request: NextRequest) {
       if (!Number.isInteger(interventionId) || interventionId <= 0) {
         return NextResponse.json({ error: 'interventionId invalide' }, { status: 400 })
       }
-      const versionLue = body.versionLue === undefined ? undefined : Number(body.versionLue)
-      if (versionLue !== undefined && !(Number.isInteger(versionLue) && versionLue >= 0)) {
-        return NextResponse.json({ error: 'versionLue invalide' }, { status: 400 })
-      }
+      // Lue comme sur les autres fiches : absente (écran d'avant la mise à jour), vide ou nulle, rien n'est comparé.
+      const lecture = lireVersionLue(body)
+      if (!lecture.ok || lecture.version === 'aucune') return NextResponse.json({ error: 'versionLue invalide' }, { status: 400 })
+      const versionLue = lecture.version
       const result = await annulerArrosageMesure({ userId, interventionId, versionLue })
       if ('corrigee' in result && result.corrigee) {
         const { intrantQuantite, intrantUnite } = result.corrigee
@@ -246,7 +245,14 @@ export async function PATCH(request: NextRequest) {
 // ── POST ────────────────────────────────────────────────────
 // Arrosage avec ses litres : il crée une intervention, un second envoi la rend.
 
-export const POST = creationRejouable(PATCH)
+// La réponse gardée d'un arrosage ne vaut que si son intervention existe encore : supprimée
+// depuis (Interventions, annulation rapide), le même envoi le recrée au lieu de l'annoncer noté.
+export const POST = creationRejouable(PATCH, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.interventionId : null
+    return typeof id !== 'number' || (await prisma.intervention.count({ where: { id, userId } })) > 0
+  },
+})
 
 // ── DELETE ──────────────────────────────────────────────────
 // Supprime un arrosage noté (ligne « via Irrigations » du registre).

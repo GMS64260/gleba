@@ -405,7 +405,7 @@ function TachesContent() {
   const marquerIrrigation = async (arrosage: ArrosageDuJour, litres: number | null, notes: string | null) => {
     setActionLoading(true)
     try {
-      const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "taches")
+      const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "taches", arrosage.porteeArrosage)
       if (!resultat.ok) {
         // Plus en place : le refus dit que la liste a changé, elle se relit (FB-BM5XD9).
         if (resultat.perimee) { setPendingAction(null); fetchData({ silencieux: true }) }

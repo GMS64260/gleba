@@ -502,8 +502,8 @@ export async function enregistrerArrosageMesure({
   return { ok: true, interventionId: intervention.id, version: intervention.version, cultureIds: cultures.map((c) => c.id), plancheId: pilote.plancheId }
 }
 
-/** Inverse exact de `enregistrerArrosageMesure` (toast « Annuler »). */
 /**
+ * Inverse exact de `enregistrerArrosageMesure` (toast « Annuler »).
  * `versionLue` : la version de l'intervention quand l'écran l'a créée.
  * L'annulation rapide ne retire que le geste resté tel que noté : corrigé
  * ailleurs depuis (15 L au lieu de 12,5, une durée ajoutée), il reste, et
@@ -515,8 +515,9 @@ export async function annulerArrosageMesure({ userId, interventionId, versionLue
     where: { id: interventionId, userId, type: 'arrosage', ...(versionLue === undefined ? {} : { version: versionLue }) },
   })
   if (count === 0 && versionLue !== undefined) {
+    // Sans filtre sur le type : corrigée jusqu'à devenir un autre geste, la ligne reste et l'écran doit le savoir.
     const corrigee = await prisma.intervention.findFirst({
-      where: { id: interventionId, userId, type: 'arrosage' },
+      where: { id: interventionId, userId },
       select: { intrantQuantite: true, intrantUnite: true },
     })
     if (corrigee) return { interventionsSupprimees: 0, corrigee }

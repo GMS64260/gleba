@@ -360,7 +360,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // compte comme complet.
   const noterArrosagePlanche = async (arrosage: ArrosageDuJour, litres: number | null, notes: string | null) => {
     setArrosageEnCours(true)
-    const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "calendrier")
+    const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "calendrier", arrosage.porteeArrosage)
     setArrosageEnCours(false)
     if (!resultat.ok) {
       toast({ variant: "destructive", title: "Erreur", description: resultat.erreur })

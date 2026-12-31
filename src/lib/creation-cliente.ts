@@ -26,7 +26,8 @@ export const ENTETE_DEJA_CREE = 'x-creation-deja-faite'
 /** Le premier envoi est enregistré, et celui-ci dit autre chose. */
 export const DEJA_ENREGISTRE = 'DEJA_ENREGISTRE'
 
-type Envoi = { cle: string; corps: unknown; enVol: boolean; expiration?: number }
+/** `portee` : celle sous laquelle la clé est gardée dans le navigateur, si elle l'est. */
+type Envoi = { cle: string; corps: unknown; enVol: boolean; expiration?: number; portee?: string }
 
 /** Options locales du formulaire, retirées avant l'envoi au réseau. */
 export type OptionsCreation = RequestInit & {
@@ -48,7 +49,12 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
     const chemin = entree.split('?')[0]
     const { porteePesee, porteeArrosage, avantSecondePesee, ...options } = init as OptionsCreation
     const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : undefined
-    const adresse = portee ? `${chemin}:${portee}` : chemin
+    // Un arrosage se note depuis plusieurs écrans (Tâches, Irriguer, calendrier,
+    // conseiller, plan) et, sur Irriguer, depuis chaque culture d'une planche :
+    // en mémoire ses envois sans réponse restent rangés sous la seule adresse,
+    // pour qu'un essai refait ailleurs reprenne la clé et reçoive la question ou
+    // le refus du serveur. Sa portée n'ajoute que la survie au rechargement.
+    const adresse = portee && chemin === '/api/recoltes' ? `${chemin}:${portee}` : chemin
     const envois = sansReponse.get(adresse) ?? []
     sansReponse.set(adresse, envois)
     for (let i = envois.length - 1; i >= 0; i--) {
@@ -65,8 +71,8 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       // part, et le serveur attend le premier envoi. Une clé neuve créait un
       // second lot (contre-revue du 2026-12-31).
       const enVol = portee ? envois.find((e) => e.enVol && e.corps === init.body) : undefined
-      const cle = enVol ? { cle: enVol.cle, expiration: enVol.expiration }
-        : portee && !envois.length ? commencerPesee(portee) : { cle: crypto.randomUUID() }
+      const cle = enVol ? { cle: enVol.cle, expiration: enVol.expiration, portee: enVol.portee }
+        : portee && !envois.length ? { ...commencerPesee(portee), portee } : { cle: crypto.randomUUID() }
       envoi = { ...cle, corps: init.body, enVol: true }
       envois.push(envoi)
     }
@@ -101,7 +107,9 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       if (terminer) {
         envois.splice(envois.indexOf(envoi), 1)
         if (!envois.length) sansReponse.delete(adresse)
-        if (portee) terminerPesee(portee, envoi.cle)
+        // Sous la portée où la clé a été gardée : l'essai qui aboutit peut venir d'un autre écran.
+        const gardee = envoi.portee ?? portee
+        if (gardee) terminerPesee(gardee, envoi.cle)
       }
     }
     return envoyer(entree, init)

@@ -30,11 +30,12 @@ async function envoyer(corps: Record<string, unknown>, erreurParDefaut: string, 
     body: JSON.stringify(corps),
     // Lue et retirée par `creation-cliente` : la clé de cet envoi survit à un rechargement.
     ...(porteeArrosage ? { porteeArrosage } : {}),
-  } as RequestInit).catch(() => {
-    throw new Error(`${erreurParDefaut} : pas de connexion au serveur.`)
+  } as RequestInit).catch((cause) => {
+    // « Confirmation de l'arrosage incomplète » (réponse reçue sans son corps) : la consigne de renvoyer les mêmes valeurs se lit telle quelle.
+    throw new Error(cause instanceof Error && cause.message.startsWith('Confirmation ') ? cause.message : `${erreurParDefaut} : pas de connexion au serveur.`)
   })
   const reponse = await res.json().catch(() => null)
-  if (!res.ok) throw Object.assign(new Error(reponse?.error || erreurParDefaut), { perimee: reponse?.code === "CULTURE_PLUS_EN_PLACE" })
+  if (!res.ok) throw Object.assign(new Error(reponse?.error || erreurParDefaut), { perimee: reponse?.code === "CULTURE_PLUS_EN_PLACE", corrige: reponse?.code === "ARROSAGE_CORRIGE" })
   return reponse
 }
 
@@ -78,6 +79,8 @@ export async function annulerArrosage(annulation: AnnulationArrosage): Promise<R
     signalerMiseAJour("annuler-arrosage")
     return { ok: true }
   } catch (e) {
+    // Corrigé ailleurs depuis : il reste, et les listes affichées se relisent pour montrer ce qu'il porte.
+    if ((e as { corrige?: boolean } | null)?.corrige === true) signalerMiseAJour("arrosage-corrige")
     return { ok: false, erreur: e instanceof Error ? e.message : "Impossible d'annuler l'arrosage" }
   }
 }

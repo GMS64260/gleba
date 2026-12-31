@@ -29,6 +29,7 @@ vi.mock('@/lib/irrigation-recording', () => ({
 
 import { AccesServiceRefuse } from '@/lib/abonnement/serveur'
 import { computeConseilIrrigation } from '@/lib/irrigation-conseil'
+import { porteeArrosage } from '@/lib/irrigation/portee-arrosage'
 import { GET, PATCH } from './route'
 
 const patch = (body: object) =>
@@ -149,10 +150,13 @@ describe('GET /api/cultures/irriguer : tournée du jour', () => {
       { cultureId: 829, libelle: 'Poireau Bleu de Solaise', plancheNom: 'C2', urgence: 'critique', motif: 'non_cochee' },
     ])
     // Fiche du 2026-12-31 : chaque culture porte la portée opaque sous laquelle l'écran garde la clé
-    // d'un arrosage envoyé. Une par culture, sans identifiant lisible.
-    const portees = corps.data.map((c: { porteeArrosage: string }) => c.porteeArrosage)
-    expect(portees.every((p: string) => /^[0-9a-f]{64}$/.test(p))).toBe(true)
-    expect(new Set(portees).size).toBe(portees.length)
+    // d'un arrosage envoyé. Par planche (à défaut par culture), sans identifiant lisible, et la même
+    // que celle servie aux Tâches pour cette planche.
+    const portees: Record<number, string> = Object.fromEntries(corps.data.map((c: { id: number; porteeArrosage: string }) => [c.id, c.porteeArrosage]))
+    expect(Object.values(portees).every((p) => /^[0-9a-f]{64}$/.test(p))).toBe(true)
+    expect(portees[985]).toBe(porteeArrosage('u1', 'u1', 'culture:985'))
+    expect(portees[827]).toBe(porteeArrosage('u1', 'u1', 'planche:c1'))
+    expect(new Set(Object.values(portees)).size).toBe(new Set(corps.data.map((c: { id: number; planche: { id: string } | null }) => c.planche?.id ?? c.id)).size)
   })
 })
 
