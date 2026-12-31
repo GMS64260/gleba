@@ -91,7 +91,7 @@ describe("Sorties de stock : don ou consommation d'un lot sous délai avant réc
         envois.push(corps)
         return corps.confirmerDar
           ? Response.json({ id: 9, lots: [{ id: 41 }] }, { status: 201 })
-          : Response.json({ error: DELAI, code: "DAR_A_CONFIRMER", traitements: [{ produit: "Produit fictif" }] }, { status: 409 })
+          : Response.json({ error: DELAI, code: "DAR_A_CONFIRMER", traitements: [{ produit: "Produit fictif" }], darVu: "1:fictif" }, { status: 409 })
       }
       if (url.startsWith("/api/especes")) return Response.json({ data: [{ id: "carotte", nom: "Carotte", prixKg: null, uniteRendement: "kg" }] })
       if (url.startsWith("/api/destinations")) return Response.json({ data: [{ id: "Don", description: "Don" }] })
@@ -113,7 +113,7 @@ describe("Sorties de stock : don ou consommation d'un lot sous délai avant réc
     expect(m.confirmDialog).toHaveBeenCalledWith(DELAI, expect.objectContaining({ title: "Délai avant récolte en cours", confirmLabel: "Enregistrer la sortie", cancelLabel: "Ne rien enregistrer" }))
     expect(envois).toEqual([
       expect.objectContaining({ especeId: "carotte", quantite: 2 }),
-      expect.objectContaining({ especeId: "carotte", quantite: 2, confirmerDar: true }),
+      expect.objectContaining({ especeId: "carotte", quantite: 2, confirmerDar: true, darVu: "1:fictif" }),
     ])
     expect(envois[0]).not.toHaveProperty("confirmerDar")
   })

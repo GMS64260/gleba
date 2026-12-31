@@ -38,7 +38,9 @@ const consommationSchema = z.object({
   // Perte d'un lot désigné : ce qu'il reste d'un lot déjà livré en partie.
   recolteId: z.number().int().positive().optional(),
   // Don ou consommation d'un lot pesé pendant un délai avant récolte : décision confirmée à l'écran.
-  confirmerDar: z.literal(true).optional(),
+  confirmerDar: z.boolean().optional(),
+  // Empreinte des délais montrés avec le refus : la confirmation ne vaut que pour eux.
+  darVu: z.string().max(40).optional(),
 })
 
 // GET /api/consommations
@@ -130,7 +132,7 @@ async function creer(request: NextRequest) {
     if (!sortie.ok) {
       return NextResponse.json({
         error: sortie.error, ...(sortie.champ ? { champ: sortie.champ } : {}),
-        ...(sortie.code ? { code: sortie.code, traitements: sortie.traitements ?? [] } : {}),
+        ...(sortie.code ? { code: sortie.code, traitements: sortie.traitements ?? [], darVu: sortie.darVu } : {}),
       }, { status: sortie.status })
     }
 

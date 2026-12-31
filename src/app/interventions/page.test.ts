@@ -363,6 +363,28 @@ describe("Interventions : période, année et détail au clavier", () => {
     expect(bouton.getAttribute("aria-expanded")).toBe("false")
   })
 
+  // Fiche du 2026-12-31 : « Marquer fait » partait sans la version de la ligne, et redatait une intervention faite ailleurs.
+  it("« Marquer fait » part avec la version de la ligne ; modifiée ailleurs, la liste est relue sans rien imposer", async () => {
+    lignes = [{ ...intervention, id: 78, version: 2 }]
+    render(createElement(InterventionsPage))
+    const marquer = await screen.findByRole("button", { name: /^Marquer comme fait : / })
+    const autres = fetchMock.getMockImplementation()!
+    const envois: Array<Record<string, unknown>> = []
+    let lectures = 0
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
+      if (init?.method === "PATCH") {
+        envois.push(JSON.parse(String(init.body)))
+        return Response.json({ error: "Intervention : cette fiche a été modifiée depuis son ouverture. Rien n'a été enregistré.", code: "MODIFIE_AILLEURS", versionActuelle: 3 }, { status: 409 })
+      }
+      if (!init?.method && String(url).startsWith("/api/interventions")) lectures++
+      return autres(url, init)
+    }))
+    fireEvent.click(marquer)
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Intervention modifiée ailleurs" })))
+    expect(envois).toEqual([expect.objectContaining({ id: 78, fait: true, versionLue: 2 })])
+    await waitFor(() => expect(lectures).toBeGreaterThan(0))
+  })
+
   it("un refus de supprimer dit pourquoi, et nomme la ligne", async () => {
     lignes = [{ ...intervention, id: 77, fait: true }]
     render(createElement(InterventionsPage))

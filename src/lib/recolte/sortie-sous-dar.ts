@@ -19,10 +19,12 @@ export function delaisDuVerdict(verdict: Pick<VerdictDarLot, 'blocages' | 'retra
 }
 
 /** Ce que l'écran montre avant d'enregistrer la sortie. */
-export function messageDarAConfirmer(statut: 'don' | 'consomme', verdict: Pick<VerdictDarLot, 'blocages' | 'retrait'>): string {
+export function messageDarAConfirmer(statut: 'don' | 'consomme', verdict: Pick<VerdictDarLot, 'blocages' | 'retrait'>, depuis: 'lot' | 'stock' = 'lot'): string {
   const geste = statut === 'don' ? 'le donner' : 'le consommer'
-  return `Délai avant récolte en cours sur ce lot. ${delaisDuVerdict(verdict).join(' ')} Sa mise en vente serait refusée ; ${geste} reste votre décision, à confirmer. `
-    + `Si la sortie a déjà eu lieu, confirmez pour l’enregistrer : elle restera notée sur le lot avec ce délai. Pour un lot à écarter, notez plutôt une perte.`
+  // Depuis Stocks > Consommations, personne n'a choisi de lot : la sortie prend le plus ancien en stock.
+  const quoi = depuis === 'lot' ? 'sur ce lot' : 'sur le lot que cette sortie prendrait, le plus ancien en stock'
+  return `Délai avant récolte en cours ${quoi}. ${delaisDuVerdict(verdict).join(' ')} Sa mise en vente serait refusée ; ${geste} reste votre décision, à confirmer. `
+    + `Si la sortie a déjà eu lieu, confirmez pour l’enregistrer : elle restera notée avec ce délai. Pour un lot à écarter, notez plutôt une perte.`
 }
 
 /** Les traitements en cause, les trois premiers nommés : la trace reste courte même après une longue série. */
@@ -41,6 +43,31 @@ export function traceSortieSousDar(statut: 'don' | 'consomme', verdict: Pick<Ver
 /** Lot déjà donné ou consommé dont la date de récolte est corrigée vers un jour du délai : la correction reste écrite. */
 export function traceRecolteRedateeSousDar(verdict: Pick<VerdictDarLot, 'traitements'>, le: Date): string {
   return `Date de récolte corrigée le ${jourDeSaisie(le)} : elle tombe dans un délai avant récolte (${traitementsNommes(verdict)}).`
+}
+
+/**
+ * Empreinte des délais montrés avec le refus : la confirmation ne vaut que pour eux. Le lot que la
+ * sortie prendrait peut changer pendant que la question reste ouverte (un collègue sort le premier),
+ * ou un traitement s'ajouter : confirmer un délai revenait alors à en confirmer un autre, jamais
+ * affiché (contre-relecture du 2026-12-31). Simple repère de fraîcheur, sans rien de secret.
+ */
+export function vueDelais(verdict: Pick<VerdictDarLot, 'traitements'>): string {
+  const texte = JSON.stringify(verdict.traitements.map((t) => [t.produit, t.dateTraitement, t.finDelai]).sort())
+  let condense = 5381
+  for (let i = 0; i < texte.length; i++) condense = ((condense << 5) + condense + texte.charCodeAt(i)) | 0
+  return `${verdict.traitements.length}:${(condense >>> 0).toString(36)}`
+}
+
+const TRACE_SORTIE = /^(?:Don confirmé|Consommation confirmée) le \d{2}\/\d{2}\/\d{4} pendant un délai avant récolte \(/
+
+/**
+ * Les notes d'un lot rendu au stock, sans la confirmation de la sortie annulée : elle ne décrit plus
+ * ce lot. Restée, elle suivait le lot jusqu'au registre de culture, et jusqu'à sa perte ou sa vente.
+ */
+export function sansTraceSortie(notes: string | null | undefined): string | null {
+  if (!notes) return null
+  const gardees = notes.split(' · ').filter((segment) => !TRACE_SORTIE.test(segment))
+  return gardees.length ? gardees.join(' · ') : null
 }
 
 /** Les notes d'un lot avec une trace en fin : c'est le reste des notes, s'il déborde, qui cède sa place. */

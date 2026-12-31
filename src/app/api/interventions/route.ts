@@ -830,6 +830,15 @@ export async function PATCH(request: NextRequest) {
       const existing = await tx.intervention.findFirst({ where: { id: parseInt(id), userId } })
       if (!existing) throw new RefusModification('Intervention non trouvée', 404)
       if (versionFichePerimee(versionLue, existing)) throw new FicheModifieeAilleurs('Intervention', existing.version)
+      // Sans version lue (écran ouvert avant la mise à jour), « Marquer fait » n'envoie que `fait` et
+      // `date`. Sur une intervention déjà faite un autre jour, il ne ferait que la redater à aujourd'hui,
+      // et sa dépense avec elle (fiche du 2026-12-31) : même refus, l'écran relit.
+      const champsEnvoyes = Object.keys(updates)
+      if (versionLue === undefined && existing.fait && updates.fait === true && typeof updates.date === 'string'
+        && champsEnvoyes.every((champ) => champ === 'fait' || champ === 'date')
+        && updates.date.slice(0, 10) !== jourCivilStocke(existing.date)) {
+        throw new FicheModifieeAilleurs('Intervention', existing.version)
+      }
 
       // Seules les références modifiées sont revalidées : sans clé étrangère, une
       // culture supprimée ou une planche renommée depuis la saisie reste stockée,

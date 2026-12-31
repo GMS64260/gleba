@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { justificatifAlimentInputSchema } from '@/lib/elevage/justificatifs-aliments'
 import { animalSchema } from '../elevage-animal'
 import { MESSAGE_JOUR_INEXISTANT } from '../jour-reel'
+import { normalizeCultureDateFields } from '../culture'
 import { saillieSchema } from '../saillie'
 
 /**
@@ -38,3 +39,22 @@ describe('jour inexistant dans un schéma dont l’objet relit la date', () => {
     expect(erreurs(saillieSchema.safeParse({ date: '2026-02-10', femelleId: 3, type: 'IA', confirmationGestation: '2026-02-01' }), 'confirmationGestation')).toEqual(['La confirmation de gestation ne peut pas précéder la date de saillie'])
   })
 })
+
+// Contre-relecture du 2026-12-31 : le PUT de la fiche culture inscrivait le 29 février 2026 au 1er mars.
+describe('dates du cycle d’une culture envoyées en texte', () => {
+  it('un jour qui n’existe pas désigne le champ fautif au lieu d’être reporté au lendemain', () => {
+    for (const champ of ['dateSemis', 'datePlantation', 'dateRecolte', 'finRecolte'] as const) {
+      const donnees = { [champ]: '2026-02-29' }
+      expect(normalizeCultureDateFields(donnees)).toBe(champ)
+      expect(donnees[champ]).toBe('2026-02-29')
+    }
+    expect(normalizeCultureDateFields({ dateSemis: '2026-04-31T00:00:00.000Z' })).toBe('dateSemis')
+  })
+
+  it('un jour réel, une date vide et une année bissextile passent', () => {
+    const donnees: Record<'dateSemis' | 'datePlantation' | 'dateRecolte', string | Date | null> = { dateSemis: '2028-02-29', datePlantation: '', dateRecolte: '2026-03-01' }
+    expect(normalizeCultureDateFields(donnees)).toBeNull()
+    expect([(donnees.dateSemis as Date).toISOString().slice(0, 10), donnees.datePlantation, (donnees.dateRecolte as Date).toISOString().slice(0, 10)]).toEqual(['2028-02-29', null, '2026-03-01'])
+  })
+})
+

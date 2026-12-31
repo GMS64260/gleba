@@ -38,7 +38,7 @@ beforeEach(() => {
     envois.push({ url, ...corps })
     return corps.confirmerDar
       ? Response.json({ id: 41 })
-      : Response.json({ error: DELAI, code: "DAR_A_CONFIRMER", traitements: [{ produit: "Produit fictif" }] }, { status: 409 })
+      : Response.json({ error: DELAI, code: "DAR_A_CONFIRMER", traitements: [{ produit: "Produit fictif" }], darVu: "1:fictif" }, { status: 409 })
   }))
 })
 afterEach(() => { cleanup(); window.localStorage.clear(); vi.unstubAllGlobals() })
@@ -55,7 +55,8 @@ it("le délai est montré avant d'enregistrer ; confirmé, le don repart avec la
   expect(confirmDialog).toHaveBeenCalledWith(DELAI, expect.objectContaining({ title: "Délai avant récolte en cours", confirmLabel: "Enregistrer le don", cancelLabel: "Ne rien enregistrer" }))
   expect(envois).toEqual([
     { url: "/api/recoltes/41", statut: "don", quantiteSortie: 2 },
-    { url: "/api/recoltes/41", statut: "don", quantiteSortie: 2, confirmerDar: true },
+    // La confirmation renvoie l'empreinte des délais montrés : elle ne vaut que pour eux.
+    { url: "/api/recoltes/41", statut: "don", quantiteSortie: 2, confirmerDar: true, darVu: "1:fictif" },
   ])
 })
 

@@ -186,11 +186,11 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
 
     setIsSubmitting(true)
     try {
-      const envoyer = (confirmerDar = false) => fetch('/api/consommations', {
+      const envoyer = (darVu?: string) => fetch('/api/consommations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...(confirmerDar ? { confirmerDar: true } : {}),
+          ...(darVu !== undefined ? { confirmerDar: true, darVu } : {}),
           especeId: formData.especeId,
           quantite: parseFloat(formData.quantite),
           // L'unité affichée : la route la confronte à celle du stock.
@@ -207,18 +207,18 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
       let response = await envoyer()
       // Don ou consommation qui prendrait un lot pesé pendant un délai avant récolte : le serveur
       // montre le délai, et n'enregistre la sortie qu'une fois la décision confirmée.
-      if (response.status === 409) {
+      // La confirmation vaut pour le délai montré : un autre lot pris entre-temps, il se remontre (trois fois au plus).
+      for (let essai = 0; essai < 3 && response.status === 409; essai++) {
         const refus = await response.clone().json().catch(() => null)
-        if (refus?.code === CODE_DAR_A_CONFIRMER) {
-          const confirme = await confirmDialog(refus.error, {
-            title: "Délai avant récolte en cours",
-            confirmLabel: "Enregistrer la sortie",
-            cancelLabel: "Ne rien enregistrer",
-            variant: "warning",
-          })
-          if (!confirme) return
-          response = await envoyer(true)
-        }
+        if (refus?.code !== CODE_DAR_A_CONFIRMER) break
+        const confirme = await confirmDialog(refus.error, {
+          title: "Délai avant récolte en cours",
+          confirmLabel: "Enregistrer la sortie",
+          cancelLabel: "Ne rien enregistrer",
+          variant: "warning",
+        })
+        if (!confirme) return
+        response = await envoyer(typeof refus.darVu === "string" ? refus.darVu : "")
       }
 
       if (!response.ok) {

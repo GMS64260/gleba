@@ -552,7 +552,7 @@ export default function RecoltesPage() {
     try {
       // Déjà livré en partie, le lot garde sa fiche avec ses documents : la perte
       // de son reste passe par Consommations, qui la montre et l'annule.
-      const requeteDe = (confirmerDar = false): [string, RequestInit] => sortieRecolte.stockDisponibleCommercial != null ? ["/api/consommations", {
+      const requeteDe = (darVu?: string): [string, RequestInit] => sortieRecolte.stockDisponibleCommercial != null ? ["/api/consommations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -569,24 +569,24 @@ export default function RecoltesPage() {
           // Aujourd'hui (jour du navigateur) : pas de date, le serveur garde l'instant.
           dateSortie: sortieData.date && sortieData.date !== jourLocalISO(new Date()) ? sortieData.date : undefined,
           ...(sortieData.notes.trim() ? { notes: sortieData.notes.trim() } : {}),
-          ...(confirmerDar ? { confirmerDar: true } : {}),
+          ...(darVu !== undefined ? { confirmerDar: true, darVu } : {}),
         }),
       }]
       let res = await fetch(...requeteDe())
       // Don ou consommation d'un lot pesé pendant un délai avant récolte : le
       // serveur montre le délai, et n'enregistre qu'une fois la décision confirmée.
-      if (res.status === 409) {
+      // La confirmation vaut pour le délai montré : changé entre-temps, il se remontre (trois fois au plus).
+      for (let essai = 0; essai < 3 && res.status === 409; essai++) {
         const refus = await res.clone().json().catch(() => null)
-        if (refus?.code === CODE_DAR_A_CONFIRMER) {
-          const confirme = await confirmDialog(refus.error, {
-            title: "Délai avant récolte en cours",
-            confirmLabel: sortieData.motif === "don" ? "Enregistrer le don" : "Enregistrer la consommation",
-            cancelLabel: "Ne rien enregistrer",
-            variant: "warning",
-          })
-          if (!confirme) return
-          res = await fetch(...requeteDe(true))
-        }
+        if (refus?.code !== CODE_DAR_A_CONFIRMER) break
+        const confirme = await confirmDialog(refus.error, {
+          title: "Délai avant récolte en cours",
+          confirmLabel: sortieData.motif === "don" ? "Enregistrer le don" : "Enregistrer la consommation",
+          cancelLabel: "Ne rien enregistrer",
+          variant: "warning",
+        })
+        if (!confirme) return
+        res = await fetch(...requeteDe(typeof refus.darVu === "string" ? refus.darVu : ""))
       }
       if (res.ok) {
         setSortieRecolte(null)

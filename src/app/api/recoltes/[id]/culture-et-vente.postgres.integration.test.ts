@@ -18,7 +18,9 @@ import { GET as LIRE, POST as PESER } from '@/app/api/recoltes/route'
 import { DELETE as SUPPRIMER, PATCH as CHANGER, PUT as CORRIGER } from '@/app/api/recoltes/[id]/route'
 import { avecEtatVu, vueRecolte, vueVente } from '@/lib/api/etat-vu'
 import { bloquerLot } from '@/lib/blocage/blocage.server'
+import { nomDuLot } from '@/lib/blocage/nom-lot.server'
 import { POST as SORTIR_DU_STOCK } from '@/app/api/consommations/route'
+import { DELETE as ANNULER_SORTIE } from '@/app/api/consommations/[id]/route'
 
 const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
@@ -206,17 +208,26 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     await traiter(c.id)
     const r = await peser(c.id, 2, -4)
     const sortir = (id: number, statut: string, extras: object = {}) => CHANGER(req(`recoltes/${id}`, 'PATCH', { statut, quantiteSortie: 2, ...extras }), params(id))
+    let darVu = ''
     for (const statut of ['don', 'consomme']) {
       const refus = await lire(await sortir(r.id, statut), 409)
-      expect(refus).toMatchObject({ code: 'DAR_A_CONFIRMER', traitements: [{ produit: 'Produit fictif' }] })
+      expect(refus).toMatchObject({ code: 'DAR_A_CONFIRMER', traitements: [{ produit: 'Produit fictif' }], darVu: expect.stringMatching(/^1:[0-9a-z]+$/) })
+      darVu = refus.darVu
       expect(refus.error).toMatch(/^Délai avant récolte en cours sur ce lot\. .*Produit fictif.*notez plutôt une perte\.$/)
       expect(refus.error).not.toMatch(/ne peut pas être mise en vente/)
     }
     expect(await lot(r.id)).toMatchObject({ statut: 'en_stock', notes: null })
-    await lire(await sortir(r.id, 'don', { confirmerDar: true, notes: 'Banque alimentaire fictive' }))
+    // La confirmation ne vaut que pour le délai montré : sans son empreinte, ou avec une autre, elle se redemande.
+    await lire(await sortir(r.id, 'don', { confirmerDar: true }), 409)
+    await lire(await sortir(r.id, 'don', { confirmerDar: true, darVu: '1:autre' }), 409)
+    expect(await lot(r.id)).toMatchObject({ statut: 'en_stock', notes: null })
+    await lire(await sortir(r.id, 'don', { confirmerDar: true, darVu, notes: 'Banque alimentaire fictive' }))
     const donne = await lot(r.id)
     expect(donne.statut).toBe('don')
     expect(donne.notes).toMatch(/^Banque alimentaire fictive · Don confirmé le \d{2}\/\d{2}\/\d{4} pendant un délai avant récolte \(Produit fictif du \d{2}\/\d{2}\/\d{4}, délai jusqu’au \d{2}\/\d{2}\/\d{4}\)\.$/)
+    // Remis en stock, le lot ne garde pas la confirmation d'un don qui n'a plus lieu ; sa propre note reste.
+    await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'en_stock' }), params(r.id)))
+    expect(await lot(r.id)).toMatchObject({ statut: 'en_stock', notes: 'Banque alimentaire fictive' })
     // Une perte se note sans confirmation ; un lot pesé après le délai se donne sans rien demander.
     const ecarte = await peser(c.id, 2, -4)
     await lire(await sortir(ecarte.id, 'perte'))
@@ -226,6 +237,36 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
   })
 
   // Contre-relecture : périmé le J-2, le lot vendu le J-3 se redatait au J-1, que la vente directe refuse.
+  // QA-51 : 10 kg pesés, 3 kg vendus puis les 7 kg restants plus tôt ; la part de 3 kg redatée après la vente des 7 kg.
+  it('une récolte vendue en deux parts garde un seul jour : refusé après la vente d’une part, sinon appliqué aux deux', async () => {
+    const c = await culture()
+    const pesee = await peser(c.id, 10, -16)
+    await lire(await CHANGER(req(`recoltes/${pesee.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(-3), prixKg: 2, quantiteVendue: 3, clientNom: 'Marché fictif' }), params(pesee.id)))
+    const reliquat = await db.recolte.findFirstOrThrow({ where: { userId: auth.id, recolteOrigineId: pesee.id } })
+    expect([(await lot(pesee.id)).quantite, reliquat.quantite, reliquat.statut]).toEqual([3, 7, 'en_stock'])
+    await lire(await vendre(reliquat.id, -13))
+    const avant = await lot(reliquat.id)
+
+    const corriger = (n: number) => CORRIGER(req(`recoltes/${pesee.id}`, 'PUT', { date: jour(n), quantite: 3, notes: null }), params(pesee.id))
+    // Le 3 kg est vendu à J-3, mais les 7 kg l'ont été à J-13 : une récolte à J-6 les ferait vendre avant d'être récoltés.
+    const refus = await lire(await corriger(-6), 400)
+    expect(refus.error).toMatch(/^Une autre part de cette récolte \(7 kg\) a été vendue le \d{2}\/\d{2}\/\d{4} : la récolte ne peut pas être datée après ce jour/)
+    expect([jourDe((await lot(pesee.id)).date), jourDe((await lot(reliquat.id)).date)]).toEqual([jour(-16), jour(-16)])
+
+    // Avant les deux ventes, la correction passe et vaut pour les deux parts : un seul historique.
+    await lire(await corriger(-14))
+    const apres = await lot(reliquat.id)
+    expect([jourDe((await lot(pesee.id)).date), jourDe(apres.date)]).toEqual([jour(-14), jour(-14)])
+    expect(apres.version).toBeGreaterThan(avant.version)
+    // Le titre du suivi part de la récolte d'origine, quelle que soit la part consultée.
+    const [depuisPart, depuisReliquat] = await Promise.all([pesee.id, reliquat.id].map((id) => db.$transaction((tx) => nomDuLot(tx, auth.id, { type: 'recolte', id: String(id) }))))
+    expect(depuisReliquat).toBe(depuisPart)
+    // La fiche du reliquat, restée ouverte sur l'ancienne version, ne ramène pas l'ancien jour.
+    const perime = await CORRIGER(req(`recoltes/${reliquat.id}`, 'PUT', { date: jour(-16), quantite: 7, notes: null, versionLue: avant.version }), params(reliquat.id))
+    expect(perime.status).toBe(409)
+    expect(jourDe((await lot(pesee.id)).date)).toBe(jour(-14))
+  })
+
   it('une vente déjà notée ne se redate pas après la date limite du lot', async () => {
     const c = await culture()
     const r = await peser(c.id, 2, -5)
@@ -263,17 +304,30 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     const sortir = (corps: object) => SORTIR_DU_STOCK(req('consommations', 'POST', { especeId, quantite: 2, unite: 'kg', ...corps }))
     const refus = await lire(await sortir({ destinationId: 'Don' }), 409)
     expect(refus).toMatchObject({ code: 'DAR_A_CONFIRMER', traitements: [{ produit: 'Produit fictif' }] })
-    expect(refus.error).toMatch(/^Délai avant récolte en cours sur ce lot\. .*Produit fictif/)
+    // Personne n'a choisi de lot ici : le message dit lequel la sortie prendrait.
+    expect(refus.error).toMatch(/^Délai avant récolte en cours sur le lot que cette sortie prendrait, le plus ancien en stock\. .*Produit fictif/)
     // Rien n'est sorti : ni en-tête, ni part de lot.
     expect(await db.consommation.count({ where: { userId: auth.id } })).toBe(0)
     expect(await lot(r.id)).toMatchObject({ statut: 'en_stock', quantite: 5 })
-    const sortie = await lire(await sortir({ destinationId: 'Don', confirmerDar: true, notes: 'Banque alimentaire fictive' }), 201)
+    // `confirmerDar: false` n'est pas une erreur de saisie, et une confirmation sans l'empreinte montrée se redemande.
+    await lire(await sortir({ destinationId: 'Don', confirmerDar: false }), 409)
+    await lire(await sortir({ destinationId: 'Don', confirmerDar: true }), 409)
+    expect(await db.consommation.count({ where: { userId: auth.id } })).toBe(0)
+    const sortie = await lire(await sortir({ destinationId: 'Don', confirmerDar: true, darVu: refus.darVu, notes: 'Banque alimentaire fictive' }), 201)
     expect(sortie.notes).toMatch(/^Banque alimentaire fictive · Don confirmé le \d{2}\/\d{2}\/\d{4} pendant un délai avant récolte \(Produit fictif du /)
     const part = await db.recolte.findFirstOrThrow({ where: { userId: auth.id, consommationId: sortie.id } })
     expect(part).toMatchObject({ statut: 'don', quantite: 2 })
     expect(part.notes).toMatch(/Don confirmé le .* pendant un délai avant récolte/)
     // Le reste du lot, encore en stock, ne porte pas la trace.
     expect((await lot(r.id)).notes).toBeNull()
+    // La part sortie a changé de notes : sa version a avancé, une fiche restée ouverte ne l'écrase pas.
+    expect(part.version).toBeGreaterThan(0)
+    // Le don annulé dans Consommations, la part rendue au stock ne garde pas sa confirmation.
+    await lire(await ANNULER_SORTIE(req(`consommations/${sortie.id}`, 'DELETE'), { params: Promise.resolve({ id: String(sortie.id) }) }))
+    const rendue = await db.recolte.findUniqueOrThrow({ where: { id: part.id } })
+    expect(rendue).toMatchObject({ statut: 'en_stock', consommationId: null })
+    // Seule la confirmation part : la note de scission de la part reste.
+    expect(rendue.notes).toMatch(/^Part sortie de la récolte #\d+$/)
     // Une perte se note sans confirmation ; un lot pesé après le délai se donne sans rien demander.
     await lire(await sortir({ destinationId: 'Pertes' }), 201)
     const libre = await db.culture.create({ data: { userId: auth.id, especeId, annee: Number(jour().slice(0, 4)), dateSemis: midi(-60), semisFait: true, dateRecolte: midi(0) } })

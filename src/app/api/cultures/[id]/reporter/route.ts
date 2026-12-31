@@ -103,7 +103,9 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         const actuelle = culture[CHAMP_DATE_ETAPE[CHAMP_PAR_ETAPE[parse.data.etape]]] ?? null
         const inchangee = dateVue && actuelle ? jourCivilLocal(dateVue) === jourCivilLocal(actuelle) : dateVue === actuelle
         // Réponse perdue, même report redemandé : l'échéance est déjà au jour voulu, rien n'est décalé une seconde fois.
-        if (!inchangee && actuelle && jourCivilLocal(actuelle) === jourCivilLocal(nouvelleDate)) {
+        // Seulement si ce report resterait permis : une étape cochée faite ou une culture terminée entre-temps
+        // n'est pas « déjà reportée », l'écran doit la relire (contre-relecture du 2026-12-31).
+        if (!inchangee && actuelle && jourCivilLocal(actuelle) === jourCivilLocal(nouvelleDate) && ecrituresReport(culture, parse.data.etape, nouvelleDate).ok) {
           const maj = await tx.culture.findUniqueOrThrow({ where: { id: cultureId, userId }, include: { espece: true, variete: true, planche: true } })
           return { maj, decalages: [], dejaReportee: true }
         }

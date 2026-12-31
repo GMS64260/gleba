@@ -11,7 +11,7 @@ import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { verdictDarLegume } from '@/lib/recolte/dar'
 import { CODE_DAR_EN_COURS, corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
-import { CODE_DAR_A_CONFIRMER, avecTrace, delaisDuVerdict, messageDarAConfirmer, traceRecolteRedateeSousDar, traceSortieSousDar } from '@/lib/recolte/sortie-sous-dar'
+import { CODE_DAR_A_CONFIRMER, avecTrace, delaisDuVerdict, messageDarAConfirmer, sansTraceSortie, traceRecolteRedateeSousDar, traceSortieSousDar, vueDelais } from '@/lib/recolte/sortie-sous-dar'
 /**
  * API Routes pour une Récolte spécifique
  * GET /api/recoltes/[id] - Détail d'une recolte
@@ -218,7 +218,37 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       // est refusée ; redaté au 20, le lot se vend ; remis au 19, il restait
       // vendu sans un mot, alors que la même vente refaite était refusée. Le
       // délai se rejuge au jour corrigé : la vente s'annule d'abord.
-      if (data.date && lot.statut === 'vendu' && jourSortie(data.date) !== jourSortie(lot.date)) {
+      // Fiche du 2026-12-31 (traçabilité) : 10 kg pesés le 15, 3 kg vendus le 28 et les 7 kg restants
+      // le 18 ; la part de 3 kg redatée au 25, le suivi du lot montrait une récolte du 25 et une vente
+      // du 18, et deux historiques selon la part consultée. Une récolte vendue ou sortie en plusieurs
+      // parts garde un seul jour : le jour corrigé vaut pour toutes ses parts, et il est refusé s'il
+      // dépasse la sortie de l'une d'elles. Rattachée ailleurs, la part redevient une récolte à part.
+      let autresParts: Array<{ id: number; statut: string }> = []
+      const origineGardee = (data.cultureId === undefined || data.cultureId === lot.cultureId) && (data.especeId === undefined || data.especeId === lot.especeId)
+      if (data.date && jourSortie(data.date) !== jourSortie(lot.date) && origineGardee) {
+        const racine = lot.recolteOrigineId ?? recolteId
+        const parts = await tx.recolte.findMany({
+          where: { userId, id: { not: recolteId }, OR: [{ id: racine }, { recolteOrigineId: racine }] },
+          select: { id: true, quantite: true, unite: true, statut: true, dateVente: true, dateSortie: true, datePeremption: true }, orderBy: { id: 'asc' },
+        })
+        const jourFr = (d: Date) => jourSortie(d).split('-').reverse().join('/')
+        for (const part of parts) {
+          const sortie = part.statut === 'vendu' ? part.dateVente : part.dateSortie
+          if (sortie && jourSortie(data.date) > jourSortie(sortie)) {
+            const quantite = `${String(part.quantite).replace('.', ',')} ${part.unite ?? 'kg'}`
+            throw new ErreurCommerciale(`Une autre part de cette récolte (${quantite}) ${part.statut === 'vendu' ? 'a été vendue' : 'est sortie du stock'} le ${jourFr(sortie)} : la récolte ne peut pas être datée après ce jour. Corrigez la date, ou annulez d’abord cette ${part.statut === 'vendu' ? 'vente' : 'sortie'}.`, 400)
+          }
+          const refusPeremption = refusPeremptionAvantRecolte(data.date, part.datePeremption)
+          if (refusPeremption) throw new ErreurCommerciale(`Une autre part de cette récolte : ${refusPeremption}`, 400)
+          // Liée à un marché, à la boutique ou à un document, une part ne se redate pas : dit ici, plutôt que refusé par la base.
+          try { await verrouillerRecolteLibre(tx, userId, part.id) } catch (e) {
+            if (!(e instanceof ErreurCommerciale)) throw e
+            throw new ErreurCommerciale(`Une autre part de cette récolte (${String(part.quantite).replace('.', ',')} ${part.unite ?? 'kg'}) ne peut pas être redatée. ${e.message}`, 409)
+          }
+        }
+        autresParts = parts
+      }
+      if (data.date && (lot.statut === 'vendu' || autresParts.some((p) => p.statut === 'vendu')) && jourSortie(data.date) !== jourSortie(lot.date)) {
         const plancheId = lot.culture?.plancheId ?? null
         const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
         const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: lot.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: data.date })
@@ -234,9 +264,12 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       // confirmation demandée au don.
       let traceRedate: string | null = null
       if (data.date && (lot.statut === 'don' || lot.statut === 'consomme') && jourSortie(data.date) !== jourSortie(lot.date)) {
-        const plancheId = lot.culture?.plancheId ?? null
+        // Rattaché à une autre culture dans le même envoi : c'est sur elle que le délai se juge.
+        const cultureJugee = data.cultureId ?? lot.cultureId
+        const plancheId = cultureJugee === lot.cultureId ? lot.culture?.plancheId ?? null
+          : cultureJugee != null ? (await tx.culture.findFirst({ where: { id: cultureJugee, userId }, select: { plancheId: true } }))?.plancheId ?? null : null
         const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
-        const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: lot.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: data.date })
+        const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: cultureJugee, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: data.date })
         if (verdict.traitements.length > 0) traceRedate = traceRecolteRedateeSousDar(verdict, new Date())
       }
       if (lot.statut === 'vendu' && (
@@ -307,6 +340,14 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         },
         include: { espece: true, culture: true },
       })
+      // Les autres parts de la même récolte prennent le même jour ; leur version avance, une fiche de
+      // reliquat restée ouverte ne ramène pas l'ancien.
+      if (autresParts.length && data.date) {
+        await tx.recolte.updateMany({
+          where: { userId, id: { in: autresParts.map((p) => p.id) } },
+          data: { date: data.date, ...(statutBioSnapshot !== undefined ? { statutBioSnapshot } : {}), ...INCREMENT_VERSION },
+        })
+      }
       // Redatée ou rattachée, la récolte change ce que sa culture sait de sa
       // récolte. La culture qui la reçoit suit la règle d'une pesée saisie
       // (`recolte/creation`) ; celle qu'elle quitte, ou dont elle n'ouvre plus
@@ -486,7 +527,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
         const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: existing.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: existing.date })
         if (verdict.traitements.length > 0) {
-          if (body.confirmerDar !== true) return refuser(messageDarAConfirmer(statut, verdict), 409, { code: CODE_DAR_A_CONFIRMER, traitements: verdict.traitements })
+          // La confirmation vaut pour les délais montrés : un traitement ajouté entre-temps, elle se redemande.
+          if (body.confirmerDar !== true || body.darVu !== vueDelais(verdict)) return refuser(messageDarAConfirmer(statut, verdict), 409, { code: CODE_DAR_A_CONFIRMER, traitements: verdict.traitements, darVu: vueDelais(verdict) })
           traceDar = traceSortieSousDar(statut, verdict, new Date())
         }
       }
@@ -619,6 +661,12 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
       // Remis en stock ou vendu : le jour de sortie ne décrit plus le lot.
       else if (body.statut !== undefined && !estSortieRecolte(statut)) updateData.dateSortie = null
+      // La confirmation d'un don ou d'une consommation sous délai ne décrit plus un lot remis en stock.
+      if (statut === 'en_stock' && (existing.statut === 'don' || existing.statut === 'consomme')) {
+        const notes = typeof updateData.notes === 'string' ? updateData.notes : existing.notes
+        const sans = sansTraceSortie(notes)
+        if (sans !== (notes ?? null)) updateData.notes = sans
+      }
       if (reliquat > 0) {
         updateData.quantite = sortie?.ok ? sortie.quantite : quantiteVendue
         const reste = await tx.recolte.create({ data: {

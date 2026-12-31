@@ -71,6 +71,17 @@ describe.skipIf(!active)('report d’une échéance déplacée entre-temps', () 
     expect(await cycle()).toEqual([jour(9), jour(17), jour(51)])
   })
 
+  // Contre-relecture du 2026-12-31 : le semis coché fait entre-temps au jour demandé passait pour « déjà reporté ».
+  it('une étape cochée faite entre-temps n’est pas « déjà reportée » : le report est refusé et se relit', async () => {
+    const vue = midi(0).toISOString()
+    // Au bureau : le semis est fait, daté du jour même que le téléphone s'apprête à demander.
+    await db.culture.update({ where: { id: cultureId }, data: { dateSemis: midi(3), semisFait: true } })
+    const refus = await reporter({ date: jour(3), dateVue: vue })
+    expect(refus.status).toBeGreaterThanOrEqual(400)
+    expect(await refus.json()).not.toHaveProperty('dejaReportee')
+    expect(await cycle()).toEqual([jour(3), jour(8), jour(42)])
+  })
+
   it('sans échéance vue (écran d’avant la mise à jour), le report s’applique comme avant', async () => {
     expect((await reporter({ date: jour(3) })).status).toBe(200)
     expect(await cycle()).toEqual([jour(3), jour(11), jour(45)])

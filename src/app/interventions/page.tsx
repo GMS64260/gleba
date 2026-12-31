@@ -39,6 +39,7 @@ import {
 import { AppHeader } from "@/components/shell/AppHeader"
 
 import { useToast } from "@/hooks/use-toast"
+import { lireConflitVersion } from "@/hooks/use-version-fiche"
 import { confirmDialog } from "@/lib/global-dialog"
 import { libelleCulture } from "@/lib/cultures/label"
 import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
@@ -722,11 +723,19 @@ export default function InterventionsPage() {
           id: intervention.id,
           fait: true,
           date: todayLocalISO(),
+          // La version de la ligne affichée : corrigée ou déjà marquée faite sur un autre poste, elle n'est
+          // pas redatée à aujourd'hui. Un binage fait en mars passait en décembre, sa dépense avec lui
+          // (fiche du 2026-12-31).
+          ...(typeof intervention.version === "number" ? { versionLue: intervention.version } : {}),
         }),
       })
       if (res.ok) {
         toast({ title: "Fait", description: "Intervention marquée comme réalisée" })
         fetchInterventions()
+      } else if (await lireConflitVersion(res)) {
+        // Rien n'est imposé ici : la ligne à jour se relit, la décision se reprend sur elle.
+        toast({ variant: "destructive", title: "Intervention modifiée ailleurs", description: "Elle a été corrigée ou déjà marquée faite sur un autre poste. Rien n'est changé : la liste vient d'être relue." })
+        await fetchInterventions()
       } else {
         const d = await res.json().catch(() => ({}))
         throw new Error(d.error ?? `Erreur ${res.status}`)

@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { etapeDejaRealisable } from '@/lib/cultures/deja-fait'
 import { dateJourSeul, jourCivilStocke } from '@/lib/jour-civil'
 import { normaliserDateApi } from './date-api'
+import { jourCivilInexistant } from './jour-reel'
 import { erreurFinRecolte } from '@/lib/cultures/fenetre-recolte'
 
 // QA cmsbtr0e4 — un Select piloté peut émettre '' pour une référence
@@ -168,6 +169,9 @@ export function normalizeCultureDateFields(
       data[field] = null
       continue
     }
+    // Un jour qui n'existe pas (29 février 2026) n'est pas reporté au lendemain : le PUT de la fiche
+    // l'inscrivait au 1er mars (contre-relecture du 2026-12-31).
+    if (jourCivilInexistant(value)) return field
     const parsed = new Date(value)
     if (Number.isNaN(parsed.getTime())) return field
     data[field] = parsed

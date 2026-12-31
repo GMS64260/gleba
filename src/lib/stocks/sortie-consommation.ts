@@ -25,7 +25,8 @@ import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projecti
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { avertissementSaisieComptee, chargerDatesComptage } from '@/lib/stocks/avertissement-comptage'
 import { chargerVerdictsDarLegumes } from '@/lib/recolte/dar'
-import { CODE_DAR_A_CONFIRMER, avecTrace, messageDarAConfirmer, traceSortieSousDar } from '@/lib/recolte/sortie-sous-dar'
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { CODE_DAR_A_CONFIRMER, avecTrace, messageDarAConfirmer, traceSortieSousDar, vueDelais } from '@/lib/recolte/sortie-sous-dar'
 import type { TraitementDarEnCours, VerdictDarLot } from '@/lib/phyto/delai-avant-recolte'
 import type { Prisma } from '@prisma/client'
 
@@ -115,6 +116,8 @@ export type SaisieSortieConsommation = {
   recolteId?: number | null
   /** Don ou consommation d'un lot pesé pendant un délai avant récolte : la décision est confirmée. */
   confirmerDar?: boolean
+  /** Empreinte des délais montrés avec le refus (`vueDelais`) : la confirmation ne vaut que pour eux. */
+  darVu?: string
 }
 
 export type ResultatSortieConsommation =
@@ -130,7 +133,7 @@ export type ResultatSortieConsommation =
       /** Sortie datée du jour du dernier comptage de l'espèce ou d'avant : il l'a peut-être déjà comptée. */
       avertissementComptage?: string
     }
-  | { ok: false; status: 400 | 404 | 409; error: string; champ?: string; code?: typeof CODE_DAR_A_CONFIRMER; traitements?: TraitementDarEnCours[] }
+  | { ok: false; status: 400 | 404 | 409; error: string; champ?: string; code?: typeof CODE_DAR_A_CONFIRMER; traitements?: TraitementDarEnCours[]; darVu?: string }
 
 export async function enregistrerSortieConsommation(
   userId: string,
@@ -194,12 +197,14 @@ export async function enregistrerSortieConsommation(
     if (statut === 'don' || statut === 'consomme') {
       const delais = await delaisDesLotsSortis(tx, userId, parLots.lots.map((l) => l.id))
       if (delais) {
-        if (saisie.confirmerDar !== true) throw new DarAConfirmer(delais)
+        // La confirmation vaut pour les délais montrés : d'autres lots pris entre-temps, elle se redemande.
+        if (saisie.confirmerDar !== true || saisie.darVu !== vueDelais(delais.verdict)) throw new DarAConfirmer(delais)
         const trace = traceSortieSousDar(statut, delais.verdict, maintenant)
         await tx.consommation.update({ where: { id: consommation.id }, data: { notes: avecTrace(saisie.notes || null, trace, 2000) } })
         // La part sortie d'un lot porte la trace ; un lot lié à un document sort par le journal, sa fiche n'est pas la sortie.
         const lignes = await tx.recolte.findMany({ where: { userId, id: { in: delais.ids }, consommationId: consommation.id }, select: { id: true, notes: true } })
-        for (const ligne of lignes) await tx.recolte.update({ where: { id: ligne.id }, data: { notes: avecTrace(ligne.notes, trace) } })
+        // `notes` est un champ de la fiche : sa version avance, une fiche restée ouverte ne l'écrase pas.
+        for (const ligne of lignes) await tx.recolte.update({ where: { id: ligne.id }, data: { notes: avecTrace(ligne.notes, trace), ...INCREMENT_VERSION } })
       }
     }
     return { consommationId: consommation.id, couvert: parLots.couvert, lots: parLots.lots }
@@ -209,8 +214,8 @@ export async function enregistrerSortieConsommation(
   })
   if (resultat instanceof DarAConfirmer) {
     return {
-      ok: false, status: 409, code: CODE_DAR_A_CONFIRMER, traitements: resultat.delais.verdict.traitements,
-      error: messageDarAConfirmer(statut === 'don' ? 'don' : 'consomme', resultat.delais.verdict),
+      ok: false, status: 409, code: CODE_DAR_A_CONFIRMER, traitements: resultat.delais.verdict.traitements, darVu: vueDelais(resultat.delais.verdict),
+      error: messageDarAConfirmer(statut === 'don' ? 'don' : 'consomme', resultat.delais.verdict, saisie.recolteId != null ? 'lot' : 'stock'),
     }
   }
   if (resultat instanceof StockLotsInsuffisant) {
