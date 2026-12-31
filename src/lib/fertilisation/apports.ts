@@ -12,7 +12,7 @@
  * Lecture en base : `charger-apports.ts`.
  */
 import { anneeCivile } from "@/lib/jour-civil"
-import { NATURE_LIQUIDE } from "./natures"
+import { NATURE_LIQUIDE, nDisponibleParDefaut } from "./natures"
 import { ELEMENTS, elementsKg, masseKg, type Element, type ElementsKg, type RaisonNonCalcule, type Teneurs } from "./quantites"
 
 /** Ce qu'il faut lire d'un fertilisant pour nommer et compter ses apports. */
@@ -22,21 +22,21 @@ export interface FertilisantLu extends Teneurs {
   nom: string
   type: string | null
   densite: number | null
+  /** Part de l'azote disponible l'année de l'apport, en % ; `null` si elle n'est pas renseignée. */
+  nDisponiblePct: number | null
 }
 
 /** Une fiche telle que le sélecteur d'une saisie et l'écran des fertilisants la reçoivent. */
 export interface FertilisantCatalogue extends FertilisantLu {
   /** Vrai pour une fiche de la ferme, faux pour une fiche du catalogue Gleba. */
   personnel: boolean
-  /** Part de l'azote disponible l'année de l'apport, en % ; `null` si elle n'est pas renseignée. */
-  nDisponiblePct: number | null
   description: string | null
   /** Faux pour une fiche retirée des listes de choix. */
   actif: boolean
 }
 
 /** Sélection Prisma correspondante. */
-export const SELECT_FERTILISANT_LU = { id: true, nom: true, type: true, n: true, p: true, k: true, densite: true } as const
+export const SELECT_FERTILISANT_LU = { id: true, nom: true, type: true, n: true, p: true, k: true, densite: true, nDisponiblePct: true } as const
 
 export interface Apport extends ElementsKg {
   /** Unique entre les deux tables : « intervention:12 », « import:7 ». */
@@ -56,7 +56,26 @@ export interface Apport extends ElementsKg {
   kg: number | null
   /** Pourquoi N, P2O5 et K2O ne sont pas comptés ; `null` quand ils le sont. */
   nonCalcule: RaisonNonCalcule | null
+  /**
+   * Kilos d'azote que la culture peut prélever l'année de l'apport : l'azote
+   * total (`n`) fois la part disponible du produit. `null` quand `n` l'est.
+   */
+  nDisponible: number | null
 }
+
+/**
+ * Part de l'azote d'un produit disponible l'année de l'apport, entre 0 et 1 :
+ * celle de sa fiche, sinon le repère de sa nature, sinon tout l'azote. Compter
+ * tout l'azote d'un produit mal connu, c'est annoncer un manque plus petit :
+ * le bilan ne pousse jamais à épandre davantage sur une supposition.
+ */
+export function partAzoteDisponible(fertilisant: Pick<FertilisantLu, "type" | "nDisponiblePct">): number {
+  const pourCent = fertilisant.nDisponiblePct ?? nDisponibleParDefaut(fertilisant.type) ?? 100
+  return Math.min(Math.max(pourCent, 0), 100) / 100
+}
+
+const azoteDisponible = (n: number | null, fertilisant: FertilisantLu | null): number | null =>
+  n === null || !fertilisant ? null : n * partAzoteDisponible(fertilisant)
 
 export interface InterventionFertilisation {
   id: number
@@ -86,6 +105,7 @@ export function estFertilisation(type: string | null | undefined): boolean {
 /** Une fertilisation du journal, sur la planche que la lecture lui a trouvée. */
 export function apportDIntervention(i: InterventionFertilisation, plancheId: string | null): Apport {
   const masse = masseKg({ quantite: i.intrantQuantite, unite: i.intrantUnite, densite: i.fertilisant?.densite })
+  const elements = elementsKg(i.fertilisant ? masse.kg : null, i.fertilisant)
   return {
     cle: `intervention:${i.id}`,
     source: "intervention",
@@ -99,7 +119,8 @@ export function apportDIntervention(i: InterventionFertilisation, plancheId: str
     unite: i.intrantUnite,
     kg: masse.kg,
     nonCalcule: i.fertilisant ? masse.raison : "sans_fertilisant",
-    ...elementsKg(i.fertilisant ? masse.kg : null, i.fertilisant),
+    ...elements,
+    nDisponible: azoteDisponible(elements.n, i.fertilisant),
   }
 }
 
@@ -123,6 +144,7 @@ export interface FertilisationImportee {
 export function apportImporte(f: FertilisationImportee): Apport {
   const unite = uniteImportee(f.fertilisant.type)
   const masse = masseKg({ quantite: f.quantite, unite, densite: f.fertilisant.densite })
+  const elements = elementsKg(masse.kg, f.fertilisant)
   return {
     cle: `import:${f.id}`,
     source: "import",
@@ -136,7 +158,8 @@ export function apportImporte(f: FertilisationImportee): Apport {
     unite,
     kg: masse.kg,
     nonCalcule: masse.raison,
-    ...elementsKg(masse.kg, f.fertilisant),
+    ...elements,
+    nDisponible: azoteDisponible(elements.n, f.fertilisant),
   }
 }
 

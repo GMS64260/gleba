@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   especeFindFirst: vi.fn(),
   especeFindUnique: vi.fn(),
   checkRotationViolation: vi.fn(),
+  chargerBilansDePlanche: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({
@@ -25,6 +26,8 @@ vi.mock('@/lib/prisma', () => ({
 }))
 vi.mock('@/lib/planches/resolution', () => ({ resoudreIdPlanche: vi.fn().mockResolvedValue('planche-1') }))
 vi.mock('@/lib/rotation-check', () => ({ checkRotationViolation: mocks.checkRotationViolation }))
+// Le bilan de fumure se lit en base ailleurs (`charger-bilan.ts`, prouvé sur PostgreSQL).
+vi.mock('@/lib/fertilisation/charger-bilan', () => ({ chargerBilansDePlanche: mocks.chargerBilansDePlanche }))
 
 import { conseilRotationPlanche } from '../planche-advice'
 
@@ -34,6 +37,7 @@ beforeEach(() => {
   mocks.cultureFindMany.mockResolvedValue([])
   mocks.familleFindMany.mockResolvedValue([])
   mocks.checkRotationViolation.mockResolvedValue(null)
+  mocks.chargerBilansDePlanche.mockResolvedValue([])
 })
 
 describe('conseilRotationPlanche — espèce à vérifier', () => {
@@ -86,5 +90,50 @@ describe('conseilRotationPlanche — libellé des espèces', () => {
     expect(mocks.especeFindFirst.mock.calls[0][0].select).toMatchObject({ nom: true })
     expect(conseil?.advice.especeAdvice?.status).toBe('warning')
     expect(conseil?.advice.especeAdvice?.details[0]).toBe('Courge témoin fictive a un besoin élevé en azote (5/5)')
+  })
+})
+
+// L'état du sol ne voyait aucun apport : une planche bien fumée après des
+// cultures gourmandes s'affichait « appauvrie ». Il lit le bilan quand il est sûr.
+describe('conseilRotationPlanche — état du sol', () => {
+  const gourmande = {
+    id: 'Tomate', nom: 'Tomate', familleId: 'Solanaceae',
+    famille: { id: 'Solanaceae', intervalle: 4, couleur: null }, besoinN: 5, besoinP: 5, besoinK: 5,
+  }
+  const ligne = (besoin: number, apport: number, extra = {}) =>
+    ({ besoin, besoinPartiel: false, besoinInconnu: false, sansCulture: false, apport, apportPartiel: false, ecart: apport - besoin, ...extra })
+
+  beforeEach(() => {
+    mocks.cultureFindMany.mockResolvedValue([2024, 2025, 2026].map((annee) => ({ annee, especeId: 'Tomate', espece: gourmande })))
+  })
+
+  it("sans bilan, garde l'estimation tirée des cultures : trois années de cultures gourmandes appauvrissent", async () => {
+    const conseil = await conseilRotationPlanche('planche-1', 'exploitation-1', 2027)
+    expect(conseil?.advice.soilStatus).toMatchObject({ estimatedN: 'depleted', estimatedP: 'depleted', estimatedK: 'depleted' })
+    expect(conseil?.advice.soilStatus.sources).toBeUndefined()
+    // Le bilan demandé est celui des trois campagnes qui précèdent l'année visée.
+    expect(mocks.chargerBilansDePlanche).toHaveBeenCalledWith(expect.anything(), 'exploitation-1', 'planche-1', [2026])
+  })
+
+  it('lit le bilan élément par élément quand il est sûr, et garde le reste en estimation', async () => {
+    mocks.chargerBilansDePlanche.mockResolvedValue([{ cumul: { campagnes: [2024, 2025, 2026], elements: {
+      n: ligne(3, 3.2),                                // besoins couverts : équilibré
+      p2o5: ligne(1, 2),                               // deux fois les besoins : enrichi
+      k2o: ligne(4, 1, { apportPartiel: true }),       // un apport non compté : pas sûr
+    } } }])
+    const conseil = await conseilRotationPlanche('planche-1', 'exploitation-1', 2027)
+    expect(conseil?.advice.soilStatus).toMatchObject({
+      estimatedN: 'normal', estimatedP: 'enriched', estimatedK: 'depleted',
+      sources: { n: 'bilan', p: 'bilan', k: 'cultures' },
+      suggestion: 'Sol équilibré - continuez les rotations variées',
+    })
+  })
+
+  it("un bilan sans aucun élément sûr ne change rien, et n'annonce pas de source", async () => {
+    const inconnu = ligne(0, 0, { besoinInconnu: true, ecart: null })
+    mocks.chargerBilansDePlanche.mockResolvedValue([{ cumul: { campagnes: [2024, 2025, 2026], elements: { n: inconnu, p2o5: inconnu, k2o: inconnu } } }])
+    const conseil = await conseilRotationPlanche('planche-1', 'exploitation-1', 2027)
+    expect(conseil?.advice.soilStatus.estimatedN).toBe('depleted')
+    expect(conseil?.advice.soilStatus.sources).toBeUndefined()
   })
 })

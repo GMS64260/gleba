@@ -14,6 +14,7 @@ import type { UniteQuantite } from '@/lib/recolte/projection'
 import { ajouterQuantite, formatQuantiteParUnite, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { compterLignees } from '@/lib/recolte/lignee'
 import { chargerApports } from '@/lib/fertilisation/charger-apports'
+import { chargerBilansDePlanche } from '@/lib/fertilisation/charger-bilan'
 import { surfaceRetenue } from '@/lib/planches/surface'
 import { anneeCivile } from '@/lib/jour-civil'
 
@@ -132,11 +133,15 @@ export async function GET(request: NextRequest, { params }: Params) {
       ...fertilisationsHistory.flatMap((f) => anneeCivile(f.date) ?? []),
     ])].sort((a, b) => b - a)
 
+    // Bilan de fumure de chaque campagne affichable : besoins des cultures, apports, écart.
+    const bilans = includeFertilisations ? await chargerBilansDePlanche(prisma, session!.user.id, planche.id, yearsAvailable) : []
+
     const response: PlancheHistory = {
       plancheId: planche.nom,
       surfaceM2: surfaceRetenue(planche.largeur, planche.longueur, planche.surface) ?? null,
       cultures: culturesHistory,
       fertilisations: fertilisationsHistory,
+      bilans,
       yearsAvailable,
     }
 

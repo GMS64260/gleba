@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { apportDIntervention, type FertilisantLu } from "./apports"
 import { syntheseParPlanche } from "./synthese"
 
-const compost: FertilisantLu = { id: "Compost maison", nom: "Compost maison", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null }
+const compost: FertilisantLu = { id: "Compost maison", nom: "Compost maison", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null, nDisponiblePct: null }
 const planches = [
   { id: "p10", nom: "B10", surfaceM2: 20 },
   { id: "p2", nom: "B2", surfaceM2: null },
@@ -43,7 +43,7 @@ describe("apports regroupés par planche", () => {
   })
 
   it("compte à part les apports dont le produit n'a pas toutes ses teneurs", () => {
-    const cendres: FertilisantLu = { id: "Cendres", nom: "Cendres", type: "Amendement", n: null, p: 2, k: 5.5, densite: null }
+    const cendres: FertilisantLu = { id: "Cendres", nom: "Cendres", type: "Amendement", n: null, p: 2, k: 5.5, densite: null, nDisponiblePct: null }
     const { planches: lignes, total, nonComptes, teneursInconnues } = syntheseParPlanche(
       [apport("p2"), apport("p2", { fertilisant: cendres }), apport("p10", { fertilisant: null })], planches)
     expect({ nonComptes, teneursInconnues }).toEqual({ nonComptes: 1, teneursInconnues: 1 })

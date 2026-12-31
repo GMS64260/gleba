@@ -8,6 +8,7 @@ import { useState, useEffect } from 'react'
 import { CultureHistory, PlancheHistory as PlancheHistoryType } from '@/lib/rotation'
 import { FamilyBadge } from './RotationBadge'
 import { FertilisationsPlanche } from './FertilisationsPlanche'
+import { BilanDePlanche, PrudenceBilan } from '@/components/fertilisation/BilanFumure'
 import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { formatNombre } from '@/lib/format-utils'
@@ -57,6 +58,10 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
     selectedYear === 'all'
       ? history.cultures
       : history.cultures.filter((c) => c.annee === selectedYear)
+
+  // Bilan de fumure de l'année choisie ; sans filtre, celui de la campagne la plus récente.
+  const anneeDuBilan = selectedYear === 'all' ? history.yearsAvailable[0] : selectedYear
+  const bilan = (history.bilans ?? []).find((b) => b.annee === anneeDuBilan && (b.cultures.length > 0 || b.apports > 0)) ?? null
 
   const filteredFertilisations =
     selectedYear === 'all'
@@ -139,6 +144,16 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
           </div>
         )}
       </div>
+
+      {bilan && (
+        <div>
+          <h3 className="mb-3 text-lg font-semibold text-slate-900">Besoins et apports de la campagne {bilan.annee}</h3>
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
+            <BilanDePlanche bilan={bilan} />
+          </div>
+          <PrudenceBilan className="mt-2" />
+        </div>
+      )}
 
       <FertilisationsPlanche
         fertilisations={filteredFertilisations}

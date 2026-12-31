@@ -12,12 +12,15 @@ import { Plus } from "lucide-react"
 
 import { telechargerCsv } from "@/app/maraichage/planification/export-csv"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { BilanFerme, PrudenceBilan } from "@/components/fertilisation/BilanFumure"
 import { ErreurChargementPlanification, SelecteurAnneePlanification } from "@/components/maraichage/SelecteurAnneePlanification"
 import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { useAnneePlanification, useChargementPlanification } from "@/hooks/use-annee-planification"
 import { formatGParM2, texteApportsIncomplets, texteTotal, texteTotalElement } from "@/lib/fertilisation/affichage"
 import { ELEMENTS, gParM2, LIBELLES_ELEMENTS, LIBELLES_ELEMENTS_ASCII, type Element } from "@/lib/fertilisation/quantites"
+import type { BilanFerme as BilanDeLaFerme } from "@/lib/fertilisation/charger-bilan"
 import type { ApportsPlanche, SyntheseApports } from "@/lib/fertilisation/synthese"
 import { formatNombre } from "@/lib/format-utils"
 import { lienPlanche } from "@/lib/planches/lien"
@@ -118,8 +121,9 @@ export function ApportsFerme({ selecteurAnnee = true }: {
   selecteurAnnee?: boolean
 }) {
   const peutEcrire = usePeutEcrire()
+  const id = React.useId()
   const { annee, definirAnnee, annees, pret } = useAnneePlanification()
-  const { resultat, chargement, erreur, recharger } = useChargementPlanification<SyntheseApports>(
+  const { resultat, chargement, erreur, recharger } = useChargementPlanification<SyntheseApports & { bilan?: BilanDeLaFerme }>(
     pret ? `/api/maraichage/fertilisation?annee=${annee}` : null,
     null,
   )
@@ -132,8 +136,8 @@ export function ApportsFerme({ selecteurAnnee = true }: {
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="max-w-prose text-sm text-slate-700">
-          Azote (N), phosphore (P₂O₅) et potasse (K₂O) reçus par chaque planche, calculés d’après les fertilisations
-          notées dans Interventions et les teneurs de vos fertilisants.
+          Ce que les cultures de chaque planche demandent en azote (N), phosphore (P₂O₅) et potasse (K₂O), et ce
+          qu’elle a reçu, d’après les fertilisations notées dans Interventions et les teneurs de vos fertilisants.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {selecteurAnnee && <SelecteurAnneePlanification annee={annee} annees={annees} onChange={definirAnnee} />}
@@ -158,6 +162,16 @@ export function ApportsFerme({ selecteurAnnee = true }: {
           className="mb-0"
         />
       )}
+
+      <section aria-labelledby={`${id}-bilan`} className="space-y-3">
+        <h2 id={`${id}-bilan`} className="text-base font-semibold text-slate-900">Besoins et apports de la campagne {annee}</h2>
+        {resultat?.bilan
+          ? <BilanFerme planches={resultat.bilan.planches} annee={resultat.bilan.annee} />
+          : chargement && !erreur && <Skeleton className="h-28 w-full" />}
+        <PrudenceBilan />
+      </section>
+
+      <h2 className="pt-2 text-base font-semibold text-slate-900">Apports notés en {annee}</h2>
 
       {/* Toujours dans la page : un lecteur d'écran n'annonce que ce qui change dans une zone qu'il connaît déjà. */}
       <p className="text-sm text-slate-900 empty:hidden" aria-live="polite">

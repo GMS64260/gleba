@@ -783,6 +783,14 @@ model Espece {
   besoinN        Float?    @map("besoin_n") // Besoin azote (1-5)
   besoinP        Float?    @map("besoin_p") // Besoin phosphore (1-5)
   besoinK        Float?    @map("besoin_k") // Besoin potassium (1-5)
+  // Repères de fumure, en kg/ha, pour le rendement de référence ci-dessous :
+  // azote (N), phosphore (P2O5) et potasse (K2O). Null = inconnu, jamais zéro
+  // par défaut (un engrais vert, lui, vaut bien 0). Ordres de grandeur pour un
+  // sol normalement pourvu ; le bilan les lit dans src/lib/fertilisation/bilan.ts.
+  besoinNKgHa        Float? @map("besoin_n_kg_ha")
+  besoinP2o5KgHa     Float? @map("besoin_p2o5_kg_ha")
+  besoinK2oKgHa      Float? @map("besoin_k2o_kg_ha")
+  besoinRendementRef Float? @map("besoin_rendement_ref") // kg/m² pour lesquels ces repères valent
   besoinEau      Float?    @map("besoin_eau") // Besoin eau (1-5)
   dateInventaire DateTime? @map("date_inventaire")
   inventaire     Float?    @map("inventaire") // Stock (kg)

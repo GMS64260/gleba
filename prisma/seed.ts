@@ -5,6 +5,7 @@
 
 import { PrismaClient } from "@prisma/client"
 import { nomEtCleReferentiel, normalizeReferentielKey } from '../src/lib/normalize'
+import { REPERES_ESPECES, TYPE_SANS_FUMURE } from '../src/lib/fertilisation/reperes-especes'
 import {
   familles,
   fournisseurs,
@@ -165,6 +166,14 @@ async function main() {
     })
   }
   console.log(`✓ Espèces: ${especes.length}`)
+
+  // Repères de fumure : posés là où le catalogue n'en a pas encore, jamais par-dessus une valeur de l'équipe.
+  const sansRepere = { userId: null, besoinNKgHa: null, besoinP2o5KgHa: null, besoinK2oKgHa: null }
+  for (const [id, besoinNKgHa, besoinP2o5KgHa, besoinK2oKgHa, besoinRendementRef] of REPERES_ESPECES) {
+    await prisma.espece.updateMany({ where: { id, ...sansRepere }, data: { besoinNKgHa, besoinP2o5KgHa, besoinK2oKgHa, besoinRendementRef } })
+  }
+  await prisma.espece.updateMany({ where: { type: TYPE_SANS_FUMURE, ...sansRepere }, data: { besoinNKgHa: 0, besoinP2o5KgHa: 0, besoinK2oKgHa: 0 } })
+  console.log(`✓ Repères de fumure: ${REPERES_ESPECES.length}`)
 
   // Variétés
   const { normalizeVarieteName } = await import("../src/lib/normalize")

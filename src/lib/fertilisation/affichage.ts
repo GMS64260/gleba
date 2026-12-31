@@ -6,6 +6,7 @@
 import { formatNombre } from "@/lib/format-utils"
 import { libelleUniteIntrant } from "@/lib/interventions/types"
 import type { TotalElements } from "./apports"
+import { lireBilan, type BilanElement, type EtatBilan } from "./bilan"
 import { ELEMENTS, LIBELLES_ELEMENTS, elementsKg, masseKg, type Element, type ElementsKg, type Teneurs } from "./quantites"
 
 /**
@@ -101,4 +102,37 @@ export function apercuApport(saisie: {
     return { etat: "a_completer", texte: "La densité de ce produit n’est pas connue : notez la quantité en kg, g ou T pour compter l’apport." }
   }
   return { etat: "calcule", texte: `Cet apport : ${texteElements(elementsKg(masse.kg, fertilisant))}.` }
+}
+
+/** Une ligne du bilan, en mots. */
+export interface LectureBilan {
+  /** « Il manque 0,4 kg », « Besoin couvert », « 0,3 kg de plus que le besoin », « Besoin non renseigné ». */
+  titre: string
+  /** « besoin 1,2 kg · apport 0,8 kg » ; l'apport seul quand le besoin est inconnu. */
+  detail: string
+  etat: EtatBilan
+}
+
+/**
+ * Besoin, apport et écart d'un élément. Un terme incomplet se dit (« au
+ * moins », « au plus ») : l'écart n'est alors qu'une borne, et quand les deux
+ * termes sont incomplets il ne se calcule pas.
+ */
+export function lectureBilan(b: BilanElement): LectureBilan {
+  const { etat } = lireBilan(b)
+  const apport = `apport ${b.apportPartiel ? "d’au moins " : "de "}${formatKg(b.apport)}`
+  if (b.sansCulture) return { titre: "Aucune culture", detail: apport, etat: "inconnu" }
+  if (etat === "inconnu") return { titre: "Besoin non renseigné", detail: apport, etat }
+  const detail = `besoin ${b.besoinPartiel ? "d’au moins " : "de "}${formatKg(b.besoin)} · ${apport}`
+  if (b.besoinPartiel && b.apportPartiel) return { titre: "Écart non calculable", detail, etat: "inconnu" }
+  const ecart = formatKg(Math.abs(b.ecart ?? 0))
+  if (etat === "manque") {
+    // Un apport non compté réduit le manque réel ; une culture sans repère l'augmente.
+    return { titre: `Il manque ${b.apportPartiel ? "au plus " : b.besoinPartiel ? "au moins " : ""}${ecart}`, detail, etat }
+  }
+  if (etat === "excedent") {
+    const borne = b.apportPartiel ? "Au moins " : b.besoinPartiel ? "Au plus " : ""
+    return { titre: `${borne}${ecart} de plus que le besoin`, detail, etat }
+  }
+  return { titre: b.besoinPartiel ? "Couvert pour les cultures renseignées" : "Besoin couvert", detail, etat }
 }

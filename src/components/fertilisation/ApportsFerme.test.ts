@@ -41,8 +41,8 @@ describe("export CSV des apports par planche", () => {
 
 describe("apports de la ferme à l'écran", () => {
   const planches = [{ id: "p1", nom: "Nord 1", surfaceM2: 10 }]
-  const compost: FertilisantLu = { id: "Compost maison", nom: "Compost maison", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null }
-  const cendres: FertilisantLu = { id: "Cendre de bois", nom: "Cendre de bois", type: "Amendement", n: null, p: 2, k: 5.5, densite: null }
+  const compost: FertilisantLu = { id: "Compost maison", nom: "Compost maison", type: "Organique", n: 1.5, p: 0.8, k: 1.2, densite: null, nDisponiblePct: null }
+  const cendres: FertilisantLu = { id: "Cendre de bois", nom: "Cendre de bois", type: "Amendement", n: null, p: 2, k: 5.5, densite: null, nDisponiblePct: null }
   const noter = (id: number, quantite: number, unite: string, fertilisant: FertilisantLu | null) =>
     apportDIntervention({
       id, date: new Date("2026-03-10T00:00:00.000Z"), cultureId: null, intrantNom: "Compost du voisin",

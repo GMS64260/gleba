@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   cultureFindMany: vi.fn(),
   interventionFindMany: vi.fn(),
   fertilisationFindMany: vi.fn(),
+  chargerBilansDePlanche: vi.fn(),
 }))
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -25,6 +26,9 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
+// Le bilan de fumure se lit en base ailleurs (`charger-bilan.ts`, prouvé sur PostgreSQL).
+vi.mock('@/lib/fertilisation/charger-bilan', () => ({ chargerBilansDePlanche: mocks.chargerBilansDePlanche }))
+
 import { GET } from './route'
 
 const compost = { id: 'Compost maison', type: 'Organique', n: 1.5, p: 0.8, k: 1.2, densite: null }
@@ -37,6 +41,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T10:00:00.000Z') })
   mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'u1' } } })
+  mocks.chargerBilansDePlanche.mockImplementation(async (_db: unknown, _userId: string, _plancheId: string, annees: number[]) => annees.map((annee) => ({ annee })))
   mocks.plancheFindUnique.mockResolvedValue({ id: 'p1', nom: 'Nord 1', largeur: 1, longueur: 10, surface: null })
   mocks.plancheFindMany.mockResolvedValue([{ id: 'p1', nom: 'Nord 1' }, { id: 'p2', nom: 'Nord 2' }])
   // Premier appel : les cultures de la planche ; second : la planche des cultures citées par une intervention.
@@ -74,6 +79,9 @@ describe('GET /api/planches/[id]/history', () => {
   it('propose les années des apports et donne la surface de la planche', async () => {
     const { corps } = await lire()
     expect(corps.yearsAvailable).toEqual([2026, 2025, 2024])
+    // Le bilan de fumure est demandé pour ces mêmes années, pour la planche et la ferme de la session.
+    expect(mocks.chargerBilansDePlanche).toHaveBeenCalledWith(expect.anything(), 'u1', 'p1', [2026, 2025, 2024])
+    expect(corps.bilans).toEqual([{ annee: 2026 }, { annee: 2025 }, { annee: 2024 }])
     expect(corps.surfaceM2).toBe(10)
   })
 

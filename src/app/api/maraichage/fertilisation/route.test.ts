@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
 
-const mocks = vi.hoisted(() => ({ requireAuthApi: vi.fn(), chargerSyntheseApports: vi.fn() }))
+const mocks = vi.hoisted(() => ({ requireAuthApi: vi.fn(), chargerSyntheseApports: vi.fn(), chargerBilan: vi.fn() }))
 
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/prisma', () => ({ default: {} }))
 vi.mock('@/lib/fertilisation/synthese', () => ({ chargerSyntheseApports: mocks.chargerSyntheseApports }))
+// Le bilan se lit en base ailleurs (`charger-bilan.ts`, prouvé sur PostgreSQL).
+vi.mock('@/lib/fertilisation/charger-bilan', () => ({ chargerBilan: mocks.chargerBilan }))
 
 import { GET } from './route'
 
@@ -15,6 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T10:00:00.000Z') })
   mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'u1' } } })
+  mocks.chargerBilan.mockImplementation(async (_db: unknown, _userId: string, annee: number) => ({ annee, planches: [] }))
   mocks.chargerSyntheseApports.mockImplementation(async (_db: unknown, _userId: string, annee: number) => ({ annee, planches: [], nonComptes: 0, total: { n: 0, p2o5: 0, k2o: 0, partiels: [], apports: 0 } }))
 })
 
@@ -24,6 +27,15 @@ describe('GET /api/maraichage/fertilisation', () => {
     expect(res.status).toBe(200)
     expect((await res.json()).annee).toBe(2025)
     expect(mocks.chargerSyntheseApports).toHaveBeenCalledWith(expect.anything(), 'u1', 2025)
+  })
+
+  it('joint le bilan de la campagne de la même année, pour la même ferme', async () => {
+    const corps = await (await lire('?annee=2025')).json()
+    expect(corps.bilan).toEqual({ annee: 2025, planches: [] })
+    expect(mocks.chargerBilan).toHaveBeenCalledWith(expect.anything(), 'u1', 2025)
+    // Une panne du bilan est une panne de la page : pas de bilan vide affiché à sa place.
+    mocks.chargerBilan.mockRejectedValueOnce(new Error('base indisponible'))
+    expect((await lire('?annee=2025')).status).toBe(500)
   })
 
   it('retient l’année en cours quand l’année manque ou n’en est pas une', async () => {

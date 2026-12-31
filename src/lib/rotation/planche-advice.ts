@@ -12,6 +12,8 @@
 
 import prisma from '@/lib/prisma'
 import { calculateRotationAdvice } from '@/lib/rotation'
+import { etatDuSol } from '@/lib/fertilisation/bilan'
+import { chargerBilansDePlanche } from '@/lib/fertilisation/charger-bilan'
 import { checkRotationViolation } from '@/lib/rotation-check'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import type { RotationAdvice } from '@/lib/rotation/types'
@@ -101,12 +103,19 @@ export async function conseilRotationPlanche(
     }
   }
 
+  // État du sol : le bilan de fumure des trois campagnes précédentes, quand il est sûr.
+  const [bilan] = await chargerBilansDePlanche(prisma, userId, planche.id, [targetYear - 1])
+  const etatsDuBilan = bilan
+    ? { n: etatDuSol(bilan.cumul.elements.n), p2o5: etatDuSol(bilan.cumul.elements.p2o5), k2o: etatDuSol(bilan.cumul.elements.k2o) }
+    : undefined
+
   const advice = calculateRotationAdvice({
     plancheId: reference,
     targetYear,
     cultures: culturesData,
     allFamilies: familiesData,
     especeToCheck,
+    etatsDuBilan,
   })
 
   // QA cmsg52uzr — le verdict de conformité au plan vient de la MÊME fonction

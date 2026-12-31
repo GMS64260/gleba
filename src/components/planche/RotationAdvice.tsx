@@ -6,12 +6,27 @@
 
 import { useState, useEffect } from 'react'
 import { RotationAdvice as RotationAdviceType } from '@/lib/rotation'
-import type { EspeceAdvice } from '@/lib/rotation/types'
+import type { EspeceAdvice, SoilAnalysis } from '@/lib/rotation/types'
 import { RotationBadge, FamilyBadge } from './RotationBadge'
 
 interface RotationAdviceProps {
   plancheId: string
   year?: number
+}
+
+const ELEMENTS_DU_SOL = [['n', 'l’azote'], ['p', 'le phosphore'], ['k', 'la potasse']] as const
+
+/** D'où vient l'état affiché : du bilan de fumure quand il est calculable, sinon des seules cultures. */
+export function origineEtatDuSol(sources: SoilAnalysis['sources']): string {
+  const duBilan = ELEMENTS_DU_SOL.filter(([cle]) => sources?.[cle] === 'bilan').map(([, nom]) => nom)
+  const estimes = ELEMENTS_DU_SOL.filter(([cle]) => sources?.[cle] !== 'bilan').map(([, nom]) => nom)
+  const liste = (noms: readonly string[]) => (noms.length > 1 ? `${noms.slice(0, -1).join(', ')} et ${noms[noms.length - 1]}` : noms[0])
+  if (duBilan.length === 0) {
+    return 'Estimation tirée des cultures des trois dernières années, sans les apports de fertilisants : ils se lisent dans l’onglet Historique.'
+  }
+  const bilan = 'bilan de fumure des trois dernières campagnes (besoins des cultures et apports notés, détail dans l’onglet Historique)'
+  if (estimes.length === 0) return `D’après le ${bilan}.`
+  return `Pour ${liste(duBilan)} : ${bilan}. Pour ${liste(estimes)} : estimation tirée des seules cultures, faute de repère ou d’apport compté.`
 }
 
 export function RotationAdvice({ plancheId, year }: RotationAdviceProps) {
@@ -68,10 +83,7 @@ export function RotationAdvice({ plancheId, year }: RotationAdviceProps) {
         {advice.soilStatus.suggestion && (
           <p className="mt-3 text-sm text-slate-600">{advice.soilStatus.suggestion}</p>
         )}
-        <p className="mt-3 text-xs text-slate-600">
-          Estimation tirée des cultures des trois dernières années, sans les apports de fertilisants : ils se lisent
-          dans l’onglet Historique.
-        </p>
+        <p className="mt-3 text-xs text-slate-600">{origineEtatDuSol(advice.soilStatus.sources)}</p>
         {advice.soilStatus.lastHeavyFeeder && (
           <p className="mt-2 text-sm text-slate-500">
             Dernière culture gourmande : {advice.soilStatus.lastHeavyFeeder.especeNom} en{' '}

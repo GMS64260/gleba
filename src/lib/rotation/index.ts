@@ -49,6 +49,11 @@ interface RotationContext {
     familleId: string | null
     besoinN: number | null
   }
+  /**
+   * État du sol lu sur le bilan de fumure des trois campagnes précédentes, par
+   * élément ; `null` pour un élément dont le bilan n'est pas sûr.
+   */
+  etatsDuBilan?: { n: SoilStatus | null; p2o5: SoilStatus | null; k2o: SoilStatus | null }
 }
 
 /**
@@ -119,23 +124,36 @@ function calculateSoilStatus(
 
   // Suggestion basée sur l'état (les noms latins APG IV sont les IDs en base
   // depuis l'audit Marc — voir migration 20260514240000_ref_agronomique_v1)
-  let suggestion = ''
-  if (estimatedN === 'depleted') {
-    suggestion =
-      'Sol appauvri en azote — privilégiez les légumineuses (Fabacées) pour régénérer'
-  } else if (estimatedN === 'enriched') {
-    suggestion =
-      'Sol riche en azote — idéal pour les cultures gourmandes (Solanacées, Cucurbitacées)'
-  } else {
-    suggestion = 'Sol équilibré - continuez les rotations variées'
-  }
-
   return {
     estimatedN,
     estimatedP,
     estimatedK,
     lastHeavyFeeder,
-    suggestion,
+    suggestion: suggestionAzote(estimatedN),
+  }
+}
+
+function suggestionAzote(etat: SoilStatus): string {
+  if (etat === 'depleted') return 'Sol appauvri en azote — privilégiez les légumineuses (Fabacées) pour régénérer'
+  if (etat === 'enriched') return 'Sol riche en azote — idéal pour les cultures gourmandes (Solanacées, Cucurbitacées)'
+  return 'Sol équilibré - continuez les rotations variées'
+}
+
+/**
+ * L'état lu sur le bilan de fumure (besoins des cultures et apports notés)
+ * remplace, élément par élément, l'estimation tirée des seules cultures : elle
+ * ne voyait aucun apport, et annonçait « appauvri » une planche bien fumée.
+ */
+function avecBilan(estime: SoilAnalysis, bilan: RotationContext['etatsDuBilan']): SoilAnalysis {
+  if (!bilan || (!bilan.n && !bilan.p2o5 && !bilan.k2o)) return estime
+  const estimatedN = bilan.n ?? estime.estimatedN
+  return {
+    ...estime,
+    estimatedN,
+    estimatedP: bilan.p2o5 ?? estime.estimatedP,
+    estimatedK: bilan.k2o ?? estime.estimatedK,
+    suggestion: bilan.n ? suggestionAzote(estimatedN) : estime.suggestion,
+    sources: { n: bilan.n ? 'bilan' : 'cultures', p: bilan.p2o5 ? 'bilan' : 'cultures', k: bilan.k2o ? 'bilan' : 'cultures' },
   }
 }
 
@@ -351,7 +369,7 @@ export function calculateRotationAdvice(ctx: RotationContext): RotationAdvice {
   const cultures = ctx.cultures.filter((c) => c.annee <= targetYear)
 
   // Calculer l'état du sol
-  const soilStatus = calculateSoilStatus(cultures, targetYear)
+  const soilStatus = avecBilan(calculateSoilStatus(cultures, targetYear), ctx.etatsDuBilan)
 
   // Calculer les familles bloquées
   const blockedFamilies = calculateBlockedFamilies(

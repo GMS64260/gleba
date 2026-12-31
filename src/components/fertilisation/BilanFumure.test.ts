@@ -1,0 +1,106 @@
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it } from "vitest"
+
+import { origineEtatDuSol } from "@/components/planche/RotationAdvice"
+import { lectureBilan } from "@/lib/fertilisation/affichage"
+import type { BilanElement } from "@/lib/fertilisation/bilan"
+import type { BilanPlancheNomme } from "@/lib/fertilisation/charger-bilan"
+import { BilanDePlanche, BilanFerme, PrudenceBilan } from "./BilanFumure"
+
+const ligne = (extra: Partial<BilanElement> = {}): BilanElement =>
+  ({ besoin: 1.2, besoinPartiel: false, besoinInconnu: false, sansCulture: false, apport: 0.8, apportPartiel: false, ecart: -0.4, ...extra })
+const propre = (texte: string) => texte.replace(/[\u00a0\u202f]/g, " ").replace(/&#x27;/g, "'")
+const lire = (b: BilanElement) => { const l = lectureBilan(b); return { ...l, titre: propre(l.titre), detail: propre(l.detail) } }
+const bilan = (extra: Partial<BilanPlancheNomme> = {}): BilanPlancheNomme => ({
+  plancheId: "p1", plancheNom: "Nord 1", annee: 2026, surfaceM2: 12, apports: 2,
+  cultures: [
+    { id: 1, especeNom: "Tomate", surfaceM2: 12, rendementRef: 5, fixeAzote: false, besoin: { n: 0.132, p2o5: 0.036, k2o: 0.192 } },
+    { id: 2, especeNom: "Haricot vert", surfaceM2: 12, rendementRef: 1.5, fixeAzote: true, besoin: { n: 0, p2o5: 0.072, k2o: 0.24 } },
+    { id: 3, especeNom: "Crosne", surfaceM2: 12, rendementRef: null, fixeAzote: false, besoin: { n: null, p2o5: null, k2o: null } },
+  ],
+  elements: { n: ligne(), p2o5: ligne({ besoin: 1, apport: 1.05, ecart: 0.05 }), k2o: ligne({ besoinInconnu: true, besoin: 0, ecart: null }) },
+  cumul: { campagnes: [2024, 2025, 2026], elements: { n: ligne(), p2o5: ligne({ besoin: 3, apport: 6, ecart: 3 }), k2o: ligne({ besoin: 9, apport: 2, ecart: -7 }) } },
+  ...extra,
+})
+
+describe("une ligne du bilan, en mots", () => {
+  it("dit le besoin, l'apport et ce qui manque", () => {
+    expect(lire(ligne())).toEqual({ titre: "Il manque 0,4 kg", detail: "besoin de 1,2 kg · apport de 0,8 kg", etat: "manque" })
+  })
+
+  it("dit « couvert » à dix pour cent près, et l'excédent au-delà", () => {
+    expect(lire(ligne({ apport: 1.25, ecart: 0.05 })).titre).toBe("Besoin couvert")
+    expect(lire(ligne({ apport: 1.7, ecart: 0.5 }))).toMatchObject({ titre: "0,5 kg de plus que le besoin", etat: "excedent" })
+  })
+
+  it("borne l'écart quand un terme est incomplet, et renonce quand les deux le sont", () => {
+    // Un apport non compté : le manque réel est plus petit. Une culture sans repère : il est plus grand.
+    expect(lire(ligne({ apportPartiel: true }))).toMatchObject({ titre: "Il manque au plus 0,4 kg", detail: "besoin de 1,2 kg · apport d’au moins 0,8 kg" })
+    expect(lire(ligne({ besoinPartiel: true }))).toMatchObject({ titre: "Il manque au moins 0,4 kg", detail: "besoin d’au moins 1,2 kg · apport de 0,8 kg" })
+    expect(lire(ligne({ besoinPartiel: true, apportPartiel: true }))).toMatchObject({ titre: "Écart non calculable", etat: "inconnu" })
+    expect(lire(ligne({ apport: 1.7, ecart: 0.5, apportPartiel: true })).titre).toBe("Au moins 0,5 kg de plus que le besoin")
+    expect(lire(ligne({ apport: 1.7, ecart: 0.5, besoinPartiel: true })).titre).toBe("Au plus 0,5 kg de plus que le besoin")
+    expect(lire(ligne({ apport: 1.2, ecart: 0, besoinPartiel: true })).titre).toBe("Couvert pour les cultures renseignées")
+  })
+
+  it("ne confond ni « besoin non renseigné » ni « aucune culture » avec un besoin nul", () => {
+    expect(lire(ligne({ besoinInconnu: true, besoin: 0, ecart: null }))).toEqual({ titre: "Besoin non renseigné", detail: "apport de 0,8 kg", etat: "inconnu" })
+    expect(lire(ligne({ sansCulture: true, besoin: 0, ecart: null }))).toEqual({ titre: "Aucune culture", detail: "apport de 0,8 kg", etat: "inconnu" })
+    // Un vrai besoin nul (engrais vert, légumineuse pour l'azote) se lit, lui.
+    expect(lire(ligne({ besoin: 0, apport: 0, ecart: 0 })).titre).toBe("Besoin couvert")
+  })
+
+  it("écrit les petites quantités en grammes, jamais « 0 kg »", () => {
+    expect(lire(ligne({ besoin: 0.132, apport: 0.05, ecart: -0.082 }))).toMatchObject({ titre: "Il manque 82 g", detail: "besoin de 0,13 kg · apport de 50 g" })
+  })
+})
+
+describe("bilan affiché", () => {
+  it("montre, pour une planche, l'écart de chaque élément et le besoin de chaque culture", () => {
+    const html = propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: bilan() })))
+    expect(html).toContain("Azote (N)")
+    expect(html).toContain("Il manque 0,4 kg")
+    expect(html).toContain("Besoin couvert")
+    expect(html).toContain("Besoin non renseigné")
+    expect(html).toContain("Tomate, 12 m²")
+    expect(html).toContain("N 0,13 kg · P₂O₅ 36 g · K₂O 0,19 kg (repère pour 5 kg/m²)")
+    expect(html).toContain("N : légumineuse, aucun azote compté · P₂O₅ 72 g · K₂O 0,24 kg")
+    expect(html).toContain("pas de repère de fumure pour cette espèce")
+    // Phosphore et potasse sur la rotation.
+    expect(html).toContain("Sur 3 campagnes (2024 à 2026)")
+    expect(html).toContain("P₂O₅, 3 kg de plus que le besoin")
+    expect(html).toContain("K₂O, il manque 7 kg")
+  })
+
+  it("dit qu'une planche sans dimensions ne permet pas de calculer le besoin", () => {
+    const sansSurface = bilan({ surfaceM2: null, cultures: [{ id: 1, especeNom: "Tomate", surfaceM2: null, rendementRef: 5, fixeAzote: false, besoin: { n: null, p2o5: null, k2o: null } }] })
+    expect(propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: sansSurface })))).toContain("surface inconnue, besoin non calculé")
+  })
+
+  it("liste les planches de la ferme avec leurs cultures, et explique un bilan vide", () => {
+    const html = propre(renderToStaticMarkup(createElement(BilanFerme, { annee: 2026, planches: [bilan(), bilan({ plancheId: "p2", plancheNom: "Nord 2", cultures: [], surfaceM2: null })] })))
+    expect(html).toContain(">Nord 1<")
+    expect(html).toContain("Tomate, Haricot vert, Crosne · 12 m²")
+    expect(html).toContain("aucune culture cette campagne")
+    const vide = propre(renderToStaticMarkup(createElement(BilanFerme, { annee: 2026, planches: [] })))
+    expect(vide).toContain("Aucune culture ni fertilisation en 2026")
+  })
+
+  it("rappelle ce que le bilan ne dit pas", () => {
+    const html = propre(renderToStaticMarkup(createElement(PrudenceBilan)))
+    expect(html).toContain("pas une dose à épandre")
+    expect(html).toContain("ni analyse de sol, ni reliquat, ni engrais vert")
+    expect(html).toContain("azote disponible")
+  })
+})
+
+describe("origine de l'état du sol", () => {
+  it("dit d'où vient chaque état", () => {
+    expect(origineEtatDuSol(undefined)).toContain("Estimation tirée des cultures des trois dernières années")
+    expect(origineEtatDuSol({ n: "bilan", p: "bilan", k: "bilan" })).toMatch(/^D’après le bilan de fumure des trois dernières campagnes/)
+    const mixte = origineEtatDuSol({ n: "bilan", p: "cultures", k: "cultures" })
+    expect(mixte).toContain("Pour l’azote : bilan de fumure")
+    expect(mixte).toContain("Pour le phosphore et la potasse : estimation tirée des seules cultures")
+  })
+})
