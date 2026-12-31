@@ -233,10 +233,14 @@ function synchroniserSous(lirePortee: () => PorteeTournee | null): Promise<Bilan
       try {
         // Un envoi coupé par le délai reste en file ; rejoué, le serveur ne l'enregistre qu'une fois.
         const res = await fetch('/api/elevage/tournee', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op), signal: delai(10_000) })
-        if (res.ok || res.status === 409) { acquittees.add(op.clientOperationId); continue }
+        if (res.ok) { acquittees.add(op.clientOperationId); continue }
         const corps = await lireRefus(res)
+        // Un report ne vaut pas acquittement. Si la réponse est coupée
+        // avant le motif du conflit, garder l'opération pour la relire.
+        if (res.status === 409 && corps?.code === 'STALE_OCCURRENCE') { acquittees.add(op.clientOperationId); continue }
+        const report = res.status === 409 && corps?.code === 'ECHEANCE_DEPLACEE'
         const message = typeof corps?.error === 'string' ? corps.error : null
-        if (REFUS_DEFINITIFS.has(res.status) || corps?.code === REFUS_DE_ROLE) {
+        if (report || REFUS_DEFINITIFS.has(res.status) || corps?.code === REFUS_DE_ROLE) {
           rejetees.set(op.clientOperationId, { clientOperationId: op.clientOperationId, message })
         } else attente = { statut: res.status, message }
       } catch { /* hors connexion : l'opération reste en file */ }

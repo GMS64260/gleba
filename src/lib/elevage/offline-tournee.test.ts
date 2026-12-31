@@ -130,14 +130,29 @@ describe('ELEV-03 — file des acquittements', () => {
     expect(await t.lireFile()).toEqual([])
   })
 
-  it('garde une opération refusée, retire une opération déjà enregistrée (409)', async () => {
+  it('signale un report d’échéance sans compter la tâche faite ni la renvoyer en boucle', async () => {
+    const t = await charger()
+    await t.sauverTaches(A, [tache('A')])
+    await t.ajouterOperation(op('A'))
+    const message = 'Cette échéance a été déplacée.'
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 'ECHEANCE_DEPLACEE', error: message }, { status: 409 })))
+    expect(await t.synchroniserOperations()).toEqual({
+      envoyees: 0, restantes: 0, rejetees: 1, refus: [{ clientOperationId: 'A', message }],
+    })
+    expect(await t.lireFile()).toEqual([])
+  })
+
+  it('garde une opération après un 500, retire une opération déjà enregistrée (409)', async () => {
     const t = await charger()
     await t.sauverTaches(A, [tache('A'), tache('B')])
     await t.ajouterOperation(op('A'))
     await t.ajouterOperation(op('A'))
     vi.stubGlobal('fetch', repondre(500))
     expect(await t.synchroniserOperations()).toMatchObject({ envoyees: 0, restantes: 1, rejetees: 0 })
-    vi.stubGlobal('fetch', repondre(409))
+    // Réponse coupée avant le motif. Ne pas perdre un éventuel refus.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{', { status: 409 })))
+    expect(await t.synchroniserOperations()).toMatchObject({ envoyees: 0, restantes: 1, rejetees: 0 })
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 'STALE_OCCURRENCE' }, { status: 409 })))
     expect(await t.synchroniserOperations()).toEqual({ envoyees: 1, restantes: 0, rejetees: 0 })
   })
 })
