@@ -87,7 +87,7 @@ export function ReglementsDialog({
   const [remboursement, setRemboursement] = React.useState(false),
     [historique, setHistorique] = React.useState(false),
     [cle, setCle] = React.useState('')
-  const [erreur, setErreur] = React.useState<string | null>(null),
+  const [erreur, setErreur] = React.useState<{ confirmation: string; detail: string } | null>(null),
     [charge, setCharge] = React.useState(false),
     [enCours, setEnCours] = React.useState(false)
   const [annuler, setAnnuler] = React.useState<string | null>(null),
@@ -101,7 +101,7 @@ export function ReglementsDialog({
   const [refus, setRefus] = React.useState<string | null>(null)
   const message = React.useRef<HTMLParagraphElement>(null)
   // Les boutons sont sous le formulaire et l'historique : le refus vient à l'écran.
-  React.useEffect(() => { if (refus) message.current?.focus() }, [refus])
+  React.useEffect(() => { if (refus || erreur) message.current?.focus() }, [refus, erreur])
   // La session du navigateur ne porte pas le droit d'écrire : la garde ne servait à rien.
   const lectureSeule = !usePeutEcrire()
   const argent = (v: number) =>
@@ -109,26 +109,34 @@ export function ReglementsDialog({
       v,
     )
   const derniereDemande = useDerniereDemande()
-  const charger = React.useCallback(async () => {
+  const charger = React.useCallback(async (confirmation = '') => {
     const actuelle = derniereDemande()
+    // Une lecture en échec ne doit jamais rouvrir le formulaire avec le
+    // montant précédent et une nouvelle clé après un versement confirmé.
     setCharge(true)
+    setSuivi(null)
     setErreur(null)
     setRefus(null)
     try {
       const r = await fetch(
         '/api/comptabilite/reglements?' + new URLSearchParams({ type, id: String(id) }),
+        { cache: 'no-store' },
       )
       const d = await r.json()
       if (!actuelle()) return
-      if (!r.ok) throw new Error(d.error || 'Chargement impossible.')
+      if (!r.ok || !d?.cible || !Array.isArray(d.reglements) || !Number.isFinite(d.resteAPayer)) {
+        const detail = r.status < 500 && typeof d?.error === 'string' ? d.error : 'Le solde est indisponible.'
+        setErreur({ confirmation, detail })
+        return
+      }
       setSuivi(d)
       setMontant(
         String(d.resteAPayer || (d.historiquePaye && !d.detaille ? d.montantPieceAvantAvoirs : '')),
       )
       setHistorique(!d.detaille && d.historiquePaye)
-    } catch (e) {
+    } catch {
       if (!actuelle()) return
-      setErreur(e instanceof Error ? e.message : 'Chargement impossible.')
+      setErreur({ confirmation, detail: 'Le solde est indisponible. Vérifiez la connexion.' })
     } finally {
       if (actuelle()) setCharge(false)
     }
@@ -139,6 +147,7 @@ export function ReglementsDialog({
       setCle(crypto.randomUUID())
       setRemboursement(false)
       setAnnuler(null)
+      setACorriger(null)
       setMotif('')
       setMode('')
       setReference('')
@@ -148,7 +157,8 @@ export function ReglementsDialog({
   }, [ouvert, charger])
   const enregistrer = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!suivi) return
+    if (!suivi || charge || enCours || !cle || lectureSeule) return
+    const actuelle = derniereDemande()
     setEnCours(true)
     setRefus(null)
     try {
@@ -168,22 +178,36 @@ export function ReglementsDialog({
           cleIdempotence: cle,
         }),
       })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'Enregistrement impossible.')
+      if (!actuelle()) return
+      // Le serveur renvoie 201 après la transaction. Aucune valeur du corps
+      // n'est nécessaire pour relire la pièce, même si ce corps est tronqué.
+      if (r.status !== 201) {
+        if (r.status >= 400 && r.status < 500 && r.status !== 408) {
+          const d = await r.json().catch(() => null)
+          if (actuelle()) setRefus(d?.error || 'Enregistrement refusé.')
+          return
+        }
+        throw new Error('Confirmation manquante')
+      }
       setCle(crypto.randomUUID())
       setReference('')
       setNotes('')
       setRemboursement(false)
-      await charger()
+      await charger('Règlement enregistré.')
       onChange?.()
-    } catch (e) {
-      setRefus(e instanceof Error ? e.message : 'Enregistrement impossible.')
+    } catch {
+      // La reprise dans cette fenêtre conserve la clé du premier envoi.
+      if (actuelle()) setRefus(
+        'Confirmation du règlement non reçue. Réessayez ici avec les mêmes valeurs. ' +
+        'Si vous fermez cette fenêtre, vérifiez l’historique avant de saisir à nouveau le règlement.',
+      )
     } finally {
       setEnCours(false)
     }
   }
   const confirmerCorrection = async () => {
-    if (!aCorriger) return
+    if (!aCorriger || charge || enCours || lectureSeule) return
+    const actuelle = derniereDemande()
     setEnCours(true)
     setRefus(null)
     try {
@@ -199,17 +223,20 @@ export function ReglementsDialog({
         }),
       })
       const d = await r.json().catch(() => null)
+      if (!actuelle()) return
       if (!r.ok) throw new Error(d?.error || 'Correction impossible.')
       setACorriger(null)
-      await charger()
+      await charger('Correction enregistrée.')
       onChange?.()
     } catch (e) {
-      setRefus(e instanceof Error ? e.message : 'Correction impossible.')
+      if (actuelle()) setRefus(e instanceof Error ? e.message : 'Correction impossible.')
     } finally {
       setEnCours(false)
     }
   }
   const confirmerAnnulation = async () => {
+    if (!annuler || charge || enCours || lectureSeule) return
+    const actuelle = derniereDemande()
     setEnCours(true)
     setRefus(null)
     try {
@@ -219,13 +246,14 @@ export function ReglementsDialog({
         body: JSON.stringify({ id: annuler, motif, nature: natureAnnulation }),
       })
       const d = await r.json()
+      if (!actuelle()) return
       if (!r.ok) throw new Error(d.error || 'Annulation impossible.')
       setAnnuler(null)
       setMotif('')
-      await charger()
+      await charger('Annulation enregistrée.')
       onChange?.()
     } catch (e) {
-      setRefus(e instanceof Error ? e.message : 'Annulation impossible.')
+      if (actuelle()) setRefus(e instanceof Error ? e.message : 'Annulation impossible.')
     } finally {
       setEnCours(false)
     }
@@ -248,8 +276,13 @@ export function ReglementsDialog({
         </DialogHeader>
         {(refus || erreur) && (
           <p ref={message} tabIndex={-1} role="alert" className="rounded bg-red-50 p-3 text-sm text-red-800">
-            {refus || erreur}
+            {refus || (erreur && [erreur.confirmation, erreur.detail].filter(Boolean).join(' '))}
           </p>
+        )}
+        {erreur && (
+          <Button type="button" variant="outline" disabled={charge || enCours} onClick={() => void charger(erreur.confirmation)}>
+            Actualiser le solde
+          </Button>
         )}
         {charge && <p className="text-sm">Chargement…</p>}
         {suivi && (

@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import { createElement } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ReglementsDialog } from './ReglementsDialog'
+
+const suivi = (montantRegle = 0, id = 12) => Response.json({
+  cible: { type: 'Facture', id }, libelle: 'Facture ' + id, devise: 'EUR',
+  montantPieceAvantAvoirs: 12, montantTotal: 12, resteAPayer: 12 - montantRegle, montantRegle,
+  historiquePaye: false, historiqueDeclarePaye: false, detaille: montantRegle > 0, tropPercu: 0,
+  reglements: montantRegle ? [{
+    id: 'virement', date: '2026-03-30T00:00:00Z', montant: montantRegle, modeReglement: 'Virement',
+    reference: 'ACOMPTE', notes: null, operationBancaireId: null, annuleLe: null, motifAnnulation: null,
+  }] : [],
+})
+const accepte = () => Response.json({ data: { id: 'virement' } }, { status: 201 })
+const nom = 'Enregistrer ce règlement'
+const montant = 'Montant reçu ou versé'
+const envoyer = () => fireEvent.click(screen.getByRole('button', { name: nom }))
+const ouvrir = (id = 12) => createElement(ReglementsDialog, { type: 'Facture', id, ouvert: true })
+const indisponible = () => new Response('<html>Gateway Time-out</html>', { status: 504 })
+
+async function saisir(fetch: typeof globalThis.fetch) {
+  vi.stubGlobal('fetch', fetch)
+  const vue = render(ouvrir())
+  fireEvent.change(await screen.findByLabelText(montant), { target: { value: '5' } })
+  fireEvent.change(screen.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+  fireEvent.change(screen.getByLabelText('Référence du règlement'), { target: { value: 'ACOMPTE' } })
+  return vue
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('Versement interrompu', () => {
+  it.each(['réseau', 'passerelle', 'page de connexion'])(
+    'confirmation perdue (%s), la reprise garde le même paiement et sa clé',
+    async panne => {
+      const envois: Array<{ cleIdempotence: string }> = []
+      await saisir(async (_, init) => {
+        if (init?.method !== 'POST') return suivi(envois.length ? 5 : 0)
+        envois.push(JSON.parse(String(init.body)))
+        if (envois.length > 1) return accepte()
+        if (panne === 'réseau') throw new TypeError('Failed to fetch')
+        return panne === 'passerelle' ? indisponible() : new Response('<html>Connexion</html>')
+      })
+      envoyer()
+      const alerte = await screen.findByRole('alert')
+      expect(alerte.textContent).toMatch(/confirmation.*vérifi/i)
+      expect(document.activeElement).toBe(alerte)
+      expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('5')
+      envoyer()
+      await screen.findByText(/Référence.*ACOMPTE/)
+      expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('7')
+      expect(envois[0].cleIdempotence).toBeTruthy()
+      expect(envois).toEqual([envois[0], envois[0]])
+      expect(screen.queryByRole('alert')).toBeNull()
+    },
+  )
+
+  it('une réponse 201 interrompue suffit pour relire le solde sans renvoyer le paiement', async () => {
+    const methodes: string[] = []
+    await saisir(async (_, init) => {
+      methodes.push(init?.method ?? 'GET')
+      if (init?.method === 'POST') return new Response('{', { status: 201 })
+      return suivi(methodes.length === 1 ? 0 : 5)
+    })
+    envoyer()
+    await screen.findByText(/Référence.*ACOMPTE/)
+    expect(methodes).toEqual(['GET', 'POST', 'GET'])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('un versement confirmé suivi de deux lectures en échec ne permet jamais de ressaisir sur l’ancien solde', async () => {
+    const methodes: string[] = []
+    await saisir(async (_, init) => {
+      methodes.push(init?.method ?? 'GET')
+      if (init?.method === 'POST') return accepte()
+      if (methodes.length === 1) return suivi()
+      if (methodes.length === 3) throw new TypeError('Failed to fetch')
+      return methodes.length === 4 ? indisponible() : suivi(5)
+    })
+    envoyer()
+    for (let i = 0; i < 2; i++) {
+      const alerte = await screen.findByRole('alert')
+      expect(alerte.textContent).toMatch(/règlement enregistré/i)
+      expect(document.activeElement).toBe(alerte)
+      expect(screen.queryByText('Reste à payer')).toBeNull()
+      expect(screen.queryByRole('button', { name: nom })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Actualiser le solde' }))
+    }
+    await screen.findByText(/Référence.*ACOMPTE/)
+    expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('7')
+    expect(methodes).toEqual(['GET', 'POST', 'GET', 'GET', 'GET'])
+  })
+
+  it('un refus métier reste lisible et permet de corriger le montant', async () => {
+    await saisir(async (_, init) => init?.method === 'POST'
+      ? Response.json({ error: 'Le règlement dépasse le reste à payer.' }, { status: 409 }) : suivi())
+    envoyer()
+    expect((await screen.findByRole('alert')).textContent).toBe('Le règlement dépasse le reste à payer.')
+    fireEvent.change(screen.getByLabelText(montant), { target: { value: '4' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: nom })).not.toBeNull()
+  })
+
+  it.each(['POST', 'PATCH', 'DELETE'])(
+    'le retour tardif d’une écriture %s ne rouvre pas la facture précédente',
+    async methode => {
+      let terminer!: (reponse: Response) => void
+      const enCours = new Promise<Response>(resolve => { terminer = resolve })
+      const demandes: string[] = []
+      const vue = await saisir(async (url, init) => {
+        demandes.push(init?.method ?? String(url).split('id=')[1])
+        if (init?.method === methode) return enCours
+        return String(url).endsWith('id=12') ? suivi(5) : suivi(0, 13)
+      })
+      const action = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+      if (methode === 'POST') envoyer()
+      if (methode === 'PATCH') {
+        action('Corriger la référence')
+        action('Enregistrer la correction')
+      }
+      if (methode === 'DELETE') {
+        action('Annuler la saisie')
+        fireEvent.change(screen.getByLabelText('Motif'), { target: { value: 'Duplication de la saisie' } })
+        action('Confirmer l’annulation')
+      }
+      expect(demandes).toEqual(['12', methode])
+      vue.rerender(ouvrir(13))
+      await screen.findByText('Facture 13')
+      await act(async () => {
+        terminer(methode === 'POST' ? accepte() : Response.json({ success: true }))
+        await enCours
+      })
+      expect(demandes).toEqual(['12', methode, '13'])
+      expect(screen.queryByText('Facture 12')).toBeNull()
+      expect(screen.getByText('Facture 13')).toBeTruthy()
+    },
+  )
+
+  it('une facture illisible ne reprend ni le solde ni le formulaire de la précédente', async () => {
+    const vue = await saisir(async url => String(url).endsWith('id=12') ? suivi() : indisponible())
+    vue.rerender(ouvrir(13))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/solde/i))
+    expect(screen.queryByText('Reste à payer')).toBeNull()
+    expect(screen.queryByLabelText(montant)).toBeNull()
+    expect(screen.queryByText('Facture 12')).toBeNull()
+    expect(screen.getByRole('alert').textContent).not.toContain('enregistré')
+  })
+})
