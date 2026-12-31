@@ -26,6 +26,11 @@ import { ensureFournisseurForUser } from '@/lib/comptabilite/ensure-fournisseur'
 import { MESSAGE_FOURNISSEUR_INACCESSIBLE, fournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee } from '@/lib/api/etat-vu'
+import { vueEcritureManuelle } from '@/lib/comptabilite/vue-ecriture-manuelle'
+
+/** L'écriture n'est plus celle que la liste montrait quand la suppression a été demandée. */
+class EcritureChangee extends Error {}
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -300,6 +305,11 @@ export async function DELETE(request: NextRequest) {
     await prisma.$transaction(async (db) => {
       await verrouillerReglements(db, session.user.id)
       await db.$queryRaw`SELECT id FROM depenses_manuelles WHERE id = ${existing.id} AND user_id = ${session.user.id} FOR UPDATE`
+      // La réponse vaut pour l'écriture que la liste montrait : corrigée depuis sur un autre poste,
+      // elle n'est pas emportée (fiche du 2026-12-31). Relue sous le verrou ; sans empreinte, comme avant.
+      const actuelle = await db.depenseManuelle.findFirst({ where: { id: existing.id, userId: session.user.id } })
+      if (!actuelle) throw new ErreurReglement('Cette écriture a déjà été supprimée.', 404)
+      if (etatVuPerime(request, vueEcritureManuelle(actuelle))) throw new EcritureChangee(messageFicheChangee('Cette dépense'))
       // Un dossier dont tous les versements sont annulés ne bloque plus la suppression.
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('depense', existing))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
@@ -312,6 +322,7 @@ export async function DELETE(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof EcritureChangee) return NextResponse.json({ error: error.message, code: CODE_FICHE_CHANGEE }, { status: 409 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/comptabilite/depenses-manuelles error:', error)
     return NextResponse.json(

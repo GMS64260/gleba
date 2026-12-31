@@ -188,3 +188,76 @@ describe("Stocks du maraîchage", () => {
     expect(await screen.findByText("Stock bas")).toBeTruthy()
   })
 })
+
+/**
+ * Fiche du 2026-12-31 : le comptage de 5 kg enregistré, sa réponse perdue, l'écran le disait « pas
+ * enregistré » et son réessai, après un don de 1,25 kg au bureau, recréait le poids sorti.
+ */
+describe("Comptage d'une récolte resté sans réponse", () => {
+  const CLE = "x-cle-creation"
+  const lecture = () => Response.json({ graines, plants, fertilisants: [], recoltes })
+  // Le réseau simulé d'un cas ne doit pas servir au suivant (`mockClear` garde l'implémentation).
+  afterEach(() => { fetchMock.mockImplementation(async (_url?: string, init?: RequestInit) => (init?.method ? Response.json({ success: true }) : lecture())) })
+  /** Les envois de comptage, dans l'ordre, avec la clé qu'ils portent. */
+  const envois = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH").map(([, init]) => new Headers(init!.headers).get(CLE))
+  const compter = async (valeur: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: /^Carotte, stock récolté/ }))
+    const champ = screen.getByRole("textbox", { name: /^Carotte/ })
+    fireEvent.change(champ, { target: { value: valeur } })
+    fireEvent.blur(champ)
+  }
+  /** Le réseau : `perdre` fait échouer le prochain envoi après l'avoir « enregistré » côté serveur. */
+  const reseau = (suite: { perdre: boolean; apres: object[]; rejeu?: boolean }) => fetchMock.mockImplementation(async (_url?: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return lecture()
+    if (suite.perdre) { suite.perdre = false; recoltes = suite.apres; throw new TypeError("Failed to fetch") }
+    return Response.json({ success: true, data: {} }, suite.rejeu ? { headers: { "x-creation-deja-faite": "2026-12-31T10:15:00.000Z" } } : {})
+  })
+
+  it("égal au stock d'avant, il est reconnu enregistré à sa date : plus rien à réessayer", async () => {
+    recoltes = [recolte("Carotte", 5)]
+    reseau({ perdre: true, apres: [recolte("Carotte", 5, { dateInventaire: "2026-12-31T10:15:00.000Z" })] })
+    render(createElement(StocksPage))
+    // « 5,0 » pour 5 kg affichés : une frappe a eu lieu, le comptage part même sans écart.
+    await compter("5,0")
+    await waitFor(() => expect(envois()).toHaveLength(1))
+    // La relecture aboutit : ni « pas enregistré », ni bouton pour le renvoyer.
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => !init?.method).length).toBeGreaterThanOrEqual(2))
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+    expect(screen.queryByRole("button", { name: "Réessayer" })).toBeNull()
+  })
+
+  it("relu après un don, son réessai porte la même clé et le serveur le reconnaît ; une nouvelle saisie en tire une autre", async () => {
+    recoltes = [recolte("Carotte", 5)]
+    // Le comptage est arrivé, puis 1,25 kg a été donné au bureau : la relecture montre 3,75 kg.
+    reseau({ perdre: true, apres: [recolte("Carotte", 3.75, { dateInventaire: "2026-12-31T10:15:00.000Z" })], rejeu: true })
+    render(createElement(StocksPage))
+    await compter("5,0")
+    fireEvent.click(await screen.findByRole("button", { name: "Réessayer" }))
+    await waitFor(() => expect(envois()).toHaveLength(2))
+    const [premiere, seconde] = envois()
+    expect(premiere).toMatch(/^[0-9a-f-]{36}$/)
+    expect(seconde).toBe(premiere)
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Comptage déjà enregistré", description: expect.stringMatching(/^Carotte : 5 kg, reçu à \d{2}:\d{2}\. Il n’est pas compté une seconde fois/) })))
+    // Le stock relu reste affiché : pas les 5 kg renvoyés.
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+    expect(screen.getByRole("button", { name: /^Carotte, stock récolté/ }).textContent).toContain("3,75")
+
+    // Un nouveau comptage physique est une autre opération.
+    fetchMock.mockImplementation(async (_url?: string, init?: RequestInit) => (init?.method ? Response.json({ success: true, data: {} }) : lecture()))
+    await compter("4")
+    await waitFor(() => expect(envois()).toHaveLength(3))
+    expect(envois()[2]).not.toBe(premiere)
+  })
+
+  it("une autre case que la récolte part sans clé", async () => {
+    m.onglet = "graines"
+    graines = [variete("v1", "Nantaise 2", { stockGraines: 10 })]
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: /Nantaise 2.*grammes/ }))
+    const champ = screen.getByRole("textbox", { name: /Nantaise 2.*grammes/ })
+    fireEvent.change(champ, { target: { value: "12" } })
+    fireEvent.blur(champ)
+    await waitFor(() => expect(envois()).toEqual([null]))
+  })
+})
+

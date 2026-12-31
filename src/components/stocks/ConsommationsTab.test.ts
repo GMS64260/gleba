@@ -75,3 +75,32 @@ describe("Sorties de stock : l'inventaire affiché ailleurs se relit (FB-Q00ECF)
     await waitFor(() => expect(onStockModifie).toHaveBeenCalledTimes(1))
   })
 })
+
+/**
+ * Fiche du 2026-12-31 : la sortie enregistrée, sa réponse perdue, l'écran disait « Pas de connexion au
+ * serveur. Réessayez. » et la même perte, ressaisie après rechargement, était déduite deux fois.
+ */
+describe("Sorties de stock : réponse perdue", () => {
+  it("dit que la sortie est peut-être enregistrée, relit le journal derrière la saisie et garde la portée de reprise", async () => {
+    const lire = fetch
+    lireSorties = () => Response.json({ consommations: [sortie], stocksNet: {}, porteeSortie: "portee-sortie-fictive" })
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") throw new TypeError("Pas de connexion au serveur. Réessayez.")
+      if (url.startsWith("/api/especes")) return Response.json({ data: [{ id: "carotte", nom: "Carotte", prixKg: null, uniteRendement: "kg" }] })
+      return lire(url, init)
+    }))
+    render(React.createElement(ConsommationsTab))
+    fireEvent.click(await screen.findByRole("button", { name: /Nouvelle sortie/ }))
+    await waitFor(() => expect(screen.getByRole("option", { name: /Carotte/ })).toBeTruthy())
+    fireEvent.change(screen.getByLabelText("Espèce *"), { target: { value: "carotte" } })
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "2,5" } })
+    const lectures = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => url === "/api/consommations" && !init?.method).length
+    const avant = lectures()
+    fireEvent.submit(screen.getByLabelText("Espèce *").closest("form")!)
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Réponse non reçue", description: expect.stringContaining("peut-être enregistrée") })))
+    await waitFor(() => expect(lectures()).toBe(avant + 1))
+    // La saisie reste ouverte, sans passer par le squelette de chargement.
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2,5")
+  })
+})
+

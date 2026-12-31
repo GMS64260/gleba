@@ -81,6 +81,13 @@ export async function importerReleve(userId: string, compteId: string, texte: st
       // Relevé « Montant ; Sens » importé avant le 2026-12-28 : ses achats étaient
       // entrés en recettes. La même ligne, au montant opposé, est redressée ici
       // si elle est libre ; ajoutée à côté, l'erreur serait restée.
+      // Sous une autre référence, seulement quand les deux sont calculées par
+      // Gleba (`csv:…`, faute de colonne Référence : elles dépendent du montant,
+      // donc de son signe). Une référence écrite par la banque désigne son
+      // mouvement : un remboursement de +17,50 € importé à part remplaçait
+      // l'achat de −17,50 € du même jour, malgré deux références distinctes
+      // (fiche du 2026-12-31).
+      const calculee = (reference: string) => reference.startsWith('csv:')
       const refsDuFichier = new Set(lignes.map((l) => l.reference))
       const inversees = await db.operationBancaire.findMany({
         where: { compteId, userId, famille: 'releve', date: { in: lignes.map((l) => l.date) }, montantCentimes: { in: lignes.map((l) => BigInt(-l.montantCentimes)) } },
@@ -91,7 +98,8 @@ export async function importerReleve(userId: string, compteId: string, texte: st
       for (const l of lignes) {
         const ancienne = parRef.get(l.reference)
         const inversee = inversees.find((o) => !dejaRedressees.has(o.id) && o.montantCentimes === BigInt(-l.montantCentimes) && o.libelle === l.libelle
-          && o.date.getTime() === l.date.getTime() && (o.referenceExterne === l.reference || (!ancienne && !refsDuFichier.has(o.referenceExterne))))
+          && o.date.getTime() === l.date.getTime()
+          && (o.referenceExterne === l.reference || (!ancienne && !refsDuFichier.has(o.referenceExterne) && calculee(l.reference) && calculee(o.referenceExterne))))
         if (inversee) {
           if (inversee.reglements.length || inversee.virementsSortants.length || inversee.virementsEntrants.length)
             throw new ErreurReglement(`La ligne « ${l.libelle.slice(0, 80)} » du ${formatJourPiece(l.date)} avait été importée dans l’autre sens et elle est rapprochée. Défaites d’abord ce rapprochement, puis relancez l’import : elle sera redressée.`)

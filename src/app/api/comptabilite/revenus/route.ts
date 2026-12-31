@@ -16,6 +16,7 @@ import { chargerSuiviDesLignes } from '@/lib/comptabilite/suivi-ecriture'
 import { enrichirLignesReglements } from '@/lib/comptabilite/projection-reglements'
 import { MODELES_STOCK_COMMERCIAL } from '@/lib/commercial/stock-types'
 import { bucketModuleCompta, type ModuleCompta } from '@/lib/comptabilite/modules'
+import { vueEcritureManuelle } from '@/lib/comptabilite/vue-ecriture-manuelle'
 
 // Les miroirs gardent l'accès à leur atelier ; leur montant et leur date font foi.
 const SOURCES: Record<string, { source: string; prefixe: string; categorie: string }> = {
@@ -34,7 +35,7 @@ const CATEGORIES: Record<string, string> = {
   animal_vivant: 'Animaux vivants', service: 'Services', epicerie: 'Épicerie', indemnite: 'Indemnités', autre: 'Autre',
 }
 interface Revenu {
-  id: string; source: string; sourceId: number; corrigeable: boolean; module: string; date: string;
+  id: string; source: string; sourceId: number; corrigeable: boolean; vu?: string; module: string; date: string;
   description: string; quantite: number | null; unite: string | null; prixUnitaire: number | null;
   montant: number; client: string | null; paye: boolean | null; categorie: string;
   modeReglement?: string | null; numeroPiece?: string | null; tauxTVA?: number | null;
@@ -73,6 +74,8 @@ export async function GET(request: NextRequest) {
       prisma.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
     ])
     const deviseCourante = deviseCouranteExploitation(exploitation)
+    // Sur les lignes telles que la base les rend, avant toute répartition ou conversion.
+    const vues = new Map(lues.filter((v) => !v.auto).map((v) => [v.id, vueEcritureManuelle(v)]))
     const ventes = await repartirVentesEnLigne(prisma, userId, await avecDeviseVersee(userId, lues, deviseCourante))
     const moduleDemande = params.get('module')
     const filtreBoutique = moduleDemande?.trim().toLowerCase() === 'boutique'
@@ -98,6 +101,8 @@ export async function GET(request: NextRequest) {
         id: origine ? `${origine.prefixe}-${v.sourceId}` : `manuel-${v.id}`,
         source: origine?.source ?? 'VenteManuelle', sourceId: origine ? v.sourceId! : v.id,
         corrigeable: !v.auto, date: v.date.toISOString(),
+        // Ce que l'écriture porte à cette lecture : rendu avec la suppression, pour ne pas emporter sa correction.
+        ...(v.auto ? {} : { vu: vues.get(v.id) }),
         ...rangerParAtelier(ateliersDeVente(v), moduleFiltre),
         description: v.description, quantite: v.quantite, unite: v.unite, prixUnitaire: v.prixUnitaire,
         montant: v.montant, client: v.clientNom || (v.sourceType === 'commande_boutique' && v.sourceId != null ? clientsCommandes.get(v.sourceId) ?? null : null), paye: v.paye,

@@ -139,6 +139,26 @@ describe.skipIf(!BASE_JETABLE)('clôture d’un exercice', () => {
     await vendre({ date: '2026-01-10' })
   })
 
+  // Fiche du 2026-12-31 : la confirmation préparée à 120 € figeait 200 €, une vente saisie entre-temps sur un autre écran.
+  it('la clôture confirmée sur une préparation dépassée est refusée ; relue, elle passe', async () => {
+    await vendre()
+    const lue = (await appeler(lister, `${C}?controles=2025`)).data
+    expect(lue).toMatchObject({ resultat: 120, empreinte: expect.stringMatching(/^[0-9a-f]{32}$/) })
+    const confirmer = (preparation: { controles: { cle: string }[]; empreinte: string }) => (clore as unknown as (q: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/${C}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ annee: 2025, vus: preparation.controles.map((c) => c.cle), note: null, empreinte: preparation.empreinte }),
+    }))
+    // Sur l'autre écran : une seconde vente du même exercice. Les catégories de contrôle ne changent pas.
+    await vendre({ montant: 80, description: 'Paniers de décembre' })
+    const refus = await confirmer(lue)
+    expect([refus.status, await refus.json()]).toMatchObject([409, { code: 'CLOTURE_CHANGEE', error: expect.stringMatching(/ont changé depuis leur lecture .* Rien n’est clos/) }])
+    // Rien n'est figé ni laissé à moitié : l'exercice se relit et se clôt sur ses nouveaux montants.
+    const relue = (await appeler(lister, `${C}?controles=2025`)).data
+    expect(relue.resultat).toBe(200)
+    expect(relue.empreinte).not.toBe(lue.empreinte)
+    expect((await confirmer(relue)).status).toBe(201)
+    expect((await appeler(bilanRoute, 'comptabilite/bilan?year=2025')).passif.resultatExercice).toBe(200)
+  })
+
   it('le refus se dit en clair, sans rien laisser à moitié écrit', async () => {
     await vendre(); await cloreAnnee(2025)
     const r = await (creerVente as unknown as (q: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/${V}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: '2025-12-30', categorie: 'legumes', description: 'Oubli', quantite: null, unite: null, prixUnitaire: null, montant: 10, clientNom: null, module: 'potager', paye: false, tauxTVA: 0, journal: 'VE', modeReglement: null, numeroPiece: null, pjUrl: null }) }))

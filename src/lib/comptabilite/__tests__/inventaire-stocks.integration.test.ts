@@ -126,6 +126,18 @@ describe.skipIf(!BASE_JETABLE)('inventaire des stocks au coût', () => {
     expect((await appeler(lister, I)).data).toEqual([])
   })
 
+  // Fiche du 2026-12-31 : « Abandonner » confirmé sur le téléphone supprimait le comptage que le bureau venait d'enregistrer.
+  it('l’abandon confirmé sur l’ancienne version laisse le comptage enregistré depuis ; sur la version relue, il passe', async () => {
+    const id = await commencer('2026-12-30')
+    const f = await fiche(id)
+    // Sur l'autre poste : 390 kg comptés et enregistrés.
+    await ecrire(id, f.contenu.map((l) => ({ ...l, compte: 390 })), false, f.version)
+    await expect(appeler(supprimer, `${I}/${id}`, 'DELETE', { versionLue: f.version }, String(id))).rejects.toThrow(/modifiée depuis son ouverture/)
+    expect((await fiche(id)).contenu).toMatchObject([{ compte: 390 }])
+    await appeler(supprimer, `${I}/${id}`, 'DELETE', { versionLue: f.version + 1 }, String(id))
+    expect((await appeler(lister, I)).data).toEqual([])
+  })
+
   it('un inventaire d’une autre ferme reste introuvable', async () => {
     const id = await commencer('2026-12-31')
     await creerFerme()

@@ -41,6 +41,19 @@ export type OptionsCreation = RequestInit & {
   avantSecondePesee?: (premiere: { id: number; unite?: string }) => void
 }
 
+/**
+ * Portée sous laquelle garder la clé des créations d'une adresse, pour un écran
+ * qui la reçoit avec sa lecture et n'a pas à la répéter à chaque envoi. Une
+ * sortie de stock dont la réponse se perd, la page rechargée « comme après une
+ * fermeture sur mobile », la même perte ressaisie : sans clé retrouvée, le stock
+ * était débité deux fois (fiche du 2026-12-31).
+ */
+const porteesParAdresse = new Map<string, string>()
+export function garderSousPortee(chemin: string, portee: string | null | undefined): void {
+  if (portee) porteesParAdresse.set(chemin, portee)
+  else porteesParAdresse.delete(chemin)
+}
+
 export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date) => Promise<boolean> = async () => false): typeof fetch {
   /** Envois sans réponse, par adresse. */
   const sansReponse = new Map<string, Envoi[]>()
@@ -48,7 +61,7 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
     if (typeof entree !== 'string' || !entree.startsWith('/api/') || entree.startsWith('/api/auth/') || init?.method?.toUpperCase() !== 'POST') return brut(entree, init)
     const chemin = entree.split('?')[0]
     const { porteePesee, porteeArrosage, avantSecondePesee, ...options } = init as OptionsCreation
-    const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : undefined
+    const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : porteesParAdresse.get(chemin)
     // Un arrosage se note depuis plusieurs écrans (Tâches, Irriguer, calendrier,
     // conseiller, plan) et, sur Irriguer, depuis chaque culture d'une planche :
     // en mémoire ses envois sans réponse restent rangés sous la seule adresse,
@@ -92,7 +105,7 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       // Ce que la réponse doit porter pour valoir confirmation : le lot pesé, ou l'intervention d'arrosage créée.
       const arrosage = chemin === '/api/cultures/irriguer'
       if (portee && reponse.ok && !Number.isSafeInteger(arrosage ? lot?.interventionId : lot?.id)) {
-        throw new Error(`Confirmation ${arrosage ? 'de l’arrosage' : 'de la pesée'} incomplète. Réessayez avec les mêmes valeurs.`)
+        throw new Error(`Confirmation ${arrosage ? 'de l’arrosage' : chemin === '/api/recoltes' ? 'de la pesée' : 'de l’enregistrement'} incomplète. Réessayez avec les mêmes valeurs.`)
       }
       const premier = reponse.headers.get(ENTETE_DEJA_CREE)
       if (premier && await encoreUne(new Date(premier))) {

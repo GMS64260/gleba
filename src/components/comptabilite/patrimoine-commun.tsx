@@ -22,7 +22,11 @@ export const montantEn = (n: number, devise: string) => (devise === "EUR" || dev
 
 export async function envoyerSaisie(adresse: string, method: "POST" | "PUT" | "DELETE", corps?: unknown): Promise<void> {
   const res = await fetch(adresse, { method, ...(corps === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) }) })
-  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "L’enregistrement a été refusé.")
+  if (!res.ok) {
+    const refus = await res.json().catch(() => null)
+    // Le code suit l'erreur : l'écran distingue « modifié ailleurs » d'un autre refus.
+    throw Object.assign(new Error(refus?.error || "L’enregistrement a été refusé."), { code: refus?.code as string | undefined })
+  }
 }
 
 /** Jour proposé pour reprendre un bien ou un prêt ancien : le dernier 31 décembre, ou le lendemain quand cette année est close. */

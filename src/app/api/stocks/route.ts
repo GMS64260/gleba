@@ -6,6 +6,7 @@
 
 import type { Prisma } from '@prisma/client'
 import { NextRequest, NextResponse } from 'next/server'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
@@ -82,7 +83,15 @@ function champsAffiches(v: Prisma.VarieteGetPayload<{ select: typeof CHAMPS_VARI
   }
 }
 
-export async function PATCH(request: NextRequest) {
+/**
+ * Un comptage de récolte porte la clé de son envoi (`x-cle-creation`, posée par l'écran et gardée
+ * au réessai) : déjà reçu, il est rendu tel qu'il avait été enregistré, sans recompter. Le
+ * comptage de 5 kg enregistré, sa réponse perdue, 1,25 kg donné entre-temps : « Réessayer »
+ * recomptait 5 kg et recréait en lot d'inventaire le poids sorti (fiche du 2026-12-31).
+ * Sans clé (assistant, API, autres cases), rien ne change.
+ */
+export const PATCH = creationRejouable(modifier)
+async function modifier(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
 

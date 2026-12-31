@@ -358,3 +358,38 @@ describe('transactions — correction et chargement', () => {
     expect(carte.textContent?.replace(/\s/g, ' ')).toContain('120,00 €')
   })
 })
+
+// Fiche du 2026-12-31 : la confirmation ouverte avant la correction du bureau n'envoyait que l'identifiant,
+// et « Supprimer définitivement » emportait l'écriture passée de 12 € à 18 €.
+describe('transactions — suppression d’une écriture corrigée entre-temps', () => {
+  const supprimer = async (reponse: () => Response) => {
+    const habituel = fetchMock.getMockImplementation()!
+    const suppressions: string[] = []
+    fetchMock.mockImplementation(async (url, init) => {
+      const chemin = String(url)
+      if (chemin.startsWith('/api/comptabilite/revenus?')) return Response.json({ data: [{ ...vente(), vu: 'empreinte-fictive-de-la-vente' }], stats: { total: TOTAL, count: 1, parModule: { potager: TOTAL }, parCategorie: [] } })
+      if (init?.method === 'DELETE' && chemin.startsWith('/api/comptabilite/ventes-manuelles')) { suppressions.push(chemin); return reponse() }
+      return habituel(url, init)
+    })
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByTitle('Supprimer cette écriture'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Supprimer définitivement' }))
+    await waitFor(() => expect(suppressions).toHaveLength(1))
+    return suppressions
+  }
+
+  it('l’empreinte servie avec la ligne part avec la suppression', async () => {
+    const suppressions = await supprimer(() => Response.json({ success: true }))
+    expect(suppressions).toEqual(['/api/comptabilite/ventes-manuelles?id=1&vu=empreinte-fictive-de-la-vente'])
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Écriture supprimée' })))
+  })
+
+  it('corrigée ailleurs depuis : le refus se lit, la question se referme et la liste est relue', async () => {
+    const avant = lecturesRevenus()
+    await supprimer(() => Response.json({ error: 'Cette vente a changé depuis que la question s’est affichée : rien n’a été supprimé.', code: 'FICHE_CHANGEE' }, { status: 409 }))
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Suppression refusée', description: expect.stringContaining('rien n’a été supprimé') })))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Supprimer définitivement' })).toBeNull())
+    await waitFor(() => expect(lecturesRevenus()).toBeGreaterThan(avant + 1))
+  })
+})
+

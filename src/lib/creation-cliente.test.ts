@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { avecCleDeCreation, ENTETE_CLE_CREATION } from './creation-cliente'
+import { avecCleDeCreation, ENTETE_CLE_CREATION, garderSousPortee } from './creation-cliente'
 
 afterEach(() => window.localStorage.clear())
 
@@ -150,3 +150,54 @@ describe('clé d’un arrosage resté sans réponse', () => {
     expect(window.localStorage.length).toBe(0)
   })
 })
+
+/**
+ * Fiche du 2026-12-31 (stocks) : une perte de 2,5 kg enregistrée, sa réponse perdue, le navigateur
+ * rechargé, la même perte ressaisie : sans clé retrouvée, le stock était débité deux fois.
+ */
+describe('clé d’une sortie de stock restée sans réponse, sous la portée reçue avec la lecture', () => {
+  const sortie = (quantite: number) => ({ method: 'POST', body: JSON.stringify({ especeId: 'carotte', quantite, unite: 'kg', destinationId: 'Pertes' }) }) as RequestInit
+  const enregistree = () => Response.json({ id: 9, lots: [] }, { status: 201 })
+  const page = (cles: string[]) => {
+    let repondre: () => Promise<Response> | Response = enregistree
+    const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      return repondre()
+    }) as typeof fetch)
+    return { envoyer, reseau: (suite: typeof repondre) => { repondre = suite } }
+  }
+  beforeEach(() => { window.localStorage.clear(); garderSousPortee('/api/consommations', 'portee-sortie-fictive') })
+  afterEach(() => garderSousPortee('/api/consommations', null))
+
+  it('la page rechargée reprend la clé ; la réponse reçue, la sortie suivante est une autre saisie', async () => {
+    const cles: string[] = []
+    const avant = page(cles)
+    avant.reseau(async () => { throw new TypeError('Failed to fetch') })
+    await expect(avant.envoyer('/api/consommations', sortie(2.5))).rejects.toThrow()
+    const apres = page(cles)
+    expect((await apres.envoyer('/api/consommations', sortie(2.5))).status).toBe(201)
+    expect(cles[1]).toBe(cles[0])
+    await apres.envoyer('/api/consommations', sortie(2.5))
+    expect(cles[2]).not.toBe(cles[0])
+    expect(window.localStorage.length).toBe(0)
+  })
+
+  it('sans portée connue (lecture en échec), la reprise ne vaut que dans la page ouverte', async () => {
+    garderSousPortee('/api/consommations', null)
+    const cles: string[] = []
+    const avant = page(cles)
+    avant.reseau(async () => { throw new TypeError('Failed to fetch') })
+    await expect(avant.envoyer('/api/consommations', sortie(2.5))).rejects.toThrow()
+    expect(window.localStorage.length).toBe(0)
+    avant.reseau(enregistree)
+    await avant.envoyer('/api/consommations', sortie(2.5))
+    expect(cles[1]).toBe(cles[0])
+  })
+
+  it('une réponse sans la sortie créée ne vaut pas confirmation', async () => {
+    const ecran = page([])
+    ecran.reseau(() => Response.json({ ok: true }, { status: 201 }))
+    await expect(ecran.envoyer('/api/consommations', sortie(2.5))).rejects.toThrow(/Confirmation de l’enregistrement incomplète/)
+  })
+})
+

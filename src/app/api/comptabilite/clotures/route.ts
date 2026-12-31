@@ -5,6 +5,7 @@
  * Les états gardés sont ceux que rendent les routes voisines : appelées ici, elles
  * parlent d'une seule voix avec l'écran, dans les deux éditions de Gleba.
  */
+import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
@@ -21,7 +22,26 @@ import { GET as lireFec } from '../export/fec/route'
 import { GET as lireStats } from '../stats/route'
 import { GET as lireTva } from '../tva/route'
 
-const clotureSchema = z.object({ annee: z.number().int().min(2000).max(2100), vus: z.array(z.string().max(40)).max(40), note: z.string().trim().max(500).nullish() })
+const clotureSchema = z.object({
+  annee: z.number().int().min(2000).max(2100), vus: z.array(z.string().max(40)).max(40), note: z.string().trim().max(500).nullish(),
+  // Ce que la préparation montrait (`empreintePreparation`) ; absente d'un écran d'avant la mise à jour.
+  empreinte: z.string().max(64).optional(),
+})
+
+const CODE_CLOTURE_CHANGEE = 'CLOTURE_CHANGEE'
+/** La préparation lue n'est plus celle que le serveur calcule au moment de clore. */
+class PreparationChangee extends ErreurReglement {}
+
+/**
+ * Ce que la préparation d'une clôture montre : résultat, total du bilan et
+ * texte de chaque contrôle. La confirmation préparée à 13 € et une vente à
+ * vérifier figeait 36 € et deux ventes, saisies entre-temps sur un autre
+ * écran : la liste des clés lues (`vus`) était la même (fiche du 2026-12-31).
+ * Servie avec les contrôles, rendue telle quelle avec la confirmation, et
+ * recalculée sous le verrou de l'exercice.
+ */
+const empreintePreparation = (bilan: BilanLu, controles: ReturnType<typeof controlesAvantCloture>): string =>
+  createHash('sha256').update(JSON.stringify([bilan.passif.resultatExercice, bilan.totalActif, controles.map((c) => [c.cle, c.gravite, c.texte])])).digest('hex').slice(0, 32)
 
 /** Une route voisine, sur les écritures et non sur l'édition gardée. */
 const demande = (request: NextRequest, chemin: string) => new NextRequest(new URL(`/api/comptabilite/${chemin}&direct=1`, request.url))
@@ -62,7 +82,7 @@ export async function GET(request: NextRequest) {
     if (!Number.isInteger(annee) || annee < 2000 || annee >= anneeCourante()) return NextResponse.json({ error: 'Choisissez un exercice terminé.' }, { status: 400 })
     const [bilan, tva] = await Promise.all([lireBilan(demande(request, `bilan?year=${annee}`)).then(lireEtat<BilanLu>), lireTva(demande(request, `tva?year=${annee}`)).then(lireEtat<object>)])
     const { controles } = await lireControles(request, session.user.id, annee, { bilan, tva })
-    return NextResponse.json({ data: { annee, controles, resultat: bilan.passif.resultatExercice, totalBilan: bilan.totalActif } })
+    return NextResponse.json({ data: { annee, controles, resultat: bilan.passif.resultatExercice, totalBilan: bilan.totalActif, empreinte: empreintePreparation(bilan, controles) } })
   } catch (e) { return refus(e, 'GET /api/comptabilite/clotures') }
 }
 
@@ -85,6 +105,9 @@ async function clore(request: NextRequest) {
     const bloquant = controles.find((c) => c.gravite === 'bloquant')
     if (bloquant) throw new ErreurReglement(bloquant.texte)
     if (controles.some((c) => c.gravite === 'a_verifier' && !vus.includes(c.cle))) throw new ErreurReglement('Les points à vérifier ont changé depuis leur lecture. Relisez-les avant de clore.')
+    if (lu.data.empreinte !== undefined && lu.data.empreinte !== empreintePreparation(bilan, controles)) {
+      throw new PreparationChangee('Le résultat ou les points à vérifier ont changé depuis leur lecture : une écriture a été saisie entre-temps. Rien n’est clos. Relisez les contrôles avant de clore.')
+    }
     const etats: Partial<Record<EtatFige, unknown>> = { bilan, stats, tva: tva[0], 'tva:1': tva[1], 'tva:2': tva[2], 'tva:3': tva[3], 'tva:4': tva[4] }
     const instantane: Instantane = { etats, controles, ...(fecAbsent ? { fecAbsent } : {}) }
     if (fec) instantane.etats.fec = await lireFec(demande(request, `export/fec?exercice=${annee}&check=1`)).then(lireEtat<object>)
@@ -92,6 +115,7 @@ async function clore(request: NextRequest) {
     return NextResponse.json({ data: { id, annee } }, { status: 201 })
   } catch (e) {
     if (id !== null) await abandonnerCloture(userId, id).catch((x) => console.error('Clôture non abandonnée :', x))
+    if (e instanceof PreparationChangee) return NextResponse.json({ error: e.message, code: CODE_CLOTURE_CHANGEE }, { status: 409 })
     return refus(e, 'POST /api/comptabilite/clotures')
   }
 }
