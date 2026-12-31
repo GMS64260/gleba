@@ -64,6 +64,8 @@ export default function ExportPage() {
   const lancerCheck = async () => {
     setLoading(true)
     setCheck(null)
+    // Le refus d'un téléchargement précédent ne reste pas sous une nouvelle vérification.
+    setErreurExport(null)
     try {
       const res = await fetch(`/api/comptabilite/export/fec?exercice=${exercice}&check=1`)
       const json = await res.json()
@@ -86,11 +88,17 @@ export default function ExportPage() {
     if (transfert.current || loading || !exploitationOk) return
     const controle = new AbortController()
     transfert.current = controle
-    const delai = window.setTimeout(() => controle.abort(), 30_000)
+    // Le délai couvre le calcul du serveur et le transfert : trente secondes coupaient une grosse ferme.
+    let horsDelai = false
+    const delai = window.setTimeout(() => { horsDelai = true; controle.abort() }, 120_000)
     setTelechargement(true)
     setErreurExport(null)
     try {
       const res = await fetch(`/api/comptabilite/export/fec?exercice=${exercice}`, { cache: 'no-store', signal: controle.signal })
+      if (res.status === 401) {
+        setErreurExport('Votre session a expiré. Reconnectez-vous, puis relancez le téléchargement du FEC.')
+        return
+      }
       if (!res.ok) {
         const refus = await res.json().catch(() => null)
         const message = [refus?.error, refus?.details].filter(v => typeof v === 'string').join(' — ')
@@ -123,7 +131,9 @@ export default function ExportPage() {
         window.setTimeout(() => URL.revokeObjectURL(lien.href), 30_000)
       }
     } catch {
-      setErreurExport('Téléchargement du FEC interrompu. Vérifiez le réseau puis réessayez.')
+      setErreurExport(horsDelai
+        ? 'Le serveur met trop de temps à préparer le FEC. Réessayez dans quelques minutes ; si cela se répète, signalez-le.'
+        : 'Téléchargement du FEC interrompu. Vérifiez le réseau puis réessayez.')
     } finally {
       window.clearTimeout(delai)
       transfert.current = null

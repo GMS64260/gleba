@@ -51,6 +51,8 @@ afterEach(() => {
   cleanup()
   // Les onglets mémorisent « Vendu » au retour d’une vente retrouvée.
   window.localStorage.clear()
+  // Une vente restée sans réponse se garde le temps de l’onglet.
+  window.sessionStorage.clear()
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -123,6 +125,57 @@ describe("une réponse de vente peut se perdre après l’écriture", () => {
     fireEvent.click(reouverture)
     await screen.findByRole("button", { name: "Vérifier le lot" })
     expect(screen.queryByRole("button", { name: "Confirmer la vente" })).toBeNull()
+  })
+
+  // Contre-revue du 2026-12-31 : une vente partielle aboutie laisse un reliquat sous un nouvel
+  // identifiant ; « Vendre » sur lui rouvrait un formulaire ordinaire, pour une seconde facture.
+  const apresVentePartielle = (requetes: ReturnType<typeof vi.mocked<typeof fetch>>) => {
+    const reliquat = { ...recolte, id: 32, quantite: 4, recolteOrigineId: 31 }
+    requetes.mockImplementation((async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        envois.push({ url })
+        return Response.json({ id: 32 })
+      }
+      if (url === "/api/recoltes/31") return Response.json({ ...recolte, statut: "vendu", quantite: 6 })
+      if (url.startsWith("/api/comptabilite/clients")) return Response.json({ data: clients })
+      return Response.json({ data: url.includes("en_stock") ? [reliquat] : [], total: 0 })
+    }) as typeof fetch)
+  }
+  const vendreLeReliquat = async () => {
+    await waitFor(() => expect(screen.getByRole("button", { name: "Supprimer la récolte : Carotte fictive, 01/12/2026" })).toBeTruthy())
+    await waitFor(() => expect(screen.queryByText("10 kg")).toBeNull())
+    fireEvent.click(await screen.findByRole("button", { name: "Vendre" }))
+    return screen.findByRole("button", { name: "Vérifier le lot" })
+  }
+
+  it("une vente partielle sans réponse se vérifie depuis son reliquat, sans seconde vente", async () => {
+    const { requetes } = await interrompre()
+    apresVentePartielle(requetes)
+    fireEvent.click(screen.getByRole("button", { name: "Fermer" }))
+    const verifier = await vendreLeReliquat()
+    expect(screen.queryByRole("button", { name: "Confirmer la vente" })).toBeNull()
+    fireEvent.click(verifier)
+    // C'est le lot vendu qui est relu, pas le reliquat, qui dirait « toujours en stock ».
+    await waitFor(() => expect(stables.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Lot déjà vendu" })))
+    expect(requetes.mock.calls.some(([url]) => url === "/api/recoltes/31")).toBe(true)
+    expect(envois).toEqual([])
+  })
+
+  it("après rechargement de la page, la vente sans réponse reste à vérifier", async () => {
+    const { requetes } = await interrompre()
+    apresVentePartielle(requetes)
+    cleanup()
+    render(createElement(RecoltesPage))
+    await vendreLeReliquat()
+    expect(screen.queryByRole("button", { name: "Confirmer la vente" })).toBeNull()
+  })
+
+  it("le lot supprimé entre-temps ne laisse pas un message de connexion : la vente se reprend", async () => {
+    const { verifier, requetes } = await interrompre()
+    requetes.mockResolvedValueOnce(Response.json({ error: "Récolte non trouvée" }, { status: 404 }))
+    fireEvent.click(verifier)
+    await waitFor(() => expect(stables.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Le lot a changé" })))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   })
 
   it("après le retour du réseau, relit la vente existante sans en proposer une seconde", async () => {

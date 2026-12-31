@@ -295,6 +295,20 @@ describe('SEC-02 — cache propre à une personne et une exploitation', () => {
     expect((await t.lireFile()).length).toBe(2)
   })
 
+  // Contre-revue du 2026-12-31 : le refus d'une échéance reportée sortait la tâche de la file,
+  // et la déconnexion suivait sans que personne l'apprenne.
+  it('avant la déconnexion, une tâche refusée pour échéance reportée est rendue avec son motif', async () => {
+    const t = await charger()
+    await t.sauverTaches(A, [tache('A')])
+    await t.ajouterOperation(op('A'))
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: { method?: string }) => (init?.method !== 'POST'
+      ? { ok: true, status: 200, json: async () => ({ data: [], portee: A }) }
+      : { ok: false, status: 409, json: async () => ({ code: 'ECHEANCE_DEPLACEE', error: 'L’échéance de cette tâche a été reportée.' }) })))
+    const bilan = await t.envoyerFileAvantDeconnexion()
+    expect(bilan).toMatchObject({ restantes: 0, cause: null, refus: [{ message: 'L’échéance de cette tâche a été reportée.' }] })
+    expect(await t.lireFile()).toEqual([])
+  })
+
   it('avant la déconnexion, la portée confirmée pour l’envoi ne reste pas acquise à la page', async () => {
     const premiere = await charger()
     await premiere.sauverTaches(A, [tache('A')])

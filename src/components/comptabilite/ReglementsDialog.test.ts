@@ -141,6 +141,67 @@ describe('Versement interrompu', () => {
     },
   )
 
+  // Contre-revue du 2026-12-31 : la garde visait le changement de facture, mais jouait aussi
+  // pour la MÊME facture fermée puis rouverte pendant un envoi lent.
+  const fermee = () => createElement(ReglementsDialog, { type: 'Facture', id: 12, ouvert: false })
+
+  it('fermée puis rouverte pendant un envoi lent, la fenêtre relit le solde au retour du 201', async () => {
+    let terminer!: (reponse: Response) => void
+    const enCours = new Promise<Response>(resolve => { terminer = resolve })
+    let regle = 0
+    const vue = await saisir(async (_, init) => (init?.method === 'POST' ? enCours : suivi(regle)))
+    envoyer()
+    vue.rerender(fermee())
+    vue.rerender(ouvrir(12))
+    // La lecture de la réouverture devance la validation du virement : elle montre l'ancien solde.
+    await waitFor(() => expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('12'))
+    regle = 5
+    await act(async () => {
+      terminer(accepte())
+      await enCours
+    })
+    await screen.findByText(/Référence.*ACOMPTE/)
+    expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('7')
+  })
+
+  it('rouverte pendant un envoi dont la confirmation se perd, la fenêtre relit et garde la clé', async () => {
+    let echouer!: (erreur: Error) => void
+    const enCours = new Promise<Response>((_, reject) => { echouer = reject })
+    const envois: Array<{ cleIdempotence: string }> = []
+    const vue = await saisir(async (_, init) => {
+      if (init?.method !== 'POST') return suivi(0)
+      envois.push(JSON.parse(String(init.body)))
+      return envois.length === 1 ? enCours : accepte()
+    })
+    envoyer()
+    vue.rerender(fermee())
+    vue.rerender(ouvrir(12))
+    await act(async () => {
+      echouer(new TypeError('Failed to fetch'))
+      await enCours.catch(() => null)
+    })
+    expect((await screen.findByRole('alert')).textContent).toMatch(/historique vient d’être relu/)
+    // Ressaisi à l'identique, le règlement part avec la clé du premier envoi : le serveur n'en compte qu'un.
+    fireEvent.change(screen.getByLabelText(montant), { target: { value: '5' } })
+    fireEvent.change(screen.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+    fireEvent.change(screen.getByLabelText('Référence du règlement'), { target: { value: 'ACOMPTE' } })
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(2))
+    expect(envois[1].cleIdempotence).toBe(envois[0].cleIdempotence)
+  })
+
+  it('après un acompte, le mode se choisit de nouveau : le solde prérempli ne part pas d’un second appui', async () => {
+    let regle = 0
+    await saisir(async (_, init) => {
+      if (init?.method !== 'POST') return suivi(regle)
+      regle = 5
+      return accepte()
+    })
+    envoyer()
+    await screen.findByText(/Référence.*ACOMPTE/)
+    expect((screen.getByLabelText('Mode de règlement') as HTMLSelectElement).value).toBe('')
+  })
+
   it('une facture illisible ne reprend ni le solde ni le formulaire de la précédente', async () => {
     const vue = await saisir(async url => String(url).endsWith('id=12') ? suivi() : indisponible())
     vue.rerender(ouvrir(13))

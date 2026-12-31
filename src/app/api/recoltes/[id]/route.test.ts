@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   recolteFindMany: vi.fn<(requete: unknown) => Promise<Array<{ id: number }>>>(async () => []),
   recolteUpdateMany: vi.fn<(requete: unknown) => Promise<{ count: number }>>(async () => ({ count: 0 })),
   recolteDelete: vi.fn<(requete: unknown) => Promise<object>>(async () => ({})),
+  traceDeleteMany: vi.fn<(requete: unknown) => Promise<{ count: number }>>(async () => ({ count: 0 })),
   creerFacture: vi.fn(),
 }))
 
@@ -44,6 +45,8 @@ vi.mock("@/lib/prisma", () => {
     // Verdict DAR de la mise en vente : aucun traitement sur ce lot.
     intervention: { findMany: vi.fn().mockResolvedValue([]) },
     planche: { findFirst: vi.fn().mockResolvedValue(null) },
+    // Trace de création de la pesée (`creation-rejouable.ts`), oubliée avec elle.
+    genericCache: { deleteMany: mocks.traceDeleteMany },
     $queryRaw: vi.fn().mockResolvedValue([]),
     $executeRaw: vi.fn().mockResolvedValue(1),
   }
@@ -666,6 +669,10 @@ describe("lignée d'une récolte scindée", () => {
       { where: { userId: "u1", id: 1151 }, data: { recolteOrigineId: null } },
     ])
     expect(mocks.recolteUpdateMany.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.recolteDelete.mock.invocationCallOrder[0])
+    // Contre-revue du 2026-12-31 : la réponse gardée pour cette pesée ne doit plus être rejouée.
+    expect(mocks.traceDeleteMany).toHaveBeenCalledWith({
+      where: { key: { startsWith: "creation:u1:/api/recoltes:" }, data: { path: ["reponse", "corps", "id"], equals: 1150 } },
+    })
   })
 
   it("vendue depuis : supprimée par une application (prudent) ou par un écran qui ne l'a pas vue vendue, elle reste avec sa vente", async () => {

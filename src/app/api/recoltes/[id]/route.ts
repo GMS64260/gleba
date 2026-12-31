@@ -43,6 +43,7 @@ import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremp
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies, suivreLesBlocages } from '@/lib/recolte/lignee'
 import { etatVu, etatVuPerime, messageFicheChangee, vueRecolte } from '@/lib/api/etat-vu'
+import { oublierCreationDe } from '@/lib/api/creation-traces'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { snapshotStatutBio } from '@/lib/statut-bio'
@@ -584,6 +585,8 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       // Lignée : la part la plus ancienne devient la récolte saisie des autres.
       await cederLaLignee(tx, userId, recolteId, true)
       await tx.recolte.delete({ where: { id: recolteId } })
+      // La pesée n'existe plus : sa clé de création ne doit plus rendre sa réponse.
+      await oublierCreationDe(tx, userId, '/api/recoltes', recolteId)
       // La pesée supprimée datait peut-être le début de récolte de sa culture
       // (saisie par erreur) : la culture reprend le jour de la première pesée
       // restante, ou son plan s'il est antérieur.

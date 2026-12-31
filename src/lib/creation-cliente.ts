@@ -54,7 +54,13 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
     const libres = envois.filter((e) => !e.enVol)
     let envoi = libres.find((e) => e.corps === init.body) ?? libres[0]
     if (!envoi) {
-      const cle = portee && !envois.length ? commencerPesee(portee) : { cle: crypto.randomUUID() }
+      // La même pesée est déjà partie et attend sa réponse (écran quitté puis
+      // rouvert pendant un envoi lent) : elle garde sa clé, sous une entrée à
+      // part, et le serveur attend le premier envoi. Une clé neuve créait un
+      // second lot (contre-revue du 2026-12-31).
+      const enVol = portee ? envois.find((e) => e.enVol && e.corps === init.body) : undefined
+      const cle = enVol ? { cle: enVol.cle, expiration: enVol.expiration }
+        : portee && !envois.length ? commencerPesee(portee) : { cle: crypto.randomUUID() }
       envoi = { ...cle, corps: init.body, enVol: true }
       envois.push(envoi)
     }

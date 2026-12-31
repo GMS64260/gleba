@@ -15,7 +15,8 @@ vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('@/hooks/use-devise', () => ({ useDevise: () => 'XPF' }))
 vi.mock('@/hooks/use-exploitation', () => ({ useExploitation: () => ({ peutEcrire: true }) }))
 vi.mock('@/lib/apercu-document', () => ({ ouvrirApercu }))
-vi.mock('@/lib/global-dialog', () => ({ confirmDialog: async () => true }))
+const dialogue = vi.hoisted(() => ({ confirmer: vi.fn<(question: string) => Promise<boolean>>(async () => true) }))
+vi.mock('@/lib/global-dialog', () => ({ confirmDialog: dialogue.confirmer }))
 vi.mock('next/navigation', () => ({ usePathname: () => '/comptabilite/factures' }))
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { id: 'test-fictif' } }, status: 'authenticated' }) }))
 vi.mock('@/components/commercial/ChoisirStock', () => ({ ChoisirStock: () => null, prixHTDuStock: vi.fn() }))
@@ -364,6 +365,16 @@ describe('Factures : actualisation des créances après mutation', () => {
     fireEvent.click(onglet('Factures émises').getByTitle('Annuler la facture'))
     await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: 'Facture annulée' }))
     expect((await montantDu('0')).getByText('Toutes les factures sont payées !')).toBeTruthy()
+  })
+
+  // Contre-revue du 2026-12-31 : le PDF nommait l'avoir, l'écran disait encore « facture ».
+  it('annuler un avoir le nomme, dans la question comme dans l’avis', async () => {
+    factures = [{ ...facture(), id: 2, numero: 'TEST-AV-001', type: 'avoir', totalHT: -25, totalTTC: -25, factureOrigineId: 1 }]
+    dialogue.confirmer.mockClear()
+    await ouvrir()
+    fireEvent.click(onglet('Factures émises').getByTitle('Annuler l’avoir'))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: 'Avoir annulé' }))
+    expect(dialogue.confirmer).toHaveBeenCalledWith('Annuler définitivement l’avoir TEST-AV-001 ?')
   })
 
   it('conserve la créance et l’erreur existante si l’annulation est refusée en HTTP', async () => {

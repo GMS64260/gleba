@@ -110,6 +110,8 @@ const MOTIFS_SORTIE: Record<MotifSortie, { libelle: string; fait: string; badge:
 }
 
 interface RecolteWithRelations extends PieceAvecDevise {
+  /** Récolte dont ce lot est un reliquat (vente ou sortie partielle), `null` pour la récolte saisie. */
+  recolteOrigineId?: number | null
   id: number
   especeId: string
   cultureId: number
@@ -163,6 +165,10 @@ type Client = FicheAChoisir
 const PLAFOND_HISTORIQUE = 1000
 const VENTE_SANS_REPONSE = "La confirmation n’est pas arrivée. Vérifiez le lot avant de recommencer pour éviter une deuxième vente."
 const LECTURE_VENTE_IMPOSSIBLE = "Impossible de vérifier le lot. Réessayez la vérification dès que la connexion revient."
+/** Ventes restées sans réponse, gardées le temps de l'onglet : seuls des identifiants de lot y figurent. */
+const CLE_VENTES_A_VERIFIER = "gleba:ventes-a-verifier"
+/** Un reliquat appartient à la récolte dont il vient : la vente à vérifier se suit par cette lignée. */
+const ligneeDe = (r: { id: number; recolteOrigineId?: number | null }) => r.recolteOrigineId ?? r.id
 
 export default function RecoltesPage() {
   const peutEcrire = usePeutEcrire()
@@ -207,7 +213,29 @@ export default function RecoltesPage() {
   const [verificationVente, setVerificationVente] = React.useState<string | null>(null)
   // Une fenêtre peut se fermer avant la fin d'un PATCH. Ne jamais appliquer
   // sa réponse à la vente suivante, même si plusieurs lots sont à vérifier.
-  const lotsAVerifier = React.useRef(new Set<number>())
+  // Lignée de la récolte → lot dont la vente est restée sans réponse. Une vente
+  // partielle aboutie laisse un reliquat sous un NOUVEL identifiant : suivi par
+  // son seul identifiant, le lot à vérifier n'était plus dans la liste, et
+  // « Vendre » sur le reliquat repartait pour une seconde vente et une seconde
+  // facture (contre-revue du 2026-12-31). Gardé dans l'onglet : un rechargement
+  // ne l'oublie pas.
+  const ventesAVerifier = React.useRef<Map<number, number> | null>(null)
+  const lireVentesAVerifier = () => {
+    if (!ventesAVerifier.current) {
+      let lues: unknown = []
+      try { lues = JSON.parse(window.sessionStorage.getItem(CLE_VENTES_A_VERIFIER) ?? "[]") } catch { /* stockage refusé ou illisible : la page ouverte suffit */ }
+      ventesAVerifier.current = new Map(Array.isArray(lues)
+        ? lues.filter((l): l is [number, number] => Array.isArray(l) && l.length === 2 && l.every((n) => Number.isInteger(n) && n > 0))
+        : [])
+    }
+    return ventesAVerifier.current
+  }
+  const noterVenteAVerifier = (lignee: number, lotId: number | null) => {
+    const ventes = lireVentesAVerifier()
+    if (lotId === null) ventes.delete(lignee)
+    else ventes.set(lignee, lotId)
+    try { window.sessionStorage.setItem(CLE_VENTES_A_VERIFIER, JSON.stringify([...ventes])) } catch { /* idem */ }
+  }
   const venteFermee = React.useRef(false)
 
 
@@ -381,7 +409,7 @@ export default function RecoltesPage() {
   const openVenteDialog = (recolte: RecolteWithRelations) => {
     if (venteSubmitting) return
     venteFermee.current = false
-    setVerificationVente(lotsAVerifier.current.has(recolte.id) ? VENTE_SANS_REPONSE : null)
+    setVerificationVente(lireVentesAVerifier().has(ligneeDe(recolte)) ? VENTE_SANS_REPONSE : null)
     setSelectedRecolte(recolte)
     setVenteData({
       client: "",
@@ -402,21 +430,34 @@ export default function RecoltesPage() {
     : null
 
   // Un PATCH de vente peut déjà avoir scindé le lot et émis une facture.
-  // Une lecture du lot initial suffit à décider quoi montrer. Ne jamais
-  // réémettre la vente automatiquement ni la reporter sur le reliquat.
+  // Une lecture du lot initial suffit à décider quoi montrer : c'est LUI qu'on
+  // relit, même depuis son reliquat, qui répondrait toujours « en stock ». Ne
+  // jamais réémettre la vente automatiquement ni la reporter sur le reliquat.
   const verifierVente = async () => {
     if (!selectedRecolte || venteSubmitting) return
+    const lignee = ligneeDe(selectedRecolte)
+    const aRelire = lireVentesAVerifier().get(lignee) ?? selectedRecolte.id
     setVenteSubmitting(true)
     try {
-      const reponse = await fetch(`/api/recoltes/${selectedRecolte.id}`, { cache: "no-store" })
+      const reponse = await fetch(`/api/recoltes/${aRelire}`, { cache: "no-store" })
+      if (reponse.status === 404) {
+        // Le lot a été supprimé depuis : il n'y a plus de vente à retrouver.
+        noterVenteAVerifier(lignee, null)
+        setVerificationVente(null)
+        setShowVenteDialog(false)
+        setSelectedRecolte(null)
+        toast({ title: "Le lot a changé", description: "Ce lot n’existe plus. Vérifiez le stock avant de reprendre la vente." })
+        void fetchData()
+        return
+      }
       const lot = reponse.ok ? await reponse.json() : null
-      if (lot?.id !== selectedRecolte.id || !lot.statut) {
+      if (lot?.id !== aRelire || !lot.statut) {
         setVerificationVente(LECTURE_VENTE_IMPOSSIBLE)
         return
       }
-      lotsAVerifier.current.delete(selectedRecolte.id)
+      noterVenteAVerifier(lignee, null)
       setVerificationVente(null)
-      if (lot.statut === "en_stock" && lot.quantite === selectedRecolte.quantite &&
+      if (aRelire === selectedRecolte.id && lot.statut === "en_stock" && lot.quantite === selectedRecolte.quantite &&
           uniteRecolte(lot.unite) === uniteRecolte(selectedRecolte.unite)) {
         toast({ title: "Lot toujours en stock", description: "Vérifiez votre saisie, puis confirmez la vente si besoin." })
         return
@@ -501,7 +542,7 @@ export default function RecoltesPage() {
     const prixTotal = arrondiDevise(prixKg * quantite, devise)
 
     const signalerVenteIncertaine = () => {
-      lotsAVerifier.current.add(selectedRecolte.id)
+      noterVenteAVerifier(ligneeDe(selectedRecolte), selectedRecolte.id)
       setVerificationVente(VENTE_SANS_REPONSE)
       if (venteFermee.current) {
         toast({ title: "Vente à vérifier", description: VENTE_SANS_REPONSE })

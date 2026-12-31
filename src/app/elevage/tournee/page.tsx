@@ -124,6 +124,8 @@ export default function TourneePage() {
       variant: 'destructive',
       title: n > 1 ? `${n} tâches non enregistrées` : 'Tâche non enregistrée',
       description: (raisons.length === 1 && raisons[0]) || 'La tâche a été supprimée ou modifiée entre-temps. Vérifiez la tournée.',
+      // L'opération et son heure sont effacées : l'avis ne disparaît pas en cinq secondes.
+      duration: 60_000,
     })
   }, [])
 

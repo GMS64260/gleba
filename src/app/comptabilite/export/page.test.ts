@@ -40,6 +40,15 @@ describe('export comptable depuis le navigateur', () => {
     expect(bouton.disabled).toBe(false)
   })
 
+  // Contre-revue du 2026-12-31 : l'alerte disait seulement « Non authentifié ».
+  it('session expirée : la page dit de se reconnecter', async () => {
+    const { bouton } = await ouvrir()
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: 'Non authentifié' }, { status: 401 }))
+    fireEvent.click(bouton)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/session a expiré.*Reconnectez-vous/)
+    expect(bouton.disabled).toBe(false)
+  })
+
   it('refuse une page de connexion, un autre exercice et un fichier vide', async () => {
     const { bouton } = await ouvrir()
     const clic = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})

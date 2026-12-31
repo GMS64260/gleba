@@ -500,8 +500,9 @@ export default function FacturesPage() {
    * main dès l'ouverture du fichier. L'aperçu affiche le document dans la
    * fenêtre et garde le téléchargement à un clic.
    */
-  const apercuFacturePDF = (factureId: number, numero: string) => {
-    ouvrirApercu(`/api/comptabilite/factures/${factureId}/pdf`, `Facture ${numero}`)
+  const apercuFacturePDF = (factureId: number, numero: string, type?: string) => {
+    // Un avoir n'est pas une facture : la fenêtre le nomme comme son PDF (contre-revue du 2026-12-31).
+    ouvrirApercu(`/api/comptabilite/factures/${factureId}/pdf`, `${type === "avoir" ? "Avoir" : "Facture"} ${numero}`)
   }
 
   /** UBL 2.1 (XML) ou Factur-X (PDF/A-3 avec XML CII) : même contrôle de complétude côté serveur (422 détaillé). */
@@ -550,8 +551,9 @@ export default function FacturesPage() {
   }
 
   const annulerFacture = async (f: FactureEmise) => {
-    if (!(await confirmDialog(`Annuler définitivement la facture ${f.numero} ?`))) return
-    updateFactureStatut(f.id, "annulee", "Facture annulée")
+    const avoir = f.type === "avoir"
+    if (!(await confirmDialog(`Annuler définitivement ${avoir ? "l’avoir" : "la facture"} ${f.numero} ?`))) return
+    updateFactureStatut(f.id, "annulee", avoir ? "Avoir annulé" : "Facture annulée")
   }
 
   const ligneVide = (): LigneFacture => (
@@ -790,7 +792,7 @@ export default function FacturesPage() {
       })
       void rafraichirFactures()
       // Ouvre le PDF généré côté serveur (mentions légales + snapshot émetteur).
-      ouvrirApercu(`/api/comptabilite/factures/${created.id}/pdf`, `Facture ${created.numero ?? ""}`.trim())
+      ouvrirApercu(`/api/comptabilite/factures/${created.id}/pdf`, `Avoir ${created.numero ?? ""}`.trim())
     } catch (err) {
       toast({
         variant: "destructive",
@@ -1112,7 +1114,7 @@ export default function FacturesPage() {
                                   <Button
                                     variant="ghost"
                                     size="sm"
-                                    title="Annuler la facture"
+                                    title={f.type === "avoir" ? "Annuler l’avoir" : "Annuler la facture"}
                                     disabled={!peutEcrire}
                                     onClick={() => annulerFacture(f)}
                                   >
@@ -1124,7 +1126,7 @@ export default function FacturesPage() {
                                 variant="outline"
                                 size="sm"
                                 title="Afficher la facture — le téléchargement reste disponible dans l'aperçu"
-                                onClick={() => apercuFacturePDF(f.id, f.numero)}
+                                onClick={() => apercuFacturePDF(f.id, f.numero, f.type)}
                               >
                                 <Eye className="h-4 w-4 mr-1" />
                                 PDF
