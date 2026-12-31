@@ -1,0 +1,7 @@
+{
+  "name": "gleba-parcours",
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "1.61.1"
+  }
+}

@@ -6,9 +6,8 @@ on:
   pull_request:
     branches: [main]
 
-# Quatre jobs indépendants, chacun requis sur `main` : un lint en échec ne
-# doit plus empêcher les tests et le typage de tourner (rouge du 2026-08-27
-# au 2026-10-31 sans qu'aucun test ne s'exécute sur GitHub).
+# Chaque job tourne indépendamment. Un échec du lint ne doit pas masquer
+# les résultats des tests ou du typage.
 jobs:
   lint:
     name: lint
@@ -65,6 +64,30 @@ jobs:
 
       - name: Type check
         run: npx tsc --noEmit
+
+  parcours:
+    name: parcours
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/preparer
+
+      - name: Préparer le navigateur de test et vérifier le banc
+        run: |
+          npm ci --prefix tests/parcours --ignore-scripts
+          node --test tests/parcours/*.test.mjs
+          node node_modules/eslint/bin/eslint.js tests/parcours/*.ts
+          node node_modules/typescript/bin/tsc --noEmit -p tests/parcours/tsconfig.json
+          node tests/parcours/node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
+
+      - name: Récolte sur téléphone simulé, reprise après coupure et FEC sur ordinateur
+        run: node tests/parcours/lancer.mjs rapide
 
   base-neuve:
     name: base-neuve

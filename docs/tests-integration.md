@@ -54,6 +54,9 @@ découvre aussi les fichiers réservés aux autres bases.
 
 ### Vérifier le parcours du champ à la comptabilité
 
+Pour passer par les véritables écrans, vérifier la reprise après coupure et
+télécharger le FEC, suivre [Rejouer une campagne agricole](parcours-navigateur.md).
+
 Avec `TEST_ADMIN_DATABASE_URL` défini pour le serveur PostGIS local jetable,
 lancer `node scripts/tests-integration-dedies.mjs parcours-maraichage`.
 Le scénario crée la parcelle, la planche et la culture par les routes, enregistre

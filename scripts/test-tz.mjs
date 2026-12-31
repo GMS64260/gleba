@@ -18,6 +18,8 @@ const publiques = [
   'src/lib/__tests__/irrigation-recording.test.ts',
   'src/app/api/elevage/animaux/[id]/route.test.ts',
   'src/app/api/elevage/ventes/route.fiabilite.test.ts',
+  'src/app/api/elevage/tournee/route.test.ts',
+  'src/app/maraichage/recoltes/saisie/page.test.ts',
   'src/app/comptabilite/factures/page.test.ts',
 ]
 const privees = [
