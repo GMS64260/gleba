@@ -136,6 +136,12 @@ export default function SaisieRecoltePage() {
   // Un refus du serveur (récolte avant la plantation…) reste affiché sous le
   // formulaire : un toast de quelques secondes passait inaperçu (cmsp5927v).
   const [submitError, setSubmitError] = React.useState<string | null>(null)
+  const boutonEnvoi = React.useRef<HTMLButtonElement>(null)
+  React.useEffect(() => {
+    // L’alerte s’insère au-dessus du bouton. Sans ce recalage, sa partie
+    // droite peut passer sous la pastille de l’assistant lors de la reprise.
+    if (submitError) boutonEnvoi.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" })
+  }, [submitError])
   const [recentRecoltes, setRecentRecoltes] = React.useState<{id: number | null; especeId: string; especeNom?: string; cultureId: number; quantite: number; unite: UniteQuantite}[]>([])
 
   // Recherche et pagination côté serveur. La temporisation regroupe la frappe ;
@@ -698,12 +704,10 @@ export default function SaisieRecoltePage() {
             <p role="alert" className="text-sm text-red-700 dark:text-red-300">{submitError}</p>
           )}
 
-          {/* scroll-mb-28 : un scrollIntoView (agent, clavier mobile) ne doit
-              pas caler le bouton sous les pastilles fixed feedback/IA qui
-              occupent la bande basse du viewport (cmsoazhyy). */}
           <Button
+            ref={boutonEnvoi}
             type="submit"
-            className="w-full h-14 text-lg scroll-mb-28"
+            className="w-full h-14 text-lg scroll-mb-[calc(var(--navigation-basse-h,0px)+5rem)]"
             disabled={isSubmitting || !quantite}
           >
             <Save className="h-5 w-5 mr-2" />

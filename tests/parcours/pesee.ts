@@ -43,6 +43,14 @@ export async function perdreReponse(page: Page) {
   expect(id).toEqual(expect.any(Number))
   expect(cles).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/)])
   await preuve(page, 'coupure')
+  // La pastille d'assistance et la navigation basse ne doivent pas prendre
+  // le toucher destiné au bouton après apparition du message d'erreur.
+  const enregistrer = bouton(page, 'Enregistrer la récolte')
+  await expect.poll(() => enregistrer.evaluate(b => {
+    const { left, right, y, height } = b.getBoundingClientRect()
+    return [left + 20, (left + right) / 2, right - 20].every(x =>
+      b.contains(document.elementFromPoint(x, y + height / 2)))
+  }), { timeout: 5000, message: 'Le bouton de reprise doit rester accessible sur toute sa largeur' }).toBe(true)
   return { id: id!, cles }
 }
 

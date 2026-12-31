@@ -1,4 +1,4 @@
-import { test, expect, ouvrir, iso, radisPrets, requete, preuve } from './ferme'
+import { test, expect, bouton, chemin, ouvrir, iso, radisPrets, requete, preuve } from './ferme'
 import {
   saisie, routeRecolte, remplir, peser, quantite, confirmer, cumul, lots, perdreReponse,
   reprendre, repriseApresRechargement,
@@ -91,4 +91,34 @@ test('téléphone — une correction après réponse perdue doit prévenir avant
   await expect(quantite(page)).toHaveValue('3')
   expect(await lots(db, ferme)).toMatchObject([{ id: premier.id, quantite: 2.5 }])
   await preuve(page, 'correction-refusee')
+})
+
+test('petit téléphone — deux pressions pendant une pesée lente restent un seul envoi', async ({ db, ferme, ecran }) => {
+  const id = await radisPrets(db, ferme)
+  const page = await ecran('telephone')
+  await page.setViewportSize({ width: 360, height: 640 })
+  await ouvrir(page, ferme, saisie)
+  await remplir(page, id, '2,5')
+  const envois: string[] = []
+  page.on('request', r => {
+    if (r.method() === 'POST' && chemin(r) === routeRecolte) envois.push(r.url())
+  })
+  const delai = Promise.withResolvers<void>()
+  await page.route('**/api/recoltes', async requete => {
+    await delai.promise
+    await requete.continue()
+  }, { times: 1 })
+  await requete(page, 'POST', routeRecolte, 201, async () => {
+    try {
+      await peser(page)
+      const boutonEnvoi = bouton(page, 'Enregistrement...')
+      await expect(boutonEnvoi).toBeDisabled()
+      const zone = (await boutonEnvoi.boundingBox())!
+      await page.touchscreen.tap(zone.x + zone.width / 2, zone.y + zone.height / 2)
+      await preuve(page, 'envoi-lent')
+    } finally { delai.resolve() }
+  })
+  await cumul(page, '2,5')
+  expect(envois).toHaveLength(1)
+  expect(await lots(db, ferme)).toMatchObject([{ cultureId: id, quantite: 2.5, statut: 'en_stock' }])
 })
