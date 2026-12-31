@@ -161,6 +161,8 @@ type Client = FicheAChoisir
 
 /** Sorties (ventes, pertes, consommations) chargées au plus, les plus récentes d'abord. */
 const PLAFOND_HISTORIQUE = 1000
+const VENTE_SANS_REPONSE = "La confirmation n’est pas arrivée. Vérifiez le lot avant de recommencer pour éviter une deuxième vente."
+const LECTURE_VENTE_IMPOSSIBLE = "Impossible de vérifier le lot. Réessayez la vérification dès que la connexion revient."
 
 export default function RecoltesPage() {
   const peutEcrire = usePeutEcrire()
@@ -202,6 +204,12 @@ export default function RecoltesPage() {
     creerFacture: false,
   })
   const [venteSubmitting, setVenteSubmitting] = React.useState(false)
+  const [verificationVente, setVerificationVente] = React.useState<string | null>(null)
+  // Une fenêtre peut se fermer avant la fin d'un PATCH. Ne jamais appliquer
+  // sa réponse à la vente suivante, même si plusieurs lots sont à vérifier.
+  const lotsAVerifier = React.useRef(new Set<number>())
+  const venteFermee = React.useRef(false)
+
 
   // Dialog sortie hors vente (perte, consommation personnelle, don)
   const [sortieRecolte, setSortieRecolte] = React.useState<RecolteWithRelations | null>(null)
@@ -371,6 +379,9 @@ export default function RecoltesPage() {
   }
 
   const openVenteDialog = (recolte: RecolteWithRelations) => {
+    if (venteSubmitting) return
+    venteFermee.current = false
+    setVerificationVente(lotsAVerifier.current.has(recolte.id) ? VENTE_SANS_REPONSE : null)
     setSelectedRecolte(recolte)
     setVenteData({
       client: "",
@@ -390,8 +401,45 @@ export default function RecoltesPage() {
     ? refusVenteBloquee(selectedRecolte.blocage, venteData.dateVente) ?? refusVentePeremption(selectedRecolte.datePeremption, venteData.dateVente)
     : null
 
-  const handleVendre = async () => {
+  // Un PATCH de vente peut déjà avoir scindé le lot et émis une facture.
+  // Une lecture du lot initial suffit à décider quoi montrer. Ne jamais
+  // réémettre la vente automatiquement ni la reporter sur le reliquat.
+  const verifierVente = async () => {
     if (!selectedRecolte || venteSubmitting) return
+    setVenteSubmitting(true)
+    try {
+      const reponse = await fetch(`/api/recoltes/${selectedRecolte.id}`, { cache: "no-store" })
+      const lot = reponse.ok ? await reponse.json() : null
+      if (lot?.id !== selectedRecolte.id || !lot.statut) {
+        setVerificationVente(LECTURE_VENTE_IMPOSSIBLE)
+        return
+      }
+      lotsAVerifier.current.delete(selectedRecolte.id)
+      setVerificationVente(null)
+      if (lot.statut === "en_stock" && lot.quantite === selectedRecolte.quantite &&
+          uniteRecolte(lot.unite) === uniteRecolte(selectedRecolte.unite)) {
+        toast({ title: "Lot toujours en stock", description: "Vérifiez votre saisie, puis confirmez la vente si besoin." })
+        return
+      }
+      // Le lot peut aussi avoir été vendu ailleurs. N'attribuer ni la vente
+      // ni sa facture à la tentative dont la réponse s'est perdue.
+      const vendu = lot.statut === "vendu"
+      setShowVenteDialog(false)
+      setSelectedRecolte(null)
+      setActiveTab(vendu ? "vendu" : "stock")
+      toast(vendu
+        ? { title: "Lot déjà vendu", description: "Vérifiez le client et le montant dans l’onglet Vendu." }
+        : { title: "Le lot a changé", description: "Vérifiez le stock avant de reprendre la vente." })
+      void fetchData()
+    } catch {
+      setVerificationVente(LECTURE_VENTE_IMPOSSIBLE)
+    } finally {
+      setVenteSubmitting(false)
+    }
+  }
+
+  const handleVendre = async () => {
+    if (!selectedRecolte || venteSubmitting || verificationVente) return
 
     // Règle projet (famille C) : pas de bouton grisé muet — gardes
     // early-return avec toast au submit. Le serveur exige prix + date +
@@ -452,6 +500,14 @@ export default function RecoltesPage() {
     // 10,67 € pour une vente enregistrée à 10,68 €. Au franc en francs Pacifique.
     const prixTotal = arrondiDevise(prixKg * quantite, devise)
 
+    const signalerVenteIncertaine = () => {
+      lotsAVerifier.current.add(selectedRecolte.id)
+      setVerificationVente(VENTE_SANS_REPONSE)
+      if (venteFermee.current) {
+        toast({ title: "Vente à vérifier", description: VENTE_SANS_REPONSE })
+        void fetchData()
+      }
+    }
     setVenteSubmitting(true)
     try {
       const res = await fetch(`/api/recoltes/${selectedRecolte.id}`, {
@@ -481,6 +537,8 @@ export default function RecoltesPage() {
         // Une vente partielle scinde la récolte (reliquat en stock) → on
         // recharge la liste plutôt que de patcher la ligne localement.
         fetchData()
+      } else if (res.status >= 500 || res.status === 408) {
+        signalerVenteIncertaine()
       } else {
         const payload = await res.json().catch(() => null)
         toast({
@@ -490,7 +548,7 @@ export default function RecoltesPage() {
         })
       }
     } catch {
-      toast({ title: "Erreur", variant: "destructive" })
+      signalerVenteIncertaine()
     } finally {
       setVenteSubmitting(false)
     }
@@ -877,7 +935,7 @@ export default function RecoltesPage() {
                                   quantite={r.quantite}
                                   nom={`${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`}
                                 />
-                                <Button variant="outline" size="sm" disabled={r.stockDisponibleCommercial != null} onClick={() => openVenteDialog(r)}>
+                                <Button variant="outline" size="sm" disabled={r.stockDisponibleCommercial != null || venteSubmitting || isLoading} onClick={() => openVenteDialog(r)}>
                                   <Euro className="h-4 w-4 mr-1" />
                                   Vendre
                                 </Button>
@@ -1114,7 +1172,11 @@ export default function RecoltesPage() {
         </Dialog>
 
         {/* Dialog Vente */}
-        <Dialog open={showVenteDialog} onOpenChange={setShowVenteDialog}>
+        <Dialog open={showVenteDialog} onOpenChange={(ouvert) => {
+          venteFermee.current = !ouvert
+          if (!ouvert && verificationVente) void fetchData()
+          setShowVenteDialog(ouvert)
+        }}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Vendre cette récolte</DialogTitle>
@@ -1203,12 +1265,19 @@ export default function RecoltesPage() {
                     Créer une facture automatiquement
                   </label>
                 </div>
+                {verificationVente && (
+                  <p role="alert" className="text-sm text-amber-900 dark:text-amber-200">
+                    <strong>Vente à vérifier.</strong> {verificationVente}
+                  </p>
+                )}
                 <Button
-                  onClick={handleVendre}
-                  className="w-full bg-green-600 hover:bg-green-700"
+                  onClick={verificationVente ? verifierVente : handleVendre}
+                  className="w-full min-h-11"
                   disabled={venteSubmitting}
                 >
-                  {venteSubmitting ? "Enregistrement…" : "Confirmer la vente"}
+                  {verificationVente
+                    ? venteSubmitting ? "Vérification…" : "Vérifier le lot"
+                    : venteSubmitting ? "Enregistrement…" : "Confirmer la vente"}
                 </Button>
               </div>
             )}
