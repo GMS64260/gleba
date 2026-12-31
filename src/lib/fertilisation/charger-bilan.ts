@@ -5,14 +5,16 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client"
 import { nomEspece } from "@/lib/especes/affichage"
+import { anneeCivile } from "@/lib/jour-civil"
 import { surfaceRetenue } from "@/lib/planches/surface"
-import { surfaceOccupeeCulture } from "@/lib/recolte/prevision-culture"
 import {
   bilanDePlanche, campagneDeLApport, culturesDeLaCampagne, cumulerBilans, FAMILLE_LEGUMINEUSES,
   type ApportDeCampagne, type BilanElement, type BilanPlanche, type CultureDuBilan,
 } from "./bilan"
 import { chargerApports } from "./charger-apports"
 import type { Element } from "./quantites"
+import { TYPE_SANS_FUMURE } from "./reperes-especes"
+import { sejoursDeLaPlanche, surfaceEnCampagne, type Sejour } from "./sejours"
 
 type Db = Prisma.TransactionClient | PrismaClient
 
@@ -24,7 +26,15 @@ export interface BilanPlancheNomme extends BilanPlanche {
   /** Surface de la planche, en m² ; `null` si elle n'est pas connue. */
   surfaceM2: number | null
   /** Les `CAMPAGNES_DU_CUMUL` dernières campagnes, celle-ci comprise. */
-  cumul: { campagnes: number[]; elements: Record<Element, BilanElement> }
+  cumul: {
+    campagnes: number[]
+    elements: Record<Element, BilanElement>
+    /**
+     * Campagnes cultivées où la ferme n'a noté aucune fertilisation, sur aucune
+     * planche : ce qui manque au cumul a pu être épandu sans être noté.
+     */
+    campagnesSansNote: number[]
+  }
 }
 
 export interface BilanFerme {
@@ -33,13 +43,15 @@ export interface BilanFerme {
   planches: BilanPlancheNomme[]
 }
 
-type CultureLue = Omit<CultureDuBilan, "surfaceM2"> & { longueur: number | null }
-
 interface PlancheLue {
   planche: { id: string; nom: string; largeur: number | null; longueur: number | null; surface: number | null }
-  /** Cultures de la planche, toutes années confondues ; leur surface dépend de la campagne lue. */
-  cultures: CultureLue[]
+  /** Fiches de la planche, toutes années confondues ; leur surface dépend de la campagne lue. */
+  cultures: CultureDuBilan[]
+  /** Leurs séjours, lus une fois : campagnes comptées, jours sur la planche. */
+  sejours: Map<number, Sejour>
   recus: ApportDeCampagne[]
+  /** Années civiles où la ferme a noté au moins une fertilisation, planche ou pas. */
+  anneesNotees: ReadonlySet<number>
 }
 
 const campagnesDuCumul = (annee: number) => Array.from({ length: CAMPAGNES_DU_CUMUL }, (_, i) => annee - CAMPAGNES_DU_CUMUL + 1 + i)
@@ -57,72 +69,78 @@ async function lirePlanches(db: Db, userId: string, plancheIds: readonly string[
     db.culture.findMany({
       where: { userId, plancheId: { in: ids } },
       select: {
-        id: true, plancheId: true, longueur: true, annee: true, especeId: true, updatedAt: true,
-        dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true, terminee: true,
-        espece: { select: { nom: true, vivace: true, familleId: true, besoinNKgHa: true, besoinP2o5KgHa: true, besoinK2oKgHa: true, besoinRendementRef: true } },
+        id: true, plancheId: true, longueur: true, annee: true, especeId: true, varieteId: true,
+        dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true,
+        terminee: true, termineeLe: true, semisFait: true, plantationFaite: true, recolteFaite: true,
+        _count: { select: { recoltes: true } },
+        espece: { select: { nom: true, type: true, vivace: true, familleId: true, besoinNKgHa: true, besoinP2o5KgHa: true, besoinK2oKgHa: true, besoinRendementRef: true } },
       },
     }),
-    // Deux ans de plus en arrière : un apport peut précéder d'un an la culture qu'il prépare, et
-    // cette culture porter l'année suivant sa plantation (l'ail d'octobre).
-    chargerApports(db, userId, { depuisAnnee: depuis - 2, plancheIds: ids }),
+    // Toute la ferme, pas seulement ces planches : c'est ce qui dit si elle notait ses fertilisations une
+    // année donnée. Deux ans de plus en arrière : un apport peut précéder d'un an la culture qu'il prépare,
+    // et cette culture porter l'année suivant sa plantation (l'ail d'octobre).
+    chargerApports(db, userId, { depuisAnnee: depuis - 2 }),
   ])
+  const anneesNotees = new Set(apports.flatMap((a) => anneeCivile(a.date) ?? []))
   const parPlanche = new Map<string, typeof lignes>()
   for (const c of lignes) if (c.plancheId) parPlanche.set(c.plancheId, [...(parPlanche.get(c.plancheId) ?? []), c])
   const recusParPlanche = new Map<string, typeof apports>()
   for (const a of apports) if (a.plancheId) recusParPlanche.set(a.plancheId, [...(recusParPlanche.get(a.plancheId) ?? []), a])
 
   return planches.map((planche) => {
-    const cultures: CultureLue[] = (parPlanche.get(planche.id) ?? []).map((c) => {
+    const cultures: CultureDuBilan[] = (parPlanche.get(planche.id) ?? []).map((c) => {
       const { besoinNKgHa: n, besoinP2o5KgHa: p2o5, besoinK2oKgHa: k2o, besoinRendementRef: rendementRef } = c.espece
       return {
         id: c.id,
         plancheId: planche.id,
         annee: c.annee,
+        especeId: c.especeId,
+        varieteId: c.varieteId,
         longueur: c.longueur,
         especeNom: nomEspece({ id: c.especeId, nom: c.espece.nom }),
+        surfaceM2: null,
         reperes: n === null && p2o5 === null && k2o === null ? null : { n, p2o5, k2o, rendementRef },
         fixeAzote: c.espece.familleId === FAMILLE_LEGUMINEUSES,
+        couvert: c.espece.type === TYPE_SANS_FUMURE,
         dateSemis: c.dateSemis, datePlantation: c.datePlantation, dateRecolte: c.dateRecolte, finRecolte: c.finRecolte,
         terminee: c.terminee,
         espece: { vivace: c.espece.vivace },
-        // Clore une fiche n'écrit aucune date : sa dernière écriture est le jour où la vivace a quitté la planche.
-        closeLe: c.espece.vivace && c.terminee && c.terminee !== "v" ? c.updatedAt : null,
+        etapeFaite: c.semisFait || c.plantationFaite || c.recolteFaite || c._count.recoltes > 0,
+        closeLe: c.termineeLe,
       }
     })
-    const pourLaCampagne = cultures.map((c) => ({ ...c, surfaceM2: null }))
+    const sejours = sejoursDeLaPlanche(cultures)
     const recus: ApportDeCampagne[] = (recusParPlanche.get(planche.id) ?? [])
-      .map((a) => ({ plancheId: planche.id, annee: campagneDeLApport(a, pourLaCampagne), n: a.nDisponible, p2o5: a.p2o5, k2o: a.k2o }))
-    return { planche, cultures, recus }
+      .map((a) => ({ plancheId: planche.id, annee: campagneDeLApport(a, cultures, sejours), n: a.nDisponible, p2o5: a.p2o5, k2o: a.k2o }))
+    return { planche, cultures, sejours, recus, anneesNotees }
   })
 }
 
 /**
- * Cultures d'une campagne avec la surface qu'elles y occupent : la part de la
- * planche, en moyenne sur leur cycle (une vivace, sur l'année lue). Le « moment
- * le plus chargé » d'une prévision divisait par deux le besoin d'une tomate
- * pour trois semaines de radis intercalés, ou celui d'un fraisier pour une
- * laitue d'une autre année. Une ligne « non significative » n'occupe rien.
+ * Cultures d'une campagne, avec la surface qu'elles y occupent (`surfaceEnCampagne`),
+ * dans l'ordre où elles arrivent sur la planche : la base ne promet aucun ordre.
  */
-function culturesDeLAnnee({ planche, cultures }: PlancheLue, annee: number): CultureDuBilan[] {
-  const occupants = cultures.filter((c) => c.terminee !== "NS")
-  const periode = { debut: new Date(Date.UTC(annee, 0, 1)), fin: new Date(Date.UTC(annee, 11, 31, 23, 59, 59)) }
-  return culturesDeLaCampagne(occupants.map((c) => ({ ...c, surfaceM2: null })), annee).map((c) => {
-    const lue = occupants.find((o) => o.id === c.id)!
-    const surface = surfaceOccupeeCulture({ ...lue, planche }, occupants, periode)
-    // Une planche sans dimensions donne 0 : surface inconnue, pas besoin nul.
-    return { ...lue, surfaceM2: surface > 0 ? surface : null }
-  })
+function culturesDeLAnnee({ planche, cultures, sejours }: PlancheLue, annee: number): CultureDuBilan[] {
+  const arrivee = (c: CultureDuBilan) => sejours.get(c.id)?.debut ?? Infinity
+  return culturesDeLaCampagne(cultures, annee, sejours)
+    .sort((a, b) => arrivee(a) - arrivee(b) || a.id - b.id)
+    .map((c) => ({ ...c, surfaceM2: surfaceEnCampagne(c, cultures, sejours, planche, annee) }))
 }
 
 function bilanNomme(lue: PlancheLue, annee: number): BilanPlancheNomme {
-  const { planche, recus } = lue
+  const { planche, recus, anneesNotees } = lue
   const campagnes = campagnesDuCumul(annee)
   const parCampagne = campagnes.map((campagne) => bilanDePlanche(planche.id, campagne, culturesDeLAnnee(lue, campagne), recus))
   return {
     ...parCampagne[parCampagne.length - 1],
     plancheNom: planche.nom,
     surfaceM2: surfaceRetenue(planche.largeur, planche.longueur, planche.surface) ?? null,
-    cumul: { campagnes, elements: cumulerBilans(parCampagne) },
+    cumul: {
+      campagnes,
+      elements: cumulerBilans(parCampagne),
+      campagnesSansNote: campagnes.filter((campagne, rang) =>
+        parCampagne[rang].cultures.length > 0 && parCampagne[rang].apports === 0 && !anneesNotees.has(campagne)),
+    },
   }
 }
 

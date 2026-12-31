@@ -60,14 +60,17 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
       : history.cultures.filter((c) => c.annee === selectedYear)
 
   // Bilan de fumure de l'année choisie ; sans filtre, celui de la campagne en cours, sinon de la
-  // dernière campagne commencée : une culture prévue dans deux ans n'a encore rien reçu.
+  // dernière campagne commencée, sinon de la prochaine prévue : une culture prévue dans trois ans
+  // n'a encore rien reçu, et ne doit pas masquer celle de l'an prochain.
   const bilansUtiles = (history.bilans ?? []).filter((b) => b.cultures.length > 0 || b.apports > 0)
   const anneeCourante = new Date().getFullYear()
+  const parAnnee = [...bilansUtiles].sort((a, b) => b.annee - a.annee)
   const bilan = selectedYear === 'all'
-    ? bilansUtiles.find((b) => b.annee === anneeCourante)
-      ?? [...bilansUtiles].sort((a, b) => b.annee - a.annee).find((b) => b.annee < anneeCourante)
-      ?? bilansUtiles[0] ?? null
+    ? parAnnee.find((b) => b.annee === anneeCourante)
+      ?? parAnnee.find((b) => b.annee < anneeCourante)
+      ?? parAnnee[parAnnee.length - 1] ?? null
     : bilansUtiles.find((b) => b.annee === selectedYear) ?? null
+  const situation = !bilan ? '' : bilan.annee === anneeCourante ? 'Campagne en cours.' : bilan.annee < anneeCourante ? 'Dernière campagne connue.' : 'Prochaine campagne prévue.'
 
   const filteredFertilisations =
     selectedYear === 'all'
@@ -129,7 +132,11 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
       <div>
         <h3 className="mb-3 text-lg font-semibold text-slate-900">Cultures</h3>
         {years.length === 0 ? (
-          <p className="text-sm text-slate-500">Aucune culture enregistrée</p>
+          <p className="text-sm text-slate-500">
+            {selectedYear !== 'all' && bilan && bilan.cultures.length > 0
+              ? `Aucune fiche de culture créée pour ${selectedYear} : les plantes restées en place figurent dans le bilan ci-dessous.`
+              : 'Aucune culture enregistrée'}
+          </p>
         ) : (
           <div className="space-y-6">
             {years.map((year) => (
@@ -156,7 +163,7 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
           <h3 className="mb-1 text-lg font-semibold text-slate-900">Besoins et apports de la campagne {bilan.annee}</h3>
           {selectedYear === 'all' && (
             <p className="mb-3 text-xs text-slate-600">
-              {bilan.annee === anneeCourante ? 'Campagne en cours.' : 'Dernière campagne connue.'} Choisissez une année pour voir son bilan.
+              {situation} Choisissez une année pour voir son bilan.
             </p>
           )}
           <div className="mt-2 rounded-lg border border-slate-200 bg-white p-4">

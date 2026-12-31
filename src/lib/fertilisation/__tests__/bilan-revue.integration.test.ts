@@ -38,7 +38,7 @@ describe.skipIf(!active)('bilan de fumure : défauts de la contre-revue, Postgre
   let compost = ''
   const planche = async (nom: string, longueur = 100, userId = ferme) => (await prisma.planche.create({ data: { userId, nom: `${nom} ${m}`, largeur: 1, longueur, surface: longueur } })).id
   const culture = (especeId: string, plancheId: string, annee: number | null, debut: string | null, fin: string | null, extra: Record<string, unknown> = {}) =>
-    prisma.culture.create({ data: { userId: ferme, especeId, plancheId, annee, datePlantation: debut ? jour(debut) : null, dateRecolte: fin ? jour(fin) : null, finRecolte: fin ? jour(fin) : null, ...extra } as never })
+    prisma.culture.create({ data: { userId: ferme, especeId, plancheId, annee, datePlantation: debut ? jour(debut) : null, dateRecolte: fin ? jour(fin) : null, finRecolte: fin ? jour(fin) : null, plantationFaite: true, ...extra } as never })
   const epandre = (plancheId: string, date: string, kg: number, extra: Record<string, unknown> = {}) =>
     prisma.intervention.create({ data: { userId: ferme, type: 'fertilisation', fait: true, date: jour(date), plancheId, fertilisantId: compost, intrantQuantite: kg, intrantUnite: 'kg', ...extra } as never })
   /** Conseil d'AVANT le lot : la même fonction, sans le bilan. */
@@ -132,12 +132,17 @@ describe.skipIf(!active)('bilan de fumure : défauts de la contre-revue, Postgre
     expect(parFerme).toBeCloseTo(parHistorique, 6)
   })
 
-  it('historique : une vivace de 2023 sans autre ligne montre la campagne en cours, et un plan 2028 ne masque pas 2026', async () => {
+  it('historique : une vivace de 2023 sans autre fiche se lit chaque année jusqu’à la campagne en cours, et un plan 2028 n’y ajoute que 2028', async () => {
     session.userId = ferme
-    const annees = async (p: string) => (await (await lireHistorique(new NextRequest(`http://localhost/api/planches/${p}/history`), { params: Promise.resolve({ id: p }) })).json()).yearsAvailable
+    const lu = async (p: string) => (await lireHistorique(new NextRequest(`http://localhost/api/planches/${p}/history`), { params: Promise.resolve({ id: p }) })).json()
     const a = await planche('I8a'); await culture(e.Fraisier, a, 2023, '2023-04-01', '2023-06-15')
     const b = await planche('I8b'); await culture(e.Tomate, b, 2026, '2026-05-10', '2026-09-30'); await culture(e.Tomate, b, 2028, '2028-05-10', '2028-09-30')
-    expect(await annees(a)).toContain(2026)
+    expect((await lu(a)).yearsAvailable).toEqual([2026, 2025, 2024, 2023])
+    // Le plan de 2028 est proposé, 2027 (ni culture ni apport) ne l'est pas ; chaque année proposée a son bilan.
+    // Quelle campagne l'écran montre par défaut se vérifie dans PlancheHistory.test.ts.
+    const avecPlan = await lu(b)
+    expect(avecPlan.yearsAvailable).toEqual([2028, 2026])
+    expect(avecPlan.bilans.map((x: { annee: number; cultures: unknown[] }) => [x.annee, x.cultures.length])).toEqual([[2028, 1], [2026, 1]])
   })
 
   it('étanchéité : culture, apport et planche d’une autre ferme n’entrent pas dans le bilan', async () => {

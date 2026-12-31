@@ -110,7 +110,7 @@ export async function conseilRotationPlanche(
   const derniereCampagne = Math.min(targetYear - 1, new Date().getFullYear())
   const [bilan] = await chargerBilansDePlanche(prisma, userId, planche.id, [derniereCampagne])
   const etatsDuBilan = bilan
-    ? { n: null, p2o5: etatDuSol(bilan.cumul.elements.p2o5), k2o: etatDuSol(bilan.cumul.elements.k2o) }
+    ? { n: null, p2o5: etatDuSol(bilan.cumul.elements.p2o5, bilan.cumul.campagnesSansNote.length), k2o: etatDuSol(bilan.cumul.elements.k2o, bilan.cumul.campagnesSansNote.length) }
     : undefined
 
   const advice = calculateRotationAdvice({

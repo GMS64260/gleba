@@ -84,17 +84,16 @@ describe.skipIf(!active)('sauvegarde d’une fertilisation reliée au catalogue,
     const userId = await membre()
     const fraisier = await prisma.espece.create({ data: { userId, nom: `Fraisier fictif ${randomUUID()}`, vivace: true, besoinNKgHa: 80, besoinP2o5KgHa: 40, besoinK2oKgHa: 130, besoinRendementRef: 1 } })
     const planche = await prisma.planche.create({ data: { userId, nom: 'Sud 1', largeur: 1, longueur: 10 } })
-    const culture = await prisma.culture.create({
-      data: { userId, especeId: fraisier.id, plancheId: planche.id, annee: 2023, datePlantation: new Date('2023-04-01T00:00:00.000Z'), terminee: 'x' },
+    // Plantée en 2023, arrachée à l'automne 2024.
+    await prisma.culture.create({
+      data: { userId, especeId: fraisier.id, plancheId: planche.id, annee: 2023, datePlantation: new Date('2023-04-01T00:00:00.000Z'), plantationFaite: true, terminee: 'x', termineeLe: new Date('2024-10-01T08:00:00.000Z') },
     })
-    // Arrachée à l'automne 2024 : clore n'écrit aucune date, la dernière écriture de la fiche en tient lieu.
-    await prisma.$executeRaw`UPDATE cultures SET updated_at = '2024-10-01T08:00:00Z' WHERE id = ${culture.id}`
     const fichier: ExportResult = JSON.parse(JSON.stringify(await exportAccount(userId)))
     const cible = await membre()
     await importAccount(cible, fichier)
 
-    const reprise = await prisma.culture.findFirstOrThrow({ where: { userId: cible }, select: { updatedAt: true, terminee: true } })
-    expect(reprise).toMatchObject({ terminee: 'x', updatedAt: new Date('2024-10-01T08:00:00.000Z') })
+    const reprise = await prisma.culture.findFirstOrThrow({ where: { userId: cible }, select: { termineeLe: true, terminee: true } })
+    expect(reprise).toMatchObject({ terminee: 'x', termineeLe: new Date('2024-10-01T08:00:00.000Z') })
     const annees = await Promise.all([2024, 2025, 2026].map(async (annee) => (await chargerBilan(prisma, cible, annee)).planches.flatMap((p) => p.cultures).length))
     // En place en 2024, partie ensuite : sans la date, la restauration la faisait compter jusqu'à aujourd'hui.
     expect(annees).toEqual([1, 0, 0])

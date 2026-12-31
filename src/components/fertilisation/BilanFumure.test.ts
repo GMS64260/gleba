@@ -20,7 +20,7 @@ const bilan = (extra: Partial<BilanPlancheNomme> = {}): BilanPlancheNomme => ({
     { id: 3, especeNom: "Crosne", surfaceM2: 12, rendementRef: null, fixeAzote: false, besoin: { n: null, p2o5: null, k2o: null } },
   ],
   elements: { n: ligne(), p2o5: ligne({ besoin: 1, apport: 1.05, ecart: 0.05 }), k2o: ligne({ besoinInconnu: true, besoin: 0, ecart: null }) },
-  cumul: { campagnes: [2024, 2025, 2026], elements: { n: ligne(), p2o5: ligne({ besoin: 3, apport: 6, ecart: 3 }), k2o: ligne({ besoin: 9, apport: 2, ecart: -7 }) } },
+  cumul: { campagnes: [2024, 2025, 2026], campagnesSansNote: [], elements: { n: ligne(), p2o5: ligne({ besoin: 3, apport: 6, ecart: 3 }), k2o: ligne({ besoin: 9, apport: 2, ecart: -7 }) } },
   ...extra,
 })
 
@@ -78,6 +78,13 @@ describe("bilan affiché", () => {
     expect(html).toContain("K₂O, il manque 7 kg")
   })
 
+  it("dit quand le cumul couvre des campagnes où la ferme ne notait aucune fertilisation", () => {
+    const debutante = bilan({ cumul: { ...bilan().cumul, campagnesSansNote: [2024, 2025] } })
+    const html = propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: debutante })))
+    expect(html).toContain("Aucune fertilisation notée en 2024 ni 2025 : ce cumul ne compte que ce qui a été noté.")
+    expect(propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: bilan() })))).not.toContain("Aucune fertilisation notée")
+  })
+
   it("dit qu'une planche sans dimensions ne permet pas de calculer le besoin", () => {
     const sansSurface = bilan({ surfaceM2: null, cultures: [{ id: 1, especeNom: "Tomate", surfaceM2: null, rendementRef: 5, fixeAzote: false, besoin: { n: null, p2o5: null, k2o: null } }] })
     expect(propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: sansSurface })))).toContain("surface inconnue, besoin non calculé")
@@ -99,6 +106,8 @@ describe("bilan affiché", () => {
     expect(html).toContain("azote disponible")
     // La règle de campagne est dite : sans elle, les kilos du bilan et ceux du tableau de l'année semblent se contredire.
     expect(html).toContain("la fumure d’automne sert la culture du printemps")
+    // Et la convention qui surprend : l'ail planté en octobre est de la campagne de sa plantation.
+    expect(html).toContain("Une culture d’hiver porte l’année de sa plantation")
   })
 })
 

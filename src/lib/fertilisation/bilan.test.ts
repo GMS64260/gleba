@@ -8,6 +8,7 @@ const jour = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 const TOMATE = { n: 110, p2o5: 30, k2o: 160, rendementRef: 5 }
 const culture = (extra: Partial<CultureDuBilan> = {}): CultureDuBilan => ({
   id: 1, plancheId: "p1", annee: 2026, especeNom: "Tomate", surfaceM2: 100, reperes: TOMATE, fixeAzote: false,
+  especeId: "tomate", varieteId: null, longueur: null, etapeFaite: true, closeLe: null, couvert: false,
   dateSemis: null, datePlantation: jour("2026-05-10"), dateRecolte: jour("2026-07-15"), finRecolte: jour("2026-09-30"), terminee: null,
   espece: { vivace: false }, ...extra,
 })
@@ -51,12 +52,12 @@ describe("campagne d'une culture", () => {
   })
 
   it("retient les cultures de l'année, les vivaces encore en place, et écarte les lignes « non significatives »", () => {
-    const fraisier = culture({ id: 2, annee: 2023, especeNom: "Fraisier", datePlantation: jour("2023-04-01"), dateRecolte: jour("2023-06-01"), finRecolte: null, espece: { vivace: true } })
+    const fraisier = culture({ id: 2, annee: 2023, especeId: "fraisier", especeNom: "Fraisier", datePlantation: jour("2023-04-01"), dateRecolte: jour("2023-06-01"), finRecolte: null, espece: { vivace: true } })
     // Arrachée à l'automne 2024 : elle a compté jusque-là, plus après.
-    const arrache = culture({ id: 3, annee: 2023, datePlantation: jour("2023-04-01"), espece: { vivace: true }, terminee: "x", closeLe: jour("2024-10-01") })
+    const arrache = culture({ id: 3, annee: 2023, especeId: "rhubarbe", datePlantation: jour("2023-04-01"), espece: { vivace: true }, terminee: "x", closeLe: jour("2024-10-01") })
     const ancienne = culture({ id: 4, annee: 2025 })
     const ecartee = culture({ id: 5, terminee: "NS" })
-    const future = culture({ id: 6, annee: 2027, espece: { vivace: true }, datePlantation: jour("2027-03-01") })
+    const future = culture({ id: 6, annee: 2027, especeId: "asperge", espece: { vivace: true }, datePlantation: jour("2027-03-01") })
     expect(culturesDeLaCampagne([culture(), fraisier, arrache, ancienne, ecartee, future], 2026).map((c) => c.id)).toEqual([1, 2])
     // Clore une vivace ne réécrit pas les années où elle était là.
     expect(culturesDeLaCampagne([fraisier, arrache], 2024).map((c) => c.id)).toEqual([2, 3])
@@ -176,8 +177,8 @@ describe("cumul de plusieurs campagnes", () => {
     expect(cumul.k2o.besoin).toBeCloseTo(4.8, 10)
     expect(cumul.k2o.apport).toBeCloseTo(3, 10)
     expect(cumul.k2o).toMatchObject({ besoinPartiel: false, apportPartiel: true })
-    expect(etatDuSol(cumul.k2o)).toBeNull()
-    expect(etatDuSol(cumulerBilans([b2024, b2026]).k2o)).toBe("normal")
+    expect(etatDuSol(cumul.k2o, 0)).toBeNull()
+    expect(etatDuSol(cumulerBilans([b2024, b2026]).k2o, 0)).toBe("normal")
   })
 
   it("une campagne sans repère rend le cumul partiel, sans effacer les autres", () => {
@@ -194,25 +195,25 @@ describe("cumul de plusieurs campagnes", () => {
     expect(cumul.k2o).toMatchObject({ besoinPartiel: false, besoinInconnu: false, sansCulture: false })
     expect(cumul.k2o.besoin).toBeCloseTo(1.6, 10)
     expect(cumul.k2o.apport).toBeCloseTo(3, 10)
-    expect(etatDuSol(cumul.k2o)).toBe("enriched")
+    expect(etatDuSol(cumul.k2o, 0)).toBe("enriched")
     // Aucune culture sur toute la période : pas d'état du sol à en tirer.
     expect(cumulerBilans([nue]).k2o).toMatchObject({ sansCulture: true, ecart: null })
-    expect(etatDuSol(cumulerBilans([nue]).k2o)).toBeNull()
+    expect(etatDuSol(cumulerBilans([nue]).k2o, 0)).toBeNull()
   })
 })
 
 describe("état du sol lu sur le bilan", () => {
   it("s'appauvrit sous la moitié des besoins, s'enrichit au-delà d'une fois et demie", () => {
-    expect(etatDuSol(ligne({ besoin: 2, apport: 0.9 }))).toBe("depleted")
-    expect(etatDuSol(ligne({ besoin: 2, apport: 1 }))).toBe("normal")
-    expect(etatDuSol(ligne({ besoin: 2, apport: 3 }))).toBe("normal")
-    expect(etatDuSol(ligne({ besoin: 2, apport: 3.1 }))).toBe("enriched")
+    expect(etatDuSol(ligne({ besoin: 2, apport: 0.9 }), 0)).toBe("depleted")
+    expect(etatDuSol(ligne({ besoin: 2, apport: 1 }), 0)).toBe("normal")
+    expect(etatDuSol(ligne({ besoin: 2, apport: 3 }), 0)).toBe("normal")
+    expect(etatDuSol(ligne({ besoin: 2, apport: 3.1 }), 0)).toBe("enriched")
   })
 
   it("ne dit rien quand le cumul n'est pas sûr : l'ancienne estimation reste", () => {
-    expect(etatDuSol(ligne({ besoinPartiel: true }))).toBeNull()
-    expect(etatDuSol(ligne({ apportPartiel: true }))).toBeNull()
-    expect(etatDuSol(ligne({ besoinInconnu: true, ecart: null }))).toBeNull()
-    expect(etatDuSol(ligne({ besoin: 0, apport: 1 }))).toBeNull()
+    expect(etatDuSol(ligne({ besoinPartiel: true }), 0)).toBeNull()
+    expect(etatDuSol(ligne({ apportPartiel: true }), 0)).toBeNull()
+    expect(etatDuSol(ligne({ besoinInconnu: true, ecart: null }), 0)).toBeNull()
+    expect(etatDuSol(ligne({ besoin: 0, apport: 1 }), 0)).toBeNull()
   })
 })

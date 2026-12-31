@@ -1519,6 +1519,10 @@ model Culture {
   plantationFaite Boolean @default(false) @map("plantation_faite")
   recolteFaite    Boolean @default(false) @map("recolte_faite")
   terminee        String? @map("terminee") // NULL, 'x' (terminée), 'v' (vivace continue), 'NS' (non significative)
+  /// Jour où la fiche a été close, ou sa marque changée ; vide tant qu'elle est ouverte. Posée par un
+  /// déclencheur de la base (`cultures_dater_cloture`), jamais par le code : modifier une note ne la déplace pas.
+  /// Le bilan de fumure y lit la dernière année d'une vivace arrachée.
+  termineeLe      DateTime? @map("terminee_le")
 
   // Quantités
   quantite   Float? @map("quantite") // Surface ou nb plants

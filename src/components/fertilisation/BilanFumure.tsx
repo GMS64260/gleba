@@ -25,10 +25,12 @@ export function PrudenceBilan({ className = "" }: { className?: string }) {
   return (
     <p className={`max-w-prose text-xs text-slate-600 ${className}`}>
       Repères moyens pour un sol normalement pourvu : des ordres de grandeur, pas une dose à épandre. Le bilan ne lit ni
-      analyse de sol, ni reliquat, ni engrais vert. Un apport compte pour la campagne de la culture qu’il sert : celle
-      en place ce jour-là, sinon la suivante (la fumure d’automne sert la culture du printemps). L’azote est compté en
-      azote disponible l’année de l’apport ; le phosphore et la potasse se jugent sur plusieurs campagnes. Il ne
-      remplace ni un plan de fumure, ni le cahier d’enregistrement d’une zone vulnérable.
+      analyse de sol, ni reliquat, ni engrais vert. Un apport compte pour la campagne de la culture en place ce
+      jour-là ; sur une planche nue ou sur un couvert, pour celle de la culture suivante (la fumure d’automne sert la
+      culture du printemps). Une culture d’hiver porte l’année de sa plantation, et ses apports du printemps avec
+      elle. Une vivace compte chaque année, jusqu’à sa clôture. L’azote est compté en azote disponible l’année de
+      l’apport ; le phosphore et la potasse se jugent sur plusieurs campagnes. Il ne remplace ni un plan de fumure,
+      ni le cahier d’enregistrement d’une zone vulnérable.
     </p>
   )
 }
@@ -87,7 +89,7 @@ export function BesoinsDesCultures({ cultures }: { cultures: readonly BesoinCult
 
 /** Phosphore et potasse sur la rotation : « Sur 3 campagnes (2024 à 2026) ». */
 export function CumulFumure({ bilan }: { bilan: BilanPlancheNomme }) {
-  const { campagnes, elements } = bilan.cumul
+  const { campagnes, elements, campagnesSansNote } = bilan.cumul
   const lignes = (["p2o5", "k2o"] as const).map((e) => ({ e, lecture: lectureBilan(elements[e]) }))
   if (lignes.every(({ lecture }) => lecture.etat === "inconnu")) return null
   return (
@@ -100,9 +102,18 @@ export function CumulFumure({ bilan }: { bilan: BilanPlancheNomme }) {
         </span>
       ))}
       .
+      {campagnesSansNote.length > 0 && (
+        <>
+          {" "}Aucune fertilisation notée en {enumerer(campagnesSansNote)} : ce cumul ne compte que ce qui a été noté.
+        </>
+      )}
     </p>
   )
 }
+
+/** « 2024 », « 2024 ni 2025 », « 2023, 2024 ni 2025 ». */
+const enumerer = (annees: readonly number[]) =>
+  annees.length > 1 ? `${annees.slice(0, -1).join(", ")} ni ${annees[annees.length - 1]}` : String(annees[0])
 
 /** Bilan de la campagne pour toute la ferme : une planche par bloc, lisible au téléphone comme à l'ordinateur. */
 export function BilanFerme({ planches, annee }: { planches: readonly BilanPlancheNomme[]; annee: number }) {

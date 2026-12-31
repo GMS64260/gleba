@@ -159,6 +159,7 @@ Instance de culture (semis → récolte).
 - **PK** : `id` (autoincrement)
 - **FK** : userId, especeId, varieteId, itpId, plancheId
 - **Champs** : annee, dateSemis/Plantation/Recolte, semisFait/plantationFaite/recolteFaite, terminee, nbRangs, longueur, espacement, aIrriguer, derniereIrrigation
+- **Clôture** : termineeLe, instant où la fiche a été close ou sa marque changée ; vide tant qu'elle est ouverte. Tenue par le déclencheur `cultures_dater_cloture` de la base, jamais par le code (une note corrigée ne la déplace pas ; une fiche importée garde la date du fichier). Le bilan de fumure y lit la dernière année d'une vivace arrachée
 - **Index** : [userId, annee], [aIrriguer]
 - **Relations** : recoltes[], irrigationsPlanifiees[]
 

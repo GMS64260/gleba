@@ -310,7 +310,8 @@ export async function seedMaraichage(ctx: Contexte) {
     }
     // Terminée quand la fenêtre de récolte est close (la veille au plus tard).
     if (c.finRecolte && c.finRecolte.getTime() < AUJ.getTime()) {
-      await prisma.culture.update({ where: { id: culture.id }, data: { terminee: "x", recolteFaite: true } })
+      // La base date une clôture de l'instant de l'écriture : ici, elle a eu lieu à la fin de la récolte.
+      await prisma.culture.update({ where: { id: culture.id }, data: { terminee: "x", recolteFaite: true, termineeLe: c.finRecolte } })
     }
   }
 

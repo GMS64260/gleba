@@ -15,6 +15,7 @@ const propre = (t: string) => t.replace(/[\u00a0\u202f]/g, " ")
 const TOMATE = { n: 110, p2o5: 30, k2o: 160, rendementRef: 5 }
 const culture = (extra: Partial<CultureDuBilan> = {}): CultureDuBilan => ({
   id: 1, plancheId: "p1", annee: 2027, especeNom: "Tomate", surfaceM2: 100, reperes: TOMATE, fixeAzote: false,
+  especeId: "tomate", varieteId: null, longueur: null, etapeFaite: true, closeLe: null, couvert: false,
   dateSemis: null, datePlantation: jour("2027-05-10"), dateRecolte: jour("2027-07-15"), finRecolte: jour("2027-09-30"), terminee: null,
   espece: { vivace: false }, ...extra,
 })
@@ -52,7 +53,7 @@ describe("campagne d'un apport : couvert d'hiver ou annuelle sans fin", () => {
 
 describe("vivace close : les campagnes passées gardent leur besoin", () => {
   const fraisier = (terminee: string | null) => culture({ id: 9, annee: 2023, especeNom: "Fraisier", reperes: { n: 80, p2o5: 40, k2o: 130, rendementRef: 1 }, datePlantation: jour("2023-04-01"), dateRecolte: jour("2023-06-01"), finRecolte: jour("2023-07-01"), espece: { vivace: true }, terminee,
-    // Clore n'écrit aucune date : la dernière écriture de la fiche dit quand la vivace a quitté la planche.
+    // La date de clôture dit quand la vivace a quitté la planche.
     closeLe: terminee === "x" ? jour("2026-11-30") : null })
   it("témoin : en place, le fraisier planté en 2023 compte en 2025", () => {
     expect(culturesDeLaCampagne([fraisier(null)], 2025)).toHaveLength(1)
@@ -85,7 +86,7 @@ describe("origine de l'état du sol", () => {
   it("trois ans de légumineuses : l'azote n'est pas « faute de repère ou d'apport compté »", () => {
     const haricots = [2024, 2025, 2026].map((annee, i) => culture({ id: i, annee, especeNom: "Haricot", fixeAzote: true, reperes: { n: 30, p2o5: 60, k2o: 200, rendementRef: 1.5 } }))
     const cumul = cumulerBilans([2024, 2025, 2026].map((a) => bilanDePlanche("p1", a, haricots, [{ plancheId: "p1", annee: a, n: 0.1, p2o5: 0.6, k2o: 2 }])))
-    expect([etatDuSol(cumul.n), etatDuSol(cumul.p2o5), etatDuSol(cumul.k2o)]).toEqual([null, "normal", "normal"])
+    expect([etatDuSol(cumul.n, 0), etatDuSol(cumul.p2o5, 0), etatDuSol(cumul.k2o, 0)]).toEqual([null, "normal", "normal"])
     expect(origineEtatDuSol({ n: "cultures", p: "bilan", k: "bilan" })).not.toContain("faute de repère ou d’apport compté")
   })
 })
@@ -93,7 +94,7 @@ describe("origine de l'état du sol", () => {
 describe("état du sol sans aucune fertilisation notée", () => {
   it("un cumul sans aucun apport noté ne prouve pas un appauvrissement", () => {
     const cumul = cumulerBilans([2024, 2025, 2026].map((a) => bilanDePlanche("p1", a, [culture({ annee: 2026, surfaceM2: 100, reperes: { n: 40, p2o5: 10, k2o: 40, rendementRef: 1.5 } })], [])))
-    expect([etatDuSol(cumul.n), etatDuSol(cumul.p2o5), etatDuSol(cumul.k2o)]).toEqual([null, null, null])
+    expect([etatDuSol(cumul.n, 0), etatDuSol(cumul.p2o5, 0), etatDuSol(cumul.k2o, 0)]).toEqual([null, null, null])
   })
 })
 

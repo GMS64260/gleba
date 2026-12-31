@@ -65,6 +65,22 @@ describe("apports de la ferme à l'écran", () => {
     expect(tableau).toContain("non compténon compténon compté")
   })
 
+  it("prévient qu'un apport noté sans planche n'entre dans le bilan d'aucune planche", async () => {
+    const sansPlanche = (id: number) => apportDIntervention({
+      id, date: new Date("2026-03-10T00:00:00.000Z"), cultureId: null, intrantNom: "Compost", intrantQuantite: 20, intrantUnite: "kg", fertilisant: compost,
+    }, null)
+    const avis = () => propre(screen.queryByText(/sans planche n.+ dans/)?.textContent)
+    await afficher([noter(1, 20, "kg", compost), sansPlanche(2)])
+    expect(avis()).toBe("1 apport noté sans planche n’est compté dans le bilan d’aucune planche : il figure seulement dans le tableau ci-dessous.")
+    cleanup()
+    await afficher([sansPlanche(2), sansPlanche(3)])
+    expect(avis()).toBe("2 apports notés sans planche ne sont comptés dans le bilan d’aucune planche : ils figurent seulement dans le tableau ci-dessous.")
+    cleanup()
+    // Tout est rattaché à une planche : aucun avis.
+    await afficher([noter(1, 20, "kg", compost)])
+    expect(avis()).toBe("")
+  })
+
   it("dit que l'azote n'est pas compté quand la fiche n'en donne pas la teneur", async () => {
     const { phrase } = await afficher([noter(1, 10, "kg", cendres)])
     expect(phrase).toBe("1 apport en 2026 sur 1 planche : N non compté · P₂O₅ 0,2 kg · K₂O 0,55 kg. 1 apport emploie un produit dont une teneur n’est pas renseignée.")
