@@ -871,16 +871,19 @@ function CulturesIrriguerContent() {
                                 </Link>
                               )}
 
-                              {culture.urgence !== 'aucune' && (
+                              {/* Même si le conseil indique « Tout OK », on peut
+                                  consigner une quantité réellement versée. */}
+                              {peutEcrire && (
                                 <Button
                                   size="sm"
                                   variant="ghost"
                                   onClick={() => setArrosageANoter(culture)}
-                                  className="h-8 w-8 p-0 text-cyan-600 hover:text-cyan-700 hover:bg-cyan-50"
+                                  className="h-11 gap-1 px-2 text-cyan-800 hover:text-cyan-900 hover:bg-cyan-50 sm:h-9"
                                   title={libelleNoter}
                                   aria-label={libelleNoter}
                                 >
                                   <Droplet className="h-4 w-4" />
+                                  Noter l&apos;arrosage
                                 </Button>
                               )}
                             </div>

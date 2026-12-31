@@ -909,7 +909,7 @@ export default function NewCulturePage() {
                       <FormLabel>Variété</FormLabel>
                       <Select
                         onValueChange={field.onChange}
-                        value={field.value || undefined}
+                        value={field.value ?? ""}
                         disabled={!selectedEspece || varietes.length === 0}
                       >
                         <FormControl>
@@ -945,7 +945,7 @@ export default function NewCulturePage() {
                           if (v) autoItpRef.current = null
                           field.onChange(v)
                         }}
-                        value={field.value || undefined}
+                        value={field.value ?? ""}
                         disabled={!selectedEspece || itps.length === 0}
                       >
                         <FormControl>
