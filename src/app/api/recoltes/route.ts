@@ -153,8 +153,25 @@ export async function GET(request: NextRequest) {
     // source est toujours dite (`aucune` = non valorisé) ; null = lot sorti.
     const couvertes = await facturesCouvertes(prisma, session!.user.id, recoltes.map((r) => r.factureId))
     const blocages = await chargerBlocages(prisma, session!.user.id, 'recolte', recoltes.filter((r) => r.statut === 'en_stock').map((r) => r.id))
+    // Sorties du journal des lots suivis (livraison, perte, don…), par nature :
+    // leur statut reste « en stock », le registre les montre à part. Seulement
+    // s'il existe un tel lot.
+    const lotsSuivis = recoltes.filter((r) => r.statut === 'en_stock' && r.stockDisponibleCommercial != null).map((r) => r.id)
+    const sortiesParLot = new Map<number, Record<string, number>>()
+    if (lotsSuivis.length) {
+      const mouvements = await prisma.mouvementStockCommercial.groupBy({
+        by: ['recolteId', 'nature'], where: { userId: session!.user.id, recolteId: { in: lotsSuivis } }, _sum: { quantite: true },
+      })
+      for (const m of mouvements) {
+        if (m.recolteId == null) continue
+        const sorties = sortiesParLot.get(m.recolteId) ?? {}
+        sorties[m.nature] = (sorties[m.nature] ?? 0) + (m._sum.quantite ?? 0)
+        sortiesParLot.set(m.recolteId, sorties)
+      }
+    }
     const recoltesValorisees = recoltes.map((r) => ({
       ...r,
+      ...(sortiesParLot.has(r.id) ? { sorties: sortiesParLot.get(r.id) } : {}),
       blocage: blocages.get(r.id) ?? null,
       horsStock: horsStock.has(r.id),
       // Facture annulée ou couverte par des avoirs : la vente peut s'annuler, le lot revient en stock.

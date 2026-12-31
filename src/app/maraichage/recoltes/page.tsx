@@ -1,6 +1,7 @@
 "use client"
 
 import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
+import { LIBELLES_SORTIE_A_PART, sortiesAPart } from "@/lib/recolte/sorties-a-part"
 import { refusVenteBloquee, repereBlocage, type BlocageActif } from "@/lib/blocage/blocage"
 import { devisePieceAffichage, formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
 import { listeVide } from "@/lib/elevage/liste-non-chargee"
@@ -119,6 +120,8 @@ interface RecolteWithRelations extends PieceAvecDevise {
   produitsBoutique?: Array<{ id: number }>
   /** Lot dont le stock vit en boutique, hors du stock de l'espèce (même règle que lui, servie par `GET /api/recoltes`). */
   horsStock?: boolean
+  /** Sorties du journal d'un lot suivi, par nature (livraison, perte, don…). */
+  sorties?: Record<string, number>
   blocage?: BlocageActif | null
   /** Unité figée à la saisie ; null = kg (lignes antérieures au 2026-08-20). */
   unite: string | null
@@ -286,6 +289,10 @@ export default function RecoltesPage() {
 
   // Filtrer par statut
   const stockRecoltes = data.filter(r => (!r.statut || r.statut === "en_stock") && !r.horsStock && (r.stockDisponibleCommercial ?? r.quantite) > 0).map(r => ({ ...r, quantite: r.stockDisponibleCommercial ?? r.quantite }))
+  // Lots dont le stock vit en boutique : ni au stock de l'espèce, ni vendus, ni
+  // sortis. Ils n'étaient dans aucun onglet, et le registre semblait vide pour
+  // une récolte bien réalisée (fiche du 2026-12-30). Montrés en lecture seule.
+  const enBoutiqueRecoltes = data.filter(r => (!r.statut || r.statut === "en_stock") && r.horsStock)
   const venduRecoltes = data.filter(r => r.statut === "vendu")
   // QA 2026-07-30 — L'auto-consommation était rangée avec les pertes : le KPI
   // annonçait « Pertes 0,8 kg » pour une récolte simplement consommée à la
@@ -296,7 +303,14 @@ export default function RecoltesPage() {
   const donRecoltes = data.filter(r => r.statut === "don")
   // Écarts d'inventaire : ce qu'un comptage n'a pas retrouvé, à part des pertes.
   const ecartRecoltes = data.filter(r => r.statut === "ecart")
-  const sortiesRecoltes = [...perteRecoltes, ...consoPersoRecoltes, ...donRecoltes, ...ecartRecoltes]
+  // « À compléter » : demandé à l'API, ce statut n'était rangé dans aucun onglet.
+  const aCompleterRecoltes = data.filter(r => r.statut === "a_completer")
+  const sortiesRecoltes = [...perteRecoltes, ...consoPersoRecoltes, ...donRecoltes, ...ecartRecoltes, ...aCompleterRecoltes]
+  // Part d'un lot en stock sortie par un bon, une facture, la caisse ou le
+  // journal : son statut ne change pas, et un lot ainsi soldé n'apparaissait
+  // dans aucun onglet (fiche du 2026-12-31).
+  const partsSorties = sortiesAPart(data)
+  const nombreSorties = sortiesRecoltes.length + partsSorties.length
 
   const clientOptions = React.useMemo(() => optionsClients(clients), [clients])
 
@@ -743,7 +757,7 @@ export default function RecoltesPage() {
           <TabsList className="mb-4 flex-wrap h-auto gap-y-1">
             <TabsTrigger value="stock" className="flex items-center gap-2">
               <Package className="h-4 w-4" />
-              Stock ({stockRecoltes.length})
+              Stock ({stockRecoltes.length + enBoutiqueRecoltes.length})
             </TabsTrigger>
             <TabsTrigger value="vendu" className="flex items-center gap-2">
               <ShoppingCart className="h-4 w-4" />
@@ -751,7 +765,7 @@ export default function RecoltesPage() {
             </TabsTrigger>
             <TabsTrigger value="perte" className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4" />
-              Sorties ({sortiesRecoltes.length})
+              Sorties ({nombreSorties})
             </TabsTrigger>
           </TabsList>
 
@@ -763,9 +777,42 @@ export default function RecoltesPage() {
               </CardHeader>
               <CardContent>
                 {data.some((r) => r.produitsBoutique?.length) && <p className="mb-3 text-sm text-muted-foreground">Les récoltes mises en boutique sont suivies dans leur catalogue. <Link className="text-primary underline" href="/boutique?tab=produits">Voir les stocks boutique</Link></p>}
+                {enBoutiqueRecoltes.length > 0 && (
+                  <Table className="mb-4" data-testid="recoltes-en-boutique">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Espèce</TableHead>
+                        <TableHead>Variété</TableHead>
+                        <TableHead>Planche</TableHead>
+                        <TableHead className="text-right">Récolté</TableHead>
+                        <TableHead>Suivi</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {enBoutiqueRecoltes.map((r) => (
+                        <TableRow key={r.id}>
+                          <TableCell>
+                            <Link className="text-primary underline" href={`/maraichage/recoltes/${r.id}`} title="Ouvrir la fiche de cette récolte">
+                              {format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}
+                            </Link>
+                          </TableCell>
+                          <TableCell>
+                            <span className="font-medium">{nomEspece({ id: r.especeId, nom: r.espece?.nom })}</span>
+                            <LienSuiviLot type="recolte" id={r.id} nom={`${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`} />
+                          </TableCell>
+                          <TableCell>{r.culture?.variete?.nom ?? r.culture?.variete?.id ?? "-"}</TableCell>
+                          <TableCell>{r.culture?.planche?.nom || "-"}</TableCell>
+                          <TableCell className="text-right">{formatQuantite(r.quantite, uniteRecolte(r.unite))}</TableCell>
+                          <TableCell><Badge variant="outline" className="border-blue-300 text-blue-800" title="Son stock se suit et se corrige sur son produit de la boutique">En boutique</Badge></TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
                 {isLoading || stockRecoltes.length === 0 ? (
                   <p className="text-muted-foreground" role={erreurChargement ? "alert" : undefined}>
-                    {messageSansLigne("Aucune récolte en stock")}
+                    {messageSansLigne(enBoutiqueRecoltes.length > 0 ? "Aucune autre récolte en stock" : "Aucune récolte en stock")}
                   </p>
                 ) : (
                   <Table>
@@ -990,7 +1037,7 @@ export default function RecoltesPage() {
                 <CardTitle className="text-base">Sorties de stock</CardTitle>
               </CardHeader>
               <CardContent>
-                {sortiesRecoltes.length === 0 ? (
+                {nombreSorties === 0 ? (
                   <p className="text-muted-foreground" role={erreurChargement ? "alert" : undefined}>
                     {messageSansLigne("Aucune perte, consommation personnelle ni don enregistré")}
                   </p>
@@ -1019,6 +1066,8 @@ export default function RecoltesPage() {
                           <TableCell>
                             {r.statut === "ecart" ? (
                               <Badge variant="outline" className="border-slate-300 text-slate-600">Écart d&apos;inventaire</Badge>
+                            ) : r.statut === "a_completer" ? (
+                              <Badge variant="outline" className="border-amber-300 text-amber-800">À compléter</Badge>
                             ) : (
                               <Badge variant="outline" className={MOTIFS_SORTIE[r.statut as MotifSortie]?.badge ?? ""}>
                                 {MOTIFS_SORTIE[r.statut as MotifSortie]?.libelle ?? r.statut}
@@ -1042,6 +1091,25 @@ export default function RecoltesPage() {
                                 Remettre en stock
                               </Button>
                             )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {/* Lecture seule : le mouvement se corrige sur son bon, sa facture ou sa sortie. */}
+                      {partsSorties.map(({ lot: r, poste, unite, quantite }) => (
+                        <TableRow key={`${r.id}-${poste}-${unite}`} data-testid="sortie-a-part">
+                          <TableCell>{format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}</TableCell>
+                          <TableCell>-</TableCell>
+                          <TableCell><Badge variant="outline" className="border-blue-300 text-blue-800">{LIBELLES_SORTIE_A_PART[poste] ?? poste}</Badge></TableCell>
+                          <TableCell>{nomEspece({ id: r.especeId, nom: r.espece?.nom })}</TableCell>
+                          <TableCell>{r.culture?.variete?.nom ?? r.culture?.variete?.id ?? "-"}</TableCell>
+                          <TableCell className="text-right">{formatQuantite(quantite, unite)}</TableCell>
+                          <TableCell className="text-muted-foreground">
+                            Part d’un lot de {formatQuantite(r.quantite, uniteRecolte(r.unite))}
+                            {(r.stockDisponibleCommercial ?? 0) > 0 ? `, ${formatQuantite(r.stockDisponibleCommercial!, uniteRecolte(r.unite))} encore en stock` : ", soldé"}
+                          </TableCell>
+                          <TableCell>-</TableCell>
+                          <TableCell className="text-right">
+                            <LienSuiviLot type="recolte" id={r.id} nom={`${nomEspece({ id: r.especeId, nom: r.espece?.nom })}, ${format(jourLocal(r.date), "dd/MM/yyyy", { locale: fr })}`} />
                           </TableCell>
                         </TableRow>
                       ))}

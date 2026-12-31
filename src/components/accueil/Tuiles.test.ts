@@ -22,6 +22,7 @@ import { TuileCarte, TuileJournal, TuileRaccourcis, TuileStocks, TuileTresorerie
 import { TuilePlan, TuilePlanVide } from "./TuilePlan"
 import { TuileSemaine } from "./TuileSemaine"
 import { ContexteDroitEcriture } from "@/components/exploitation/ZoneSaisie"
+import { calculerFenetreTravail, phraseFenetreTravail } from "@/lib/accueil/fenetre-travail"
 import type { ElementAujourdhui, PlanVignetteDonnees } from "@/lib/accueil/types"
 
 const element = (p: Partial<ElementAujourdhui> & Pick<ElementAujourdhui, "id" | "etat" | "titre">): ElementAujourdhui => ({
@@ -196,6 +197,29 @@ describe("TuileSemaine", () => {
     expect(html).toContain("6 mm")
     expect(html).toContain("gel")
     expect((html.match(/<li/g) ?? []).length).toBe(7)
+  })
+
+  it("un jour de gel et de pluie montre les deux, avec la même quantité que le résumé de la page", () => {
+    const previsions = Array.from({ length: 7 }, (_, i) => ({
+      date: `2026-12-${String(31 - 6 + i).padStart(2, "0")}`,
+      tempMin: i === 0 ? -1 : 6,
+      tempMax: 5,
+      precipitation: i === 0 ? 18 : 0,
+      sunshine: 1,
+    }))
+    const html = renderToStaticMarkup(
+      createElement(TuileSemaine, {
+        meteo: { parcelle: { id: "p", nom: "Champ" }, actuelle: null, previsions, alertes: [] },
+        chargement: false,
+        erreur: null,
+      }),
+    )
+    const premiereCase = html.slice(html.indexOf("<li"), html.indexOf("</li>"))
+    expect(premiereCase).toContain("gel")
+    expect(premiereCase).toContain("18 mm")
+    // Le résumé sous le titre de la page lit le même tableau : même jour, même quantité.
+    const phrase = phraseFenetreTravail(calculerFenetreTravail(previsions), new Date(2026, 11, 25, 9))
+    expect(phrase.principal).toBe("pluie aujourd'hui · 18 mm")
   })
 
   it("sans parcelle : le dit et propose de placer la ferme", () => {
