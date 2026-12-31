@@ -150,7 +150,11 @@ jobs:
         run: |
           PGPASSWORD=gleba_test psql -h localhost -U postgres -d gleba_test -c 'CREATE DATABASE gleba_tests'
           DATABASE_URL="$TEST_DATABASE_URL" npx prisma migrate deploy
-          node scripts/tests-integration.mjs
+          node --test scripts/bilan-tests-postgres.test.mjs
+          # Chaque passage part sans résultat antérieur. Ces rapports restent sur le runner.
+          rapports="$(mktemp -d)"
+          echo "GLEBA_RAPPORTS_PG=$rapports" >> "$GITHUB_ENV"
+          node scripts/tests-integration.mjs --reporter=default --reporter=json --outputFile.json="$rapports/commune.json"
         env:
           TEST_DATABASE_URL: "postgresql://postgres:gleba_test@localhost:5432/gleba_tests"
 
@@ -161,7 +165,9 @@ jobs:
         run: |
           PGPASSWORD=gleba_test psql -h localhost -U postgres -d gleba_test -c 'CREATE DATABASE gleba_attente_lait_qa_c1c1c1'
           DATABASE_URL="$GLEBA_ATTENTE_LAIT_QA_DATABASE_URL" npx prisma migrate deploy
-          npx vitest run src/lib/elevage/__tests__/attente-lait.integration.test.ts --reporter=default --reporter=./scripts/qa/exiger-tests-executes.mjs
+          npx vitest run src/lib/elevage/__tests__/attente-lait.integration.test.ts \
+            --reporter=default --reporter=./scripts/qa/exiger-tests-executes.mjs \
+            --reporter=json --outputFile.json="$GLEBA_RAPPORTS_PG/lait.json"
         env:
           TZ: Europe/Paris
           GLEBA_ATTENTE_LAIT_QA_DATABASE_URL: "postgresql://postgres:gleba_test@localhost:5432/gleba_attente_lait_qa_c1c1c1"

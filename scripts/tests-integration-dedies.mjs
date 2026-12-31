@@ -9,9 +9,11 @@
 // L'URL d'administration ne sert qu'à créer et supprimer les bases listées
 // ci-dessous ; elle doit désigner un PostgreSQL local. Aucune donnée réelle.
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { PrismaClient } from '@prisma/client'
+import { Prisma, PrismaClient } from '@prisma/client'
+import { bilanPostgres } from './bilan-tests-postgres.mjs'
 
 const MODELE = 'gleba_integration_modele'
 const INTEGRATION = ['--config', 'vitest.integration.config.ts']
@@ -65,6 +67,8 @@ async function main() {
   const admin = urlAdmin()
   const urlDe = (base) => { const u = new URL(admin); u.pathname = '/' + base; return u.toString() }
   const filtre = process.argv[2]
+  const rapports = process.env.GLEBA_RAPPORTS_PG
+  if (rapports && filtre) throw new Error('Un bilan complet nécessite toutes les suites, sans filtre.')
   const suites = SUITES.filter((s) => !filtre || s.nom.includes(filtre))
   if (!suites.length) throw new Error('Aucune suite dédiée ne correspond au filtre.')
   for (const s of suites) {
@@ -97,6 +101,7 @@ async function main() {
       const env = { DATABASE_URL: url, TZ: 'Europe/Paris', ...Object.fromEntries(s.variables.map((v) => [v, url])) }
       try {
         const options = ['--reporter=default', '--reporter=./scripts/qa/exiger-tests-executes.mjs']
+        if (rapports) options.push('--reporter=json', '--outputFile.json=' + join(rapports, s.nom + '.json'))
         if (lancer(['node_modules/vitest/vitest.mjs', 'run', ...options, ...s.vitest], env) !== 0) echecs.push(s.nom)
       } finally {
         await sql(`DROP DATABASE IF EXISTS "${s.base}" WITH (FORCE)`)
@@ -107,6 +112,13 @@ async function main() {
     await db.$disconnect()
   }
   if (echecs.length) { console.error(`\nSuites en échec : ${echecs.join(', ')}`); process.exit(1) }
+  if (rapports) {
+    const lire = (nom) => JSON.parse(readFileSync(join(rapports, nom + '.json'), 'utf8'))
+    const dedies = Object.fromEntries(['lait', ...suites.map(s => s.nom)].map(nom => [nom, lire(nom)]))
+    const contexte = Object.hasOwn(Prisma.VenteManuelleScalarFieldEnum ?? {}, 'contexteFiscal')
+    const bilan = bilanPostgres(lire('commune'), dedies, contexte)
+    console.log(`Base commune : ${bilan.commun} réussis ici, ${bilan.repris} sur une autre base, ${bilan.horsSchema} hors schéma.`)
+  }
   console.log(`\n${suites.length} suite(s) à base dédiée : toutes vertes.`)
 }
 

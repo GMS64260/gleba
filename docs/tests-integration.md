@@ -52,6 +52,27 @@ des bancs dédiés doit s’exécuter sans test ignoré. Le contrôle
 `scripts/qa/exiger-tests-executes.mjs` ne s’applique pas au banc commun qui
 découvre aussi les fichiers réservés aux autres bases.
 
+### Repérer les tests restés sans exécution
+
+Le job `base-neuve` crée un répertoire temporaire vide par passage. Vitest y
+écrit `commune.json` et `lait.json`, puis un rapport par base dédiée. En fin
+de passage, `scripts/bilan-tests-postgres.mjs` recherche, pour chaque test
+ignoré sur la base commune, une réussite dans le même fichier, sous le même
+nom complet. Deux lignes issues de `it.each` avec le même nom exigent deux
+réussites. Rejouer deux fois le même cas ne suffit pas.
+
+Pour ce rapprochement local, reprendre les commandes de la CI avec un
+répertoire neuf dans `GLEBA_RAPPORTS_PG`. Demander à Vitest les rapports
+`--reporter=default --reporter=json --outputFile.json=…` aux deux premières
+étapes, en conservant le contrôle strict du lait. Le lanceur des suites
+dédiées écrit les autres rapports et refuse un filtre dans ce mode.
+Ne pas réutiliser les rapports d’un passage antérieur.
+
+Les deux changements de TVA de la réservation décrits ci-dessous sont les
+seules exceptions lorsque le schéma public ne connaît pas la colonne du
+contexte fiscal. Le rapprochement échoue sur tout autre cas non exécuté.
+Les tests du vérificateur se lancent avec `node --test scripts/bilan-tests-postgres.test.mjs`.
+
 ### Vérifier le parcours du champ à la comptabilité
 
 Pour passer par les véritables écrans, vérifier la reprise après coupure et
