@@ -47,7 +47,7 @@ it("confirmée, la correction repart avec la décision et nomme la caisse à ref
   await waitFor(() => expect(envois).toHaveLength(2))
   expect(stables.confirmer).toHaveBeenCalledWith(QUESTION, expect.objectContaining({ title: "Mis de côté pour une commande" }))
   expect(envois.map((e) => [e.quantite, e.confirmerMisDeCote])).toEqual([[5, undefined], [5, true]])
-  await waitFor(() => expect(stables.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Récolte modifiée", description: expect.stringContaining("Préparation à refaire pour Restaurant fictif") })))
+  await waitFor(() => expect(stables.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Récolte modifiée", description: expect.stringContaining("Caisse à refaire pour Restaurant fictif : sa préparation est à reprendre.") })))
 })
 
 it("refusée, rien ne repart et la fiche reste ouverte avec sa saisie", async () => {

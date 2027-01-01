@@ -14,7 +14,7 @@ import {
 import { chargerApports } from "./charger-apports"
 import type { Element } from "./quantites"
 import { TYPE_SANS_FUMURE } from "./reperes-especes"
-import { sejoursDeLaPlanche, surfaceEnCampagne, type Sejour } from "./sejours"
+import { etapeFaiteSurPlanche, sejoursDeLaPlanche, surfaceEnCampagne, type Sejour } from "./sejours"
 
 type Db = Prisma.TransactionClient | PrismaClient
 
@@ -104,8 +104,7 @@ async function lirePlanches(db: Db, userId: string, plancheIds: readonly string[
         dateSemis: c.dateSemis, datePlantation: c.datePlantation, dateRecolte: c.dateRecolte, finRecolte: c.finRecolte,
         terminee: c.terminee,
         espece: { vivace: c.espece.vivace },
-        // Un plant semé en pépinière et abandonné avant son repiquage n'a jamais été sur la planche.
-        etapeFaite: c.plantationFaite || c.recolteFaite || c._count.recoltes > 0 || (c.semisFait && c.datePlantation === null),
+        etapeFaite: etapeFaiteSurPlanche(c),
         closeLe: c.termineeLe,
       }
     })

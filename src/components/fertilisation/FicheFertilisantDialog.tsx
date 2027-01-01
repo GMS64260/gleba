@@ -28,7 +28,7 @@ import { Label } from "@/components/ui/label"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import type { FertilisantCatalogue } from "@/lib/fertilisation/apports"
-import { IDS_NATURES, NATURE_LIQUIDE, NATURES_FERTILISANT, nDisponibleParDefaut } from "@/lib/fertilisation/natures"
+import { IDS_NATURES, libelleNature, NATURE_LIQUIDE, NATURES_FERTILISANT, nDisponibleParDefaut } from "@/lib/fertilisation/natures"
 import { formatNombre } from "@/lib/format-utils"
 import { versChampNombre } from "@/lib/saisie/nombre"
 
@@ -75,7 +75,7 @@ function valeursDeDepart(fiche: FicheSaisie | null): Record<Champ, string> {
   }
 }
 
-export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, onFerme, onEnregistree }: {
+export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, onFerme, onEnregistree, onPerimee }: {
   ouvert: boolean
   fiche: FicheSaisie | null
   /** L'équipe Gleba peut ranger une fiche nouvelle au catalogue commun. */
@@ -88,6 +88,8 @@ export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, o
   retour?: () => HTMLElement | null
   onFerme: () => void
   onEnregistree: (fiche: FertilisantCatalogue) => void
+  /** La fiche montrée n'est plus celle du serveur : relire la liste d'où elle vient. */
+  onPerimee?: () => void
 }) {
   const origine = React.useRef<HTMLElement | null>(null)
   const creee = React.useRef(false)
@@ -118,6 +120,7 @@ export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, o
           <Formulaire
             fiche={fiche}
             admin={admin}
+            onPerimee={onPerimee}
             onEnregistree={(enregistree) => {
               creee.current = !fiche?.id
               onEnregistree(enregistree)
@@ -129,9 +132,10 @@ export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, o
   )
 }
 
-function Formulaire({ fiche, admin, onEnregistree }: {
+function Formulaire({ fiche, admin, onEnregistree, onPerimee }: {
   fiche: FicheSaisie | null
   admin: boolean
+  onPerimee?: () => void
   onEnregistree: (fiche: FertilisantCatalogue) => void
 }) {
   const id = React.useId()
@@ -178,11 +182,18 @@ function Formulaire({ fiche, admin, onEnregistree }: {
       })
       const json = await reponse.json().catch(() => null)
       if (reponse.status === 409 && json?.code === CODE_FICHE_CHANGEE && json.data) {
-        // Les champs corrigés ailleurs prennent leur valeur du moment ; ceux changés ici gardent la saisie.
+        // Les champs corrigés ailleurs prennent leur valeur du moment ; ceux changés ici gardent la saisie, y compris
+        // celle faite pendant l'envoi.
         const actuelle = json.data as FertilisantCatalogue, relue = valeursDeDepart(actuelle)
-        const ailleurs = CHAMPS.filter((champ) => relue[champ] !== depart[champ]).map((champ) => `${LIBELLES[champ]}, maintenant ${relue[champ] ? `« ${relue[champ]} »` : "vide"}`)
+        const ailleurs = CHAMPS.filter((champ) => relue[champ] !== depart[champ]).map((champ) => {
+          const lue = champ === "type" ? (actuelle.type ? libelleNature(actuelle.type) : null) : typeof actuelle[champ] === "number" ? relue[champ].replace(".", ",") : actuelle[champ]
+          return `${LIBELLES[champ]}, maintenant ${lue ? `« ${lue} »` : "vide"}`
+        })
+        // La liste d'où vient la fiche date de la même lecture : fermée sans enregistrer, elle resservirait l'ancienne.
+        onPerimee?.()
+
         setBase(actuelle)
-        setSaisie((avant) => ({ ...relue, ...Object.fromEntries(changes.map((champ) => [champ, avant[champ]])) }))
+        setSaisie((avant) => ({ ...relue, ...Object.fromEntries(CHAMPS.filter((champ) => avant[champ] !== depart[champ]).map((champ) => [champ, avant[champ]])) }))
         setRefus({
           message: `Cette fiche a été modifiée ailleurs depuis son ouverture${ailleurs.length ? ` : ${ailleurs.join(" ; ")}` : ""}. Rien n’a été enregistré. Votre saisie est gardée : enregistrez de nouveau pour la retenir.`,
           champ: null,

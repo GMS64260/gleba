@@ -249,6 +249,7 @@ export function MesFertilisants() {
         admin={admin}
         retour={() => boutonNouveau.current}
         onFerme={() => setSaisie(null)}
+        onPerimee={() => void recharger()}
         onEnregistree={(fiche) => {
           toast({ title: saisie?.id ? "Fertilisant modifié" : "Fertilisant créé", description: fiche.nom })
           setSaisie(null)

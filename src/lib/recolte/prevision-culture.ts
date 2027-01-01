@@ -50,7 +50,7 @@ export function dateDuReste(c: { dateRecolte: Date | null; finRecolte: Date | nu
   return maintenant > c.dateRecolte ? maintenant : c.dateRecolte
 }
 
-export type OccupantPlanche = CycleCulture & { id: number; plancheId: string | null; longueur: number | null; annee?: number | null; especeId?: string; termineeLe?: Date | null }
+export type OccupantPlanche = CycleCulture & { id: number; plancheId: string | null; longueur: number | null; annee?: number | null; termineeLe?: Date | null }
 type PlancheMesuree = { surface?: number | null; largeur?: number | null; longueur?: number | null } | null
 
 /** Toutes les cultures des planches demandées, par planche. */
@@ -60,7 +60,7 @@ export async function chargerOccupantsPlanches(db: Pick<Db, 'culture'>, userId: 
   if (!ids.length) return parPlanche
   const cultures = await db.culture.findMany({
     where: { userId, plancheId: { in: ids } },
-    select: { id: true, plancheId: true, longueur: true, annee: true, especeId: true, termineeLe: true, dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true, terminee: true, espece: { select: { vivace: true } } },
+    select: { id: true, plancheId: true, longueur: true, annee: true, termineeLe: true, dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true, terminee: true, espece: { select: { vivace: true } } },
   })
   for (const c of cultures) if (c.plancheId) parPlanche.set(c.plancheId, [...(parPlanche.get(c.plancheId) ?? []), c])
   return parPlanche

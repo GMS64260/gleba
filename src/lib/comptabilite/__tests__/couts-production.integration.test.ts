@@ -191,6 +191,49 @@ describe.skipIf(!active)('coûts de production', () => {
       expect(c.totaux.coutTotal).toBe(50)
     })
 
+    it('arrachée sur sa dernière fiche, une vivace ne prend plus rien ; le compost va à la salade qui suit', async () => {
+      const f = await ferme()
+      const fraisier = await f.espece({ nom: 'Fraisier fictif', vivace: true }), salade = await f.espece({ nom: 'Salade fictive' })
+      const planche = await f.planche(10)
+      const suite = { plancheId: planche.id, plantationFaite: true }
+      await f.culture(fraisier.id, { ...suite, annee: 2024, datePlantation: jour('2024-04-10'), terminee: 'v' })
+      await f.culture(fraisier.id, { ...suite, annee: 2025, datePlantation: jour('2025-04-10'), terminee: 'x', termineeLe: jour('2025-11-02') })
+      const suivante = await f.culture(salade.id, { plancheId: planche.id, datePlantation: jour('2026-05-01'), dateRecolte: jour('2026-07-15') })
+      await f.intervention({ plancheId: planche.id, date: '2026-04-01', coutMainOeuvre: 40 })
+      await f.intervention({ plancheId: planche.id, date: '2026-06-10', coutMainOeuvre: 10 })
+      expect((await f.lire()).parCulture.map((x) => [x.cultureId, x.coutTotal])).toEqual([[suivante.id, 50]])
+    })
+
+    it('une fiche par an : le travail de février va à l’ancienne, celui de juin à la nouvelle ; l’ail d’octobre garde les siens', async () => {
+      const f = await ferme()
+      const rhubarbe = await f.espece({ nom: 'Rhubarbe fictive', vivace: true }), ail = await f.espece({ nom: 'Ail fictif' })
+      const [planche, planchesAil] = [await f.planche(10), await f.planche(10)]
+      const suite = { plancheId: planche.id, plantationFaite: true }
+      const ancienne = await f.culture(rhubarbe.id, { ...suite, annee: 2025, datePlantation: jour('2025-04-10') })
+      const nouvelle = await f.culture(rhubarbe.id, { ...suite, annee: 2026, datePlantation: jour('2026-04-10') })
+      const plantAil = await f.culture(ail.id, { plancheId: planchesAil.id, annee: 2025, datePlantation: jour('2025-10-15'), dateRecolte: jour('2026-06-20'), plantationFaite: true })
+      await f.intervention({ plancheId: planche.id, date: '2026-02-10', coutMainOeuvre: 7 })
+      await f.intervention({ plancheId: planche.id, date: '2026-06-10', coutMainOeuvre: 5 })
+      await f.intervention({ plancheId: planchesAil.id, date: '2026-03-10', coutMainOeuvre: 3 })
+      const c = await f.lire()
+      expect(Object.fromEntries(c.parCulture.map((x) => [x.cultureId, x.coutTotal]))).toEqual({ [ancienne.id]: 7, [nouvelle.id]: 5, [plantAil.id]: 3 })
+      expect(c.totaux.coutTotal).toBe(15)
+    })
+
+    it('une vivace « continue » garde les travaux de sa planche, pesée ou non', async () => {
+      const f = await ferme()
+      const artichaut = await f.espece({ nom: 'Artichaut fictif', vivace: true })
+      const planche = await f.planche(10)
+      const plante = await f.culture(artichaut.id, { plancheId: planche.id, annee: 2024, datePlantation: jour('2024-04-10'), dateRecolte: jour('2024-08-01'), plantationFaite: true, terminee: 'v' })
+      await f.intervention({ plancheId: planche.id, coutMainOeuvre: 20 })
+      const frais = async () => (await f.lire()).parCulture.map((x) => [x.cultureId, x.coutTotal])
+      expect(await frais()).toEqual([[plante.id, 20]])
+      const pesee = await prisma.recolte.create({ data: { userId: f.userId, especeId: artichaut.id, cultureId: plante.id, date: jour('2026-06-20'), quantite: 2 } })
+      expect(await frais()).toEqual([[plante.id, 20]])
+      await prisma.recolte.delete({ where: { id: pesee.id } })
+      expect(await frais()).toEqual([[plante.id, 20]])
+    })
+
     it('une vieille annuelle sans date de récolte, close ou oubliée, ne prend rien du travail de sa planche', async () => {
       const f = await ferme()
       const salade = await f.espece({ nom: 'Salade fictive' }), tomate = await f.espece()

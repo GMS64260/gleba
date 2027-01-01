@@ -220,8 +220,7 @@ export default function EditRecoltePage() {
       const clients: string[] = Array.isArray(rendu?.caissesARefaire) ? rendu.caissesARefaire : []
       toast({
         title: "Récolte modifiée",
-        // Une ou plusieurs commandes, du même client ou non : la phrase vaut pour toutes.
-        description: clients.length ? `Préparation à refaire pour ${clients.join(", ")} : tout y est repassé « à préparer ».` : undefined,
+        description: clients.length ? `Caisse à refaire pour ${clients.join(", ")} : sa préparation est à reprendre.` : undefined,
       })
       router.push("/maraichage/recoltes")
     } catch (error) {

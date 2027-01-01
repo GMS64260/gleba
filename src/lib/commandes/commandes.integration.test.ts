@@ -566,6 +566,13 @@ describe.skipIf(!active)('commandes des clients', () => {
       await prete(retard.id, 2)
       await prisma.commandeClient.updateMany({ where: { userId, dateLivraison: new Date(`${jourDans(0)}T00:00:00.000Z`) }, data: { dateLivraison: new Date(`${jourDans(-2)}T00:00:00.000Z`) } })
       expect(await fiche(retard.id, { datePeremption: `${jourDans(-1)}T00:00:00.000Z` })).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE' })
+      // Déjà porté sur un bon qui attend : la péremption qui l'exclut de la livraison se demande tout autant.
+      await exploitation()
+      const surBon = await lotDe(10, { cultureId: lot.cultureId })
+      const porte = await prete(surBon.id, 4, 3)
+      const bon = await creerDocument(userId, randomUUID(), bonDuLot(4, surBon.id), { id: porte })
+      await agirSurDocument(userId, bon.id, 'emettre')
+      expect(await fiche(surBon.id, { datePeremption: `${jourDans(1)}T00:00:00.000Z` })).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE' })
       const autre = await prisma.espece.create({ data: { id: `Radis-${userId}`, nom: 'Radis', userId } })
       const planche = await prisma.planche.create({ data: { userId, nom: 'P10', largeur: 1, longueur: 4 } })
       const semis = new Date(`${jourDans(-90)}T12:00:00Z`)
