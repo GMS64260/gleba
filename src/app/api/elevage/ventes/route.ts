@@ -67,6 +67,7 @@ import {
 } from '@/lib/elevage/produits-ruche'
 import { libelleTypeVente } from '@/lib/elevage/types-vente'
 import { formatMontantDevise, formatNombre } from '@/lib/format-utils'
+import { chargerMonnaiesVentesBrutes, monnaieVenteBrute } from '@/lib/comptabilite/devise-ecritures'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import type { Devise } from '@/lib/territoires'
 import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-vente'
@@ -140,6 +141,13 @@ export async function GET(request: NextRequest) {
     const suivi = await chargerSuiviDesSources(session.user.id, {
       sources: ventes.filter((v) => !v.factureId).map((v) => ({ sourceType: 'vente_produit', sourceId: v.id })),
     })
+    // La monnaie réelle de chaque vente : celle de sa facture, sinon celle de son écriture. Sans elle, l'écran
+    // ne pouvait ni afficher ni additionner une vente facturée, et le chiffre d'affaires de l'atelier devenait
+    // « — » dès la première facture, même dans une seule devise (fiche du 2026-12-31 ; même règle que Récoltes).
+    const deviseCourante = ventes.length
+      ? deviseCouranteExploitation(await prisma.exploitation.findUnique({ where: { userId: session.user.id }, select: { devise: true, territoire: true } }))
+      : null
+    const monnaies = await chargerMonnaiesVentesBrutes(session.user.id, ventes.map((v) => ({ sourceType: 'vente_produit' as const, id: v.id, factureId: v.factureId })), deviseCourante)
     const parType = new Map<string, { type: string; total: number; count: number; quantiteParUnite: Record<string, number> }>()
     for (const s of statsParType) {
       const ligne = parType.get(s.type) ?? { type: s.type, total: 0, count: 0, quantiteParUnite: {} }
@@ -149,7 +157,11 @@ export async function GET(request: NextRequest) {
       parType.set(s.type, ligne)
     }
     return NextResponse.json({
-      data: (await enrichirVentesElevageReglements(session.user.id, ventes)).map((v) => ({ ...v, modeReglement: suivi.parSource.get(cleSource('vente_produit', v.id))?.suivi.modeReglement ?? null })),
+      data: (await enrichirVentesElevageReglements(session.user.id, ventes)).map((v) => ({
+        ...v,
+        modeReglement: suivi.parSource.get(cleSource('vente_produit', v.id))?.suivi.modeReglement ?? null,
+        monnaie: monnaieVenteBrute(monnaies, { sourceType: 'vente_produit', id: v.id }, deviseCourante),
+      })),
       stats: {
         totalVentes: stats._sum.prixTotal || 0,
         nbVentes: stats._count,

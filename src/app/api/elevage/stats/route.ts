@@ -21,6 +21,7 @@ import {
   aUneActiviteOeufsDashboard,
   agregerProductionsLaitieresDashboard,
   agregerVentesDashboard,
+  totalAvoirsVentes,
   construireProductionsDashboard,
 } from '@/lib/elevage/dashboard-productions'
 
@@ -293,8 +294,11 @@ export async function GET(request: NextRequest) {
 
     const nbOeufsAnnee = productionOeufsAnnee._sum.quantite || 0
     const nbOeufsAnneePrecedente = productionOeufsAnneePrecedente._sum.quantite || 0
-    const ventesTotal = ventesAnnee._sum.prixTotal || 0
-    const ventesTotalPrecedente = ventesAnneePrecedente._sum.prixTotal || 0
+    // Chiffre d'affaires net des avoirs, comme le détail de l'atelier et les revenus de la comptabilité : une
+    // vente créditée en entier restait comptée ici (fiche du 2026-12-31).
+    const arrondir2 = (n: number) => Math.round(n * 100) / 100
+    const ventesTotal = arrondir2((ventesAnnee._sum.prixTotal || 0) - ventesParCategorie.avoirsTTC)
+    const ventesTotalPrecedente = arrondir2((ventesAnneePrecedente._sum.prixTotal || 0) - await totalAvoirsVentes(prisma, userId, startOfPrevYear, finN1))
     const consoAlimentsKg = totalConsommationAliments._sum.quantite || 0
     const poidsCarcasseTotal = abattagesAnnee._sum.poidsCarcasse || 0
     const activiteOeufs = aUneActiviteOeufsDashboard({

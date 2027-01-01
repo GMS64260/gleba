@@ -57,11 +57,11 @@ describe("construireVentesDashboard", () => {
     const debut = new Date(2025, 0, 1)
     const fin = new Date(2025, 11, 31, 23, 59, 59)
 
-    await agregerVentesDashboard({ venteProduit: { findMany } }, "exploitation-a", debut, fin)
+    await agregerVentesDashboard({ venteProduit: { findMany }, facture: { findMany: vi.fn().mockResolvedValue([]) } }, "exploitation-a", debut, fin)
 
     expect(findMany).toHaveBeenCalledWith({
       where: { userId: "exploitation-a", annule: false, date: { gte: debut, lte: fin } },
-      select: { type: true, date: true, prixTotal: true },
+      select: { id: true, factureId: true, type: true, date: true, prixTotal: true },
       orderBy: { date: "asc" },
     })
   })
@@ -139,5 +139,20 @@ describe("agregerProductionsLaitieresDashboard", () => {
       where: { userId: "exploitation-a", dateFabrication: { gte: debut, lte: fin } },
       _sum: { nbPieces: true, poidsTotalKg: true },
     })
+  })
+
+  // Fiche du 2026-12-31 : une vente créditée en entier restait dans le graphique des ventes.
+  it("déduit les avoirs des ventes facturées, mois par mois", async () => {
+    const ventes = [
+      { id: 1, factureId: 10, type: "miel", date: new Date(2027, 0, 5), prixTotal: 24.09 },
+      { id: 2, factureId: 11, type: "miel", date: new Date(2027, 0, 9), prixTotal: 5.48 },
+    ]
+    const resultat = await agregerVentesDashboard({
+      venteProduit: { findMany: vi.fn().mockResolvedValue(ventes) },
+      facture: { findMany: vi.fn().mockResolvedValue([{ factureOrigineId: 11, totalTTC: 1.83 }, { factureOrigineId: 11, totalTTC: 3.65 }]) },
+    }, "exploitation-a", new Date(2027, 0, 1), new Date(2027, 11, 31, 23, 59, 59))
+    expect(resultat.avoirsTTC).toBe(5.48)
+    expect(JSON.stringify(resultat.mois[0])).toContain("24.09")
+    expect(JSON.stringify(resultat.mois[0])).not.toContain("29.57")
   })
 })
