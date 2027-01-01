@@ -16,6 +16,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 
 import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { CODE_FICHE_CHANGEE } from '@/lib/api/etat-vu'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { listerFertilisants } from '@/lib/fertilisation/catalogue'
 import { whereFertilisantAccessible } from '@/lib/fertilisation/fertilisant-accessible'
@@ -27,6 +28,7 @@ import {
   MESSAGE_TENEURS_AU_DELA_DE_100,
   teneursCoherentes,
   updateFertilisantSchema,
+  valeursLuesSchema,
 } from '@/lib/validations/fertilisant'
 
 const FICHE_INACCESSIBLE = "Ce fertilisant n'existe pas ou n'est plus disponible."
@@ -70,6 +72,15 @@ function refusHomonyme(proprietaire: string | null, fiche: { id: string; nom: st
   )
 }
 
+/** Un champ que la demande change a été corrigé ailleurs : la fiche du moment est rendue, l'écran la reprend. */
+function refusFicheChangee(actuelle: NonNullable<Awaited<ReturnType<typeof ficheVisee>>>, userId: string) {
+  const fiche = Object.fromEntries(Object.keys(CHAMPS_RENDUS).map((champ) => [champ, actuelle[champ as keyof typeof CHAMPS_RENDUS]])) as Omit<typeof actuelle, 'nomNormalise'>
+  return NextResponse.json(
+    { error: 'Cette fiche a été modifiée ailleurs depuis son ouverture : rien n’a été enregistré. Relisez-la avant de la corriger.', code: CODE_FICHE_CHANGEE, data: presenter(fiche, userId) },
+    { status: 409 },
+  )
+}
+
 /** Deux créations simultanées du même nom : l'index unique de la base tranche. */
 const estDoublon = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002'
 
@@ -77,7 +88,7 @@ const estDoublon = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestE
 function ficheVisee(userId: string, id: string) {
   return prisma.fertilisant.findFirst({
     where: { id, ...whereFertilisantAccessible(userId) },
-    select: { id: true, nom: true, nomNormalise: true, userId: true, n: true, p: true, k: true },
+    select: { ...CHAMPS_RENDUS, nomNormalise: true },
   })
 }
 
@@ -151,6 +162,7 @@ export async function PATCH(request: NextRequest) {
 
   const userId = session.user.id
   let proprietaire: string | null = userId
+  let visee = ''
   try {
     const body = await request.json()
     const parsed = updateFertilisantSchema.safeParse(body)
@@ -158,10 +170,21 @@ export async function PATCH(request: NextRequest) {
     // Un champ absent ne change pas ; un champ envoyé vide redevient inconnu.
     const { id, ...envoyes } = champsReellementEnvoyes(parsed.data, body)
 
+    visee = id
+    const lecture = valeursLuesSchema.safeParse(body?.lues ?? {})
+    if (!lecture.success) return NextResponse.json({ error: 'Valeurs lues illisibles. Rechargez la page, puis recommencez.' }, { status: 400 })
+    const lues = lecture.data
+
     const existante = await ficheVisee(userId, id)
     if (!existante) return NextResponse.json({ error: FICHE_INACCESSIBLE }, { status: 404 })
     if (existante.userId === null && session.user.role !== 'ADMIN') return NextResponse.json({ error: FICHE_DU_CATALOGUE }, { status: 403 })
     proprietaire = existante.userId
+    // Une fiche restée ouverte au bureau ramenait l'azote à 4 % après sa correction à 8 % au téléphone, et les
+    // bilans des apports passés avec (fiche du 2027-01-01). Un champ qui vaut déjà ce qu'on envoie n'est pas un
+    // conflit : réponse perdue puis renvoyée, ou même correction faite sur deux appareils.
+    const champsLus = Object.keys(lues) as Array<keyof typeof lues>
+    const valeur = (v: string | number | null | undefined) => (v === '' ? null : v ?? null)
+    if (champsLus.some((champ) => valeur(existante[champ]) !== valeur(lues[champ]) && valeur(existante[champ]) !== valeur(envoyes[champ]))) return refusFicheChangee(existante, userId)
 
     // Le nom n'est pas la clé : une fiche se renomme sans perdre ses apports,
     // qui gardent le nom noté le jour de la saisie.
@@ -188,7 +211,13 @@ export async function PATCH(request: NextRequest) {
     if (!teneursCoherentes(teneurs)) return NextResponse.json({ error: MESSAGE_TENEURS_AU_DELA_DE_100, champ: 'n' }, { status: 400 })
 
     const fiche = await prisma.fertilisant.update({
-      where: { id },
+      // Ce qui vient d'être contrôlé (valeurs lues, somme des trois teneurs) est dans la condition : une correction
+      // arrivée entre la lecture ci-dessus et cette écriture l'arrête aussi.
+      where: {
+        id,
+        ...Object.fromEntries(champsLus.map((champ) => [champ, existante[champ]])),
+        ...(envoyes.n !== undefined || envoyes.p !== undefined || envoyes.k !== undefined ? { n: existante.n, p: existante.p, k: existante.k } : {}),
+      },
       data: {
         ...(renommage ?? {}),
         ...(envoyes.type !== undefined && { type: envoyes.type }),
@@ -205,6 +234,10 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ data: presenter(fiche, userId) })
   } catch (erreur) {
     if (estDoublon(erreur)) return refusHomonyme(proprietaire, null)
+    if (erreur instanceof Prisma.PrismaClientKnownRequestError && erreur.code === 'P2025') {
+      const actuelle = await ficheVisee(userId, visee)
+      return actuelle ? refusFicheChangee(actuelle, userId) : NextResponse.json({ error: FICHE_INACCESSIBLE }, { status: 404 })
+    }
     console.error('PATCH /api/stocks/fertilisants error:', erreur)
     return NextResponse.json({ error: 'Erreur lors de la modification du fertilisant' }, { status: 500 })
   }

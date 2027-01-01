@@ -85,6 +85,32 @@ describe.skipIf(!active)('Fertilisants propres à chaque ferme, PostgreSQL', () 
     } finally { await prisma.$disconnect() }
   })
 
+  // Fiche du 2027-01-01 : fiche ouverte au bureau, azote corrigé au téléphone, puis note enregistrée au bureau.
+  it('une note corrigée ne ramène pas l’azote corrigé ailleurs ; le même champ corrigé deux fois se refuse', async () => {
+    entrer(await membre())
+    const { corps: { data: f } } = await creer({ nom: 'Purin fictif', type: 'liquide', n: 4, p: 2, k: 3, densite: 1.25, nDisponiblePct: 50 })
+    const relire = async () => prisma.fertilisant.findUniqueOrThrow({ where: { id: f.id }, select: { n: true, p: true, description: true } })
+    expect((await modifier({ id: f.id, n: '8', lues: { n: 4 } })).statut).toBe(200)
+    expect((await modifier({ id: f.id, description: 'Bidon bleu', lues: { description: null } })).statut).toBe(200)
+    expect(await relire()).toEqual({ n: 8, p: 2, description: 'Bidon bleu' })
+    // Une seconde correction de l'azote, partie de 4 % : refusée, avec la fiche du moment.
+    const refus = await modifier({ id: f.id, n: '5', p: '1', lues: { n: 4, p: 2 } })
+    expect(refus).toMatchObject({ statut: 409, corps: { code: 'FICHE_CHANGEE', data: { n: 8, p: 2, description: 'Bidon bleu' } } })
+    expect(refus.corps.data).not.toHaveProperty('nomNormalise')
+    expect(await relire()).toEqual({ n: 8, p: 2, description: 'Bidon bleu' })
+    // Deux corrections du même champ au même instant : une seule passe.
+    const ensemble = await Promise.all(['6', '7'].map((n) => modifier({ id: f.id, n, lues: { n: 8 } })))
+    expect(ensemble.map((r) => r.statut).sort()).toEqual([200, 409])
+    // Réponse perdue puis renvoyée, ou même correction sur deux appareils : la fiche vaut déjà cela, rien à refuser.
+    const { n: actuel } = await relire()
+    expect((await modifier({ id: f.id, n: String(actuel), lues: { n: 8 } })).statut).toBe(200)
+    // Une note vide et une note absente sont la même ; une ancienne nature en texte libre se corrige.
+    await prisma.fertilisant.update({ where: { id: f.id }, data: { description: '', type: 'Organique' } })
+    expect((await modifier({ id: f.id, description: 'Cuve neuve', type: 'liquide', lues: { description: null, type: 'Organique' } })).statut).toBe(200)
+    // Sans valeur lue (assistant, écran d'avant) : comme avant.
+    expect((await modifier({ id: f.id, n: '4' })).statut).toBe(200)
+  })
+
   it('chaque ferme crée le même nom de son côté, sans voir la fiche de l’autre', async () => {
     entrer(a)
     const deA = await creer({ nom: `Mon compost ${marque}`, type: 'amendement_organique', n: '1,2', p: 0.6, k: 1, densite: 0.6, nDisponiblePct: 10 })
