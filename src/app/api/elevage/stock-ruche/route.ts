@@ -22,7 +22,13 @@ import { sortieStockRucheSchema } from "@/lib/validations/elevage-stock-ruche"
 import { apresDemain, MESSAGE_SORTIE_STOCK_FUTURE } from "@/lib/interventions/date-realisee"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
-export const POST = creationRejouable(creer)
+// La sortie gardée sous sa clé peut avoir été supprimée depuis : ressaisie, elle est alors créée de nouveau.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const operationId = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.operationId : null
+    return typeof operationId !== 'string' || (await prisma.mouvementStockRuche.count({ where: { operationId, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()

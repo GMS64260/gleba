@@ -26,6 +26,7 @@ import {
   verrouillerStockRuche,
 } from "@/lib/elevage/stock-ruche"
 import { computeProductionsRuche } from "@/lib/elevage/productions-ruche-lecture"
+import { porteeDeCreation } from "@/lib/api/portee-creation"
 import { productionRucheSchema } from "@/lib/validations/elevage-production-ruche"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
@@ -185,6 +186,9 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({
+      // Sous cette portée, l'écran garde la clé d'une sortie envoyée jusqu'à sa réponse : réponse perdue, page
+      // rechargée, la même destruction de 125 g de miel était comptée deux fois (fiche du 2026-12-31).
+      porteeSortie: porteeDeCreation('sortie-ruche', session),
       data: lecture.data,
       stats: lecture.stats,
       aVenir: lecture.aVenir,

@@ -160,6 +160,8 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       const confirmee = arrosage ? Number.isSafeInteger(lot?.interventionId)
         : chemin === '/api/elevage/stock-oeufs' ? typeof lot?.data?.id === 'string' && lot.data.id !== ''
         : chemin === '/api/elevage/ventes' ? Number.isSafeInteger(lot?.data?.id)
+        // La sortie de la ruche rend l'opération qui regroupe ses mouvements.
+        : chemin === '/api/elevage/stock-ruche' ? typeof lot?.operationId === 'string' && lot.operationId !== ''
         : Number.isSafeInteger(lot?.id)
       if (portee && reponse.ok && !confirmee) {
         throw new Error(`Confirmation ${arrosage ? 'de l’arrosage' : chemin === '/api/recoltes' ? 'de la pesée' : 'de l’enregistrement'} incomplète. Réessayez avec les mêmes valeurs.`)

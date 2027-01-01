@@ -37,6 +37,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import {
@@ -194,6 +195,8 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
       const result = await response.json().catch(() => ({}))
       if (!actuelle()) return
       if (!response.ok) throw new Error(result?.error || "Impossible de charger les récoltes")
+      // Sous cette portée, la clé d'une sortie envoyée est gardée jusqu'à sa réponse, rechargement compris.
+      if (result.porteeSortie) garderSousPortee("/api/elevage/stock-ruche", result.porteeSortie)
       setProductions(result.data ?? [])
       setStats(result.stats ?? [])
       setAVenir(result.aVenir ?? [])
@@ -324,6 +327,8 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...sortieData, recolte: undefined, productionId: sortieData.type === "destruction" && sortieData.recolte ? Number(sortieData.recolte) : null, quantite, notes: sortieData.notes || null }),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si la sortie est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(response.status)) throw new TypeError("Réponse de passerelle")
       const result = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(result?.error || "Impossible d’enregistrer la sortie")
       toast({ title: "Sortie de stock enregistrée" })
@@ -331,11 +336,18 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
       setSortieData(sortieInitiale())
       await fetchData()
     } catch (cause) {
+      // Réponse non reçue : la sortie est peut-être enregistrée. Annoncée en échec puis ressaisie après
+      // rechargement, la même perte comptait deux fois (fiche du 2026-12-31). Les sorties se relisent.
+      const sansReponse = envoiIncertain(cause)
       toast({
         variant: "destructive",
-        title: "Stock de la ruche",
-        description: cause instanceof Error ? cause.message : "Impossible d’enregistrer la sortie",
+        title: sansReponse ? "Réponse non reçue" : "Stock de la ruche",
+        description: sansReponse
+          ? "La sortie est peut-être enregistrée : les sorties se relisent, vérifiez-les avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : cause instanceof Error ? cause.message : "Impossible d’enregistrer la sortie",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void fetchData()
     } finally {
       setIsSubmitting(false)
     }

@@ -256,6 +256,7 @@ describe('élevage : sortie d’œufs et vente gardées sous la portée reçue a
   const cas = [
     { adresse: '/api/elevage/stock-oeufs', corps: { productionId: 4, type: 'casse', quantite: 3, date: '2026-12-31', notes: null }, cree: { data: { id: 'cmmouvementfictif0001', quantite: 3 } }, autre: { data: { id: 12 } } },
     { adresse: '/api/elevage/ventes', corps: { date: '2026-12-23', type: 'oeufs', quantite: 6, unite: 'unite', prixUnitaire: 0.35 }, cree: { data: { id: 31, prixTotal: 2.1 } }, autre: { data: { id: 'texte' } } },
+    { adresse: '/api/elevage/stock-ruche', corps: { date: '2026-12-31', produit: 'miel', quantite: 0.125, unite: 'kg', type: 'destruction', productionId: 2, notes: 'Pot fêlé' }, cree: { success: true, operationId: 'operation-fictive-0001' }, autre: { success: true } },
   ]
   const page = (cles: string[]) => {
     let repondre: () => Promise<Response> | Response = () => Response.json({})
