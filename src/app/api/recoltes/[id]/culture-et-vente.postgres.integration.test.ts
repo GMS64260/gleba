@@ -283,6 +283,26 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(-3), notes: 'Calibre contrôlé' }), params(r.id)))
   })
 
+  // Fiche du 2026-12-31 : la péremption d'un lot vendu, ramenée avant sa vente, était acceptée sans un mot.
+  it('la péremption d’un lot vendu ne passe avant sa vente qu’après confirmation, et la vente reste', async () => {
+    const c = await culture()
+    const r = await peser(c.id, 2, -9)
+    await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { datePeremption: jour(-1) }), params(r.id)))
+    await lire(await vendre(r.id, -2))
+    const corrigee = { date: jour(-9), quantite: 2, notes: null, datePeremption: new Date(`${jour(-3)}T00:00:00.000Z`).toISOString() }
+    const question = await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', corrigee), params(r.id)), 409)
+    expect(question).toMatchObject({ code: 'PEREMPTION_AVANT_VENTE', champ: 'datePeremption' })
+    expect(question.error).toMatch(/Ce lot a été vendu le .* La vente reste enregistrée telle quelle/)
+    expect(jourDe((await lot(r.id)).datePeremption)).toBe(jour(-1))
+    // Confirmée : la date est corrigée, la vente et son jour ne bougent pas.
+    await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { ...corrigee, confirmerPeremption: true }), params(r.id)))
+    const apres = await lot(r.id)
+    expect([jourDe(apres.datePeremption), apres.statut, jourDe(apres.dateVente)]).toEqual([jour(-3), 'vendu', jour(-2)])
+    // Une péremption qui ne contredit pas la vente ne demande rien ; le jour même de la vente non plus.
+    await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { ...corrigee, datePeremption: new Date(`${jour(-2)}T00:00:00.000Z`).toISOString() }), params(r.id)))
+    expect(jourDe((await lot(r.id)).datePeremption)).toBe(jour(-2))
+  })
+
   // Contre-relecture : donner hors délai puis corriger la date contournait la confirmation demandée au don.
   it('un lot donné redaté dans un délai garde la trace de la correction', async () => {
     const c = await culture()

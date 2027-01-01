@@ -107,6 +107,27 @@ export function adresseDeFiche(client: { adresse?: string | null; codePostal?: s
 }
 
 /**
+ * Code postal, ville et pays à figer avec l'adresse d'un document (bon, devis) : ceux qui vont avec elle.
+ *
+ * La facture d'un bon garde l'adresse du bon, mais prenait le code postal et la ville de la fiche du jour :
+ * client déménagé de Pau à Brest entre la livraison et la facture, le PDF disait Pau et les fichiers UBL et
+ * Factur-X mêlaient la rue de Pau à « 29200 Brest » (fiche du 2026-12-31). Rend `null` quand la fiche porte
+ * encore cette adresse : ses colonnes, figées par `creerFacture`, sont alors les bonnes. Sinon, ce que
+ * l'adresse du document contient (`…, 64000, Pau`, forme de `adresseDeFiche`) ; illisible, rien : les
+ * éditions structurées signalent une adresse incomplète plutôt que d'en donner une fausse. Le document ne
+ * porte pas le pays.
+ */
+export function lieuDeLAdresseFigee(
+  adresseDocument: string | null | undefined,
+  client: { adresse?: string | null; codePostal?: string | null; ville?: string | null },
+): { clientCodePostal: string | null; clientVille: string | null; clientPays: null } | null {
+  const adresse = adresseDocument?.trim()
+  if (!adresse || adresse === adresseDeFiche(client).trim()) return null
+  const lu = /^(?:.*, )?(\d{5}), ([^,]+)$/.exec(adresse)
+  return { clientCodePostal: lu ? lu[1] : null, clientVille: lu ? lu[2].trim() : null, clientPays: null }
+}
+
+/**
  * Adresse à montrer quand une fiche est choisie sur la facture : celle de la
  * fiche. Une fiche sans adresse ne garde l'adresse déjà saisie que si celle-ci
  * l'a été pour ce même client (fiche proposée pour le nom tapé, ou la même

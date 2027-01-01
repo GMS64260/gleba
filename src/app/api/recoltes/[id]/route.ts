@@ -41,7 +41,7 @@ import {
   verrouillerCultures,
 } from '@/lib/cultures/execution'
 import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
-import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremption'
+import { CODE_PEREMPTION_AVANT_VENTE, CODE_RECOLTE_PERIMEE, questionPeremptionAvantVente, refusVentePeremption } from '@/lib/recolte/peremption'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies, suivreLesBlocages } from '@/lib/recolte/lignee'
 import { CODE_FICHE_CHANGEE, etatVu, etatVuPerime, messageFicheChangee, vueRecolte, vueVente } from '@/lib/api/etat-vu'
@@ -303,6 +303,14 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         const refusPeremption = refusPeremptionAvantRecolte(dateCible, peremptionCible)
         if (refusPeremption) return { ok: false as const, response: NextResponse.json(
           { error: refusPeremption, champ: dateChange ? 'date' : 'datePeremption' }, { status: 400 },
+        ) }
+      }
+      // Péremption d'un lot vendu ramenée avant sa vente : la vente reste, la correction se confirme
+      // (`confirmerPeremption`, lu dans le corps brut : le schéma ne garde que les champs de la fiche).
+      if (peremptionChange && lot.statut === 'vendu' && (corps as { confirmerPeremption?: unknown } | null)?.confirmerPeremption !== true) {
+        const question = questionPeremptionAvantVente(peremptionCible, lot.dateVente)
+        if (question) return { ok: false as const, response: NextResponse.json(
+          { error: question, code: CODE_PEREMPTION_AVANT_VENTE, champ: 'datePeremption' }, { status: 409 },
         ) }
       }
       // Statut bio : le corps n'en porte jamais (schéma), il suit l'origine. Redatée

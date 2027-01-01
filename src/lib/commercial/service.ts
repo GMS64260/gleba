@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, versionFichePerimee, type VersionLue } from '@/lib/api/version-fiche'
-import { adresseDeFiche, identiteAcheteur } from '@/lib/comptabilite/rattachement-client'
+import { adresseDeFiche, identiteAcheteur, lieuDeLAdresseFigee } from '@/lib/comptabilite/rattachement-client'
 import { creerFacture, emetteurAu, type EmetteurSnapshot } from '@/lib/facture-utils'
 import { refusIdentiteClient } from '@/lib/validations/client'
 import { jourParisIso } from '@/lib/comptabilite/regime-tva-historique'
@@ -473,6 +473,8 @@ export async function facturerDocuments(userId: string, ids: string[], echeance:
       : { clientSiret: premier.clientSiret, clientSiren: premier.clientSiren, clientTvaIntra: premier.clientTvaIntra }
     const resultat = await tx.facture.update({ where: { id: facture.id }, data: {
       clientNom: premier.clientNom, clientAdresse: premier.clientAdresse, clientEmail: premier.clientEmail?.trim() || null, ...identite,
+      // L'adresse du document vient avec son code postal et sa ville, pas avec ceux de la fiche d'aujourd'hui.
+      ...(lieuDeLAdresseFigee(premier.clientAdresse, client) ?? {}),
     }, include: { lignes: true, client: true } })
     await tx.documentCommercial.updateMany({ where: { userId, id: { in: [...ids, ...docs.flatMap((d) => d.devisOrigineId ? [d.devisOrigineId] : [])] } }, data: { factureId: facture.id } })
     return resultat

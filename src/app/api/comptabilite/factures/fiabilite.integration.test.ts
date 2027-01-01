@@ -92,6 +92,27 @@ describe.skipIf(!active)('fiabilité des factures', () => {
     expect(seconde).toMatchObject({ statut: 'emise', totalTTC: 105.5 })
   })
 
+  // Fiche du 2026-12-31 : client déménagé entre la livraison et la facture, le PDF disait l'ancienne ville et les
+  // fichiers structurés mêlaient l'ancienne rue au nouveau code postal.
+  it('la facture d’un bon garde ensemble la rue, le code postal et la ville du bon, même si la fiche a changé depuis', async () => {
+    await ferme()
+    const contenu: ContenuDocument = {
+      type: 'livraison', clientId, date: aujourdhui(), dateValidite: null, dateLivraison: aujourdhui(), objet: 'Radis', notes: '', adresseLivraison: '', categorieOperation: 'biens',
+      lignes: [{ description: 'Radis', quantite: 5, unite: 'kg', articleStockType: null, articleStockId: null, prixUnitaire: 3, tauxTVA: 0 }],
+    }
+    const bon = await creerDocument(userId, randomUUID(), contenu)
+    await agirSurDocument(userId, bon.id, 'emettre')
+    await agirSurDocument(userId, bon.id, 'livrer', aujourdhui())
+    await prisma.client.update({ where: { id: clientId }, data: { adresse: '9 quai fictif', codePostal: '29200', ville: 'Autre-Essai' } })
+    const facture = await facturerDocuments(userId, [bon.id], aujourdhui())
+    expect(facture).toMatchObject({ clientAdresse: '2 rue fictive, 64000, Essai', clientCodePostal: '64000', clientVille: 'Essai' })
+    // La fiche inchangée : ses colonnes, déjà figées, restent.
+    const second = await creerDocument(userId, randomUUID(), contenu)
+    await agirSurDocument(userId, second.id, 'emettre')
+    await agirSurDocument(userId, second.id, 'livrer', aujourdhui())
+    expect(await facturerDocuments(userId, [second.id], aujourdhui())).toMatchObject({ clientAdresse: '9 quai fictif, 29200, Autre-Essai', clientCodePostal: '29200', clientVille: 'Autre-Essai' })
+  })
+
   it('un bon livré avant l’exonération du client se facture après accord, au montant recalculé', async () => {
     await ferme()
     const contenu: ContenuDocument = {
