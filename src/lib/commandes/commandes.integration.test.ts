@@ -485,7 +485,7 @@ describe.skipIf(!active)('commandes des clients', () => {
     const lot = await lotDe(10, { cultureId: await culturePassee() })
     const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] })
     await mettreDeCote(id, [{ recolteId: lot.id, quantite: 5 }])
-    const jeter = (recolteId: number, quantite: number) => corrigerRecolte(new NextRequest('http://localhost/api/recoltes/1', { method: 'PATCH', body: JSON.stringify({ statut: 'perte', quantiteSortie: quantite, dateSortie: jourDans(0) }) }), { params: Promise.resolve({ id: String(recolteId) }) })
+    const jeter = (recolteId: number, quantite: number, plus: object = {}) => corrigerRecolte(new NextRequest('http://localhost/api/recoltes/1', { method: 'PATCH', body: JSON.stringify({ statut: 'perte', quantiteSortie: quantite, dateSortie: jourDans(0), ...plus }) }), { params: Promise.resolve({ id: String(recolteId) }) })
     expect((await jeter(lot.id, 4)).status).toBe(200)
     let [c] = (await preparation()).commandes
     expect(c.lots).toMatchObject([{ quantite: 5 }])
@@ -493,12 +493,46 @@ describe.skipIf(!active)('commandes des clients', () => {
     expect((await preparation()).lots).toMatchObject([{ id: c.lots[0].recolteId, libre: 6 }])
     const effacer = await supprimerRecolte(new NextRequest('http://localhost/api/recoltes/1', { method: 'DELETE' }), { params: Promise.resolve({ id: String(c.lots[0].recolteId) }) })
     expect({ status: effacer.status, ...(await effacer.json()) }).toMatchObject({ status: 409, error: expect.stringContaining('commande de Restaurant fictif') })
-    expect((await jeter(c.lots[0].recolteId, 6)).status).toBe(200)
+    // Jeter le reste prend les 5 kg gardés : la sortie le demande, comme une livraison (fiche du 2026-12-31).
+    const question = await jeter(c.lots[0].recolteId, 6)
+    expect({ status: question.status, ...(await question.json()) }).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('mis de côté 5 kg pour Restaurant fictif') })
+    expect((await jeter(c.lots[0].recolteId, 6, { confirmerMisDeCote: true })).status).toBe(200)
     const f = await preparation()
     expect(f.lots).toEqual([])
     expect(f.produits).toMatchObject([{ enStock: 0, aCueillir: 5 }])
     ;[c] = f.commandes
     expect(await mettreDeCote(id, [], { preparation: 'prete', versionLue: c.version })).toMatchObject({ status: 200 })
+  })
+
+  // Fiche du 2026-12-31 : 10 kg pesés, 6 kg mis de côté pour une commande prête ; la vente des 10 kg au marché
+  // depuis Récoltes passait d'un clic, et la commande restait « prête » sur un lot vendu en entier.
+  it('la vente depuis Récoltes ne prend un lot mis de côté que sur décision, et rend la commande à préparer', async () => {
+    const cultureId = await culturePassee()
+    const lot = await lotDe(10, { cultureId })
+    const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 6, unite: 'kg' }] })
+    await mettreDeCote(id, [{ recolteId: lot.id, quantite: 6 }])
+    const [vue] = (await preparation()).commandes
+    expect(await mettreDeCote(id, [{ recolteId: lot.id, quantite: 6 }], { preparation: 'prete', versionLue: vue.version })).toMatchObject({ status: 200 })
+    const vendre = async (recolteId: number, quantite: number, plus: object = {}) => {
+      const r = await corrigerRecolte(new NextRequest('http://localhost/api/recoltes/1', { method: 'PATCH', body: JSON.stringify({ statut: 'vendu', quantiteVendue: quantite, prixKg: 3, prixTotal: 3 * quantite, dateVente: jourDans(0), clientNom: 'Marché', ...plus }) }), { params: Promise.resolve({ id: String(recolteId) }) })
+      return { status: r.status, ...(await r.json()) as { code?: string; error?: string; caissesARefaire?: string[] } }
+    }
+    // Les 10 kg : la vente prendrait les 6 kg gardés. Rien n'est vendu, la question nomme la commande.
+    const question = await vendre(lot.id, 10)
+    expect(question).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('mis de côté 6 kg pour Restaurant fictif') })
+    expect(await prisma.recolte.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ statut: 'en_stock', quantite: 10 })
+    expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id } })).preparation).toBe('prete')
+    // Décidée : la vente passe, et la commande entamée repasse à préparer, sa caisse est à refaire.
+    const decidee = await vendre(lot.id, 10, { confirmerMisDeCote: true })
+    expect(decidee).toMatchObject({ status: 200, caissesARefaire: ['Restaurant fictif'] })
+    expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id } })).preparation).toBe('a_preparer')
+    expect((await preparation()).produits).toMatchObject([{ enStock: 0 }])
+    // Ce qui n'est gardé pour personne se vend sans question : 4 kg d'un autre lot de 10 kg dont 6 kg gardés.
+    const autre = await lotDe(10, { cultureId })
+    const seconde = await confirmee({ lignes: [{ especeId, produit: '', quantite: 6, unite: 'kg' }] })
+    await mettreDeCote(seconde, [{ recolteId: autre.id, quantite: 6 }])
+    expect(await vendre(autre.id, 4)).toMatchObject({ status: 200 })
+    expect(await vendre(autre.id, 4)).not.toHaveProperty('caissesARefaire')
   })
 
   it('un bon préparé avant un autre est refusé, et la copie d’un bon rendu ne livre pas deux fois', async () => {

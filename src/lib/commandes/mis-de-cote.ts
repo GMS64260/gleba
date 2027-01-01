@@ -5,6 +5,7 @@
  * liste le dit, et la livraison demande de trancher (422).
  */
 import type { Prisma } from '@prisma/client'
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
 import { CODE_STOCK_MIS_DE_COTE } from '@/lib/elevage/lait-indisponible'
@@ -14,7 +15,7 @@ import { recolteDeLigne } from './livraisons'
 import { lireAHonorer, retenuDe } from './service'
 import { uniteConnue } from './stock-promis'
 
-type Garde = { clientNom: string; quantite: number }
+type Garde = { commandeId: string; clientNom: string; quantite: number }
 
 export class ErreurStockMisDeCote extends ErreurCommerciale {
   readonly code = CODE_STOCK_MIS_DE_COTE
@@ -32,7 +33,7 @@ async function lireGardes(db: Prisma.TransactionClient, userId: string, ids: rea
   })
   return lots.flatMap((l) => {
     const lot = { id: l.id, jusquAu: l.datePeremption ? dateIsoFacture(l.datePeremption) : null }
-    const gardes: Garde[] = commandes.map((c) => ({ clientNom: c.clientNom, quantite: retenuDe(c, lot) })).filter((g) => g.quantite > 0)
+    const gardes: Garde[] = commandes.map((c) => ({ commandeId: c.id, clientNom: c.clientNom, quantite: retenuDe(c, lot) })).filter((g) => g.quantite > 0)
     return gardes.length ? [{ id: l.id, nom: l.espece.nom || l.especeId, unite: uniteConnue(l.unite), reste: l.stockDisponibleCommercial ?? l.quantite, gardes }] : []
   })
 }
@@ -48,6 +49,37 @@ export async function signalerMisDeCote(db: Prisma.TransactionClient, userId: st
   })
 }
 
+/** Lots dont la sortie prend plus que ce qui n'est gardé pour personne. */
+async function lotsEntames(tx: Prisma.TransactionClient, userId: string, lignes: readonly { articleStockType?: string | null; articleStockId?: string | null; quantite: number }[], sauf?: string | null) {
+  const sorties = new Map<number, number>()
+  for (const l of lignes) {
+    const id = recolteDeLigne({ articleStockType: l.articleStockType ?? null, articleStockId: l.articleStockId ?? null })
+    if (id !== null) sorties.set(id, (sorties.get(id) ?? 0) + l.quantite)
+  }
+  return (await lireGardes(tx, userId, [...sorties.keys()], sauf))
+    .map((l) => ({ ...l, sortie: sorties.get(l.id)! }))
+    .filter((l) => l.sortie > l.reste - l.gardes.reduce((s, g) => s + g.quantite, 0) + 1e-6)
+}
+
+/**
+ * Sortie confirmée qui entame un lot mis de côté : les commandes qui le gardaient repassent « à préparer »,
+ * leur caisse est à refaire. À appeler AVANT d'écrire la sortie (ce qui est gardé se lit sur le stock du
+ * moment), dans la même transaction. Rend les clients concernés, pour le dire à l'écran.
+ * Fiche du 2026-12-31 : la commande restait « prête » avec une caisse de 6 kg sur un lot vendu en entier.
+ */
+export async function signalerCaissesARefaire(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  lignes: readonly { articleStockType?: string | null; articleStockId?: string | null; quantite: number }[],
+  { sauf }: { sauf?: string | null } = {},
+): Promise<string[]> {
+  const gardes = (await lotsEntames(tx, userId, lignes, sauf)).flatMap((l) => l.gardes)
+  const ids = [...new Set(gardes.map((g) => g.commandeId))]
+  if (!ids.length) return []
+  await tx.commandeClient.updateMany({ where: { id: { in: ids }, userId, preparation: { not: 'a_preparer' } }, data: { preparation: 'a_preparer', ...INCREMENT_VERSION } })
+  return [...new Set(gardes.map((g) => g.clientNom))]
+}
+
 /** Avant une sortie : elle ne prend ce qui est gardé pour une autre commande que sur confirmation. */
 export async function controlerMisDeCote(
   tx: Prisma.TransactionClient,
@@ -56,12 +88,7 @@ export async function controlerMisDeCote(
   { sauf, confirme }: { sauf?: string | null; confirme?: boolean },
 ): Promise<void> {
   if (confirme) return
-  const sorties = new Map<number, number>()
-  for (const l of lignes) {
-    const id = recolteDeLigne({ articleStockType: l.articleStockType ?? null, articleStockId: l.articleStockId ?? null })
-    if (id !== null) sorties.set(id, (sorties.get(id) ?? 0) + l.quantite)
-  }
-  const pris = (await lireGardes(tx, userId, [...sorties.keys()], sauf)).filter((l) => sorties.get(l.id)! > l.reste - l.gardes.reduce((s, g) => s + g.quantite, 0) + 1e-6)
+  const pris = await lotsEntames(tx, userId, lignes, sauf)
   if (!pris.length) return
-  throw new ErreurStockMisDeCote(`${pris.map((l) => `Dans ce lot de « ${l.nom} », vous avez mis de côté ${enTexte(l.gardes, l.unite)}. Cette sortie en prend une partie : il resterait ${formatQuantite(Math.max(0, Math.round((l.reste - sorties.get(l.id)!) * 1000) / 1000), l.unite)}.`).join(' ')} Prévoyez ensuite un autre lot pour ${pris.length > 1 || pris[0].gardes.length > 1 ? 'ces commandes' : 'cette commande'}.`)
+  throw new ErreurStockMisDeCote(`${pris.map((l) => `Dans ce lot de « ${l.nom} », vous avez mis de côté ${enTexte(l.gardes, l.unite)}. Cette sortie en prend une partie : il resterait ${formatQuantite(Math.max(0, Math.round((l.reste - l.sortie) * 1000) / 1000), l.unite)}.`).join(' ')} Prévoyez ensuite un autre lot pour ${pris.length > 1 || pris[0].gardes.length > 1 ? 'ces commandes' : 'cette commande'}.`)
 }

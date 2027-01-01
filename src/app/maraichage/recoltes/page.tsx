@@ -93,6 +93,7 @@ import {
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueRecolte, vueVente } from "@/lib/api/etat-vu"
 import { CODE_DAR_A_CONFIRMER } from "@/lib/recolte/sortie-sous-dar"
+import { CODE_STOCK_MIS_DE_COTE } from "@/lib/elevage/lait-indisponible"
 
 /** Unité d'une ligne de récolte ; null = kg (lignes antérieures au 2026-08-20). */
 const uniteRecolte = (unite: string | null | undefined): UniteQuantite =>
@@ -579,11 +580,12 @@ export default function RecoltesPage() {
     }
     setVenteSubmitting(true)
     try {
-      const res = await fetch(`/api/recoltes/${selectedRecolte.id}`, {
+      const envoyerVente = (confirmerMisDeCote = false) => fetch(`/api/recoltes/${selectedRecolte.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: "vendu",
+          ...(confirmerMisDeCote ? { confirmerMisDeCote: true } : {}),
           // Le jour saisi, pas l'instant du clic : une vente de la veille
           // saisie le 1er tombait dans le mois suivant (revue du 2026-12-19).
           dateVente: venteData.dateVente,
@@ -595,13 +597,33 @@ export default function RecoltesPage() {
           creerFacture: venteData.creerFacture,
         }),
       })
+      let res = await envoyerVente()
+      // Lot mis de côté pour une commande : comme à la livraison, la vente n'y prend que sur décision.
+      // Refusée, rien n'est vendu ; confirmée, la commande entamée repasse « à préparer ».
+      if (res.status === 422) {
+        const refus = await res.clone().json().catch(() => null)
+        if (refus?.code === CODE_STOCK_MIS_DE_COTE) {
+          const confirme = await confirmDialog(String(refus.error), {
+            title: "Mis de côté pour une commande",
+            confirmLabel: "Vendre quand même",
+            cancelLabel: "Garder pour la commande",
+            variant: "warning",
+          })
+          if (!confirme) return
+          res = await envoyerVente(true)
+        }
+      }
 
       if (res.ok) {
+        const rendu = await res.clone().json().catch(() => null)
+        const caisses = Array.isArray(rendu?.caissesARefaire) && rendu.caissesARefaire.length > 0
+          ? `Caisse à refaire pour ${rendu.caissesARefaire.join(", ")} : la commande est repassée « à préparer ».` : null
         setShowVenteDialog(false)
         setSelectedRecolte(null)
         toast({
           title: "Vente enregistrée",
-          description: venteData.creerFacture ? "Facture créée" : undefined
+          description: [venteData.creerFacture ? "Facture créée" : null, caisses].filter(Boolean).join(" · ") || undefined,
+          ...(caisses ? { duration: 20_000 } : {}),
         })
         // Une vente partielle scinde la récolte (reliquat en stock) → on
         // recharge la liste plutôt que de patcher la ligne localement.
@@ -654,7 +676,7 @@ export default function RecoltesPage() {
     try {
       // Déjà livré en partie, le lot garde sa fiche avec ses documents : la perte
       // de son reste passe par Consommations, qui la montre et l'annule.
-      const requeteDe = (darVu?: string): [string, RequestInit] => sortieRecolte.stockDisponibleCommercial != null ? ["/api/consommations", {
+      const requeteDe = (darVu?: string, confirmerMisDeCote = false): [string, RequestInit] => sortieRecolte.stockDisponibleCommercial != null ? ["/api/consommations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -672,9 +694,26 @@ export default function RecoltesPage() {
           dateSortie: sortieData.date && sortieData.date !== jourLocalISO(new Date()) ? sortieData.date : undefined,
           ...(sortieData.notes.trim() ? { notes: sortieData.notes.trim() } : {}),
           ...(darVu !== undefined ? { confirmerDar: true, darVu } : {}),
+          ...(confirmerMisDeCote ? { confirmerMisDeCote: true } : {}),
         }),
       }]
       let res = await fetch(...requeteDe())
+      // Lot mis de côté pour une commande : la sortie n'y prend que sur décision, comme une vente.
+      let misDeCoteConfirme = false
+      if (res.status === 422) {
+        const refus = await res.clone().json().catch(() => null)
+        if (refus?.code === CODE_STOCK_MIS_DE_COTE) {
+          const confirme = await confirmDialog(String(refus.error), {
+            title: "Mis de côté pour une commande",
+            confirmLabel: "Sortir quand même",
+            cancelLabel: "Garder pour la commande",
+            variant: "warning",
+          })
+          if (!confirme) return
+          misDeCoteConfirme = true
+          res = await fetch(...requeteDe(undefined, true))
+        }
+      }
       // Don ou consommation d'un lot pesé pendant un délai avant récolte : le
       // serveur montre le délai, et n'enregistre qu'une fois la décision confirmée.
       // La confirmation vaut pour le délai montré : changé entre-temps, il se remontre (trois fois au plus).
@@ -688,7 +727,7 @@ export default function RecoltesPage() {
           variant: "warning",
         })
         if (!confirme) return
-        res = await fetch(...requeteDe(typeof refus.darVu === "string" ? refus.darVu : ""))
+        res = await fetch(...requeteDe(typeof refus.darVu === "string" ? refus.darVu : "", misDeCoteConfirme))
       }
       // Une passerelle qui répond à la place du serveur ne dit pas si la sortie est enregistrée.
       if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")

@@ -8,6 +8,7 @@ import { deviseDeLaVente } from '@/lib/comptabilite/montant-exigible'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
+import { controlerMisDeCote, ErreurStockMisDeCote, signalerCaissesARefaire } from '@/lib/commandes/mis-de-cote'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { verdictDarLegume } from '@/lib/recolte/dar'
 import { CODE_DAR_EN_COURS, corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
@@ -507,6 +508,22 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
       const reliquat = sortie?.ok ? sortie.reliquat
         : statut === 'vendu' && existing.statut === 'en_stock' ? retirerDuStock(existing.quantite, quantiteVendue) : 0
+      // Vente ou sortie depuis Récoltes : comme une livraison, elle ne prend ce qui est mis de côté pour une
+      // commande que sur confirmation. Les 10 kg d'un lot dont 6 kg attendaient une commande prête partaient
+      // au marché sans un mot (fiche du 2026-12-31). Lu après le verrou du lot, qui attend une préparation en
+      // cours d'enregistrement ; confirmée, la sortie rend « à préparer » les commandes qu'elle entame.
+      let caissesARefaire: string[] = []
+      const quantitePrise = existing.statut !== 'en_stock' ? 0 : sortie?.ok ? existing.quantite - sortie.reliquat : statut === 'vendu' ? quantiteVendue : 0
+      if (quantitePrise > 0) {
+        const prises = [{ articleStockType: 'recolte', articleStockId: String(recolteId), quantite: quantitePrise }]
+        try {
+          await controlerMisDeCote(tx, userId, prises, { confirme: body.confirmerMisDeCote === true })
+        } catch (e) {
+          if (!(e instanceof ErreurStockMisDeCote)) throw e
+          return refuser(e.message, 422, { code: e.code })
+        }
+        if (body.confirmerMisDeCote === true) caissesARefaire = await signalerCaissesARefaire(tx, userId, prises)
+      }
       // Le nom enregistré sur la vente est celui de la fiche choisie, comme sur
       // la facture : une fiche renommée pendant la saisie donnait « A » dans la
       // liste des lots vendus et « B » sur la pièce (fiche du 2026-12-31). Jugé
@@ -718,11 +735,11 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       })
       if (statut === 'vendu') await createVenteFromRecolte(userId, recolte, tx)
       else if (existing.statut === 'vendu') await deleteAutoEntry('recolte', recolteId, 'vente', userId, tx)
-      return { ok: true as const, recolte, avertissementsDar: dar?.rappels }
+      return { ok: true as const, recolte, avertissementsDar: dar?.rappels, caissesARefaire }
     })
     if (!resultat.ok) return resultat.response
     invalidateKpi(userId)
-    return NextResponse.json({ ...masquerReferentielsEmbarques(resultat.recolte, userId), ...(resultat.avertissementsDar ? { avertissementsDar: resultat.avertissementsDar } : {}) })
+    return NextResponse.json({ ...masquerReferentielsEmbarques(resultat.recolte, userId), ...(resultat.avertissementsDar ? { avertissementsDar: resultat.avertissementsDar } : {}), ...(resultat.caissesARefaire.length ? { caissesARefaire: resultat.caissesARefaire } : {}) })
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos

@@ -23,6 +23,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/kpi", () => ({ invalidateKpi: vi.fn() }))
+// Lots mis de côté pour une commande : jugés en base (`commandes.integration.test.ts`) ; ici, rien n'est gardé.
+const misDeCote = vi.hoisted(() => ({ controler: vi.fn<(...appel: unknown[]) => Promise<void>>(async () => {}), signaler: vi.fn<(...appel: unknown[]) => Promise<string[]>>(async () => []) }))
+vi.mock("@/lib/commandes/mis-de-cote", async (original) => ({
+  ...(await original<typeof import("@/lib/commandes/mis-de-cote")>()),
+  controlerMisDeCote: misDeCote.controler,
+  signalerCaissesARefaire: misDeCote.signaler,
+}))
 vi.mock("@/lib/auto-compta", () => ({ createVenteFromRecolte: vi.fn(), deleteAutoEntry: vi.fn() }))
 vi.mock("@/lib/facture-utils", () => ({ creerFacture: mocks.creerFacture, annulerFactureLiee: vi.fn() }))
 vi.mock("@/lib/prisma", () => {
