@@ -23,7 +23,7 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
-import { REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
+import { CULTURE_MODIFIEE_AILLEURS, REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { masquerActionPlantation } from "@/components/potager/CulturesTab"
 import { etatCulture } from "@/lib/cultures/etat"
@@ -463,7 +463,7 @@ function CulturesPageInner() {
         // Corrigée ou remplacée sur un autre poste depuis l'affichage : rien n'est changé, la liste se relit.
         if (detail?.code === CODE_FICHE_MODIFIEE) {
           void relire.current(true)
-          throw new Error('Cette culture a été corrigée ou remplacée sur un autre poste depuis l’affichage. Rien n’est changé : la liste se relit, vérifiez la ligne avant de recommencer.')
+          throw new Error(CULTURE_MODIFIEE_AILLEURS)
         }
         throw new Error(detail?.error || 'Erreur')
       }
@@ -498,7 +498,6 @@ function CulturesPageInner() {
         title: 'Changement refusé',
         description: error instanceof TypeError ? REPONSE_PERDUE : error instanceof Error ? error.message : 'Impossible de mettre à jour',
       })
-      if (error instanceof TypeError) await relire.current(true)
     } finally {
       updatesInFlight.current.delete(id)
       setUpdatingIds(new Set(updatesInFlight.current))

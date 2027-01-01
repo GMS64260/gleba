@@ -53,7 +53,7 @@ import { jourLocalISO } from "@/lib/jour-civil"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { avecEtatVu, CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
-import { REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
+import { CULTURE_MODIFIEE_AILLEURS, REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 
 interface TacheItem {
   id: number
@@ -278,15 +278,12 @@ function TachesContent() {
         if (recolteRes.status >= 500) {
           const verdict = await verdictPeseeSansReponse(cultureId, todayLocalISO(), quantite, "erreur")
           toast({ variant: "destructive", title: verdict.titre, description: verdict.error, duration: 30_000 })
-          // La pesée a pu faire avancer la version de la culture : l'étape cochée ensuite ne dit rien d'elle.
-          versionsCultures.oublier(cultureId)
           return
         }
         // Premier envoi encore en cours, interrompu, ou déjà enregistré avec un autre poids : pas un refus.
         const sansVerdict = await refusPeseeSansVerdict(recolteRes)
         if (sansVerdict) {
           toast({ variant: "destructive", title: sansVerdict.titre, description: sansVerdict.error, duration: 30_000 })
-          versionsCultures.oublier(cultureId)
           return
         }
         if (!recolteRes.ok) {
@@ -321,8 +318,6 @@ function TachesContent() {
         fermerActionAboutie()
         fetchData() // Recharger
       } catch {
-        // Réponse perdue : la version de la culture n'est plus sûre tant que la liste n'est pas relue.
-        versionsCultures.oublier(cultureId)
         if (recolteCreee) {
           toast({ variant: "destructive", title: "Récolte enregistrée mais statut non mis à jour", description: "La quantité est bien notée : ne la saisissez pas une seconde fois." })
           fermerActionAboutie()
@@ -401,7 +396,7 @@ function TachesContent() {
         const detail = await response.json().catch(() => null)
         if (response.status === 409 && detail?.code === CODE_FICHE_MODIFIEE) {
           // Rien n'est imposé ici : la ligne à jour se relit, la décision se reprend sur elle.
-          toast({ variant: "destructive", title: "Culture modifiée ailleurs", description: "Elle a été corrigée ou remplacée sur un autre poste depuis l'affichage. Rien n'est changé : la liste se relit, vérifiez la ligne avant de la cocher.", duration: 15000 })
+          toast({ variant: "destructive", title: "Culture modifiée ailleurs", description: CULTURE_MODIFIEE_AILLEURS, duration: 15000 })
           fetchData({ silencieux: true })
           return
         }
@@ -442,8 +437,6 @@ function TachesContent() {
         title: "Changement refusé",
         description: e instanceof TypeError ? REPONSE_PERDUE : e instanceof Error ? e.message : "Impossible de mettre à jour",
       })
-      // La version affichée reste dite tant que la liste n'est pas relue : au pire, un refus de trop.
-      if (e instanceof TypeError) fetchData({ silencieux: true })
     }
   }
 

@@ -154,7 +154,7 @@ export async function correctionDeLotsGardes(tx: Prisma.TransactionClient, userI
     if (perdues.length) phrases.push(`Dans ce lot de « ${nom} », vous avez mis de côté ${enTexte(perdues, unite)}. Avec ces dates, il ne pourra plus servir ${perdues.length > 1 ? 'ces livraisons' : 'cette livraison'} et en sera retiré.`)
     // Le bon garde sa ligne : rien ne le disait, et la feuille comptait encore ces kilos en stock.
     const surBon = [...new Set(perdues.filter((g) => g.surBon).map((g) => g.clientNom))]
-    if (surBon.length) phrases.push(`Il figure encore sur un bon de livraison en attente pour ${surBon.join(', ')} : annulez ce bon, puis refaites-le avec un autre lot.`)
+    if (surBon.length) phrases.push(`Il figure encore sur un bon de livraison en attente pour ${surBon.join(', ')} : annulez ce bon, ou supprimez-le s’il est en brouillon, puis refaites-le avec un autre lot.`)
     if (baisse > 0 && servies.reduce((n, g) => n + g.encore, 0) > reste + 1e-6) {
       phrases.push(`Dans ce lot de « ${nom} », vous avez mis de côté ${enTexte(servies, unite)}. Après cette correction, il n’y resterait que ${formatQuantite(Math.max(0, Math.round(reste * 1000) / 1000), unite)}.`)
       atteintes.push(...servies)

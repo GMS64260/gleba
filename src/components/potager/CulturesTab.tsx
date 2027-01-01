@@ -33,7 +33,7 @@ import { formatNombre } from "@/lib/format-utils"
 import { lireJson } from "@/hooks/use-chargement"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
-import { REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
+import { CULTURE_MODIFIEE_AILLEURS, REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 
 const CULTURE_ETATS = [
   { value: "all", label: "Toutes", icon: Leaf },
@@ -402,7 +402,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
           // Corrigée ou remplacée sur un autre poste depuis l'affichage : rien n'est changé, la liste se relit.
           if (detail?.code === CODE_FICHE_MODIFIEE) {
             void relire.current(true)
-            throw new Error("Cette culture a été corrigée ou remplacée sur un autre poste depuis l’affichage. Rien n’est changé : la liste se relit, vérifiez la ligne avant de recommencer.")
+            throw new Error(CULTURE_MODIFIEE_AILLEURS)
           }
           throw new Error(detail?.error || "Erreur")
         }
@@ -433,7 +433,6 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
           title: "Changement refusé",
           description: e instanceof TypeError ? REPONSE_PERDUE : e instanceof Error ? e.message : "Erreur",
         })
-        if (e instanceof TypeError) await relire.current(true)
       } finally {
         updatesInFlight.current.delete(id)
         setUpdatingIds(new Set(updatesInFlight.current))

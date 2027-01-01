@@ -20,11 +20,15 @@ const ATTENTE_MAX_MS = 8_000
 
 /** Dit à la personne qui coche une étape d'une culture remplacée ou corrigée sur un autre poste. */
 export const CULTURE_MODIFIEE_AILLEURS =
-  "Cette culture a été corrigée ou remplacée sur un autre poste depuis l’affichage. Rien n’est changé : le calendrier se relit, vérifiez la ligne avant de recommencer."
+  "Cette culture a été corrigée ou remplacée sur un autre poste depuis l’affichage. Rien n’est changé : la liste se relit, vérifiez la ligne avant de recommencer. Si votre geste précédent était resté sans réponse, il est peut-être déjà enregistré."
 
-/** La réponse s'est perdue : le geste est peut-être écrit. L'écran relit sa liste au lieu d'accuser un autre poste au second essai. */
+/**
+ * La réponse s'est perdue : le geste est peut-être écrit. L'écran garde sa liste et la version affichée : sans
+ * réseau, la relire la viderait au milieu du champ, et se taire sur la version validerait la mauvaise culture. Le
+ * second essai passe si rien n'était écrit ; sinon il est refusé, et le refus relit la liste.
+ */
 export const REPONSE_PERDUE =
-  "La réponse n’est pas arrivée : le changement est peut-être déjà enregistré. La liste se relit, vérifiez la ligne avant de recommencer."
+  "La réponse n’est pas arrivée : le changement est peut-être déjà enregistré. Recommencez : s’il l’est, rien ne changera et la ligne à jour s’affichera."
 
 export type VersionsLues = ReturnType<typeof useVersionsLues>
 
@@ -47,7 +51,7 @@ export function useVersionsLues() {
         for (const f of fiches ?? []) { adopter(f.id, f.version); incertaines.current.delete(f.id) }
       },
       adopter,
-      /** La version n'est plus sûre (réponse perdue) : le prochain geste ne dit rien, jusqu'à la relecture. */
+      /** Un geste d'ici vient de faire avancer la version sans la rendre (pesée, « Tout fait ») : le prochain ne dit rien, jusqu'à la relecture déjà lancée. */
       oublier(id: number) { versions.current.delete(id); incertaines.current.add(id) },
       /** `{ versionLue }` à joindre au corps ; vide quand elle n'est pas connue. `affichee` : version de la ligne montrée. */
       joindre(id: number, affichee?: number | null): { versionLue?: number } {

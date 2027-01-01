@@ -250,34 +250,39 @@ it("le mois relu ne rajeunit pas une ligne restée dans la semaine", async () =>
   await waitFor(() => expect(demandes.find((d) => d.url === "/api/cultures/12")?.corps).toEqual({ semisFait: true, versionLue: 4 }))
 })
 
-// Contre-relecture du 2027-01-01 : étape enregistrée mais réponse perdue, le second essai accusait un autre poste.
-it("réponse perdue sur une étape : la semaine se relit, et l'essai suivant part avec la version relue", async () => {
+// Contre-relectures du 2027-01-01 : réponse perdue, la liste reste lisible sans réseau, et le second essai dit encore la ligne affichée.
+it("réponse perdue sur une étape : la semaine reste affichée ; recommencée, l'étape déjà écrite est refusée et la liste se relit", async () => {
   const semis = { id: 12, especeId: "radis", especeNom: "Radis", varieteId: null, plancheId: "P1", couleur: null, date: new Date().toISOString(), fait: false, retardJours: 0, version: 4 }
   taches = { ...tachesVides, semis: [semis] }
   render(createElement(CalendrierTab, { year: annee }))
   await screen.findByText("Radis")
+  await waitFor(() => expect([lectures("/api/taches"), lectures("/api/calendrier")]).toEqual([1, 1]))
   const suite = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"))
+  fireEvent.click(screen.getByRole("button", { name: /^Fait/ }))
+  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Réponse perdue", description: expect.stringContaining("peut-être déjà enregistré") })))
+  expect(screen.getByText("Radis")).toBeTruthy()
+  // Le réseau revient ; la première demande avait été écrite.
+  taches = { ...tachesVides, semis: [{ ...semis, fait: true, version: 5 }] }
   vi.mocked(fetch).mockImplementation(async (url, options) => {
     if (options?.method !== "PATCH") return suite(url, options)
-    taches = { ...tachesVides, semis: [{ ...semis, fait: true, version: 5 }] }
-    throw new TypeError("Failed to fetch")
+    demandes.push({ url: String(url), corps: JSON.parse(String(options.body)) })
+    return Response.json({ error: "Modifiée", code: "MODIFIE_AILLEURS" }, { status: 409 })
   })
   fireEvent.click(screen.getByRole("button", { name: /^Fait/ }))
-  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Réponse perdue" })))
-  vi.mocked(fetch).mockImplementation(suite)
-  // La semaine relue montre l'étape faite ; la décocher part avec la version du serveur.
-  fireEvent.click(await screen.findByRole("button", { name: /^Annuler/ }))
-  await waitFor(() => expect(demandes.find((d) => d.url === "/api/cultures/12")?.corps).toEqual({ semisFait: false, versionLue: 5 }))
+  await waitFor(() => expect(demandes.find((d) => d.url === "/api/cultures/12")?.corps).toEqual({ semisFait: true, versionLue: 4 }))
+  await waitFor(() => expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({ description: expect.stringContaining("Si votre geste précédent était resté sans réponse") })))
+  expect(await screen.findByRole("button", { name: /^Annuler/ })).toBeTruthy()
 })
 
-it("réponse perdue dans la fenêtre du mois : elle se ferme et le mois se relit", async () => {
+it("réponse perdue dans la fenêtre du mois : elle reste ouverte pour recommencer, et la version n'est pas oubliée", async () => {
   const onUpdate = vi.fn(), onOpenChange = vi.fn()
+  versions.oublier.mockClear()
   vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"))
   render(createElement(EventDialog, { event: { ...evenement, type: "semis", fait: false }, open: true, onOpenChange, onUpdate, versions }))
   fireEvent.click(screen.getByRole("button", { name: "Marquer comme fait" }))
-  await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1))
-  expect(onOpenChange).toHaveBeenCalledWith(false)
-  expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({ description: expect.stringContaining("peut-être déjà enregistré") }))
+  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Réponse perdue" })))
+  expect([onUpdate, onOpenChange, versions.oublier].map((f) => f.mock.calls.length)).toEqual([0, 0, 0])
 })
 
 // Contre-relecture du 2027-01-01 : le second déplacement partait avec la version d'avant le premier.

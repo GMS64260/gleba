@@ -181,9 +181,8 @@ export function EventDialog({ event, open, onOpenChange, onUpdate, versions }: E
       // L'unité affichée part avec la quantité : 9 tiges devenaient 9 bottes quand la ferme avait changé
       // d'unité entre-temps (fiche du 2027-01-01).
       const resultat = await noterRecolte({ cultureId: event.id, especeId: event.especeId, unite }, parsedQuantite, dateRecolte)
-      // La pesée fait avancer la version de la culture ; sans réponse, on ne sait pas.
-      if (resultat.ok || resultat.incertain) versions.oublier(event.id)
-      if (!resultat.ok && resultat.incertain) onUpdate()
+      // La pesée fait avancer la version de la culture.
+      if (resultat.ok) versions.oublier(event.id)
       if (!resultat.ok) {
         // Le mois se relit aussi : fenêtre fermée puis rouverte, l'ancienne unité ne revient pas.
         if (resultat.unite) { setUniteDuJour(resultat.unite); onUpdate() }
@@ -261,19 +260,10 @@ export function EventDialog({ event, open, onOpenChange, onUpdate, versions }: E
       onUpdate()
       onOpenChange(false)
     } catch (error) {
-      // Réponse perdue : le geste a pu être enregistré, la version affichée n'est plus sûre.
-      // La fenêtre montre la ligne d'avant : elle se ferme, le mois relu dit où en est l'étape.
-      if (error instanceof TypeError && event.type !== "irrigation") {
-        versions.oublier(event.id)
-        toast({ variant: "destructive", title: "Réponse perdue", description: REPONSE_PERDUE, duration: 15000 })
-        onUpdate()
-        onOpenChange(false)
-        return
-      }
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: error instanceof Error ? error.message : "Impossible de mettre à jour",
+        title: error instanceof TypeError ? "Réponse perdue" : "Erreur",
+        description: error instanceof TypeError ? REPONSE_PERDUE : error instanceof Error ? error.message : "Impossible de mettre à jour",
       })
     }
   }

@@ -7,7 +7,7 @@
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
-import { REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
+import { CULTURE_MODIFIEE_AILLEURS, REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import { noterRecolte } from "@/lib/accueil/client"
@@ -257,8 +257,6 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const resultat = await noterRecolte({ cultureId, especeId, unite }, quantite)
       setHarvestLoading(false)
       if (!resultat.ok) {
-        // Pesée peut-être enregistrée : la version de la culture n'est plus sûre.
-        if (resultat.incertain) { versionsCultures.oublier(cultureId); fetchTaches(); relireAutour() }
         // Unité de la ferme changée depuis l'affichage : la quantité tapée reste, l'unité montrée devient la bonne.
         const nouvelle = resultat.unite
         if (nouvelle) setPendingHarvest((p) => p && { ...p, unite: nouvelle })
@@ -294,7 +292,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       if (!res.ok) {
         const p = await res.json().catch(() => null)
         toast(p?.code === CODE_FICHE_MODIFIEE
-          ? { variant: "destructive", title: "Culture modifiée ailleurs", description: "Elle a été corrigée ou remplacée sur un autre poste depuis l'affichage. Rien n'est changé : la liste se relit, vérifiez la ligne avant de la cocher.", duration: 15000 }
+          ? { variant: "destructive", title: "Culture modifiée ailleurs", description: CULTURE_MODIFIEE_AILLEURS, duration: 15000 }
           : { variant: "destructive", title: "Erreur", description: p?.error || "Impossible de mettre à jour la tâche" })
         fetchTaches()
         return
@@ -317,11 +315,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         toast({ title: currentValue ? "Annulé" : "Fait !" })
       }
     } catch {
-      // Étape peut-être enregistrée : la semaine se relit, sinon le second essai passait pour celui d'un autre poste.
       toast({ variant: "destructive", title: "Réponse perdue", description: REPONSE_PERDUE, duration: 15000 })
-      versionsCultures.oublier(cultureId)
-      fetchTaches()
-      relireAutour()
     }
     })
   }

@@ -228,8 +228,6 @@ export function CalendarView({ year, version = 0, onModifie, versions: versionsP
       } catch (error) {
         // Audit #86 : le déplacement échouait en silence (console.error seul).
         console.error("Erreur déplacement:", error)
-        // Réponse perdue : le déplacement a pu être enregistré, la version affichée n'est plus sûre.
-        if (error instanceof TypeError) versions.oublier(deplace.id)
         toast({ variant: "destructive", title: error instanceof TypeError ? "Réponse perdue" : "Déplacement impossible", description: error instanceof TypeError ? REPONSE_PERDUE : error instanceof Error ? error.message : "Réessayez." })
         refreshEvents() // remet l'événement à sa place
       }
