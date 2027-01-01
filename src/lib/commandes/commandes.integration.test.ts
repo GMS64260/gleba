@@ -526,7 +526,7 @@ describe.skipIf(!active)('commandes des clients', () => {
       const id = await prete(lot.id, 6), avant = await etat(id)
       const question = await fiche(lot.id, { quantite: 5 })
       expect(question).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE' })
-      expect(question.error).toMatch(/mis de côté 6 kg pour Restaurant fictif\. Après cette correction, il n’y resterait que 5 kg\. Cette commande sera à préparer de nouveau\.$/)
+      expect(question.error).toMatch(/mis de côté 6 kg pour Restaurant fictif\. Après cette correction, il n’y resterait que 5 kg\. Si vous confirmez, cette commande sera à préparer de nouveau\.$/)
       expect([await poids(lot.id), await etat(id)]).toEqual([10, avant])
       // Exactement ce qui est gardé : la caisse est servie.
       expect(await fiche(lot.id, { quantite: 6 })).toMatchObject({ status: 200, quantite: 6 })
@@ -545,7 +545,7 @@ describe.skipIf(!active)('commandes des clients', () => {
       expect((await fiche(lot.id, { quantite: 7 })).status).toBe(200)
       const question = await fiche(lot.id, { quantite: 6.5 })
       expect(question).toMatchObject({ status: 422, error: expect.stringContaining('4 kg pour Restaurant fictif, 3 kg pour Restaurant fictif') })
-      expect(question.error).toMatch(/Ces commandes seront à préparer de nouveau\.$/)
+      expect(question.error).toMatch(/Si vous confirmez, ces commandes seront à préparer de nouveau\.$/)
     })
 
     it('confirmée mais refusée pour une autre raison, la correction ne touche pas à la commande', async () => {
@@ -561,6 +561,11 @@ describe.skipIf(!active)('commandes des clients', () => {
       const question = await fiche(lot.id, { datePeremption: `${jourDans(1)}T00:00:00.000Z` })
       expect(question).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('Avec ces dates, il ne pourra plus servir cette livraison.') })
       expect((await etat(id))[0]).toBe('prete')
+      // Commande en retard d'un jour : périmé hier, le lot ne la livrera pas non plus aujourd'hui.
+      const retard = await lotDe(10, { cultureId: lot.cultureId, date: new Date(`${jourDans(-3)}T12:00:00Z`) })
+      await prete(retard.id, 2)
+      await prisma.commandeClient.updateMany({ where: { userId, dateLivraison: new Date(`${jourDans(0)}T00:00:00.000Z`) }, data: { dateLivraison: new Date(`${jourDans(-2)}T00:00:00.000Z`) } })
+      expect(await fiche(retard.id, { datePeremption: `${jourDans(-1)}T00:00:00.000Z` })).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE' })
       const autre = await prisma.espece.create({ data: { id: `Radis-${userId}`, nom: 'Radis', userId } })
       const planche = await prisma.planche.create({ data: { userId, nom: 'P10', largeur: 1, longueur: 4 } })
       const semis = new Date(`${jourDans(-90)}T12:00:00Z`)

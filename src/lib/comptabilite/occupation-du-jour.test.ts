@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { culturesDuJour } from './occupation-du-jour'
+import { culturesDuJour, culturesDuTravail, plantesRestees } from './occupation-du-jour'
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`)
 const culture = (id: number, debut: string | null, fin: string | null, plus = {}) => ({ id, datePlantation: debut ? d(debut) : null, dateRecolte: fin ? d(fin) : null, ...plus })
@@ -18,5 +18,32 @@ describe('cultures concernées par un travail de planche', () => {
   it('sans date de mise en place, aucune n’est désignée ; sans fin connue, elle est encore là', () => {
     expect(culturesDuJour([culture(4, null, '2026-06-01')], d('2026-05-01'))).toEqual([])
     expect(culturesDuJour([culture(5, '2026-03-01', null)], d('2026-10-01'))).toEqual([5])
+  })
+})
+
+// Fiche du 2027-01-01 et sa contre-relecture : les frais d'une vivace lui restent sans pesée, sans qu'une vieille
+// annuelle jamais close, ou les anciennes fiches de la même plante, en prennent une part.
+describe('plantes restées d’une année sur l’autre', () => {
+  const vivace = (id: number, annee: number, plus = {}) => culture(id, `${annee}-04-10`, `${annee}-09-30`, { annee, especeId: 'artichaut', espece: { vivace: true }, ...plus })
+  const le = d('2027-01-15')
+  it('une vivace ouverte ou « continue » est là ; close avant ce jour, non ; close après, encore', () => {
+    expect(plantesRestees([vivace(1, 2025)], le)).toEqual([1])
+    expect(plantesRestees([vivace(1, 2025, { terminee: 'v' })], le)).toEqual([1])
+    expect(plantesRestees([vivace(1, 2025, { terminee: 'x', termineeLe: d('2026-11-02') })], le)).toEqual([])
+    expect(plantesRestees([vivace(1, 2025, { terminee: 'x', termineeLe: d('2027-03-01') })], le)).toEqual([1])
+    expect(plantesRestees([vivace(1, 2025, { terminee: 'x' }), vivace(2, 2025, { terminee: 'NS' })], le)).toEqual([])
+  })
+  it('une annuelle sans date de récolte, même jamais close, n’en est pas', () => {
+    expect(plantesRestees([culture(1, '2025-03-01', null, { annee: 2025, especeId: 'salade' })], le)).toEqual([])
+  })
+  it('une fiche par campagne : la plus récente présente porte la plante, pas celle encore à venir', () => {
+    expect(plantesRestees([vivace(1, 2024), vivace(2, 2025, { terminee: 'v' }), vivace(3, 2026)], le)).toEqual([3])
+    expect(plantesRestees([vivace(3, 2026), vivace(4, 2027)], le)).toEqual([3])
+  })
+  it('avec elle, la planche n’est pas nue : le travail ne va pas à la culture suivante', () => {
+    const tomate = culture(9, '2027-05-01', '2027-09-30', { annee: 2027, especeId: 'tomate' }), continue_ = vivace(1, 2025, { terminee: 'v' })
+    expect(culturesDuTravail([continue_, tomate], le)).toEqual([1])
+    expect(culturesDuTravail([continue_, tomate], d('2027-06-01'))).toEqual([1, 9])
+    expect(culturesDuTravail([tomate], le)).toEqual([9])
   })
 })

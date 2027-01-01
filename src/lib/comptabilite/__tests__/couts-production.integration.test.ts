@@ -191,6 +191,16 @@ describe.skipIf(!active)('coûts de production', () => {
       expect(c.totaux.coutTotal).toBe(50)
     })
 
+    it('une vieille annuelle sans date de récolte, close ou oubliée, ne prend rien du travail de sa planche', async () => {
+      const f = await ferme()
+      const salade = await f.espece({ nom: 'Salade fictive' }), tomate = await f.espece()
+      const planche = await f.planche(10)
+      for (const terminee of ['x', null]) await f.culture(salade.id, { plancheId: planche.id, annee: 2024, datePlantation: jour('2024-03-01'), terminee })
+      const actuelle = await f.culture(tomate.id, { plancheId: planche.id, datePlantation: jour('2026-04-01'), dateRecolte: jour('2026-08-15') })
+      await f.intervention({ plancheId: planche.id, coutMainOeuvre: 20 })
+      expect((await f.lire()).parCulture.map((x) => [x.cultureId, x.coutTotal])).toEqual([[actuelle.id, 20]])
+    })
+
     it('une culture de l’an dernier, vendue cette année, ne prend rien des coûts de sa planche', async () => {
       const f = await ferme()
       const tomate = await f.espece()

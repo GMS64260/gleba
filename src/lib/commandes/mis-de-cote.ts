@@ -118,7 +118,8 @@ export type LotCorrige = { id: number; quantite?: number; date?: Date; datePerem
  */
 export async function correctionDeLotsGardes(tx: Prisma.TransactionClient, userId: string, lots: readonly LotCorrige[]): Promise<{ question: string; caisses: CaissesARefaire } | null> {
   const ids = lots.map((l) => l.id)
-  const commandes = (await lireAHonorer(userId, aujourdhuiPiece(new Date()), tx)).filter((c) => c.retenus.some((r) => ids.includes(r.id)))
+  const aujourdhui = aujourdhuiPiece(new Date())
+  const commandes = (await lireAHonorer(userId, aujourdhui, tx)).filter((c) => c.retenus.some((r) => ids.includes(r.id)))
   if (!commandes.length) return null
   const atteintes: Garde[] = [], phrases: string[] = []
   for (const lot of await tx.recolte.findMany({ where: { userId, id: { in: ids } }, select: SELECT_LOT_GARDE })) {
@@ -126,13 +127,17 @@ export async function correctionDeLotsGardes(tx: Prisma.TransactionClient, userI
     const peremption = corrige.datePeremption === undefined ? lot.datePeremption : corrige.datePeremption
     const vu = (date: Date, jusquAu: Date | null) => ({ id: lot.id, jusquAu: jusquAu ? dateIsoFacture(jusquAu) : null, recolteLe: dateIsoFacture(date) })
     const avant = vu(lot.date, lot.datePeremption), apres = vu(corrige.date ?? lot.date, peremption)
+    // Porté ou non sur un bon qui attend, un lot périmé ou récolté trop tard ne se livre pas. Commande en retard :
+    // elle partira aujourd'hui au plus tôt, pas à sa date.
+    const sert = (c: (typeof commandes)[number], v: ReturnType<typeof vu>) =>
+      retenuDe({ ...c, retenus: c.retenus.map((r) => ({ ...r, surBon: 0 })) }, v) > 0 && !(v.jusquAu !== null && v.jusquAu < aujourdhui)
     const gardes = commandes
-      .map((c) => ({ commandeId: c.id, clientNom: c.clientNom, quantite: retenuDe(c, avant), encore: retenuDe(c, apres) }))
+      .map((c) => ({ commandeId: c.id, clientNom: c.clientNom, quantite: retenuDe(c, avant), encore: retenuDe(c, apres), perdue: sert(c, avant) && !sert(c, apres) }))
       .filter((g) => g.quantite > 0)
     const unite = uniteConnue(lot.unite), nom = lot.espece.nom || lot.especeId
     const baisse = corrige.quantite === undefined ? 0 : lot.quantite - corrige.quantite
     const reste = (lot.stockDisponibleCommercial ?? lot.quantite) - baisse
-    const perdues = gardes.filter((g) => g.encore < g.quantite - 1e-6)
+    const perdues = gardes.filter((g) => g.perdue)
     const servies = gardes.filter((g) => !perdues.includes(g))
     if (perdues.length) phrases.push(`Dans ce lot de « ${nom} », vous avez mis de côté ${enTexte(perdues, unite)}. Avec ces dates, il ne pourra plus servir ${perdues.length > 1 ? 'ces livraisons' : 'cette livraison'}.`)
     if (baisse > 0 && servies.reduce((n, g) => n + g.encore, 0) > reste + 1e-6) {
@@ -143,5 +148,5 @@ export async function correctionDeLotsGardes(tx: Prisma.TransactionClient, userI
   }
   if (!phrases.length) return null
   const caisses = { ids: [...new Set(atteintes.map((g) => g.commandeId))], clients: [...new Set(atteintes.map((g) => g.clientNom))] }
-  return { caisses, question: `${phrases.join(' ')} ${caisses.ids.length > 1 ? 'Ces commandes seront à préparer de nouveau.' : 'Cette commande sera à préparer de nouveau.'}` }
+  return { caisses, question: `${phrases.join(' ')} ${caisses.ids.length > 1 ? 'Si vous confirmez, ces commandes seront à préparer de nouveau.' : 'Si vous confirmez, cette commande sera à préparer de nouveau.'}` }
 }

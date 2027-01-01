@@ -16,8 +16,33 @@ const cyclesDe = (occupants: readonly Occupant[]) => occupants.flatMap((c) => {
 const ids = (liste: ReadonlyArray<{ id: number }>) => liste.map((c) => c.id)
 const enPlaceLe = (cycles: ReturnType<typeof cyclesDe>, jour: number) => cycles.filter((c) => c.debut <= jour && (c.fin === null || jour <= c.fin))
 
-/** Identifiants des seules cultures en place ce jour-là : ni la suivante, ni la dernière partie. */
-export const culturesEnPlace = (occupants: readonly Occupant[], date: Date): number[] => ids(enPlaceLe(cyclesDe(occupants), jourDe(date)))
+/**
+ * Plantes qui restent d'une année sur l'autre et tiennent la planche ce jour-là : espèce vivace, ou fiche marquée
+ * « vivace (continue) », jusqu'à sa clôture. Une vivace a souvent une fiche par campagne, l'ancienne laissée
+ * ouverte : c'est la même plante, et la plus récente des fiches présentes la porte seule. Une annuelle n'en est
+ * jamais : sans date de récolte, une salade d'il y a deux ans paraissait encore là et prenait sa part.
+ */
+export function plantesRestees(occupants: readonly (Occupant & { annee?: number | null; especeId?: string; termineeLe?: Date | null })[], date: Date): number[] {
+  const jour = jourDe(date)
+  const presentes = occupants.flatMap((c) => {
+    const debut = debutOccupation(c)
+    if (!(c.espece?.vivace === true || c.terminee === 'v') || !debut || jourDe(debut) > jour) return []
+    const partie = c.terminee === 'NS' || (c.terminee === 'x' && !(c.termineeLe && jourDe(c.termineeLe) >= jour))
+    return partie ? [] : [{ id: c.id, espece: c.especeId ?? String(c.id), campagne: c.annee ?? debut.getFullYear() }]
+  })
+  const derniere = new Map<string, number>()
+  for (const c of presentes) derniere.set(c.espece, Math.max(derniere.get(c.espece) ?? -Infinity, c.campagne))
+  return ids(presentes.filter((c) => c.campagne === derniere.get(c.espece)))
+}
+
+/**
+ * Cultures concernées, plantes restées comprises : là où il y en a, la planche n'est pas nue, et le travail ne
+ * prépare pas la suivante.
+ */
+export function culturesDuTravail(occupants: Parameters<typeof plantesRestees>[0], date: Date): number[] {
+  const restees = plantesRestees(occupants, date)
+  return restees.length ? [...new Set([...restees, ...ids(enPlaceLe(cyclesDe(occupants), jourDe(date)))])] : culturesDuJour(occupants, date)
+}
 
 /** Identifiants des cultures concernées ; vide quand aucune n'a de date de mise en place. */
 export function culturesDuJour(occupants: readonly Occupant[], date: Date): number[] {
