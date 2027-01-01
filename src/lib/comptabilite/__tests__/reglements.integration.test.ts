@@ -83,6 +83,7 @@ describe.skipIf(!active)('règlements et rapprochement sur PostgreSQL isolé', (
     identite.admin = false
   })
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
   afterAll(async () => {
@@ -500,6 +501,9 @@ describe.skipIf(!active)('règlements et rapprochement sur PostgreSQL isolé', (
     ).toMatchObject({ montantRegle: 0, resteAPayer: 120 })
   })
   it('refuse le cumul d’un règlement et d’un virement après révision Stripe, même si le drapeau avait été levé', async () => {
+    // L'annulation est datée de « maintenant » et l'essai la lit dans l'exercice 2026 : horloge figée,
+    // sans quoi il tombait dès le 1er janvier 2027.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T10:00:00Z') })
     const banque = await import('@/app/api/comptabilite/banque/route')
     const reglementsApi = await import('@/app/api/comptabilite/reglements/route')
     const { chargerFecReglements } = await import('@/lib/comptabilite/banque/fec-reglements')
@@ -597,6 +601,9 @@ describe.skipIf(!active)('règlements et rapprochement sur PostgreSQL isolé', (
     expect(await db.reglement.count({ where: { userId: identite.id } })).toBe(1)
   })
   it('évalue les liaisons d’un virement à la clôture même après une annulation l’année suivante', async () => {
+    // L'annulation est datée de « maintenant » et l'essai la lit dans l'exercice 2026 : horloge figée,
+    // sans quoi il tombait dès le 1er janvier 2027.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T10:00:00Z') })
     const banque = await import('@/app/api/comptabilite/banque/route')
     const reglementsApi = await import('@/app/api/comptabilite/reglements/route')
     const { chargerFecReglements } = await import('@/lib/comptabilite/banque/fec-reglements')

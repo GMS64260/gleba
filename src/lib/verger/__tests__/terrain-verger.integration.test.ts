@@ -467,7 +467,8 @@ describe.skipIf(!active)('verger : demandes de terrain', () => {
     await enMasse('fait', [ouverte.id])
     // Fait, il est au registre, même s'il n'avait jamais été planifié.
     const registre = await lire(await REGISTRE_DES_INTERVENTIONS(req(`/api/interventions?year=${new Date().getFullYear()}`, 'GET')), 200)
-    expect((registre.data ?? registre).filter((i: { source: string }) => i.source === 'operation_arbre')).toHaveLength(1)
+    // Seulement les travaux faits : en janvier, les travaux prévus du calendrier de l'année y sont aussi.
+    expect((registre.data ?? registre).filter((i: { source: string; fait: boolean }) => i.source === 'operation_arbre' && i.fait)).toHaveLength(1)
     await modifier({ fait: false })
     expect(await etat()).toMatchObject({ fait: false, aConfirmer: true })
     // Chiffré, c'est qu'on compte le faire.

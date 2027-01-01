@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { NextRequest } from 'next/server'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const identite = vi.hoisted(() => ({ userId: '' }))
 vi.mock('@/lib/auth-utils', () => ({
@@ -29,6 +29,10 @@ const jour = (d: string) => new Date(`${d}T00:00:00.000Z`)
 
 describe.skipIf(!active)('journal des encaissements', () => {
   let userId: string
+  // Un rejet ou une annulation est daté de « maintenant », et les cas le lisent dans l'année 2026 :
+  // horloge figée, sans quoi deux cas tombaient dès le 1er janvier 2027.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T10:00:00Z') }) })
+  afterEach(() => { vi.useRealTimers() })
   beforeEach(async () => {
     userId = identite.userId = randomUUID()
     await prisma.user.create({ data: { id: userId, email: `${userId}@example.invalid` } })
