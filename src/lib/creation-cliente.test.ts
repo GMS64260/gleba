@@ -324,6 +324,23 @@ describe('portée donnée à l’envoi (avoir d’une facture)', () => {
     expect(window.localStorage.length).toBe(0)
   })
 
+  // Contre-relecture du 2027-01-01 : la facture créée ensuite partait avec la clé de l'avoir, était refusée à
+  // tort, et ce refus effaçait la clé gardée : l'avoir ressaisi après rechargement était émis deux fois.
+  it('une facture créée pendant que l’avoir attend sa réponse tire sa propre clé et laisse celle de l’avoir gardée', async () => {
+    const cles: string[] = []
+    const avant = page(cles)
+    avant.suite(async () => { throw new TypeError('Failed to fetch') })
+    await expect(avant.envoyer(ADRESSE, avoir(7, 'base-fictive:7'))).rejects.toThrow()
+    avant.suite(() => Response.json({ data: { id: 40, numero: 'F-FICTIVE-1' } }, { status: 201 }))
+    expect((await avant.envoyer(ADRESSE, { method: 'POST', body: JSON.stringify({ type: 'facture', totalTTC: 12 }) })).status).toBe(201)
+    expect(cles[1]).not.toBe(cles[0])
+    expect(window.localStorage.length).toBe(1)
+    // Après rechargement, l'avoir retrouve sa clé.
+    const apres = page(cles)
+    expect((await apres.envoyer(ADRESSE, avoir(7, 'base-fictive:7'))).status).toBe(201)
+    expect(cles[2]).toBe(cles[0])
+  })
+
   it('sans la pièce créée dans la réponse, rien ne vaut confirmation ; sans portée, une facture se crée comme avant', async () => {
     const ecran = page([])
     ecran.suite(() => Response.json({ success: true }, { status: 201 }))

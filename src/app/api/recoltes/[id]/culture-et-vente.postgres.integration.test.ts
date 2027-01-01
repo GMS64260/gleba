@@ -324,6 +324,9 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { ...corrigee, confirmerPeremption: true }), params(r.id)))
     const apres = await lot(r.id)
     expect([jourDe(apres.datePeremption), apres.statut, jourDe(apres.dateVente)]).toEqual([jour(-3), 'vendu', jour(-2)])
+    // Par l'autre chemin de correction (PATCH), la même question.
+    expect(await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { datePeremption: jour(-4) }), params(r.id)), 409)).toMatchObject({ code: 'PEREMPTION_AVANT_VENTE' })
+    expect(jourDe((await lot(r.id)).datePeremption)).toBe(jour(-3))
     // Une péremption qui ne contredit pas la vente ne demande rien ; le jour même de la vente non plus.
     await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { ...corrigee, datePeremption: new Date(`${jour(-2)}T00:00:00.000Z`).toISOString() }), params(r.id)))
     expect(jourDe((await lot(r.id)).datePeremption)).toBe(jour(-2))

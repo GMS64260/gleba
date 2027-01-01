@@ -788,6 +788,13 @@ export default function FacturesPage() {
       if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
+        // L'avoir précédent était bien émis, et celui-ci ne dit pas la même chose (après relecture, le reste à
+        // créditer a changé et ses lignes avec) : rien n'est émis de plus, la liste se relit pour le montrer.
+        if (err.code === DEJA_ENREGISTRE) {
+          toast({ variant: "destructive", title: "Avoir déjà émis", description: `${err.error || "Votre avoir précédent était bien émis."} La liste vient d’être relue : vérifiez les avoirs de cette facture avant d’en émettre un autre.`, duration: 30_000 })
+          void rafraichirFactures()
+          return
+        }
         throw new Error(err.error || "Échec de la création")
       }
       const json = await res.json()
@@ -815,7 +822,7 @@ export default function FacturesPage() {
         variant: "destructive",
         title: sansReponse ? "Réponse non reçue" : "Erreur",
         description: sansReponse
-          ? "L’avoir est peut-être émis : la liste se relit, vérifiez les avoirs de cette facture avant de recommencer. Un nouvel essai avec les mêmes valeurs rendra l’avoir déjà émis, ou vous demandera avant d’en émettre un second, même après avoir rechargé la page."
+          ? "L’avoir est peut-être émis : la liste se relit, vérifiez les avoirs de cette facture avant de recommencer. S’il l’était, un nouvel essai vous le dira avant d’en émettre un second, même après avoir rechargé la page."
           : err instanceof Error ? err.message : "Inconnue",
         ...(sansReponse ? { duration: 30_000 } : {}),
       })
@@ -1318,6 +1325,11 @@ export default function FacturesPage() {
                         Fiche sans courriel : complétez-la avant l&apos;émission si cette facture doit s&apos;exporter en UBL ou en Factur-X. Une fois émise, elle garde l&apos;identité figée ce jour-là.
                       </p>
                     )}
+                    {(!ficheRattachee.adresse?.trim() || !ficheRattachee.codePostal?.trim() || !ficheRattachee.ville?.trim()) && (
+                      <p className="text-xs mt-1 text-amber-800" data-testid="facture-fiche-adresse-incomplete">
+                        Fiche sans adresse complète (rue, code postal, ville) : complétez-la avant l&apos;émission si cette facture doit s&apos;exporter en UBL ou en Factur-X.
+                      </p>
+                    )}
                     <div className="mt-2 flex flex-wrap gap-2">
                       {!ficheChoisie && (
                         <Button type="button" size="sm" variant="outline" onClick={() => choisirFiche(String(ficheRattachee.id))}>
@@ -1339,8 +1351,9 @@ export default function FacturesPage() {
                   </div>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Sans fiche, la facture porte le nom et l&apos;adresse saisis, sans SIRET, TVA intracommunautaire ni courriel du client.
-                    Pour un client professionnel, choisissez sa fiche ou{" "}
+                    Sans fiche, la facture porte le nom et l&apos;adresse saisis, sans SIRET, TVA intracommunautaire ni courriel du client :
+                    elle ne pourra pas s&apos;exporter en UBL ni en Factur-X, et cela ne se corrige plus après l&apos;émission.
+                    Pour un client professionnel, ou pour garder l&apos;export possible, choisissez sa fiche ou{" "}
                     <Link href="/comptabilite/clients" className="underline">créez-la dans Clients</Link>.
                   </p>
                 )}

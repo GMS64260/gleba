@@ -154,32 +154,30 @@ describe('adresseApresChoix (FB-T3HXAO)', () => {
   })
 })
 
-// Fiche du 2026-12-31 : « renseignez le courriel du client » sur une facture déjà émise, dont l'export lit l'acheteur figé.
+// Fiche du 2026-12-31 : « renseignez le courriel du client » sur une facture déjà émise, dont l'export ne lit que ce
+// que la pièce a archivé à son émission.
 describe('manques d’une pièce émise', () => {
   const COURRIEL = "Adresse électronique de l'acheteur manquante (BT-49) : renseignez le courriel du client"
   const SIREN = "SIREN de l'acheteur manquant (client professionnel, obligatoire sur une facture électronique, BT-47) : complétez le SIRET ou le SIREN de la fiche client"
-  const figee = { type: 'facture', acheteurFigeLe: new Date('2026-12-30T10:00:00.000Z') }
 
-  it('ne renvoie plus corriger la fiche : dit que l’identité est figée et ce qui reste possible', async () => {
+  it('ne renvoie plus corriger la fiche : dit que l’identité est celle de l’émission, sans conseiller d’office de refaire la pièce', async () => {
     const { manquesDUnePieceEmise } = await import('../rattachement-client')
-    const dites = manquesDUnePieceEmise(figee, [COURRIEL, SIREN])
+    const dites = manquesDUnePieceEmise({ type: 'facture' }, [COURRIEL, SIREN])
     expect(dites[0]).toBe("Adresse électronique de l'acheteur manquante (BT-49)")
     expect(dites[1]).toBe("SIREN de l'acheteur manquant (client professionnel, obligatoire sur une facture électronique, BT-47)")
-    expect(dites[2]).toMatch(/^Cette facture garde l’identité de l’acheteur figée à son émission.*modifier la fiche du client ne la change pas\. Transmettez son PDF, ou émettez un avoir total puis une nouvelle facture/)
+    expect(dites[2]).toMatch(/^Cette facture garde l’identité de l’acheteur enregistrée à son émission.*modifier la fiche du client ne la change pas\. Transmettez son PDF\. Un export complet supposerait de la refaire.*ne convient pas à une facture déjà payée, créditée, ou issue d’un bon de livraison ou d’une vente\.$/)
     expect(dites.join(' ')).not.toMatch(/renseignez le courriel|complétez le SIRET/)
   })
 
   it('un avoir ne se refait pas : son PDF seul', async () => {
     const { manquesDUnePieceEmise } = await import('../rattachement-client')
-    const dites = manquesDUnePieceEmise({ ...figee, type: 'avoir' }, [COURRIEL])
-    expect(dites.at(-1)).toMatch(/^Cet avoir garde l’identité de l’acheteur figée.*Transmettez son PDF\.$/)
-    expect(dites.at(-1)).not.toContain('nouvelle facture')
+    const dites = manquesDUnePieceEmise({ type: 'avoir' }, [COURRIEL])
+    expect(dites.at(-1)).toMatch(/^Cet avoir garde l’identité de l’acheteur enregistrée à son émission.*Transmettez son PDF\.$/)
+    expect(dites.at(-1)).not.toContain('refaire')
   })
 
-  it('sans manque côté acheteur, ou sur une pièce ancienne non figée, rien n’est ajouté', async () => {
+  it('sans manque côté acheteur, rien n’est ajouté', async () => {
     const { manquesDUnePieceEmise } = await import('../rattachement-client')
-    expect(manquesDUnePieceEmise(figee, ['Adresse complète émetteur manquante'])).toEqual(['Adresse complète émetteur manquante'])
-    expect(manquesDUnePieceEmise({ type: 'facture', acheteurFigeLe: null }, [COURRIEL])).toEqual([COURRIEL])
+    expect(manquesDUnePieceEmise({ type: 'facture' }, ['Adresse complète émetteur manquante'])).toEqual(['Adresse complète émetteur manquante'])
   })
 })
-

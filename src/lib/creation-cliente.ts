@@ -155,8 +155,12 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       const autres = cultures ? culturesDe(e.corps) : null
       return cultures && autres ? autres.some((id) => cultures.includes(id)) : e.corps === init.body
     }
+    // Un envoi sans portée ne reprend pas non plus la clé d'un envoi gardé sous une portée, sauf s'il dit la
+    // même chose : un avoir resté sans réponse, puis la création d'une facture à la même adresse, et la
+    // facture partait avec la clé de l'avoir. Refusée à tort, elle libérait cette clé, et l'avoir ressaisi
+    // après rechargement était émis une seconde fois (contre-relecture du 2027-01-01).
     const parents = (portee ? envois.filter((e) => e.portee === portee || (!e.portee && memeCible(e)))
-      : cultures ? envois.filter(memeCible) : envois)
+      : cultures ? envois.filter(memeCible) : envois.filter((e) => !e.portee || e.corps === init.body))
       .filter((e) => actionDe(e.corps) === action)
     // Même contenu d'abord ; à défaut, le plus ancien resté sans réponse : corrigé
     // entre-temps, il ne doit pas non plus créer un second enregistrement.

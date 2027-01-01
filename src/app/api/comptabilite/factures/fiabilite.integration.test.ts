@@ -103,7 +103,7 @@ describe.skipIf(!active)('fiabilité des factures', () => {
       const corps = await r.json()
       expect(r.status, JSON.stringify(corps)).toBe(422)
       expect(corps.details.join(' · ')).toMatch(/Adresse électronique de l'acheteur manquante \(BT-49\)/)
-      expect(corps.details.join(' · ')).toMatch(/garde l’identité de l’acheteur figée à son émission/)
+      expect(corps.details.join(' · ')).toMatch(/garde l’identité de l’acheteur enregistrée à son émission/)
       expect(corps.details.join(' · ')).not.toContain('renseignez le courriel du client')
     }
   })

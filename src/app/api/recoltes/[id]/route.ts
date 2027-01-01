@@ -559,6 +559,11 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (body.datePeremption !== undefined && jourCivilStocke(donnees.datePeremption) !== jourCivilStocke(existing.datePeremption)) {
         const refusPeremption = refusPeremptionAvantRecolte(existing.date, donnees.datePeremption)
         if (refusPeremption) return refuser(refusPeremption, 400, { champ: 'datePeremption' })
+        // Même question que la fiche du lot (PUT) : ramenée avant la vente d'un lot vendu, elle se confirme.
+        if (existing.statut === 'vendu' && body.confirmerPeremption !== true) {
+          const question = questionPeremptionAvantVente(donnees.datePeremption, existing.dateVente)
+          if (question) return refuser(question, 409, { code: CODE_PEREMPTION_AVANT_VENTE, champ: 'datePeremption' })
+        }
       }
       // Revue du 2026-12-19 : le jour de la vente se saisit (une vente de la
       // veille saisie le 1er tombait dans le mois suivant) et se borne comme
