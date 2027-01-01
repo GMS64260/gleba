@@ -255,6 +255,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const resultat = await noterRecolte({ cultureId, especeId, unite }, quantite)
       setHarvestLoading(false)
       if (!resultat.ok) {
+        // Pesée peut-être enregistrée : la version de la culture n'est plus sûre.
+        if (resultat.incertain) versionsCultures.oublier(cultureId)
         toast({ variant: "destructive", title: resultat.titre ?? "Récolte non enregistrée", description: resultat.error, ...(resultat.incertain ? { duration: 30_000 } : {}) })
         return
       }
@@ -284,7 +286,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       if (!res.ok) {
         const p = await res.json().catch(() => null)
         toast(p?.code === CODE_FICHE_MODIFIEE
-          ? { variant: "destructive", title: "Culture modifiée ailleurs", description: "Elle a été corrigée ou remplacée sur un autre poste depuis l'affichage. Rien n'est changé : la liste vient d'être relue, vérifiez la ligne avant de la cocher.", duration: 15000 }
+          ? { variant: "destructive", title: "Culture modifiée ailleurs", description: "Elle a été corrigée ou remplacée sur un autre poste depuis l'affichage. Rien n'est changé : la liste se relit, vérifiez la ligne avant de la cocher.", duration: 15000 }
           : { variant: "destructive", title: "Erreur", description: p?.error || "Impossible de mettre à jour la tâche" })
         fetchTaches()
         return
@@ -327,9 +329,14 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const res = await fetch("/api/cultures/bulk-fait", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, type }),
+        // La version de chaque ligne affichée : la culture remplacée ailleurs n'est pas cochée sous son ancien nom.
+        body: JSON.stringify({ ids, type, versions: Object.fromEntries(ids.flatMap((id) => { const v = versionsCultures.joindre(id).versionLue; return v === undefined ? [] : [[String(id), v]] })) }),
       })
       if (!res.ok) throw new Error("Échec")
+      // Chaque culture cochée a changé de version : l'étape suivante ne dit rien d'elle tant que la liste
+      // n'est pas relue, sinon l'écran se refusait son propre geste (contre-relecture du 2027-01-01).
+      ids.forEach((id) => versionsCultures.oublier(id))
+      fetchTaches()
       relireAutour()
       // Une culture refusée par le serveur reste « à faire » : on recharge pour
       // défaire l'affichage optimiste. Un débordement de planche, lui, est

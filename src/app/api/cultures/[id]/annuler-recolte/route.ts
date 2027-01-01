@@ -102,7 +102,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       // la récolte n'est plus celle-là, et rien n'est annulé.
       if (etatVuPerime(request, vueCulture({ version: culture.version, recoltes }))) {
         throw new Refus(
-          `${constatFicheChangee('Cette récolte', 'annulé')} ${recoltes.length ? `La culture porte maintenant ${recoltes.length > 1 ? `${recoltes.length} lots` : 'un lot'} : ${texteLots(recoltes)}.` : 'La culture ne porte plus de lot.'} Ils sont relus dans la fenêtre.`,
+          `${constatFicheChangee('Cette récolte', 'annulé')} ${recoltes.length ? `La culture porte maintenant ${recoltes.length > 1 ? `${recoltes.length} lots` : 'un lot'} : ${texteLots(recoltes)}. La fenêtre les relit.` : 'La culture ne porte plus de lot.'}`,
           409, CODE_FICHE_CHANGEE,
         )
       }

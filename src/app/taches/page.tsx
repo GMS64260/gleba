@@ -398,7 +398,7 @@ function TachesContent() {
         const detail = await response.json().catch(() => null)
         if (response.status === 409 && detail?.code === CODE_FICHE_MODIFIEE) {
           // Rien n'est imposé ici : la ligne à jour se relit, la décision se reprend sur elle.
-          toast({ variant: "destructive", title: "Culture modifiée ailleurs", description: "Elle a été corrigée ou remplacée sur un autre poste depuis l'affichage. Rien n'est changé : la liste vient d'être relue, vérifiez la ligne avant de la cocher.", duration: 15000 })
+          toast({ variant: "destructive", title: "Culture modifiée ailleurs", description: "Elle a été corrigée ou remplacée sur un autre poste depuis l'affichage. Rien n'est changé : la liste se relit, vérifiez la ligne avant de la cocher.", duration: 15000 })
           fetchData({ silencieux: true })
           return
         }

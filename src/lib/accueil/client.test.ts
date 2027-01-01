@@ -96,6 +96,22 @@ describe("étapes d'une culture cochées à la suite depuis l'accueil", () => {
     expect(corps).toEqual([{ semisFait: true, versionLue: 4 }, { plantationFaite: true, versionLue: 5 }])
   })
 
+  it("cochées sans attendre la réponse, elles passent l'une après l'autre : la seconde attend la version de la première", async () => {
+    const corps: Array<Record<string, unknown>> = []
+    let repondre!: (r: Response) => void
+    vi.stubGlobal("fetch", vi.fn((...appel: [string, RequestInit?]) => {
+      corps.push(JSON.parse(String(appel[1]?.body)))
+      return corps.length === 1 ? new Promise<Response>((fin) => { repondre = fin }) : Promise.resolve(reponse({ id: 79, version: 9 }, 200))
+    }))
+    const ligne = (champ: string) => ({ url: "/api/cultures/79", corps: { [champ]: true, versionLue: 7 }, inverse: { [champ]: false }, titre: "", detail: "" })
+    const semis = executerMutation(ligne("semisFait")), plantation = executerMutation(ligne("plantationFaite"))
+    await new Promise((fin) => setTimeout(fin, 20))
+    expect(corps).toHaveLength(1)
+    repondre(reponse({ id: 79, version: 8 }, 200))
+    expect(await Promise.all([semis, plantation])).toEqual([{ ok: true }, { ok: true }])
+    expect(corps).toEqual([{ semisFait: true, versionLue: 7 }, { plantationFaite: true, versionLue: 8 }])
+  })
+
   it("culture modifiée ailleurs : le refus dit de recharger, la ligne ne pouvant pas aboutir telle quelle", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reponse({ error: "Culture : cette fiche a été modifiée depuis son ouverture.", code: "MODIFIE_AILLEURS", versionActuelle: 9 }, 409)))
     const resultat = await executerMutation({ url: "/api/cultures/78", corps: { semisFait: true, versionLue: 1 }, inverse: { semisFait: false }, titre: "", detail: "" })

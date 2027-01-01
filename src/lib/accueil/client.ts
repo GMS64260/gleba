@@ -25,7 +25,18 @@ export function messageLecture(e: unknown): string {
  */
 const versionsRendues = new Map<string, number>()
 
-async function patch(url: string, corps: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+/** Gestes en cours par adresse : le suivant attend la version que le précédent rendra. */
+const files = new Map<string, Promise<unknown>>()
+
+function patch(url: string, corps: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+  const suite = (files.get(url) ?? Promise.resolve()).then(() => envoyer(url, corps))
+  const gardee = suite.catch(() => undefined)
+  files.set(url, gardee)
+  void gardee.then(() => { if (files.get(url) === gardee) files.delete(url) })
+  return suite
+}
+
+async function envoyer(url: string, corps: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
   try {
     const connue = versionsRendues.get(url)
     const envoi = typeof corps.versionLue === "number" && connue !== undefined ? { ...corps, versionLue: Math.max(corps.versionLue, connue) } : corps

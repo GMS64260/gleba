@@ -150,7 +150,7 @@ describe("CulturesTab : dates des actions rapides", () => {
     fireEvent.click(within(ligne).getByRole("button", { name: "Marquer le semis fait" }))
     await waitFor(() => expect(cellule(ligne, "État")).toBe("Semée"))
     fireEvent.click(within(ligne).getByRole("button", { name: "Marquer la plantation faite" }))
-    expect(await screen.findByText(/corrigée ou remplacée sur un autre poste depuis l’affichage\. Rien n’est changé : la liste vient d’être relue/)).toBeTruthy()
+    expect(await screen.findByText(/corrigée ou remplacée sur un autre poste depuis l’affichage\. Rien n’est changé : la liste se relit/)).toBeTruthy()
     expect(mocks.patch.mock.calls.map(([options]) => JSON.parse(options.body))).toEqual([
       { semisFait: true, versionLue: 4 }, { plantationFaite: true, versionLue: 5 },
     ])

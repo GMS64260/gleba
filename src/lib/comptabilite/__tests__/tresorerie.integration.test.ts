@@ -249,6 +249,8 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     const relue = (await tresorerie()).previsions.find((p) => p.id === autre)!.occurrences[0]
     await geste({ geste: 'retablir', previsionId: autre, occurrence: '2027-01-20', vu: vueOccurrence(relue) })
     expect(await prisma.occurrencePrevision.count({ where: { userId, previsionId: autre } })).toBe(0)
+    // Rétablie entre-temps sur un autre poste : la redemande, avec ce que la liste montrait, ne refuse rien.
+    await geste({ geste: 'retablir', previsionId: autre, occurrence: '2027-01-20', vu: vueOccurrence(relue) })
     await geste({ geste: 'abandonner', previsionId: autre, occurrence: '2027-01-20' })
     expect(await prisma.occurrencePrevision.count({ where: { userId, previsionId: autre, abandonnee: true } })).toBe(1)
   })

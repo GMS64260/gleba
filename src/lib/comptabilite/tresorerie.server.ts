@@ -426,7 +426,9 @@ export async function traiterOccurrence(userId: string, auteur: string | null, g
     if (p && g.vu !== undefined) {
       const enBase = await tx.occurrencePrevision.findFirst({ where: { userId, previsionId: g.previsionId, jour: versDate(g.occurrence) } })
       const servie = enBase ? occurrenceServie(enBase) : null
-      if (g.vu !== vueOccurrence(servie)) throw new EcheanceTraiteeAilleurs(`Cette échéance de « ${p.libelle} » a été traitée depuis l’ouverture de la fenêtre : elle est maintenant ${ditOccurrence(servie)}. Rien n’a été enregistré.`)
+      // Déjà rétablie sur un autre poste : il n'y a plus rien à rétablir, et rien à refuser.
+      if (g.geste === 'retablir' && !enBase) return
+      if (g.vu !== vueOccurrence(servie)) throw new EcheanceTraiteeAilleurs(`Cette échéance de « ${p.libelle} » a été traitée depuis son affichage : elle est maintenant ${ditOccurrence(servie)}. Rien n’a été enregistré.`)
     }
     // Rétablir efface une trace : cela reste possible quand la prévision a changé de date depuis.
     if (p && g.geste === 'retablir') { await tx.occurrencePrevision.deleteMany({ where: { userId, previsionId: g.previsionId, jour: versDate(g.occurrence) } }); return }

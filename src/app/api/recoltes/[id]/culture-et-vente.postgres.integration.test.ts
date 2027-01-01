@@ -20,6 +20,7 @@ import { avecEtatVu, vueCultureAffichee, vueRecolte, vueVente } from '@/lib/api/
 import { GET as LISTER_CULTURES } from '@/app/api/cultures/route'
 import { DELETE as SUPPRIMER_CULTURE, PATCH as COCHER_ETAPE } from '@/app/api/cultures/[id]/route'
 import { GET as LIRE_PESEES, POST as ANNULER_RECOLTE } from '@/app/api/cultures/[id]/annuler-recolte/route'
+import { POST as TOUT_COCHER } from '@/app/api/cultures/bulk-fait/route'
 import { bloquerLot } from '@/lib/blocage/blocage.server'
 import { nomDuLot } from '@/lib/blocage/nom-lot.server'
 import { POST as SORTIR_DU_STOCK } from '@/app/api/consommations/route'
@@ -342,6 +343,20 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     const cochee = await lire(await COCHER_ETAPE(req(`cultures/${c.id}`, 'PATCH', { semisFait: true, versionLue: c.version + 1 }), params(c.id)))
     expect([cochee.semisFait, cochee.version]).toEqual([true, c.version + 2])
     await lire(await COCHER_ETAPE(req(`cultures/${c.id}`, 'PATCH', { semisFait: false }), params(c.id)))
+  })
+
+  // Fiche du 2026-12-31, « Tout fait » : la culture remplacée ailleurs n'est pas cochée avec les autres.
+  it('tout cocher : seule la culture que la liste montrait encore est cochée, l’autre est rendue refusée', async () => {
+    const annee = Number(jour().slice(0, 4))
+    const [a, b] = await Promise.all([0, 1].map(() => db.culture.create({ data: { userId: auth.id, especeId, annee, dateSemis: midi(0), semisFait: false } })))
+    // Au bureau, la seconde est remplacée : sa version avance.
+    await db.culture.update({ where: { id: b.id }, data: { notes: 'Remplacée par une autre espèce', version: { increment: 1 } } })
+    const rendu = await lire(await TOUT_COCHER(req('cultures/bulk-fait', 'POST', { ids: [a.id, b.id], type: 'semis', versions: { [a.id]: a.version, [b.id]: b.version } })))
+    expect(rendu.updated).toBe(1)
+    expect(rendu.refusees).toEqual([{ id: b.id, error: 'Culture corrigée ou remplacée sur un autre poste depuis l’affichage : elle n’a pas été cochée. Vérifiez sa ligne.' }])
+    expect((await db.culture.findMany({ where: { id: { in: [a.id, b.id] } }, orderBy: { id: 'asc' }, select: { semisFait: true } })).map((c) => c.semisFait)).toEqual([true, false])
+    // Sans versions (ancien écran), tout se coche comme avant.
+    expect((await lire(await TOUT_COCHER(req('cultures/bulk-fait', 'POST', { ids: [b.id], type: 'semis' })))).updated).toBe(1)
   })
 
   // Fiche du 2026-12-31 : la péremption d'un lot vendu, ramenée avant sa vente, était acceptée sans un mot.

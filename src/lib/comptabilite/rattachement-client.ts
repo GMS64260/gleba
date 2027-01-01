@@ -106,10 +106,12 @@ export function adresseDeFiche(client: { adresse?: string | null; codePostal?: s
   return [client.adresse, client.codePostal, client.ville].filter((p) => p && p.trim()).join(', ')
 }
 
-/** Code postal reconnu : 4 ou 5 chiffres (France, ses territoires, pays voisins), préfixe de pays, Pays-Bas, Royaume-Uni. */
-const CODE_POSTAL = /^(?:\d{4,5}|[A-Z]{1,3}-\d{4,5}|\d{4} [A-Z]{2}|[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2})$/
-/** Début d'une voie, pas d'une commune : « 12 rue… », « route de Pau ». « Rue » ou « Cours » seuls restent des communes. */
-const DEBUT_DE_VOIE = /^(?:\d+\s|(?:rue|avenue|av\.?|boulevard|bd\.?|route|chemin|allée|allee|impasse|place|quai|cours|lieu-dit|lieudit|lotissement|lot\.?|résidence|residence|bât\.?|bat\.?|bâtiment|batiment|zone|hameau|quartier|square|passage|voie|sentier|montée|montee|traverse|esplanade|faubourg|chaussée|chaussee)\s+\S)/i
+/** Code postal de France et de ses territoires (aussi d'Allemagne, d'Italie, d'Espagne) : cinq chiffres. */
+const CODE_POSTAL_CINQ = /^\d{5}$/
+/** Autres formes, admises seulement pour une fiche dont le pays n'est pas la France : en France, « 1200, route de Pau » est un numéro de rue. */
+const CODE_POSTAL_AILLEURS = /^(?:\d{4}|[A-Z]{1,3}-\d{4,5}|\d{4} [A-Z]{2}|[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2})$/
+/** Début d'une voie, pas d'une commune : « 12 rue… », « route de Pau ». */
+const DEBUT_DE_VOIE = /^(?:\d+\s|(?:rue|avenue|av\.?|boulevard|bd\.?|route|chemin|allées?|allee|impasse|place|quai|cours|lieu-dit|lieudit|lotissement|lot\.?|résidence|residence|bât\.?|bat\.?|bâtiment|batiment|zone|z\.?[ai]\.?|hameau|quartier|square|passage|voie|sentier|montée|montee|traverse|esplanade|faubourg|chaussée|chaussee|ancienne?|r\.?[dn]\.?)\s+\S)/i
 
 /**
  * Code postal et ville à figer avec l'adresse d'un document (bon, devis) : ceux qui vont avec elle.
@@ -128,7 +130,7 @@ const DEBUT_DE_VOIE = /^(?:\d+\s|(?:rue|avenue|av\.?|boulevard|bd\.?|route|chemi
  */
 export function lieuDeLAdresseFigee(
   adresseDocument: string | null | undefined,
-  client: { adresse?: string | null; codePostal?: string | null; ville?: string | null } | null | undefined,
+  client: { adresse?: string | null; codePostal?: string | null; ville?: string | null; pays?: string | null } | null | undefined,
 ): { clientCodePostal: string | null; clientVille: string | null } | null {
   const adresse = adresseDocument?.trim()
   if (!adresse || !client) return null
@@ -138,7 +140,8 @@ export function lieuDeLAdresseFigee(
   if (adresse === adresseDeFiche(client).trim() || formesDeLaFiche.includes(adresse)) return null
   const morceaux = adresse.split(', ').map((m) => m.trim())
   const code = morceaux.length >= 2 ? morceaux.at(-2)! : '', commune = morceaux.at(-1)!
-  if (CODE_POSTAL.test(code) && !DEBUT_DE_VOIE.test(commune)) return { clientCodePostal: code, clientVille: commune }
+  const horsDeFrance = !!client.pays?.trim() && !/^(?:fr|france)$/i.test(client.pays.trim())
+  if (CODE_POSTAL_CINQ.test(code) || (horsDeFrance && CODE_POSTAL_AILLEURS.test(code) && !DEBUT_DE_VOIE.test(commune))) return { clientCodePostal: code, clientVille: commune }
   return { clientCodePostal: null, clientVille: null }
 }
 
