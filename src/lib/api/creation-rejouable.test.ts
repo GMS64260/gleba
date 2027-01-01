@@ -166,8 +166,8 @@ describe('une création dont la réponse se perd (fiche du 2026-12-27)', () => {
 // mêmes 50 L renvoyés avec la clé gardée étaient annoncés « déjà enregistrés », et rien n'était créé.
 describe('une création rejouée après la suppression de ce qu’elle avait créé', () => {
   const POST_VERIFIEE = creationRejouable(creer, { encoreLa: async (corps) => lots.some((lot) => lot.id === (corps as { id: number }).id) })
-  const envoi = (quantite: number) => POST_VERIFIEE(new NextRequest('http://localhost/api/cultures/irriguer', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cle-creation': 'cle-arrosage-fictive-0001' }, body: JSON.stringify({ quantite }),
+  const envoi = (quantite: number, cle = 'cle-arrosage-fictive-0001') => POST_VERIFIEE(new NextRequest('http://localhost/api/cultures/irriguer', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cle-creation': cle }, body: JSON.stringify({ quantite }),
   }))
 
   it('encore là : la première réponse est rendue, rien n’est créé', async () => {
@@ -177,15 +177,16 @@ describe('une création rejouée après la suppression de ce qu’elle avait cr�
     expect(lots).toHaveLength(1)
   })
 
-  it('supprimée depuis : le même envoi la recrée, sans l’annoncer déjà enregistrée', async () => {
+  // Contre-relecture du 2027-01-01 : un don annulé au bureau repartait du stock au réessai du téléphone.
+  it('supprimée depuis : le même envoi ne la refait pas et le dit, même si ce refus se perd ; une clé neuve la note', async () => {
     await envoi(50)
     lots.length = 0
-    const reprise = await envoi(50)
-    expect(reprise.status).toBe(201)
-    expect(reprise.headers.get('x-creation-deja-faite')).toBeNull()
-    expect(lots).toHaveLength(1)
-    // Et la nouvelle réponse est gardée à son tour.
-    expect((await envoi(50)).headers.get('x-creation-deja-faite')).toBeTruthy()
+    for (let essai = 0; essai < 2; essai++) {
+      const reprise = await envoi(50)
+      expect([reprise.status, reprise.headers.get('x-creation-deja-faite'), (await reprise.json()).code]).toEqual([409, null, 'ENVOI_ANNULE'])
+      expect(lots).toHaveLength(0)
+    }
+    expect((await envoi(50, 'cle-arrosage-fictive-0002')).status).toBe(201)
     expect(lots).toHaveLength(1)
   })
 
@@ -361,7 +362,7 @@ describe('saisie rapide après rechargement du navigateur', () => {
     })
     const autrePage = avecCleDeCreation(brut)
     await autrePage('/api/recoltes', { method: 'POST', body: '{}' })
-    await autrePage('/api/interventions', init)
+    await autrePage('/api/comptabilite/fournisseurs', init)
     expect(brut).toHaveBeenCalledTimes(2)
     expect(traces.size).toBe(0)
   })

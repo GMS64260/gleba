@@ -15,7 +15,8 @@ import { controlerMisDeCote, ErreurStockMisDeCote } from '@/lib/commandes/mis-de
 
 import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
-import { porteeDeCreation } from '@/lib/api/portee-creation'
+import { ENTETE_CLE_CREATION } from '@/lib/creation-cliente'
+import { avecPortees, porteeDeCreation } from '@/lib/api/portee-creation'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { enrichirFacturesReglements } from '@/lib/comptabilite/projection-reglements'
@@ -229,7 +230,7 @@ export async function GET(request: NextRequest) {
     // `porteeAvoirs` : base sous laquelle l'écran garde, facture par facture, la clé d'un avoir envoyé jusqu'à
     // sa réponse. Réponse perdue, page rechargée, la même remise ressaisie émettait un second avoir (fiche du
     // 2026-12-31).
-    return NextResponse.json({ data, stats, porteeAvoirs: porteeDeCreation('avoir', session) })
+    return avecPortees(NextResponse.json({ data, stats, porteeAvoirs: porteeDeCreation('avoir', session) }), session, ['/api/comptabilite/factures'])
   } catch (error) {
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('GET /api/comptabilite/factures error:', error)
@@ -240,7 +241,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// La pièce gardée sous sa clé peut avoir été supprimée ou annulée depuis : ressaisie, elle est alors créée de nouveau.
+// La pièce gardée sous sa clé peut avoir été supprimée ou annulée depuis : le réessai le dit, sans la refaire.
 export const POST = creationRejouable(creer, {
   encoreLa: async (corps, userId) => {
     const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? (corps.data as { id?: unknown } | null)?.id : null
@@ -371,14 +372,18 @@ async function creer(request: NextRequest) {
     // Transaction atomique : verrouillage de l'origine + plafond des avoirs
     // + numéro facture + création. Le contrôle effectué plus haut améliore le
     // message rapide, celui-ci garantit l'invariant sous concurrence.
+    // La clé de l'envoi fait foi : celle du formulaire reste la même quand la personne répond « En ajouter un
+    // second », et la première facture revenait, annoncée enregistrée, sans que la seconde existe.
+    const envoi = request.headers.get(ENTETE_CLE_CREATION)
+    const cleStock = envoi && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(envoi) ? envoi : d.cleCreationStock
     const facture = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
       if (d.lignes.some((l) => l.articleStockType || l.articleStockId)) {
         if (categorieOperation === 'services') throw new ErreurCommerciale('Choisissez Biens ou Biens et services pour les produits liés au stock.', 400)
         if (d.type !== 'facture' || d.statut === 'annulee') throw new ErreurCommerciale('Les stocks se lient à une facture de vente, pas à un avoir ou un acompte.', 400)
         if (!d.cleCreationStock) throw new ErreurCommerciale('Actualisez le formulaire avant de facturer ces stocks.', 400)
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:facture-stock:${userId}:${d.cleCreationStock}`}))`
-        const existante = await tx.facture.findUnique({ where: { userId_cleCreationStock: { userId, cleCreationStock: d.cleCreationStock } }, include: { lignes: true, client: true } })
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:facture-stock:${userId}:${cleStock}`}))`
+        const existante = await tx.facture.findUnique({ where: { userId_cleCreationStock: { userId, cleCreationStock: cleStock! } }, include: { lignes: true, client: true } })
         if (existante) return existante
       }
       // Sérialise aussi le brouillon avec un rattachement de produit : sa
@@ -393,7 +398,7 @@ async function creer(request: NextRequest) {
         ? await lignesAvoirControlees(tx, userId, { factureOrigineId, date: d.date ?? new Date(), lignes: lignesRecues })
         : lignesRecues.map((l) => ({ ...l, ...montantsLigne(l.quantite, l.prixUnitaire, l.tauxTVA, devise) }))
       const creee = await creerFacture(tx, {
-        cleCreationStock: d.cleCreationStock,
+        cleCreationStock: cleStock,
         userId,
         type: d.type,
         clientId,

@@ -42,6 +42,7 @@ import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { garderSousPortee } from "@/lib/creation-cliente"
+import { CODE_STOCK_MIS_DE_COTE } from "@/lib/elevage/lait-indisponible"
 import { CODE_DAR_A_CONFIRMER } from "@/lib/recolte/sortie-sous-dar"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
@@ -190,11 +191,13 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
 
     setIsSubmitting(true)
     try {
-      const envoyer = (darVu?: string) => fetch('/api/consommations', {
+      let misDeCote = false, delaiVu: string | undefined
+      const envoyer = () => fetch('/api/consommations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...(darVu !== undefined ? { confirmerDar: true, darVu } : {}),
+          ...(delaiVu !== undefined ? { confirmerDar: true, darVu: delaiVu } : {}),
+          ...(misDeCote ? { confirmerMisDeCote: true } : {}),
           especeId: formData.especeId,
           quantite: parseFloat(formData.quantite),
           // L'unité affichée : la route la confronte à celle du stock.
@@ -212,8 +215,15 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
       // Don ou consommation qui prendrait un lot pesé pendant un délai avant récolte : le serveur
       // montre le délai, et n'enregistre la sortie qu'une fois la décision confirmée.
       // La confirmation vaut pour le délai montré : un autre lot pris entre-temps, il se remontre (trois fois au plus).
-      for (let essai = 0; essai < 3 && response.status === 409; essai++) {
+      // De même pour une sortie qui prend dans une caisse préparée.
+      for (let essai = 0; essai < 4 && (response.status === 409 || response.status === 422); essai++) {
         const refus = await response.clone().json().catch(() => null)
+        if (refus?.code === CODE_STOCK_MIS_DE_COTE && !misDeCote) {
+          if (!(await confirmDialog(refus.error, { title: "Mis de côté pour une commande", confirmLabel: "Enregistrer la sortie", cancelLabel: "Ne rien enregistrer", variant: "warning" }))) return
+          misDeCote = true
+          response = await envoyer()
+          continue
+        }
         if (refus?.code !== CODE_DAR_A_CONFIRMER) break
         const confirme = await confirmDialog(refus.error, {
           title: "Délai avant récolte en cours",
@@ -222,7 +232,8 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
           variant: "warning",
         })
         if (!confirme) return
-        response = await envoyer(typeof refus.darVu === "string" ? refus.darVu : "")
+        delaiVu = typeof refus.darVu === "string" ? refus.darVu : ""
+        response = await envoyer()
       }
 
       if (!response.ok) {

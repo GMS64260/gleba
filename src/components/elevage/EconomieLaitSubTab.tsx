@@ -251,7 +251,7 @@ export function EconomieLaitSubTab({ year }: { year?: number } = {}) {
                             <td className="p-2 text-right">{montant(f.ca)}</td>
                             <td className="p-2 text-right font-semibold">
                               {f.prixMoyenKg != null ? montant(f.prixMoyenKg, 2) : "—"}
-                              {f.prixMoyenKg != null && f.poidsVenduEstime && <span className="ml-1 text-xs text-muted-foreground" title="Poids vendu estimé à partir du poids moyen des pièces du lot.">est.</span>}
+                              {f.prixMoyenKg != null && f.poidsVenduEstime && <span className="ml-1 text-xs text-muted-foreground" title="Poids vendu estimé : les ventes à la pièce ne sont pas pesées, Gleba calcule leur poids d’après le lot.">est.</span>}
                             </td>
                           </tr>
                         ))}

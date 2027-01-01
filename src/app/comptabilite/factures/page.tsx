@@ -6,7 +6,7 @@
  */
 
 import * as React from "react"
-import { DEJA_ENREGISTRE, envoiIncertain, STATUTS_SANS_VERDICT, type OptionsCreation } from '@/lib/creation-cliente'
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE, envoiIncertain, STATUTS_SANS_VERDICT, type OptionsCreation } from '@/lib/creation-cliente'
 import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { useDevise } from "@/hooks/use-devise"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
@@ -703,8 +703,8 @@ export default function FacturesPage() {
       if (!res.ok) {
         const precision = Object.values(json.details?.fieldErrors ?? {}).flat().find(Boolean)
         toast({ variant: 'destructive', title: 'Facture non enregistrée', description: precision || json.error || 'Échec de la création' })
-        // La première est partie : une facture voulue ensuite est une autre facture.
-        if (json.code === DEJA_ENREGISTRE) { cleStockFacture.current = null; void fetchFacturesEmises() }
+        // La première est partie, annulée depuis ou non : une facture voulue ensuite est une autre facture.
+        if (json.code === DEJA_ENREGISTRE || json.code === CODE_ENVOI_ANNULE) { cleStockFacture.current = null; void fetchFacturesEmises() }
         return
       }
       toast({
@@ -797,6 +797,7 @@ export default function FacturesPage() {
           setAvoirData({ factureOrigineId: "", date: todayLocalISO(), motif: "", montant: "", tauxTVA: "5.5", ventilation: {} })
           return
         }
+        if (err.code === CODE_ENVOI_ANNULE) void rafraichirFactures()
         throw new Error(err.error || "Échec de la création")
       }
       const json = await res.json()

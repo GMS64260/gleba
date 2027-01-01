@@ -90,7 +90,7 @@ export async function GET(request: NextRequest) {
       page,
       pageSize,
       totalPages: Math.ceil(total / pageSize),
-    }), session!, { '/api/cultures': 'culture' })
+    }), session!, ['/api/cultures'])
   } catch (error) {
     console.error('GET /api/planches error:', error)
     return NextResponse.json(

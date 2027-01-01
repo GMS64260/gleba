@@ -51,11 +51,12 @@ describe.skipIf(!BASE_JETABLE)('ruche : récolte bloquée et sortie rejouée', (
     const apres = await lecture()
     expect(apres.stocks).toEqual([expect.objectContaining({ disponible: 0.5, bloque: 1.5 })])
 
-    // Supprimée entre-temps : la même saisie, sous la même clé, la crée de nouveau.
+    // Supprimée entre-temps : le réessai le dit sans la refaire ; notée de nouveau, elle compte.
     await prisma.mouvementStockRuche.deleteMany({ where: { userId } })
-    const recreee = await envoyer(perte, cle)
-    expect([recreee.status, recreee.headers.has(ENTETE_DEJA_CREE)]).toEqual([201, false])
-    expect(await prisma.mouvementStockRuche.count({ where: { userId } })).toBe(1)
+    const annulee = await envoyer(perte, cle)
+    expect([annulee.status, (await annulee.json()).code]).toEqual([409, 'ENVOI_ANNULE'])
+    expect(await prisma.mouvementStockRuche.count({ where: { userId } })).toBe(0)
+    expect((await envoyer(perte, crypto.randomUUID())).status).toBe(201)
 
     // Une autoconsommation ne touche pas la récolte bloquée : seul le demi-kilo libre peut sortir.
     const trop = await envoyer({ date: aujourdhui(), produit: 'miel', quantite: 0.75, unite: 'kg', type: 'autoconsommation', notes: null }, crypto.randomUUID())

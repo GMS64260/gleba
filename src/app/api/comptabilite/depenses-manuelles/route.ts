@@ -19,6 +19,7 @@ import { Prisma } from '@prisma/client'
 import { createDepenseManuelleSchema, updateDepenseManuelleSchema } from '@/lib/validations/depense-manuelle'
 import { invalidateKpi } from '@/lib/kpi'
 import { accorderCredit, REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
+import { refusPaiementFutur } from '@/lib/comptabilite/paiement-futur'
 import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
 import { ventilationSousVerrou } from '@/lib/comptabilite/ventilation-sous-verrou'
 import { champsEnvoyes, refusModificationDerivee } from '@/lib/comptabilite/ecriture-derivee'
@@ -31,6 +32,7 @@ import { vueEcritureManuelle } from '@/lib/comptabilite/vue-ecriture-manuelle'
 
 /** L'écriture n'est plus celle que la liste montrait quand la suppression a été demandée. */
 class EcritureChangee extends Error {}
+const ECRITURE_CHANGEE = 'Cette dépense a été modifiée ailleurs depuis son ouverture : rien n’a été enregistré. Relisez-la avant de la corriger.'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -79,7 +81,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// La dépense gardée sous sa clé peut avoir été supprimée depuis : ressaisie, elle est alors créée de nouveau.
+// La dépense gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire.
 export const POST = creationRejouable(creer, {
   encoreLa: async (corps, userId) => {
     const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
@@ -103,6 +105,8 @@ async function creer(request: NextRequest) {
 
     const userId = session.user.id
     const { montant, tauxTVA, ...rest } = parsed.data
+    const futur = refusPaiementFutur('depense', rest.paye, rest.date)
+    if (futur) return NextResponse.json({ error: futur, champ: 'paye' }, { status: 400 })
 
     // COM-02 (revue Codex du 2026-11-12) : TTC et taux font foi, HT + TVA = TTC
     // au centime ; une ventilation fournie a déjà été contrôlée par le schéma.
@@ -193,12 +197,22 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Dépense non trouvée' }, { status: 404 })
     }
 
+    // Avant toute écriture (fournisseur créé) ; comparée de nouveau sous le verrou plus bas.
+    const partageLu = etatVu(request) === null ? null : await prisma.repartitionCharge.findFirst({ where: { userId: session.user.id, depenseId: id, remplaceeLe: null }, select: { id: true } })
+    if (etatVuPerime(request, vueEcritureManuelle(existing, partageLu?.id ?? null))) return NextResponse.json({ error: ECRITURE_CHANGEE, code: CODE_FICHE_CHANGEE }, { status: 409 })
+
     // Une dépense dérivée appartient à sa source : son montant, sa date et son
     // périmètre ne se corrigent que là. Le suivi du règlement reste ouvert
     // (l'écran des impayés marque légitimement `paye` sur une ligne dérivée).
     const refus = refusModificationDerivee(existing, envoyes, 'depense')
     if (refus) {
       return NextResponse.json(refus, { status: 400 })
+    }
+
+    // Jugé si le paiement ou le jour change : une ancienne écriture déjà ainsi reste corrigeable ailleurs.
+    if ((envoyes.has('paye') && updates.paye !== undefined) || updates.date !== undefined) {
+      const futur = refusPaiementFutur('depense', envoyes.has('paye') && updates.paye !== undefined ? updates.paye : existing.paye, updates.date ?? existing.date)
+      if (futur) return NextResponse.json({ error: futur, champ: 'paye' }, { status: 400 })
     }
 
     if (updates.paye && updates.modeReglement === 'À crédit') {
@@ -254,7 +268,7 @@ export async function PATCH(request: NextRequest) {
       // Pointée « Payée » sur 18 € affichés, l'écriture portée à 26 € entre-temps était soldée pour 26 € (fiche du
       // 2027-01-01) : la correction vaut pour l'écriture que l'écran montrait. Sans empreinte, comme avant.
       const partage = etatVu(request) === null ? null : await db.repartitionCharge.findFirst({ where: { userId: session.user.id, depenseId: id, remplaceeLe: null }, select: { id: true } })
-      if (etatVuPerime(request, vueEcritureManuelle(courante, partage?.id ?? null))) throw new EcritureChangee('Cette dépense a été modifiée ailleurs depuis son ouverture : rien n’a été enregistré. Relisez-la avant de la corriger.')
+      if (etatVuPerime(request, vueEcritureManuelle(courante, partage?.id ?? null))) throw new EcritureChangee(ECRITURE_CHANGEE)
       await suivreAchatDuBien(db, session.user.id, id, { categorie: updates.categorie, date: updates.date })
       const retenu = accorderCredit(updateData, courante)
       const projection = await verifierPointageDetaille(db, session.user.id, cleMiroirReglement('depense', courante), updateData.montant ?? courante.montant, typeof retenu.paye === 'boolean' ? retenu.paye : undefined, { voulu: retenu.modeReglement as string | null | undefined, actuel: courante.modeReglement })

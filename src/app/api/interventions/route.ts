@@ -30,6 +30,7 @@ import { refusDatesFiltre } from '@/lib/api/dates-filtre'
 import { createDepenseFromIntervention, deleteAutoEntry } from '@/lib/auto-compta'
 import { createInterventionSchema, updateInterventionSchema } from '@/lib/validations/intervention'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
+import { lotsRecoltesPendantLeDelai } from '@/lib/recolte/lots-sous-delai'
 import { refusPlancheDUneAutreCulture, verifierReferencesIntervention } from '@/lib/interventions/references'
 import { apportDIntervention, apportImporte, estFertilisation, poidsApport, SELECT_FERTILISANT_LU, TYPE_FERTILISATION, uniteImportee } from '@/lib/fertilisation/apports'
 import { libelleFertilisant, lienFertilisant } from '@/lib/fertilisation/catalogue'
@@ -583,7 +584,27 @@ export async function GET(request: NextRequest) {
 /** L'arrosage noté à remplacer n'existe plus : un autre envoi l'a déjà complété. */
 class ArrosageDejaComplete extends Error {}
 
-// L'intervention gardée sous sa clé peut avoir été supprimée depuis : ressaisie, elle est alors créée de nouveau.
+/**
+ * Lots déjà récoltés pendant le délai du traitement noté ou redaté (`lots-sous-delai.ts`) ; rien sinon. Lu après
+ * l'écriture : un échec de cette lecture ne fait pas passer pour perdue une intervention enregistrée. À la correction,
+ * seulement si le traitement, son jour, son délai ou son lieu changent : une note corrigée ne répète pas l'alerte.
+ */
+const JUGES_PAR_LE_DELAI = ['type', 'fait', 'date', 'dar', 'darIndicatif', 'produitPhytoId', 'produitPhyto', 'numAMM', 'natureProduit', 'geste', 'cultureId', 'plancheId', 'parcelleId', 'arbreId'] as const
+type Jugee = { id: number } & Partial<Record<(typeof JUGES_PAR_LE_DELAI)[number], unknown>>
+async function aVerifier(userId: string, apres: Jugee, avant?: Jugee) {
+  if (apres.type !== 'traitement_phyto' || apres.fait === false) return {}
+  const valeur = (v: unknown) => (v instanceof Date ? v.getTime() : v ?? null)
+  if (avant && JUGES_PAR_LE_DELAI.every((champ) => valeur(avant[champ]) === valeur(apres[champ]))) return {}
+  try {
+    const trouves = await lotsRecoltesPendantLeDelai(prisma, userId, apres.id)
+    return trouves ? { recoltesAVerifier: trouves } : {}
+  } catch (err) {
+    console.error('Récoltes pendant le délai d’un traitement : lecture en échec', err)
+    return {}
+  }
+}
+
+// L'intervention gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire.
 export const POST = creationRejouable(creer, {
   encoreLa: async (corps, userId) => {
     const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
@@ -771,7 +792,7 @@ async function creer(request: NextRequest) {
     invalidateKpi(userId)
     irrigationCache.invalidateUser(userId)
 
-    return NextResponse.json(intervention, { status: 201 })
+    return NextResponse.json({ ...intervention, ...(await aVerifier(userId, intervention)) }, { status: 201 })
   } catch (err) {
     const clos = refusExerciceClos(err)
     if (clos) return clos
@@ -846,6 +867,7 @@ export async function PATCH(request: NextRequest) {
     })
     if ('refus' in phyto) return NextResponse.json({ error: phyto.refus, champ: phyto.champ }, { status: 400 })
 
+    let avant: Jugee | undefined
     const updated = await prisma.$transaction(async tx => {
       await verrouillerReglements(tx, session!.user.id)
       // Les écritures d'une même exploitation sont sérialisées par ce verrou :
@@ -880,9 +902,13 @@ export async function PATCH(request: NextRequest) {
       if (!references.ok) throw new RefusModification(references.error, 400, references.champ)
       // Jugé seulement si l'un des deux change : une culture déplacée depuis ne bloque pas la correction d'un coût.
       if (referenceChange('cultureId') || referenceChange('plancheId')) {
-        const plancheFinale = referenceChange('plancheId') ? references.plancheId : existing.plancheId && await resoudreIdPlanche(tx, existing.plancheId, userId)
-        const contradiction = await refusPlancheDUneAutreCulture(tx, userId, { cultureId: present('cultureId') ? v.cultureId : existing.cultureId, plancheId: plancheFinale })
-        if (contradiction) throw new RefusModification(contradiction.error, 400, contradiction.champ)
+        // Ancienne ligne qui cite sa planche par son nom : le formulaire renvoie l'identifiant, c'est la même planche.
+        const plancheAvant = existing.plancheId ? await resoudreIdPlanche(tx, existing.plancheId, userId) : null
+        const plancheFinale = referenceChange('plancheId') ? references.plancheId ?? null : plancheAvant
+        if (referenceChange('cultureId') || plancheFinale !== plancheAvant) {
+          const contradiction = await refusPlancheDUneAutreCulture(tx, userId, { cultureId: present('cultureId') ? v.cultureId : existing.cultureId, plancheId: plancheFinale })
+          if (contradiction) throw new RefusModification(contradiction.error, 400, contradiction.champ)
+        }
       }
 
       // DEV2 #7 — Audit comptable : la transition "Planifié → Fait" exige
@@ -1091,12 +1117,13 @@ export async function PATCH(request: NextRequest) {
       }
       // Le helper retire aussi le miroir d'une intervention planifiée ou sans coût.
       await createDepenseFromIntervention(userId, updated, tx, existing)
+      avant = existing
       return updated
     })
 
     invalidateKpi(userId)
     irrigationCache.invalidateUser(userId)
-    return NextResponse.json(updated)
+    return NextResponse.json({ ...updated, ...(await aVerifier(userId, updated, avant)) })
   } catch (err) {
     const clos = refusExerciceClos(err)
     if (clos) return clos

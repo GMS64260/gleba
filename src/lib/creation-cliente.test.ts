@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { avecCleDeCreation, ENTETE_CLE_CREATION, garderSousPortee } from './creation-cliente'
+import { GESTES_PAR_ADRESSE, avecCleDeCreation, ENTETE_CLE_CREATION, garderSousPortee } from './creation-cliente'
 
 afterEach(() => window.localStorage.clear())
 
@@ -210,6 +210,7 @@ describe('clé d’une sortie de stock restée sans réponse, sous la portée re
   const page = (cles: string[]) => {
     let repondre: () => Promise<Response> | Response = enregistree
     const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST') return new Response(null, { status: 503 })
       cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
       return repondre()
     }) as typeof fetch)
@@ -301,7 +302,8 @@ describe('portée donnée à l’envoi (avoir d’une facture)', () => {
   const page = (cles: string[]) => {
     let repondre: () => Promise<Response> | Response = () => Response.json({ data: { id: 31, numero: 'AV-FICTIF-1' } }, { status: 201 })
     const reseau = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      if (init?.method !== 'POST') return new Response(null, { status: 503 })
+      cles.push(new Headers(init.headers).get(ENTETE_CLE_CREATION)!)
       return repondre()
     })
     return { envoyer: avecCleDeCreation(reseau as typeof fetch), reseau, suite: (s: typeof repondre) => { repondre = s } }
@@ -389,6 +391,91 @@ describe('portée reçue en en-tête d’une lecture', () => {
       await expect(ecran.envoyer('/api/cultures', semis)).rejects.toThrow()
       expect(window.localStorage.length, String(entete)).toBe(0)
     }
+  })
+})
+
+/**
+ * Recette du 2027-01-01 (QA-69, QA-72, QA-91) : le formulaire se valide avant que la liste, qui donnait la
+ * portée, ne soit arrivée. La clé restait en mémoire seule, et la saisie refaite après rechargement doublait.
+ */
+describe('saisie validée avant l’arrivée de la liste', () => {
+  const PORTEE = 'c'.repeat(64)
+  const PORTEES = '/api/portees-creation'
+  const achat = (montant = 23.47) => ({ method: 'POST', body: JSON.stringify({ description: 'Carburant', montant }) }) as RequestInit
+  /** Une page neuve : rien en mémoire, seul le navigateur garde quelque chose. */
+  const page = (cles: string[], lecture: (signal?: AbortSignal | null) => Promise<Response> | Response) => {
+    for (const adresse of Object.keys(GESTES_PAR_ADRESSE)) garderSousPortee(adresse, null)
+    let repondre: () => Promise<Response> | Response = () => Response.json({ id: 7 }, { status: 201 })
+    const lectures: string[] = []
+    const envoyer = avecCleDeCreation(vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST') { lectures.push(String(url)); return lecture(init?.signal) }
+      cles.push(new Headers(init.headers).get(ENTETE_CLE_CREATION)!)
+      return repondre()
+    }) as typeof fetch)
+    return { envoyer, lectures, reseau: (suite: typeof repondre) => { repondre = suite } }
+  }
+  const coupure = async () => { throw new TypeError('Failed to fetch') }
+  const servies = () => Response.json({ ok: true }, { headers: { 'x-portees-creation': Object.keys(GESTES_PAR_ADRESSE).map((a) => `${a}=${PORTEE}`).join(';') } })
+  beforeEach(() => window.localStorage.clear())
+  afterEach(() => { vi.useRealTimers(); for (const adresse of Object.keys(GESTES_PAR_ADRESSE)) garderSousPortee(adresse, null) })
+
+  it('envoi annulé depuis au bureau : le refus libère la clé, l’appui suivant enregistre avec une neuve', async () => {
+    const cles: string[] = []
+    const avant = page(cles, servies)
+    avant.reseau(coupure)
+    await expect(avant.envoyer('/api/comptabilite/depenses-manuelles', achat())).rejects.toThrow()
+    const apres = page(cles, servies)
+    apres.reseau(() => Response.json({ error: 'Annulé depuis', code: 'ENVOI_ANNULE' }, { status: 409 }))
+    expect((await apres.envoyer('/api/comptabilite/depenses-manuelles', achat())).status).toBe(409)
+    expect([cles[1] === cles[0], window.localStorage.length]).toEqual([true, 0])
+    apres.reseau(() => Response.json({ id: 8 }, { status: 201 }))
+    expect((await apres.envoyer('/api/comptabilite/depenses-manuelles', achat())).status).toBe(201)
+    expect(cles[2]).not.toBe(cles[0])
+  })
+
+  it.each(Object.keys(GESTES_PAR_ADRESSE))('%s : l’envoi demande sa portée, et la page rechargée reprend la clé', async (adresse) => {
+    const cles: string[] = []
+    const avant = page(cles, servies)
+    avant.reseau(coupure)
+    await expect(avant.envoyer(adresse, achat())).rejects.toThrow()
+    expect(avant.lectures).toEqual([PORTEES])
+    expect(window.localStorage.length).toBe(1)
+    const apres = page(cles, servies)
+    apres.reseau(coupure)
+    await expect(apres.envoyer(adresse, achat())).rejects.toThrow()
+    expect(cles[1]).toBe(cles[0])
+  })
+
+  it('deux validations coup sur coup : une seule lecture, une seule clé', async () => {
+    const cles: string[] = []
+    const ecran = page(cles, servies)
+    await Promise.all([ecran.envoyer('/api/comptabilite/depenses-manuelles', achat()), ecran.envoyer('/api/comptabilite/depenses-manuelles', achat())])
+    expect(ecran.lectures).toEqual([PORTEES])
+    expect(new Set(cles).size).toBe(1)
+  })
+
+  it('une lecture refusée, coupée ou muette n’empêche pas d’enregistrer', async () => {
+    for (const lecture of [() => new Response(null, { status: 401 }), coupure]) {
+      const ecran = page([], lecture)
+      expect((await ecran.envoyer('/api/comptabilite/depenses-manuelles', achat())).status).toBe(201)
+    }
+    vi.useFakeTimers()
+    const cles: string[] = []
+    const ecran = page(cles, (signal) => new Promise((_ok, non) => signal!.addEventListener('abort', () => non(signal!.reason))))
+    const envoi = ecran.envoyer('/api/comptabilite/depenses-manuelles', achat())
+    await vi.advanceTimersByTimeAsync(4_900)
+    expect(cles).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(200)
+    expect((await envoi).status).toBe(201)
+    expect(window.localStorage.length).toBe(0)
+  })
+
+  it('portée déjà reçue avec la liste, ou adresse sans portée : aucune lecture de plus', async () => {
+    const ecran = page([], servies)
+    garderSousPortee('/api/interventions', PORTEE)
+    await ecran.envoyer('/api/interventions', achat())
+    await ecran.envoyer('/api/comptabilite/fournisseurs', achat())
+    expect(ecran.lectures).toEqual([])
   })
 })
 

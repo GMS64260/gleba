@@ -21,6 +21,7 @@ import { lotFromageSchema } from '@/lib/validations/lait'
 import { prochainNumeroLot } from '@/lib/lait'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { fromageVerrouille, HISTORIQUE_FROMAGE } from '@/lib/elevage/collecte-affectee'
 import { corpsLaitIndisponible, jourParis, LaitIndisponibleError, verifierDisponibiliteLait, type MouvementLait } from '@/lib/elevage/bilan-lait'
 import { formatNombre } from '@/lib/format-utils'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
@@ -192,12 +193,12 @@ export async function DELETE(request: NextRequest) {
       await verrouillerReglements(tx, session.user.id)
       const existing = await tx.lotFromage.findFirst({
         where: { id, userId: session.user.id },
-        // Une sortie vide, acceptée avant le 2026-12-21, ne dit rien du stock.
-        include: { _count: { select: { ventesProduit: true, mouvements: { where: { NOT: { nbPieces: 0, poidsKg: 0 } } } } } },
+        include: { _count: { select: { ...HISTORIQUE_FROMAGE, collectes: true } } },
       })
       if (!existing) throw new ErreurElevage('Lot non trouvé', 404)
-      if (existing._count.ventesProduit || existing._count.mouvements) {
-        throw new ErreurElevage('Ce lot possède des ventes ou des sorties de cave. Suppression refusée pour préserver la traçabilité.')
+      if (fromageVerrouille(existing._count)) {
+        throw new ErreurElevage('Ce lot garde des ventes, même annulées, ou des sorties de cave : il ne se supprime plus, pour préserver la traçabilité.'
+          + (existing._count.collectes ? ' Si son volume de lait est faux, utilisez « Corriger le volume » sous la traite concernée (onglet Collecte) : le fromage est corrigé avec elle.' : ''))
       }
       await tx.collecteLait.updateMany({ where: { lotFromageId: id, userId: session.user.id }, data: { lotFromageId: null } })
       // Avant le lot : effacées en cascade, un contrôle du stock chercherait un lot déjà parti.

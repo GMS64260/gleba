@@ -145,6 +145,12 @@ export interface CulturePrevue {
   surface: number
   existante: boolean // Culture deja creee ?
   cultureId: number | null // ID si existante
+  /**
+   * Plantation rangée avant la semaine 1 de l'année affichée, et qui prend ses
+   * plants dans le stock avant elle : voir `plantationServieAvant`. Semaine ISO
+   * de cette plantation (« 2026-53 »), absente sinon.
+   */
+  planteeAvant?: string
 }
 
 /**
@@ -289,6 +295,8 @@ export interface BesoinPlant {
   nbPlants: number
   semainePlantation: number | null
   stockActuel: number
+  /** Première ligne de la variété : plants du stock déjà pris par des plantations d'avant la semaine 1. */
+  stockPrisAvant?: number
   aCommander: number
   cultures: {
     plancheId: string
@@ -373,6 +381,32 @@ function semaineFinRecolteDans(fin: Date | null, annee: number): number | null {
   if (anneeIso > annee) return getISOWeeksInYear(new Date(annee, 6, 1))
   return getISOWeek(midi)
 }
+
+/**
+ * QA-134 : semaine ISO (« 2026-53 ») d'une plantation rangée avant la semaine 1
+ * de l'année affichée et servie avant elle par le même stock de plants ;
+ * `undefined` sinon.
+ *
+ * Le dimanche 3 janvier 2027 est en semaine 53 de 2026 : la vue 2026 lui donnait
+ * ses plants, et la vue 2027 redistribuait tout le stock aux suivantes. Une
+ * culture du millésime, plantée dans ces premiers jours de l'année, compte
+ * comme si elle tombait le lundi. Toute autre ne compte que si elle reste à
+ * planter : une plantation passée a déjà pris ses plants.
+ */
+function plantationServieAvant(
+  culture: { annee: number | null; datePlantation: Date | null; plantationFaite: boolean },
+  annee: number,
+): string | undefined {
+  const midi = culture.datePlantation ? midiDuJourCivil(culture.datePlantation) : null
+  if (!midi || getISOWeekYear(midi) >= annee) return undefined
+  const jour = jourCivilStocke(culture.datePlantation)!
+  const jonction = culture.annee === annee && jour.startsWith(`${annee}-`)
+  if (!jonction && (culture.plantationFaite || jour < jourCivilParis())) return undefined
+  return `${getISOWeekYear(midi)}-${String(getISOWeek(midi)).padStart(2, '0')}`
+}
+
+/** Jour civil du moment à Paris, AAAA-MM-JJ. */
+const jourCivilParis = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' })
 
 /**
  * Midi local du jour civil d'une date stockée (règle `jourCivilStocke`).
@@ -502,6 +536,12 @@ type OptionsCulturesPrevues = {
    * leurs dates réelles sont lues, jamais les semaines de l'itinéraire.
    */
   inclureReportees?: boolean
+  /**
+   * Ajoute les cultures d'avant l'année demandée qui restent à planter : elles
+   * prennent leurs plants dans le même stock (QA-134). Aucune semaine de l'année
+   * ne les porte, seul `planteeAvant` les signale.
+   */
+  inclurePlantationsAVenir?: boolean
   /** Les suggestions de rotation seulement, sans lire les cultures créées. */
   suggestionsSeules?: boolean
 }
@@ -780,6 +820,8 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
             { annee },
             { annee: { lt: annee }, OR: [{ dateRecolte: dansAnnee }, { datePlantation: dansAnnee }] },
             { annee: annee + 1, OR: [{ dateRecolte: avantPremiereSemaineSuivante }, { datePlantation: avantPremiereSemaineSuivante }, { dateSemis: avantPremiereSemaineSuivante }] },
+            // Un jour de marge : `plantationServieAvant` juge le jour civil.
+            ...(options.inclurePlantationsAVenir ? [{ annee: { lt: annee }, plantationFaite: false, datePlantation: { gte: new Date(Date.now() - 2 * 86_400_000), lt: finAnnee } }] : []),
           ] }
         : { annee }),
       ...(!options?.includeAllCultures && {
@@ -892,6 +934,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         surface: surfaceCultureM2({ longueur: culture.longueur, planche }),
         existante: true, // Culture déjà créée
         cultureId: culture.id,
+        ...(options?.inclurePlantationsAVenir ? { planteeAvant: plantationServieAvant(culture, annee) } : {}),
       })
     }
   }
@@ -1587,7 +1630,7 @@ export async function getBesoinsPlants(
   userId: string,
   annee: number
 ): Promise<BesoinPlant[]> {
-  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { inclureReportees: true })
+  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { inclureReportees: true, inclurePlantationsAVenir: true })
 
   // Bug R5 : « Plants à produire » ne concerne que les espèces semées en pépinière
   // puis repiquées (ou bouturées). Les bulbes/caïeux/tubercules (oignon, ail, PdT)
@@ -1605,8 +1648,9 @@ export async function getBesoinsPlants(
   const modeMap = new Map(especesRef.map(e => [e.id, e.modeSemis]))
 
   // Filtrer les cultures avec plantation (hors bulbe/caïeu et semis direct)
+  // Celles d'avant la semaine 1 ne font pas de ligne : elles ne prennent que du stock.
   const culturesAvecPlantation = culturesPrevues.filter((c) => {
-    if (c.semainePlantation === null || !c.especeId) return false
+    if ((c.semainePlantation === null && !c.planteeAvant) || !c.especeId) return false
     const mode = modeMap.get(c.especeId)
     return mode !== 'bulbe_caieu' && mode !== 'graine_directe'
   })
@@ -1642,6 +1686,8 @@ export async function getBesoinsPlants(
 
   // Grouper par espece/variete
   const besoinsMap = new Map<string, BesoinPlant>()
+  /** Plants des plantations d'avant la semaine 1, par variété puis par semaine ISO. */
+  const avantAnnee = new Map<string, Map<string, number>>()
 
   for (const culture of culturesAvecPlantation) {
     if (!culture.especeId) continue
@@ -1663,6 +1709,14 @@ export async function getBesoinsPlants(
       itpFallback,
       densiteFallback,
     })
+
+    if (culture.semainePlantation === null) {
+      const cle = `${culture.especeId}|${culture.varieteId || ''}`
+      const semaines = avantAnnee.get(cle) ?? new Map<string, number>()
+      semaines.set(culture.planteeAvant!, (semaines.get(culture.planteeAvant!) ?? 0) + nbPlants)
+      avantAnnee.set(cle, semaines)
+      continue
+    }
 
     if (!besoinsMap.has(key)) {
       besoinsMap.set(key, {
@@ -1705,11 +1759,17 @@ export async function getBesoinsPlants(
     lignes.push(besoin)
     parVariete.set(cle, lignes)
   }
-  for (const lignes of parVariete.values()) {
+  for (const [cle, lignes] of parVariete) {
     lignes.sort(
       (a, b) => (a.semainePlantation ?? Infinity) - (b.semainePlantation ?? Infinity)
     )
-    let stockRestant = lignes[0]?.stockActuel ?? 0
+    const stock = lignes[0]?.stockActuel ?? 0
+    // Les plantations d'avant la semaine 1 se servent d'abord, avec la même marge
+    // par semaine que la ligne qui les montre dans la vue de leur année.
+    const demandeAvant = [...(avantAnnee.get(cle)?.values() ?? [])].reduce((s, n) => s + quantiteEntiereAvecMarge(n, 10), 0)
+    const prisAvant = Math.min(stock, demandeAvant)
+    let stockRestant = stock - prisAvant
+    if (prisAvant > 0) lignes[0].stockPrisAvant = prisAvant
     for (const besoin of lignes) {
       // Ajouter 10% de marge pour pertes
       const nbPlantsAvecMarge = quantiteEntiereAvecMarge(besoin.nbPlants, 10)

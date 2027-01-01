@@ -35,6 +35,8 @@ interface BesoinPlant {
   nbPlants: number
   semainePlantation: number | null
   stockActuel: number
+  /** Première ligne de la variété : plants du stock déjà pris par des plantations d'avant la semaine 1. */
+  stockPrisAvant?: number
   aCommander: number
   cultures: { plancheId: string; plancheRef?: string | null; surface: number; nbPlants: number }[]
 }
@@ -100,9 +102,20 @@ const columns: ColumnDef<BesoinPlant>[] = [
   {
     accessorKey: "stockActuel",
     header: "Stock",
-    cell: ({ getValue }) => {
+    cell: ({ row, getValue }) => {
       const val = getValue() as number
-      return val > 0 ? val.toLocaleString() : "-"
+      const pris = row.original.stockPrisAvant ?? 0
+      return (
+        <>
+          {val > 0 ? val.toLocaleString() : "-"}
+          {/* Sans cette mention, les lignes de l'année ne redonnent pas le stock de la variété. */}
+          {pris > 0 && (
+            <span className="block text-xs text-slate-500">
+              dont {pris.toLocaleString()} déjà pris avant la semaine 1
+            </span>
+          )}
+        </>
+      )
     },
   },
   {

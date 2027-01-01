@@ -16,14 +16,24 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { dateReelle } from '@/lib/validations/jour-reel'
+import { apresDemain, MESSAGE_COMPTAGE_FUTUR } from '@/lib/interventions/date-realisee'
 
 /** Quantités reçues d'un client : nombre positif, entier pour les plants. */
+/** Jour d'un comptage : aujourd'hui au plus tard. Même champ pour les semences, les plants et les fertilisants. */
+export const jourDeComptage = () => dateReelle().refine((d) => !(d instanceof Date) || !apresDemain(d), MESSAGE_COMPTAGE_FUTUR)
+
+/** Comptage d'un fertilisant : zéro se compte, vide efface le relevé. */
+export const stockFertilisantSchema = z.object({
+  stock: z.number({ error: 'Indiquez une quantité en kilos.' }).finite().min(0, 'Une quantité comptée ne peut pas être négative.').nullable(),
+  dateStock: jourDeComptage().optional(),
+})
+
 export const stockVarieteSchema = z.object({
   stockGraines: z.number().min(0).nullable().optional(),
   // Nombre de graines comptées : entier, indépendant du poids en grammes.
   stockNbGraines: z.number().int().min(0).max(2147483647, 'Le nombre de graines ne peut pas dépasser 2 147 483 647').nullable().optional(),
   stockPlants: z.number().int().min(0).nullable().optional(),
-  dateStock: dateReelle().nullable().optional(),
+  dateStock: jourDeComptage().nullable().optional(),
 })
 
 export type StockVarieteSaisi = z.infer<typeof stockVarieteSchema>

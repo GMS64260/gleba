@@ -68,3 +68,21 @@ describe('bilan du lait : pièces non ventilables', () => {
     expect(ecartees.map((p) => [p.numero, p.motif])).toEqual([['F-2026-0012', expect.stringContaining('Devise de la pièce')]])
   })
 })
+
+// QA-133 : le poids d'une sortie à la pièce vient du calcul du stock, jamais d'une pesée.
+describe('bilan du lait : poids vendu estimé', () => {
+  const sortie = (id: string, quantite: number, unite: string, poidsKg: number, jour = date) =>
+    ({ id, lotFromageId: 'tomme', date: jour, quantite, unite, poidsKg, factureId: null, documentId: 'bl-1' })
+  const estime = (...mouvements: ReturnType<typeof sortie>[]) =>
+    projeterVentesFromage({ ...sources(), atelier: [], factures: [], mouvements }, 'EUR')[0]
+
+  it('une vente à la pièce est estimée même si sa sortie porte un poids, une vente au poids ne l’est pas', () => {
+    expect(estime(sortie('a', 4, 'pièce', 3.964))).toMatchObject({ kgVendus: 3.964, poidsVenduEstime: true })
+    expect(estime(sortie('a', 1.5, 'kg', 1.5))).toMatchObject({ kgVendus: 1.5, poidsVenduEstime: false })
+    expect(estime(sortie('a', 1.5, 'kg', 1.5), sortie('b', 2, 'pièce', 2))).toMatchObject({ kgVendus: 3.5, poidsVenduEstime: true })
+  })
+
+  it('des pièces toutes revenues n’y contribuent plus', () => {
+    expect(estime(sortie('a', 1.5, 'kg', 1.5), sortie('b', 2, 'pièce', 2), sortie('c', -2, 'pièce', -2))).toMatchObject({ kgVendus: 1.5, poidsVenduEstime: false })
+  })
+})

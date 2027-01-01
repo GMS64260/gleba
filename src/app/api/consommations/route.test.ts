@@ -35,6 +35,7 @@ vi.mock('@/lib/prisma', () => {
     userStockEspece: { findMany: mocks.userStockEspeceFindMany },
     produitBoutique: { findMany: mocks.produitBoutiqueFindMany },
     recolte: { findMany: mocks.recolteFindMany, update: mocks.recolteUpdate, create: mocks.recolteCreate },
+    commandeClient: { count: async () => 0 },
     consommation: {
       create: mocks.consommationCreate, findMany: mocks.consommationFindMany,
       update: mocks.consommationUpdate, findUniqueOrThrow: mocks.consommationFindUniqueOrThrow,

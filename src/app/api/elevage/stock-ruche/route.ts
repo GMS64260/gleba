@@ -22,7 +22,7 @@ import { sortieStockRucheSchema } from "@/lib/validations/elevage-stock-ruche"
 import { apresDemain, MESSAGE_SORTIE_STOCK_FUTURE } from "@/lib/interventions/date-realisee"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
-// La sortie gardée sous sa clé peut avoir été supprimée depuis : ressaisie, elle est alors créée de nouveau.
+// La sortie gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire.
 export const POST = creationRejouable(creer, {
   encoreLa: async (corps, userId) => {
     const operationId = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.operationId : null

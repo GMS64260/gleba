@@ -16,7 +16,7 @@ import { NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 
 import { requireAuthApi } from '@/lib/auth-utils'
-import { DEJA_ENREGISTRE, ENTETE_CLE_CREATION, ENTETE_CREATION_EN_COURS, ENTETE_DEJA_CREE } from '@/lib/creation-cliente'
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE, ENTETE_CLE_CREATION, ENTETE_CREATION_EN_COURS, ENTETE_DEJA_CREE } from '@/lib/creation-cliente'
 import prisma from '@/lib/prisma'
 import { DUREE_REPRISE_MS } from '@/lib/recolte/reprise-pesee'
 
@@ -59,8 +59,12 @@ const enAttente = (error: string) =>
  * `encoreLa` : ce que la réponse gardée annonce existe-t-il encore ? Supprimé
  * entre-temps (au bureau, pendant que la réponse se perdait sur le téléphone),
  * l'essai suivant répondait « déjà enregistré » pour un enregistrement qui
- * n'existe plus, et l'écran l'annonçait noté sans rien créer. La trace est
- * alors oubliée et l'envoi traité comme le premier.
+ * n'existe plus, et l'écran l'annonçait noté sans rien créer. Le recréer en
+ * silence ne valait pas mieux : un don annulé au bureau repartait du stock dès
+ * que le téléphone réessayait (même défaut que la casse de bouteilles, fiche du
+ * 2027-01-01). Renvoyé à l'identique, il est donc refusé en disant ce qui s'est
+ * passé, et l'écran prend une clé neuve : un nouvel appui le note. Une saisie
+ * différente est traitée comme la première.
  */
 type OptionsRejeu = { encoreLa?: (corps: Prisma.JsonValue, userId: string) => Promise<boolean> }
 
@@ -91,6 +95,11 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
       const { empreinte: premiere, reponse, interrompue } = ligne.data as Trace
       if (reponse) {
         if (encoreLa && reponse.statut < 300 && !(await encoreLa(reponse.corps, session.user.id))) {
+          // La trace reste : ce refus peut se perdre à son tour.
+          if (premiere === empreinte) return NextResponse.json({
+            error: 'Votre envoi précédent avait bien été enregistré, puis il a été annulé ou supprimé depuis : il n’est pas refait. Pour le noter de nouveau, enregistrez encore une fois.',
+            code: CODE_ENVOI_ANNULE,
+          }, { status: 409 })
           // Seulement la trace lue : un envoi simultané a pu déjà la remplacer par la sienne.
           await prisma.genericCache.deleteMany({ where: { key, createdAt: ligne.createdAt } }).catch((e) => console.error('Clé de création non libérée :', e))
           continue

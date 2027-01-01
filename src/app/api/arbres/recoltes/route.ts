@@ -127,7 +127,13 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/arbres/recoltes
-export const POST = creationRejouable(creer)
+// Même règle que les pesées de légumes : supprimée depuis, elle n'est ni refaite ni annoncée enregistrée.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === "object" && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== "number" || (await prisma.recolteArbre.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()

@@ -23,7 +23,7 @@ import { FlaskConical, Plus, Trash2, RotateCcw } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
-import { DEJA_ENREGISTRE } from "@/lib/creation-cliente"
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE } from "@/lib/creation-cliente"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { EchecChargement } from "./EchecChargement"
 import { todayLocalISO, formatNombre, symboleDevise } from "@/lib/format-utils"
@@ -217,6 +217,8 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
       const { res } = reponse
       // 502, 503, 504 : la passerelle a lâché, la création a pu aboutir derrière elle.
       if (res.status >= 502 && res.status <= 504) throw new TypeError(`Erreur ${res.status}`)
+      // Annulée ailleurs depuis le premier envoi : la valider de nouveau en crée une autre, volontairement.
+      if (reponse.json.code === CODE_ENVOI_ANNULE) { cle.current = crypto.randomUUID(); onCree?.() }
       if (!res.ok) throw new Error(reponse.json.error || `Erreur ${res.status}`)
       const data = reponse.json as unknown as Pick<LotTransforme, "produit" | "numLot" | "quantite" | "unite" | "warnings">
       // Un seul message tient à l'écran : le second remplaçait la confirmation.
@@ -355,7 +357,12 @@ function PerteDialog({ lot, onClose, onFait }: { lot: LotTransforme; onClose: ()
     setErreur(null)
     try {
       const res = await fetch(`/api/arbres/transformations/${lot.id}/pertes`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ quantite, date: form.date, notes: form.notes, cleIdempotence: cle.current }) })
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "La perte n’a pas pu être enregistrée.")
+      if (!res.ok) {
+        const refus = await res.json().catch(() => null)
+        // Notée puis annulée ailleurs : enregistrer de nouveau est alors une nouvelle perte, sous une clé neuve.
+        if (refus?.code === CODE_ENVOI_ANNULE) { cle.current = crypto.randomUUID(); onFait() }
+        throw new Error(refus?.error || "La perte n’a pas pu être enregistrée.")
+      }
       toast({ title: "Perte enregistrée", description: `${lot.produit}, lot ${lot.numLot}` })
       onFait()
       onClose()

@@ -18,6 +18,9 @@
  * l'assistant (et du MCP). L'import d'une sauvegarde (`/api/import`) en est
  * exempté : il restaure l'historique tel qu'il a été exporté.
  *
+ * Une récolte ne suit pas non plus la fin de sa culture (`refusRecolteApresFin`),
+ * mêmes appelants et même exemption.
+ *
  * Seconde règle (défaut D52 de l'équipe debug, 2026-11-25) : la péremption
  * d'une récolte n'est jamais antérieure à sa récolte, le jour même étant
  * accepté. Rien ne la portait : une récolte se redatait après sa péremption.
@@ -63,6 +66,23 @@ export function refusRecolteAvantDebut(
     ? ''
     : ` ${plantation ? 'Si elle' : "S'il"} a déjà eu lieu, corrigez d'abord sa date sur la fiche de la culture.`
   return `Date de récolte refusée : ${constat}, après le ${jour(dateRecolte)}. Une récolte ne peut pas précéder ${etape}.${conseil}`
+}
+
+/** Fin de culture : seule la marque « x » la termine (« v » reste en place, « NS » ne dit rien). */
+export interface FinCultureRecolte { terminee: string | null; termineeLe: Date | null }
+
+/**
+ * Message de refus si la récolte suit la fin de sa culture, sinon `null` ; le jour de la fin est accepté. Sens inverse
+ * de `messageClotureAvantRecolte` : terminée le 30 décembre, une culture recevait encore 2,25 kg le 1er janvier d'un
+ * téléphone qui l'avait gardée en mémoire, et l'exercice suivant les comptait (fiche du 2027-01-01). Une culture
+ * terminée sans jour connu (marque ancienne) ne refuse rien.
+ */
+export function refusRecolteApresFin(culture: FinCultureRecolte, dateRecolte: Date): string | null {
+  const fin = culture.terminee === 'x' ? jourCivilStocke(culture.termineeLe) : null
+  const recolte = jourCivilStocke(dateRecolte)
+  if (!fin || !recolte || recolte <= fin) return null
+  const jour = (iso: string) => iso.split('-').reverse().join('/')
+  return `Cette culture est terminée depuis le ${jour(fin)} : une récolte du ${jour(recolte)} ne peut pas lui être rattachée. Indiquez le jour où elle a été cueillie, choisissez la bonne culture, ou corrigez d’abord la fin de celle-ci sur sa fiche.`
 }
 
 /**

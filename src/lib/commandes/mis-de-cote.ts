@@ -150,3 +150,24 @@ export async function correctionDeLotsGardes(tx: Prisma.TransactionClient, userI
   const caisses = { ids: [...new Set(atteintes.map((g) => g.commandeId))], clients: [...new Set(atteintes.map((g) => g.clientNom))] }
   return { caisses, question: `${phrases.join(' ')} ${caisses.ids.length > 1 ? 'Si vous confirmez, ces commandes seront à préparer de nouveau.' : 'Si vous confirmez, cette commande sera à préparer de nouveau.'}` }
 }
+
+/** Lots d'une espèce qui gardent une part pour des commandes : pour une sortie ou un comptage qui ne désigne pas de lot. */
+export type GardesEspece = Awaited<ReturnType<typeof lireGardes>>
+export async function gardesDeLEspece(tx: Prisma.TransactionClient, userId: string, especeId: string): Promise<GardesEspece> {
+  // Sans commande à honorer, rien à lire de plus.
+  if (!(await tx.commandeClient.count({ where: { userId, statut: { in: ['a_confirmer', 'confirmee'] } } }))) return []
+  return lireGardes(tx, userId, (await tx.recolte.findMany({ where: { userId, especeId, statut: 'en_stock' }, select: { id: true } })).map((l) => l.id))
+}
+export const quantitesGardees = (gardes: GardesEspece): Map<number, number> =>
+  new Map(gardes.map((l) => [l.id, Math.round(l.gardes.reduce((n, g) => n + g.quantite, 0) * 1000) / 1000]))
+
+/** Question d'une sortie ou d'un comptage qui entame des caisses, et les commandes à refaire si l'on confirme. */
+export function questionCaissesEntamees(gardes: GardesEspece, entames: ReadonlyArray<{ id: number; reste: number }>, geste: 'ce comptage' | 'cette sortie'): { question: string; caisses: CaissesARefaire } | null {
+  const touches = gardes.flatMap((l) => { const e = entames.find((x) => x.id === l.id); return e ? [{ ...l, apres: e.reste }] : [] })
+  if (!touches.length) return null
+  const atteintes = touches.flatMap((l) => l.gardes), ids = [...new Set(atteintes.map((g) => g.commandeId))]
+  return {
+    caisses: { ids, clients: [...new Set(atteintes.map((g) => g.clientNom))] },
+    question: `${touches.map((l) => `Dans un lot de « ${l.nom} », vous avez mis de côté ${enTexte(l.gardes, l.unite)}. Après ${geste}, il n’y resterait que ${formatQuantite(Math.max(0, l.apres), l.unite)}.`).join(' ')} Si vous confirmez, ${ids.length > 1 ? 'ces commandes seront' : 'cette commande sera'} à préparer de nouveau.`,
+  }
+}

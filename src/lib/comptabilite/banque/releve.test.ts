@@ -213,6 +213,7 @@ describe('colonnes Type et Sens', () => {
     // Codes des relevés ISO 20022.
     expect(cents(avec('DBIT'))).toEqual([-2980, -2980])
     expect(cents(avec('CRDT'))).toEqual([2980, -2980])
+    expect(cents('Date;Libellé;Type;Montant\n08/04/2026;Achat;DBIT;29,80\n09/04/2026;Vente;CRDT;12,00\n')).toEqual([-2980, 1200])
     // Le signe de la ligne elle-même suffit ; une case vide laisse foi aux montants signés.
     expect(cents(avec('XDT', '-29,80'))).toEqual([-2980, -2980])
     expect(cents(avec('', '29,80'))).toEqual([2980, -2980])

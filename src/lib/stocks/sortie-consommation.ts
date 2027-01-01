@@ -20,6 +20,9 @@ import { estAuMillieme } from '@/lib/stocks/milliemes'
 import { preparerSortieStock } from '@/lib/stocks/sortie-stock'
 import { rendreLotsConsommation, sortirParLots, type LotSorti } from '@/lib/stocks/sortie-lots'
 import { verrouillerStockCommercial, verrouillerStockNetRecolte } from '@/lib/stocks/verrou-commercial'
+import { gardesDeLEspece, quantitesGardees, questionCaissesEntamees, rendreAPreparer } from '@/lib/commandes/mis-de-cote'
+import { verrouillerAffectations } from '@/lib/commandes/service'
+import { CODE_STOCK_MIS_DE_COTE } from '@/lib/elevage/lait-indisponible'
 import type { StatutSortieRecolte } from '@/lib/validations/recolte'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { invalidateKpi } from '@/lib/kpi/cache'
@@ -116,6 +119,8 @@ export type SaisieSortieConsommation = {
   recolteId?: number | null
   /** Don ou consommation d'un lot pesé pendant un délai avant récolte : la décision est confirmée. */
   confirmerDar?: boolean
+  /** Prendre dans une caisse préparée pour une commande : répondu en connaissance de cause. */
+  confirmerMisDeCote?: boolean
   /** Empreinte des délais montrés avec le refus (`vueDelais`) : la confirmation ne vaut que pour eux. */
   darVu?: string
 }
@@ -133,7 +138,10 @@ export type ResultatSortieConsommation =
       /** Sortie datée du jour du dernier comptage de l'espèce ou d'avant : il l'a peut-être déjà comptée. */
       avertissementComptage?: string
     }
-  | { ok: false; status: 400 | 404 | 409; error: string; champ?: string; code?: typeof CODE_DAR_A_CONFIRMER; traitements?: TraitementDarEnCours[]; darVu?: string }
+  | { ok: false; status: 400 | 404 | 409 | 422; error: string; champ?: string; code?: typeof CODE_DAR_A_CONFIRMER | typeof CODE_STOCK_MIS_DE_COTE; traitements?: TraitementDarEnCours[]; darVu?: string }
+
+/** La sortie prend dans une caisse préparée : elle se confirme, et rien n'est écrit d'ici là. */
+class SortieSousUneCaisse extends Error {}
 
 export async function enregistrerSortieConsommation(
   userId: string,
@@ -165,8 +173,11 @@ export async function enregistrerSortieConsommation(
   const statut = statutSortieDestination(saisie.destinationId)
 
   const resultat = await prisma.$transaction(async (tx) => {
+    // Même verrou que l'enregistrement d'une préparation, pris avant celui du stock comme elle le fait.
+    await verrouillerAffectations(tx, userId)
     await verrouillerStockCommercial(tx, userId)
     await verrouillerStockNetRecolte(tx, userId, preparation.especeId)
+    const gardes = await gardesDeLEspece(tx, userId, preparation.especeId)
     // En-tête d'abord : les lots pris lui sont rattachés.
     const consommation = await tx.consommation.create({
       data: {
@@ -189,9 +200,14 @@ export async function enregistrerSortieConsommation(
       statut,
       consommationId: consommation.id,
       lotId: saisie.recolteId,
+      gardes: quantitesGardees(gardes),
     })
     // Tout ou rien : la transaction annule la consommation et les lots déjà pris.
     if (parLots.horsLots > 0) throw new StockLotsInsuffisant(parLots.couvert, parLots.retenu)
+    // Ce qu'une commande attend se prend en dernier, et se confirme (fiche du 2027-01-01).
+    const atteinte = questionCaissesEntamees(gardes, parLots.entames, 'cette sortie')
+    if (atteinte && saisie.confirmerMisDeCote !== true) throw new SortieSousUneCaisse(atteinte.question)
+    if (atteinte) await rendreAPreparer(tx, userId, atteinte.caisses.ids)
     // Don ou consommation : un lot pris pendant un délai avant récolte se confirme, et la confirmation
     // reste écrite sur la sortie et sur les lots concernés. Une perte se note sans cela.
     if (statut === 'don' || statut === 'consomme') {
@@ -209,9 +225,10 @@ export async function enregistrerSortieConsommation(
     }
     return { consommationId: consommation.id, couvert: parLots.couvert, lots: parLots.lots }
   }).catch((erreur: unknown) => {
-    if (erreur instanceof StockLotsInsuffisant || erreur instanceof DarAConfirmer) return erreur
+    if (erreur instanceof StockLotsInsuffisant || erreur instanceof DarAConfirmer || erreur instanceof SortieSousUneCaisse) return erreur
     throw erreur
   })
+  if (resultat instanceof SortieSousUneCaisse) return { ok: false, status: 422, code: CODE_STOCK_MIS_DE_COTE, error: resultat.message }
   if (resultat instanceof DarAConfirmer) {
     return {
       ok: false, status: 409, code: CODE_DAR_A_CONFIRMER, traitements: resultat.delais.verdict.traitements, darVu: vueDelais(resultat.delais.verdict),

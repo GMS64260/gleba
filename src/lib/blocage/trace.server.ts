@@ -12,6 +12,8 @@ import { stockDuLotFromage } from '@/lib/elevage/stock-fromage'
 import { stockRestantLotOeufs } from '@/lib/elevage/stock-oeufs'
 import { FENETRE_BILAN_LAIT_JOURS } from '@/lib/elevage/bilan-lait'
 import { formatNombre } from '@/lib/format-utils'
+import { verdictDarLegume } from '@/lib/recolte/dar'
+import { chargerVerdictsDarFruits, chargerVerdictsDarTransformes } from '@/lib/verger/dar'
 import { resteAvecBoutique, stockBoutiqueDuLot } from '@/lib/comptabilite/conciliation-recoltes'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
@@ -350,6 +352,18 @@ export async function chargerTraceLot(userId: string, demande: RefLot, clientsVi
     for (const s of suivis) {
       const message = (await messagesBlocages(tx, userId, s.ref.type, [s.ref.id])).get(s.ref.id)
       if (message) retenus[cleLot(s.ref)] = message
+      // Cueilli pendant le délai d'un traitement, parfois noté bien après la vente : le lot le dit, parti ou non
+      // (fiche du 2027-01-01).
+      else if (s.ref.type === 'recolte') {
+        const r = await tx.recolte.findFirst({ where: { id: Number(s.ref.id), userId }, select: { id: true, date: true, cultureId: true, culture: { select: { plancheId: true, planche: { select: { parcelleGeoId: true } } } } } })
+        const delai = r && await verdictDarLegume(tx, userId, { id: r.id, date: r.date, cultureId: r.cultureId, plancheId: r.culture?.plancheId ?? null, parcelleId: r.culture?.planche?.parcelleGeoId ?? null })
+        if (delai?.blocages.length) retenus[cleLot(s.ref)] = delai.blocages.join(' ')
+      } else if (s.ref.type === 'fruit' || s.ref.type === 'transforme') {
+        const id = Number(s.ref.id)
+        const fruits = s.ref.type === 'fruit' ? await tx.recolteArbre.findMany({ where: { id, userId }, select: { id: true, arbreId: true, lotArbresId: true, parcelleId: true, date: true } }) : []
+        const delai = (s.ref.type === 'fruit' ? await chargerVerdictsDarFruits(tx, userId, fruits) : await chargerVerdictsDarTransformes(tx, userId, [id])).get(id)
+        if (delai?.blocages.length) retenus[cleLot(s.ref)] = delai.blocages.join(' ')
+      }
     }
     const journal = await tx.blocageLot.findMany({ where: { userId, OR: [...lots, ...sources].map((l) => ({ [COLONNES[l.lot.type]]: { in: l.ids } })) as Prisma.BlocageLotWhereInput[] }, orderBy: { createdAt: 'desc' } })
 

@@ -155,7 +155,7 @@ interface Transaction {
    * son suivi (règlement, pièce, notes) se modifie ici, montant et date non.
    * Calculé par l'API (`chargerSuiviDesLignes`).
    */
-  ecriture?: { id: number; suivi: Record<ChampSuiviVente, string | null> } | null
+  ecriture?: { id: number; suivi: Record<ChampSuiviVente, string | null>; vu?: string } | null
   /** Facture qui porte une vente dérivée facturée : le règlement s'y suit. */
   facture?: { id: number; numero: string } | null
 }
@@ -533,7 +533,11 @@ function TransactionsPageInner() {
    */
   const reprendreEdition = async (ouverte: Transaction) => {
     const lues = await lireDonnees(false)
-    const relue = lues?.find((t) => t.source === ouverte.source && t.sourceId === ouverte.sourceId && t.corrigeable)
+    if (!lues) {
+      toast({ variant: "destructive", title: "Écriture modifiée ailleurs", description: "Rien n’a été enregistré, et la liste n’a pas pu être relue. Votre saisie est gardée : réessayez une fois la connexion revenue." })
+      return
+    }
+    const relue = lues.find((t) => t.source === ouverte.source && t.sourceId === ouverte.sourceId && t.corrigeable)
     if (!relue) {
       setEditing(null)
       toast({ variant: "destructive", title: "Écriture modifiée ailleurs", description: "Rien n’a été enregistré. Elle n’est plus dans cette liste : sa date ou son atelier a changé, ou elle a été supprimée." })
@@ -690,13 +694,23 @@ function TransactionsPageInner() {
     setIsSavingSuivi(true)
     setErreurSuivi(null)
     try {
-      const res = await fetch(suivant.comptable === true ? "/api/comptabilite/depenses-manuelles" : "/api/comptabilite/ventes-manuelles", {
+      const adresse = suivant.comptable === true ? "/api/comptabilite/depenses-manuelles" : "/api/comptabilite/ventes-manuelles"
+      const res = await fetch(suivant.ecriture.vu ? avecEtatVu(adresse, suivant.ecriture.vu) : adresse, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
+        if (data.code === CODE_FICHE_CHANGEE) {
+          // Montant changé à la source pendant que la fenêtre était ouverte : elle le montre, et garde ce qui y est saisi.
+          const ouverte = suivant, relue = (await lireDonnees(false))?.find((t) => t.source === ouverte.source && t.sourceId === ouverte.sourceId && t.ecriture)
+          if (relue) setSuivant(relue)
+          setErreurSuivi(relue
+            ? `Cette écriture a été modifiée ailleurs : rien n’a été enregistré. Son montant est ${relue.montant === ouverte.montant ? "toujours" : "maintenant"} de ${formatTransaction(relue.montant, relue)}. Votre saisie est gardée : vérifiez, puis enregistrez de nouveau.`
+            : "Cette écriture a été modifiée ailleurs : rien n’a été enregistré. Fermez cette fenêtre et relisez la liste.")
+          return
+        }
         const champsInvalides = data?.details?.fieldErrors as Record<string, string[]> | undefined
         const premier = champsInvalides ? Object.keys(champsInvalides)[0] : undefined
         setErreurSuivi(
@@ -861,7 +875,7 @@ function TransactionsPageInner() {
   // `squelette` à faux : relecture après un règlement (D374). Le tableau reste
   // monté, donc la fenêtre des règlements ouverte dans sa ligne aussi, et
   // l'utilisateur relit le versement et le reste à payer qu'elle vient de recharger.
-  /** Rend les lignes lues, ou rien si une autre lecture a pris la suite. */
+  /** Rend les lignes lues ; `undefined` si une liste n'a pas été lue, ou si une autre lecture a pris la suite. */
   const lireDonnees = React.useCallback(async (squelette: boolean): Promise<Transaction[] | undefined> => {
     const numero = ++demandeDonnees.current
     if (squelette) setIsLoading(true)
@@ -902,7 +916,7 @@ function TransactionsPageInner() {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger toutes les données" })
     }
     setIsLoading(false)
-    return [...(revenusLus?.data ?? []), ...(depensesLues?.data ?? [])]
+    return revenusLus && depensesLues ? [...revenusLus.data, ...depensesLues.data] : undefined
   }, [selectedYear, selectedModule, toast])
   const fetchData = React.useCallback(() => lireDonnees(true), [lireDonnees])
   const relireApresReglement = React.useCallback(() => { void lireDonnees(false) }, [lireDonnees])

@@ -41,7 +41,7 @@ import { AppHeader } from "@/components/shell/AppHeader"
 import { useToast } from "@/hooks/use-toast"
 import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { lireConflitVersion } from "@/hooks/use-version-fiche"
-import { confirmDialog } from "@/lib/global-dialog"
+import { alertDialog, confirmDialog } from "@/lib/global-dialog"
 import { libelleCulture } from "@/lib/cultures/label"
 import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
@@ -295,6 +295,12 @@ function formatDuration(minutes: number | null) {
 
 const AUCUNE_INTERVENTION: Intervention[] = []
 
+/** Traitement noté ou fait après coup : les récoltes cueillies pendant son délai se disent dans une fenêtre, sans attendre qu'elle soit fermée. */
+async function direRecoltesAVerifier(res: Response) {
+  const ecrite = await res.json().catch(() => null)
+  if (typeof ecrite?.recoltesAVerifier?.message === "string") void alertDialog(ecrite.recoltesAVerifier.message, { title: "Récoltes à vérifier" })
+}
+
 export default function InterventionsPage() {
   const peutEcrire = usePeutEcrire()
   const devise = useDevise()
@@ -518,7 +524,9 @@ export default function InterventionsPage() {
   // Fiche du 2027-01-01 : radis de la planche A notés sur la planche B, sans un mot ; le serveur le refuse aussi.
   const cultureChoisie = form.cultureId && form.plancheId ? cultures.find((c) => String(c.id) === form.cultureId) : undefined
   const plancheDeLaCulture = cultureChoisie ? valeurOptionPlanche(cultureChoisie, planches) : ""
-  const plancheContredite = plancheDeLaCulture && plancheDeLaCulture !== form.plancheId
+  // Ligne ancienne dont la culture a changé de planche depuis : elle dit où le travail a eu lieu, rien à corriger.
+  const referencesInchangees = !!editingIntervention && form.cultureId === (editingIntervention.cultureId?.toString() || "") && form.plancheId === valeurOptionPlancheRef(editingIntervention.plancheId, planches)
+  const plancheContredite = plancheDeLaCulture && plancheDeLaCulture !== form.plancheId && !referencesInchangees
     ? `Cette culture est sur la planche « ${planches.find((p) => p.id === plancheDeLaCulture)?.nom ?? cultureChoisie?.planche?.nom ?? "d’origine"} ». Choisissez-la, ou videz la culture si le travail concerne toute cette planche-ci.`
     : null
 
@@ -693,6 +701,8 @@ export default function InterventionsPage() {
         setEditingIntervention(null)
         setArrosageAComplete(null)
         setForm(emptyForm)
+        // Traitement noté après coup : les récoltes cueillies pendant son délai, parties ou non, se disent ici.
+        await direRecoltesAVerifier(res)
         // Attendue : rouvrir la ligne avant la relecture renverrait son
         // ancienne version, refusée par sa propre écriture.
         await fetchInterventions()
@@ -763,6 +773,7 @@ export default function InterventionsPage() {
       })
       if (res.ok) {
         toast({ title: "Fait", description: "Intervention marquée comme réalisée" })
+        await direRecoltesAVerifier(res)
         fetchInterventions()
       } else if (await lireConflitVersion(res)) {
         // Rien n'est imposé ici : la ligne à jour se relit, la décision se reprend sur elle.

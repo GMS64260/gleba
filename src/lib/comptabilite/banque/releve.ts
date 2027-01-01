@@ -253,7 +253,7 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
   // que si toutes ses cellules disent débit ou crédit, et qu'aucun montant n'est négatif.
   const montantsSignes = montant >= 0 && operations.some(({ row }) => /^\s*[-−]/.test(row[montant] ?? ''))
   const typeDitLeSens = colonnes.sens < 0 && colonnes.type >= 0 && montant >= 0 && !montantsSignes
-    && operations.every(({ row }) => /^(?:d|db|dr|debit|c|cr|credit)$/.test(normaliser(row[colonnes.type] ?? '')))
+    && operations.every(({ row }) => /^(?:d|db|dr|dbit|debit|c|cr|crdt|credit)$/.test(normaliser(row[colonnes.type] ?? '')))
   const sens = colonnes.sens >= 0 ? colonnes.sens : typeDitLeSens ? colonnes.type : -1
   const repetitions = new Map<string, number>()
   const references = new Map<string, string>()

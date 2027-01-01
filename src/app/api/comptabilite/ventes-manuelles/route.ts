@@ -22,6 +22,7 @@ import { Prisma } from '@prisma/client'
 import { schemaCreationVenteManuelle, refusTotal, updateVenteManuelleSchema } from '@/lib/validations/vente-manuelle'
 import { invalidateKpi } from '@/lib/kpi'
 import { accorderCredit, REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
+import { refusPaiementFutur } from '@/lib/comptabilite/paiement-futur'
 import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
 import { ventilationSousVerrou } from '@/lib/comptabilite/ventilation-sous-verrou'
 import { champsEnvoyes, refusModificationDerivee } from '@/lib/comptabilite/ecriture-derivee'
@@ -40,6 +41,7 @@ import { vueEcritureManuelle } from '@/lib/comptabilite/vue-ecriture-manuelle'
 
 /** L'écriture n'est plus celle que la liste montrait quand la suppression a été demandée. */
 class EcritureChangee extends Error {}
+const ECRITURE_CHANGEE = 'Cette vente a été modifiée ailleurs depuis son ouverture : rien n’a été enregistré. Relisez-la avant de la corriger.'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -100,7 +102,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// La vente gardée sous sa clé peut avoir été supprimée depuis : ressaisie, elle est alors créée de nouveau.
+// La vente gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire.
 export const POST = creationRejouable(creer, {
   encoreLa: async (corps, userId) => {
     const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
@@ -125,6 +127,8 @@ async function creer(request: NextRequest) {
 
     const userId = session.user.id
     const { montant, tauxTVA, ...rest } = parsed.data
+    const futur = refusPaiementFutur('vente', rest.paye, rest.date)
+    if (futur) return NextResponse.json({ error: futur, champ: 'paye' }, { status: 400 })
 
     // COM-02 (revue Codex du 2026-11-12) : TTC et taux font foi, HT + TVA = TTC
     // au centime ; une ventilation fournie a déjà été contrôlée par le schéma.
@@ -259,6 +263,9 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Vente non trouvée' }, { status: 404 })
     }
 
+    // Avant toute écriture (client créé, bien suivi) ; comparée de nouveau sous le verrou plus bas.
+    if (etatVuPerime(request, vueEcritureManuelle(existing))) return NextResponse.json({ error: ECRITURE_CHANGEE, code: CODE_FICHE_CHANGEE }, { status: 409 })
+
     // Une vente dérivée appartient à sa source (récolte, vente d'atelier,
     // commande boutique) : montant, date et périmètre ne se corrigent que là.
     // Le suivi du règlement reste ouvert — `markAsPaid` de l'écran des impayés
@@ -266,6 +273,12 @@ export async function PATCH(request: NextRequest) {
     const refus = refusModificationDerivee(existing, envoyes, 'vente')
     if (refus) {
       return NextResponse.json(refus, { status: 400 })
+    }
+
+    // Jugé si le paiement ou le jour change : une ancienne écriture déjà ainsi reste corrigeable ailleurs.
+    if ((envoyes.has('paye') && updates.paye !== undefined) || updates.date !== undefined) {
+      const futur = refusPaiementFutur('vente', envoyes.has('paye') && updates.paye !== undefined ? updates.paye : existing.paye, updates.date ?? existing.date)
+      if (futur) return NextResponse.json({ error: futur, champ: 'paye' }, { status: 400 })
     }
 
     if (updates.paye && updates.modeReglement === 'À crédit') {
@@ -332,7 +345,7 @@ export async function PATCH(request: NextRequest) {
     const vente = await enregistrerReglementVente(session.user.id, existing, (courante) => {
       // Pointée « Payée » sur 18 € affichés, l'écriture portée à 26 € entre-temps était soldée pour 26 € (fiche du
       // 2027-01-01) : la correction vaut pour l'écriture que l'écran montrait. Sans empreinte, comme avant.
-      if (etatVuPerime(request, vueEcritureManuelle(courante))) throw new EcritureChangee('Cette vente a été modifiée ailleurs depuis son ouverture : rien n’a été enregistré. Relisez-la avant de la corriger.')
+      if (etatVuPerime(request, vueEcritureManuelle(courante))) throw new EcritureChangee(ECRITURE_CHANGEE)
       return accorderCredit({
         ...updateData,
         ...mesureSousVerrou(courante, envoyes, updates, devise),

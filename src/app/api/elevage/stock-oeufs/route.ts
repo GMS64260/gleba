@@ -31,7 +31,7 @@ export async function GET() {
   return NextResponse.json({ ...(await computeStockOeufsParLots(session.user.id)), porteeSortie: porteeDeCreation('sortie-oeufs', session) })
 }
 
-// Le mouvement gardé sous sa clé peut avoir été retiré depuis : ressaisi, il est alors créé de nouveau.
+// Le mouvement gardé sous sa clé peut avoir été retiré depuis : le réessai le dit, sans le refaire.
 export const POST = creationRejouable(creer, {
   encoreLa: async (corps, userId) => {
     const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? (corps.data as { id?: unknown } | null)?.id : null

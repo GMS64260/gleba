@@ -15,6 +15,7 @@
  *   une vente facturée (une vente facturée n'a pas de miroir).
  */
 
+import { vueEcritureManuelle } from './vue-ecriture-manuelle'
 import prisma from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
 import { CHAMPS_DE_SUIVI_SAISIS_VENTE, type ChampSuiviSaisiVente } from './ecriture-derivee'
@@ -37,6 +38,8 @@ export interface EcritureDeLigne {
   /** Vente enregistrée pour un client exonéré de TVA (`tva-vente.ts`). */
   clientExonere?: true
   suivi: Record<ChampSuiviSaisiVente, string | null>
+  /** Empreinte de l'écriture servie (`vue-ecriture-manuelle.ts`), rendue avec « Règlement et pièce ». */
+  vu?: string
 }
 
 /** Clé d'une source dans `SuiviDesSources.parSource`. */
@@ -68,6 +71,8 @@ export async function chargerSuiviDesSources(
   userId: string,
   cibles: { sources?: Array<{ sourceType: string; sourceId: number }>; ids?: number[] },
   db: Pick<Prisma.TransactionClient, 'venteManuelle'> = prisma,
+  /** Liste Transactions seule : l'empreinte demande la ligne entière, le FEC et la TVA s'en passent. */
+  { avecVue = false }: { avecVue?: boolean } = {},
 ): Promise<SuiviDesSources> {
   const ids = [...new Set(cibles.ids ?? [])]
   const idsParType = new Map<string, number[]>()
@@ -83,12 +88,11 @@ export async function chargerSuiviDesSources(
   const resultat: SuiviDesSources = { parSource: new Map(), parId: new Map() }
   if (cles.length === 0) return resultat
 
-  const miroirs = await db.venteManuelle.findMany({
-    where: { userId, auto: true, OR: cles },
-    select: { id: true, sourceType: true, sourceId: true, paye: true, clientExonere: true, ...SELECT_SUIVI },
-  })
+  const where = { userId, auto: true, OR: cles }
+  const miroirs = avecVue ? await db.venteManuelle.findMany({ where })
+    : await db.venteManuelle.findMany({ where, select: { id: true, sourceType: true, sourceId: true, paye: true, clientExonere: true, ...SELECT_SUIVI } })
   for (const m of miroirs) {
-    const ecriture: EcritureDeLigne = { id: m.id, paye: m.paye, suivi: suiviDe(m), ...(m.clientExonere ? { clientExonere: true } : {}) }
+    const ecriture: EcritureDeLigne = { id: m.id, paye: m.paye, suivi: suiviDe(m), ...(avecVue ? { vu: vueEcritureManuelle(m) } : {}), ...(m.clientExonere ? { clientExonere: true } : {}) }
     resultat.parId.set(m.id, ecriture)
     if (m.sourceType && m.sourceId != null) resultat.parSource.set(cleSource(m.sourceType, m.sourceId), ecriture)
   }
@@ -121,12 +125,11 @@ export async function chargerSuiviDesDepenses(userId: string, lignes: Array<Lign
   if (!where.length) return resultat
   const miroirs = await prisma.depenseManuelle.findMany({
     where: { userId, auto: true, OR: where },
-    select: { id: true, sourceType: true, sourceId: true, paye: true, ...SELECT_SUIVI },
   })
   const parSource = new Map(miroirs.map((m) => [cleSource(m.sourceType!, m.sourceId!), m]))
   for (const l of cibles) {
     const m = parSource.get(cleSource(types[l.source], l.sourceId))
-    if (m) resultat.set(l.id, { ecriture: { id: m.id, suivi: suiviDe(m) }, paye: m.paye, modeReglement: m.modeReglement ?? null })
+    if (m) resultat.set(l.id, { ecriture: { id: m.id, suivi: suiviDe(m), vu: vueEcritureManuelle(m) }, paye: m.paye, modeReglement: m.modeReglement ?? null })
   }
   return resultat
 }
@@ -150,7 +153,7 @@ export async function chargerSuiviDesLignes(
     sources: derivees
       .filter((l) => MIROIR_VENTE_PAR_SOURCE[l.source])
       .map((l) => ({ sourceType: MIROIR_VENTE_PAR_SOURCE[l.source], sourceId: l.sourceId })),
-  })
+  }, prisma, { avecVue: true })
 
   const idsFactures = [...new Set(derivees.map((l) => l.factureId).filter((id): id is number => id != null))]
   const factures = idsFactures.length

@@ -212,7 +212,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// La vente gardée sous sa clé peut avoir été annulée depuis : ressaisie, elle est alors créée de nouveau.
+// La vente gardée sous sa clé peut avoir été annulée depuis : le réessai le dit, sans la refaire.
 export const POST = creationRejouable(creer, {
   encoreLa: async (corps, userId) => {
     const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? (corps.data as { id?: unknown } | null)?.id : null

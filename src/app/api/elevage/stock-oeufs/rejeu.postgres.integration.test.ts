@@ -30,11 +30,12 @@ describe.skipIf(!BASE_JETABLE)('élevage : une création rejouée ne compte qu�
     const rejouee = await envoyer(sortir, 'elevage/stock-oeufs', casse, cle)
     expect([rejouee.status, rejouee.headers.has(ENTETE_DEJA_CREE)]).toEqual([201, true])
     expect(await prisma.mouvementStockOeuf.count({ where: { userId } })).toBe(1)
-    // Retiré entre-temps : la même saisie, sous la même clé, crée de nouveau le mouvement.
+    // Retiré entre-temps : le réessai le dit sans refaire la casse ; notée de nouveau, elle compte.
     await prisma.mouvementStockOeuf.deleteMany({ where: { userId } })
-    const recreee = await envoyer(sortir, 'elevage/stock-oeufs', casse, cle)
-    expect([recreee.status, recreee.headers.has(ENTETE_DEJA_CREE)]).toEqual([201, false])
-    expect(await prisma.mouvementStockOeuf.count({ where: { userId } })).toBe(1)
+    const annulee = await envoyer(sortir, 'elevage/stock-oeufs', casse, cle)
+    expect([annulee.status, (await annulee.json()).code]).toEqual([409, 'ENVOI_ANNULE'])
+    expect(await prisma.mouvementStockOeuf.count({ where: { userId } })).toBe(0)
+    expect((await envoyer(sortir, 'elevage/stock-oeufs', casse, crypto.randomUUID())).status).toBe(201)
     const lu = await (await lireStock()).json()
     expect(lu.porteeSortie).toMatch(/^[0-9a-f]{64}$/)
   })

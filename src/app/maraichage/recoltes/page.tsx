@@ -692,6 +692,7 @@ export default function RecoltesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           especeId: sortieRecolte.especeId, recolteId: sortieRecolte.id, destinationId: "Pertes", quantite, unite: uniteRecolte(sortieRecolte.unite),
+          ...(confirmerMisDeCote ? { confirmerMisDeCote: true } : {}),
           date: sortieData.date && sortieData.date !== jourLocalISO(new Date()) ? sortieData.date : undefined,
           ...(sortieData.notes.trim() ? { notes: sortieData.notes.trim() } : {}),
         }),

@@ -40,6 +40,7 @@ import {
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { signalerFromagesEcartes } from "@/lib/elevage/signalement-fromages"
 import { champsDateLimite, erreurSaisieDateLimite, libelleDateLimite, type TypeDateLimite } from "@/lib/elevage/date-limite-fromage"
@@ -99,7 +100,9 @@ type Collecte = {
   /** Écartement demandé par l'éleveur : seul un choix explicite le lève. */
   ecarteManuel?: boolean
   lotFromageId: string | null
-  lotFromage: { id: string; numeroLot: string; typeFromage: string } | null
+  /** `verrouille` : des ventes, même annulées, ou des sorties de cave interdisent de supprimer la fabrication. */
+  lotFromage: { id: string; numeroLot: string; typeFromage: string; volumeLaitUtiliseL: string | number; verrouille: boolean } | null
+  notes?: string | null
   animal: { id: number; nom: string | null; identifiant: string | null } | null
   lot: { id: number; nom: string | null } | null
   causeAttente: {
@@ -130,6 +133,7 @@ type LotFromage = {
   statutBioSnapshot: string | null
   traitementThermique: string
   ingredients?: string | null
+  notes?: string | null
   collectes: { id: string; quantiteLitres: string; ecarteAttente: boolean }[]
   ventesProduit: { id: number }[]
 }
@@ -791,6 +795,7 @@ function CollecteView() {
   const [showMobileGrid, setShowMobileGrid] = React.useState(false)
   // D334 — collecte dont on saisit les analyses (cellules, TB, TP).
   const [collecteAnalysee, setCollecteAnalysee] = React.useState<Collecte | null>(null)
+  const [collecteRectifiee, setCollecteRectifiee] = React.useState<Collecte | null>(null)
   const [target, setTarget] = React.useState<"animal" | "lot">(cibleUrl)
   const [selectedId, setSelectedId] = React.useState<number | null>(Number.isFinite(idUrl) ? idUrl : null)
 
@@ -1139,6 +1144,7 @@ function CollecteView() {
                           affecte={collecte?.lotFromage != null}
                           analysesSaisies={collecte ? aDesAnalyses(collecte) : false}
                           onAnalyses={collecte ? () => setCollecteAnalysee(collecte) : undefined}
+                          onRectifier={collecte?.lotFromage ? () => setCollecteRectifiee(collecte) : undefined}
                           onSave={(value) => saveCollecte(today, traite, value)}
                           onIdemHier={() => idemHier(today, traite)}
                         />
@@ -1186,6 +1192,7 @@ function CollecteView() {
                               affecte={c?.lotFromage != null}
                               analysesSaisies={c ? aDesAnalyses(c) : false}
                               onAnalyses={c ? () => setCollecteAnalysee(c) : undefined}
+                              onRectifier={c?.lotFromage ? () => setCollecteRectifiee(c) : undefined}
                               onSave={(v) => saveCollecte(d, traite, v)}
                               onIdemHier={() => idemHier(d, traite)}
                             />
@@ -1284,14 +1291,61 @@ function CollecteView() {
             </ul>
           </div>
         )}
+        <TraitesHorsGrille
+          collectes={collectes}
+          animaux={animaux}
+          lots={lots}
+          onRectifier={peutEcrire ? setCollecteRectifiee : undefined}
+        />
         <BilanLaitResume bilans={bilans} />
         <DialogueAnalysesCollecte
           collecte={collecteAnalysee}
           onFermer={() => setCollecteAnalysee(null)}
           onEnregistre={() => { setCollecteAnalysee(null); reload() }}
         />
+        <DialogueVolumeTransforme
+          collecte={collecteRectifiee}
+          onFermer={() => setCollecteRectifiee(null)}
+          onEnregistre={() => { setCollecteRectifiee(null); reload() }}
+        />
       </CardContent>
     </Card>
+  )
+}
+
+/**
+ * Traites déjà dans un fromage que la grille ne montre pas : traite « Unique »,
+ * animal ou lot sorti du cheptel. Leur volume se corrige aussi.
+ */
+export function TraitesHorsGrille(props: {
+  collectes: Pick<Collecte, "id" | "date" | "traite" | "animalId" | "lotId" | "animal" | "lot" | "quantiteLitres" | "lotFromage">[]
+  animaux: { id: number }[]
+  lots: { id: number }[]
+  onRectifier?: (collecte: Collecte) => void
+}) {
+  const dansLaGrille = (c: (typeof props.collectes)[number]) => c.traite !== "Unique"
+    && (c.animalId != null ? props.animaux.some((a) => a.id === c.animalId) : props.lots.some((l) => l.id === c.lotId))
+  const hors = props.collectes.filter((c) => c.lotFromage && !dansLaGrille(c))
+  if (!hors.length) return null
+  return (
+    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+      <p className="font-medium text-emerald-900">Autres traites de la période, déjà dans un fromage</p>
+      <ul className="mt-2 space-y-2">
+        {hors.map((c) => (
+          <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-100 bg-white/80 p-2 text-sm">
+            <span>
+              {jourAffiche(c.date)} · {c.traite} · {c.animal?.nom || c.animal?.identifiant || c.lot?.nom || "animal ou lot non nommé"} ·{" "}
+              {formatNombre(Number(c.quantiteLitres), 2)} L dans {c.lotFromage?.numeroLot}
+            </span>
+            {props.onRectifier && (
+              <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => props.onRectifier?.(c as Collecte)}>
+                Corriger le volume
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
@@ -1390,6 +1444,108 @@ export function DialogueAnalysesCollecte(props: {
   )
 }
 
+/**
+ * QA-132 : volume d'une traite déjà transformée. Le fromage reçoit la même
+ * correction et garde ses ventes ; les deux valeurs restent notées. C'est la
+ * seule voie quand la fabrication ne se supprime plus.
+ */
+export function DialogueVolumeTransforme(props: {
+  collecte: Pick<Collecte, "id" | "date" | "traite" | "quantiteLitres" | "lotFromage" | "notes"> | null
+  onFermer: () => void
+  onEnregistre: () => void
+}) {
+  const { toast } = useToast()
+  const { collecte } = props
+  const lot = collecte?.lotFromage ?? null
+  const [volume, setVolume] = React.useState("")
+  const [envoi, setEnvoi] = React.useState(false)
+  const [erreur, setErreur] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    setVolume(collecte ? versChampNombre(Number(collecte.quantiteLitres)) : "")
+    setErreur(null)
+  }, [collecte])
+  if (!collecte || !lot) return null
+
+  const actuel = Number(collecte.quantiteLitres)
+  const enregistrer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const n = lireNombreSaisi(volume)
+    if (n === null || Number.isNaN(n) || n < 0) return setErreur("Indiquez le volume réel de cette traite, en litres.")
+    if (n === actuel) return setErreur("C’est déjà le volume enregistré.")
+    setEnvoi(true)
+    setErreur(null)
+    const envoyer = (confirmerVolumeInhabituel: boolean) => fetch("/api/elevage/collectes-lait", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: collecte.id,
+        quantiteLitres: n,
+        confirmerVolumeInhabituel,
+        rectifierFromage: { quantiteLitres: actuel, volumeLaitUtiliseL: Number(lot.volumeLaitUtiliseL) },
+      }),
+    })
+    try {
+      let res = await envoyer(false)
+      let json = await res.json().catch(() => null)
+      if (res.status === 422 && json?.code === "VOLUME_LAIT_INHABITUEL") {
+        if (!(await confirmDialog(json.error, { title: "Volume inhabituel", confirmLabel: "Enregistrer ce volume", variant: "warning" }))) return
+        res = await envoyer(true)
+        json = await res.json().catch(() => null)
+      }
+      if (!res.ok) {
+        const message = (typeof json?.error === "string" && json.error) || "Volume non corrigé."
+        // Les volumes affichés ne sont plus ceux du serveur : la grille se relit.
+        if (json?.code === CODE_FICHE_CHANGEE) {
+          toast({ variant: "destructive", title: "Volume non corrigé", description: message })
+          return props.onEnregistre()
+        }
+        return setErreur(message)
+      }
+      const f = json?.fromageRectifie as { numeroLot: string; avant: number; apres: number } | undefined
+      toast({ title: "Volume corrigé", description: f && `Lait du fromage ${f.numeroLot} : ${formatNombre(f.apres, 2)} L au lieu de ${formatNombre(f.avant, 2)} L.` })
+      props.onEnregistre()
+      signalerFromagesEcartes(json)
+    } catch {
+      setErreur("Connexion interrompue : la correction est peut-être enregistrée. Vous pouvez la renvoyer, elle ne comptera qu’une fois.")
+    } finally {
+      setEnvoi(false)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(ouvert) => { if (!ouvert) props.onFermer() }}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Corriger le volume de la traite</DialogTitle>
+          <DialogDescription>
+            {collecte.traite} du {jourAffiche(collecte.date)}. Ce lait est dans le fromage {lot.numeroLot} ({formatNombre(Number(lot.volumeLaitUtiliseL), 2)} L de lait).
+          </DialogDescription>
+        </DialogHeader>
+        <form onChange={() => setErreur(null)} className="space-y-3" onSubmit={enregistrer} noValidate>
+          <p className="text-sm text-slate-700">
+            Le lait du fromage est corrigé du même écart. Ses ventes, ses pièces et sa cave ne changent pas, et l’ancien volume reste noté.
+          </p>
+          <p className="text-sm text-slate-700">
+            {lot.verrouille
+              ? "Ce fromage garde des ventes, même annulées, ou des sorties de cave : sa fabrication ne se supprime plus. La date et le rattachement de la traite restent donc figés."
+              : "Si c’est la date ou le choix des traites qui est faux, supprimez la fabrication (onglet Fabrications), puis refaites-la."}
+          </p>
+          <div className="space-y-1">
+            <Label htmlFor="volume-transforme">Volume réel (L)</Label>
+            <ChampDecimal id="volume-transforme" value={volume} onValeur={setVolume} />
+          </div>
+          {collecte.notes && <p className="whitespace-pre-line break-words text-xs text-slate-500">{collecte.notes}</p>}
+          {erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={props.onFermer} disabled={envoi}>Annuler</Button>
+            <Button type="submit" disabled={envoi}>{envoi ? "Enregistrement…" : "Corriger la traite et le fromage"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function CellSaisie(props: {
   value: number | null
   saving: boolean
@@ -1400,6 +1556,8 @@ function CellSaisie(props: {
   analysesSaisies?: boolean
   /** Ouvre la saisie des analyses ; absent tant qu'aucune traite n'existe. */
   onAnalyses?: () => void
+  /** Corrige le volume d'une traite déjà transformée, avec celui de son fromage. */
+  onRectifier?: () => void
   onSave: (v: number) => void
   onIdemHier: () => void
 }) {
@@ -1419,7 +1577,7 @@ function CellSaisie(props: {
               : "Lait exclu manuellement")
             + (props.affecte ? ". Ce lait est déjà dans un fromage." : "")
           : props.affecte
-            ? 'Lait déjà affecté à une fabrication. Annulez cette fabrication avant de corriger le volume.'
+            ? 'Lait déjà dans un fromage. « Corriger le volume » rectifie la traite et le fromage ensemble.'
             : undefined
       }
     >
@@ -1462,6 +1620,16 @@ function CellSaisie(props: {
           className="inline-flex min-h-11 touch-manipulation items-center px-2 text-xs text-slate-600 underline-offset-2 hover:text-slate-800 hover:underline"
         >
           {props.analysesSaisies ? "Analyses ✓" : "Analyses"}
+        </button>
+      )}
+      {props.onRectifier && peutEcrire && (
+        <button
+          type="button"
+          onClick={props.onRectifier}
+          disabled={props.saving}
+          className="inline-flex min-h-11 touch-manipulation items-center px-2 text-xs text-slate-600 underline-offset-2 hover:text-slate-800 hover:underline"
+        >
+          Corriger le volume
         </button>
       )}
     </div>
@@ -1581,6 +1749,7 @@ function FabricationsView({ anneeEntete }: { anneeEntete?: number }) {
                           Contient du lait écarté ({litresEcartes(l).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L)
                         </span>
                       )}
+                      {l.notes && <span className="mt-0.5 block max-w-xs whitespace-pre-line break-words font-sans text-xs text-slate-500">{l.notes}</span>}
                     </td>
                     <td className="p-2">{libelleJourCivil(l.dateFabrication, { day: "2-digit", month: "2-digit", year: "numeric" }) ?? "—"}</td>
                     <td className="p-2">{l.typeFromage}</td>

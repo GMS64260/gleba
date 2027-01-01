@@ -244,7 +244,7 @@ export async function GET(request: NextRequest) {
       totalPages: Math.ceil(total / pageSize),
       cultureCount,
       annee: saisonAnnee,
-    }), session!, { '/api/cultures': 'culture' })
+    }), session!, ['/api/cultures'])
   } catch (error) {
     console.error('GET /api/especes error:', error)
     return NextResponse.json(

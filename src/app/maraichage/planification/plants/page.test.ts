@@ -44,6 +44,14 @@ describe('Plants nécessaires : une culture sans planche ni quantité', () => {
     expect(screen.queryAllByText('OK').length).toBeGreaterThan(0)
     expect(texte).not.toContain('À préciser')
   })
+
+  // QA-134 : sans cette mention, 48 plants en stock sur 70 restaient inexpliqués.
+  it('dit quand des plants du stock sont déjà pris avant la semaine 1', () => {
+    const ligne = { nbPlants: 50, stockActuel: 48, aCommander: 7, cultures: [{ plancheId: 'P1', surface: 4, nbPlants: 50 }] }
+    expect(afficher([besoin('Laitue', { ...ligne, stockPrisAvant: 22 })])).toContain('dont 22 déjà pris avant la semaine 1')
+    cleanup()
+    expect(afficher([besoin('Laitue', ligne)])).not.toContain('semaine 1')
+  })
 })
 
 // Fiches du 2026-12-31 : « serre-b », affichée, rendait zéro résultat ; la carte disait « sans stock » avec 90 plants.

@@ -92,6 +92,8 @@ export interface SortieParLots {
   /** Quantité que des lots bloqués retiennent. */
   retenu: number
   lots: LotSorti[]
+  /** Lots dont la sortie entame ce qu'une commande attend (`gardes`), et ce qu'il en reste. */
+  entames: Array<{ id: number; reste: number }>
 }
 
 export async function sortirParLots(
@@ -112,6 +114,8 @@ export async function sortirParLots(
     lotId?: number | null
     /** Ordre de prise : les plus anciens d'abord (défaut), ou les plus récents (écart d'inventaire). */
     ordre?: 'anciens' | 'recents'
+    /** Ce que chaque lot garde pour des commandes : pris en dernier, et signalé (`entames`). */
+    gardes?: ReadonlyMap<number, number>
   },
 ): Promise<SortieParLots> {
   const jour = jourSortie(sortie.date)
@@ -149,13 +153,26 @@ export async function sortirParLots(
     await tx.$queryRaw`SELECT id FROM recoltes WHERE id = ANY(${lots.map((l) => l.id)}::int[]) AND user_id = ${userId} FOR UPDATE`
   }
 
+  // Ce qu'une commande attend dans un lot se prend en dernier : tant que le reste suffit, sa caisse est servie.
+  // Un comptage à trois tiges prenait dans la caisse de six, et la commande restait « Prête » (fiche du 2027-01-01).
+  const libreDe = (l: (typeof lots)[number]) => { const r = reserveDe(l); return r > EPSILON ? auMillieme(reste(l) - r) : reste(l) }
+  const prises = new Map<number, number>(), entames: SortieParLots['entames'] = []
   let restant = sortie.quantite
+  for (const menagerLesCaisses of sortie.gardes?.size ? [true, false] : [false]) {
+    for (const lot of lots) {
+      if (restant <= EPSILON) break
+      const deja = prises.get(lot.id) ?? 0, dispo = menagerLesCaisses ? auMillieme(libreDe(lot) - (sortie.gardes?.get(lot.id) ?? 0)) : auMillieme(libreDe(lot) - deja)
+      if (dispo <= EPSILON) continue
+      const prise = restant + EPSILON < dispo ? auMillieme(restant) : dispo
+      prises.set(lot.id, auMillieme(deja + prise))
+      restant = auMillieme(restant - prise)
+      if (!menagerLesCaisses && sortie.gardes?.get(lot.id)) entames.push({ id: lot.id, reste: auMillieme(reste(lot) - deja - prise) })
+    }
+  }
   const sortis: LotSorti[] = []
   for (const lot of lots) {
-    if (restant <= EPSILON) break
-    const reserve = reserveDe(lot)
-    const libre = reserve > EPSILON ? auMillieme(reste(lot) - reserve) : reste(lot)
-    const prise = restant + EPSILON < libre ? auMillieme(restant) : libre
+    const reserve = reserveDe(lot), prise = prises.get(lot.id) ?? 0
+    if (prise <= EPSILON) continue
     const marque = { statut: sortie.statut, dateSortie: sortie.date, consommationId: sortie.consommationId }
     if (lot.stockDisponibleCommercial != null) {
       // Lot lié à un document : sortie par le journal. Un écart d'inventaire est
@@ -196,11 +213,10 @@ export async function sortirParLots(
       await tx.recolte.update({ where: { id: lot.id }, data: { quantite: auMillieme(lot.quantite - prise), ...INCREMENT_VERSION } })
       sortis.push({ id: part.id, quantite: prise, reliquatId: lot.id })
     }
-    restant = auMillieme(restant - prise)
   }
 
   const horsLots = restant > EPSILON ? auMillieme(restant) : 0
-  return { couvert: auMillieme(sortie.quantite - horsLots), horsLots, retenu, lots: sortis }
+  return { couvert: auMillieme(sortie.quantite - horsLots), horsLots, retenu, lots: sortis, entames }
 }
 
 /**

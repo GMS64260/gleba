@@ -72,6 +72,7 @@ import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
 import { refusVenteBloquee, repereBlocage, type BlocageActif } from '@/lib/blocage/blocage'
 import { avecEtatVu, vueLot, vueVente } from '@/lib/api/etat-vu'
+import { CODE_ENVOI_ANNULE } from '@/lib/creation-cliente'
 import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, nombreArbres, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
 import { lireNoterOuverture } from '@/lib/verger/noter-sur-lot'
 import { ArbreChoisi, effectifLotAu, lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from '@/components/verger/ChoixCible'
@@ -913,7 +914,12 @@ function RecoltesFruitsSubTab() {
       if (!lot || !(await confirmDialog(`Enregistrer ${formatNombre(lot.quantite, 3)} kg ${statut === 'perte' ? 'en perte' : 'en usage interne'} ? Cette sortie sera conservée dans l’historique.`))) return
       const res = await fetch(`/api/arbres/recoltes/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ statut, quantite: lot.quantite, cleIdempotence: cleDeSortie.lire(id, statut, lot.quantite) }) })
-      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        // Notée puis annulée ailleurs : recommencer est une nouvelle sortie, sous une clé neuve.
+        if (data.code === CODE_ENVOI_ANNULE) { cleDeSortie.oublier(); await fetchData() }
+        throw new Error(data.error || `Erreur ${res.status}`)
+      }
       cleDeSortie.oublier()
       toast({ title: statut === 'perte' ? 'Perte enregistrée' : 'Usage interne enregistré' })
       await fetchData()
@@ -1955,6 +1961,7 @@ function ProductionBoisSubTab() {
         fetchData()
       } else {
         const data = await res.json().catch(() => ({}))
+        if (data.code === CODE_ENVOI_ANNULE) { cleDeSortie.oublier(); fetchData() }
         toast({ title: "Échec de la mise à jour", description: data.error || `Erreur ${res.status}`, variant: "destructive" })
       }
     } catch {

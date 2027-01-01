@@ -63,6 +63,7 @@ import { PeriodeSemainesField } from "@/components/referentiel/PeriodeSemainesFi
 import { libellePeriodeSemainesCourt } from "@/lib/semaines-lisibles"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { CODE_STOCK_MIS_DE_COTE } from "@/lib/elevage/lait-indisponible"
 import { decoderSegment } from "@/lib/segment-adresse"
 import { confirmDialog } from "@/lib/global-dialog"
 import { MESSAGE_FICHE_NON_ENREGISTREE, envoyerFiche, useVersionFiche } from "@/hooks/use-version-fiche"
@@ -388,7 +389,24 @@ export default function EditEspecePage() {
   const [enregistrementStock, setEnregistrementStock] = React.useState(false)
   const stockAffiche = monStock?.stockNet != null ? String(monStock.stockNet) : ""
 
-  const enregistrerMonStock = async () => {
+  /**
+   * Le stock net se relit par la fiche (même calcul que Stocks > Récoltes) : un comptage effacé rend aux récoltes
+   * antérieures leur place. `undefined` : pas relu, rien ne change à l'écran. Un nombre tapé et pas encore enregistré
+   * reste dans sa case (`garderLaSaisie`) tant que l'unité est la même : 7 tiges ne deviennent pas 7 bottes.
+   */
+  const relireMonStock = async (garderLaSaisie = false): Promise<MonStock | null | undefined> => {
+    const avant = stockAffiche, unite = uniteStock
+    const fiche = await fetch(`/api/especes/${encodeURIComponent(especeId)}`).catch(() => null)
+    const donnees = fiche?.ok ? await fiche.json().catch(() => null) : null
+    if (!donnees) return undefined
+    const stock: MonStock | null = donnees.monStock ?? null
+    const relu = stock?.stockNet != null ? String(stock.stockNet) : ""
+    setMonStock(stock)
+    setStockSaisi((saisi) => (garderLaSaisie && saisi !== avant && (!stock || stock.unite === unite) ? saisi : relu))
+    return stock
+  }
+
+  const enregistrerMonStock = async (confirmerMisDeCote = false): Promise<void> => {
     setEnregistrementStock(true)
     try {
       const response = await fetch("/api/stocks", {
@@ -398,27 +416,30 @@ export default function EditEspecePage() {
           type: "recolte",
           id: especeId,
           stock: stockSaisi.trim() === "" ? null : parseFloat(stockSaisi),
+          // L'unité affichée : le serveur refuse si l'espèce se compte autrement depuis.
+          unite: uniteStock,
+          ...(confirmerMisDeCote ? { confirmerMisDeCote: true } : {}),
         }),
       })
       if (!response.ok) {
         const erreur = await response.json().catch(() => ({}))
+        if (response.status === 422 && erreur.code === CODE_STOCK_MIS_DE_COTE && !confirmerMisDeCote) {
+          if (await confirmDialog(String(erreur.error), { title: "Mis de côté pour une commande", confirmLabel: "Enregistrer ce comptage", cancelLabel: "Ne rien enregistrer", variant: "warning" })) return await enregistrerMonStock(true)
+          return
+        }
+        // L'espèce se compte autrement depuis : sans relecture, la case gardait l'ancienne unité et le refus revenait.
+        if (response.status === 409) await relireMonStock(true)
         throw new Error(erreur.error || "Enregistrement du stock impossible")
       }
       const enregistrement = await response.json().catch(() => null)
       const alignement: string | null = typeof enregistrement?.data?.message === "string" ? enregistrement.data.message : null
-      // Le stock net se relit par la fiche (même calcul que Stocks > Récoltes) :
-      // un comptage effacé rend aux récoltes antérieures leur place.
-      const fiche = await fetch(`/api/especes/${encodeURIComponent(especeId)}`)
-      const donnees = fiche.ok ? await fiche.json() : null
-      const stock: MonStock | null = donnees?.monStock ?? null
-      setMonStock(stock)
-      setStockSaisi(stock?.stockNet != null ? String(stock.stockNet) : "")
+      const stock = await relireMonStock()
       toast({
         title: "Stock enregistré",
         description:
           stock != null
             ? `Stocks > Récoltes affiche désormais ${formatQuantite(stock.stockNet, stock.unite)}.${alignement ? ` ${alignement}` : ""}`
-            : "Plus de comptage manuel pour cette espèce.",
+            : stock === null ? "Plus de comptage manuel pour cette espèce." : "Rechargez la page pour relire le stock.",
       })
     } catch (error) {
       toast({
@@ -465,6 +486,8 @@ export default function EditEspecePage() {
       setObjectifFermeSaisi(
         enregistre?.objectifAnnuel != null ? String(enregistre.objectifAnnuel) : ""
       )
+      // L'unité de comptage suit le rendement ; un nombre déjà tapé reste dans sa case.
+      await relireMonStock(true)
       toast({
         title: remiseAZero ? "Retour au catalogue" : "Rendement enregistré",
         description: remiseAZero
@@ -1684,7 +1707,7 @@ export default function EditEspecePage() {
                         <Button
                           type="button"
                           variant="outline"
-                          onClick={enregistrerMonStock}
+                          onClick={() => void enregistrerMonStock()}
                           disabled={enregistrementStock || stockSaisi.trim() === stockAffiche}
                         >
                           <Save className="h-4 w-4 mr-2" />

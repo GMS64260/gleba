@@ -106,7 +106,7 @@ function Partage({ depenseId, peutEcrire, onClose, onChange }: { depenseId: numb
       if (refus?.code === CODE_FICHE_CHANGEE) {
         // Partagée autrement sur un autre poste : le partage du moment est relu et décrit. Un retrait le montre ; une
         // nouvelle répartition garde la saisie, et se confirme en connaissance de cause.
-        const { data: relue } = await lireJson<{ data: Lecture }>(adresse, new AbortController().signal)
+        const { data: relue } = await lireJson<{ data: Lecture }>(methode === "PUT" ? `${adresse}?du=${periode.du}&au=${periode.au}` : adresse, new AbortController().signal)
         vue.current = relue.active?.id ?? AUCUN_PARTAGE
         setLu(relue)
         if (methode === "DELETE") { montrer(relue.active); setPeriode(relue.periode) }

@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
     // le stock se répartit dans l'ordre des semaines, la première peut tout prendre. Avec 90 plants
     // pour 145 à produire, le récapitulatif annonçait « sans stock » (fiche du 2026-12-31).
     const especesACommander = new Set(besoins.filter(b => b.aCommander > 0).map(b => b.especeId))
-    const especesEnStock = new Set(besoins.filter(b => b.stockActuel > 0).map(b => b.especeId))
+    const especesEnStock = new Set(besoins.filter(b => b.stockActuel > 0 || (b.stockPrisAvant ?? 0) > 0).map(b => b.especeId))
     const especesACompleter = [...especesACommander].filter(id => especesEnStock.has(id)).length
 
     // Grouper par semaine de plantation

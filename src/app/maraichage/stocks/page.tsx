@@ -47,6 +47,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { ENTETE_CLE_CREATION, ENTETE_CREATION_EN_COURS, ENTETE_DEJA_CREE } from "@/lib/creation-cliente"
 import { confirmDialog } from "@/lib/global-dialog"
+import { CODE_STOCK_MIS_DE_COTE } from "@/lib/elevage/lait-indisponible"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { ConsommationsTab } from "@/components/stocks/ConsommationsTab"
@@ -125,6 +126,8 @@ interface Comptage {
   efface?: string
   /** Valeur enregistrée au moment de la saisie : celle à laquelle on peut revenir. */
   confirmee: number | null
+  /** Comptage de récolte : unité que la case montrait ; le serveur refuse si l'espèce se compte autrement depuis. */
+  uniteStock?: string
 }
 /**
  * `relue` : la liste a été relue depuis l'échec ; `confirmee` est alors la valeur en base, pas celle d'avant l'envoi.
@@ -569,13 +572,13 @@ function StocksPageContent() {
     return enregistrer(a, a.valeur, a.cleEnvoi)
   }
 
-  const envoyer = async (c: Comptage, valeur: number | null, numero: number, cleEnvoi?: string) => {
+  const envoyer = async (c: Comptage, valeur: number | null, numero: number, cleEnvoi?: string, confirmerMisDeCote = false): Promise<void> => {
     const cle = cleDe(c)
     try {
       const response = await fetch("/api/stocks", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...(cleEnvoi ? { [ENTETE_CLE_CREATION]: cleEnvoi } : {}) },
-        body: JSON.stringify({ type: c.type, id: c.id, stock: valeur }),
+        body: JSON.stringify({ type: c.type, id: c.id, stock: valeur, ...(c.uniteStock ? { unite: c.uniteStock } : {}), ...(confirmerMisDeCote ? { confirmerMisDeCote: true } : {}) }),
       })
       const corps = await response.json().catch(() => null)
       if (response.headers.has(ENTETE_CREATION_EN_COURS)) {
@@ -586,6 +589,15 @@ function StocksPageContent() {
         // La relecture qui suit ne doit pas faire dire « pas enregistré » : le premier envoi peut encore aboutir.
         setAttentes((avant) => (avant[cle]?.numero === numero ? { ...avant, [cle]: { ...avant[cle], enCours: true } } : avant))
         throw new Error("Premier envoi sans issue connue")
+      }
+      // Le comptage prend dans une caisse préparée : rien n'est écrit, on choisit en le sachant.
+      if (response.status === 422 && corps?.code === CODE_STOCK_MIS_DE_COTE && !confirmerMisDeCote) {
+        if (await confirmDialog(String(corps.error), { title: "Mis de côté pour une commande", confirmLabel: "Enregistrer ce comptage", cancelLabel: "Ne rien enregistrer", variant: "warning" })) {
+          return await envoyer(c, valeur, numero, cleEnvoi, true)
+        }
+        oublier(cle, numero)
+        void relire.current()
+        return
       }
       if (!response.ok && response.status < 500) {
         // Refus du serveur : il nomme le champ (« Stock invalide — stock : … »),
@@ -1221,7 +1233,7 @@ function StocksPageContent() {
                             quoi={`${e.nom ?? e.id}, stock récolté en ${libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite)}`}
                             value={e.inventaire}
                             attente={attentes[`recolte:${e.id}`]}
-                            onSave={(val) => void enregistrer({ type: "recolte", id: e.id, libelle: e.nom ?? e.id, unite: (n) => libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite, n ?? 2), efface: "comptage effacé, le stock reste la somme des lots", confirmee: e.inventaire }, val)}
+                            onSave={(val) => void enregistrer({ type: "recolte", id: e.id, libelle: e.nom ?? e.id, uniteStock: e.unite ?? undefined, unite: (n) => libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite, n ?? 2), efface: "comptage effacé, le stock reste la somme des lots", confirmee: e.inventaire }, val)}
                             comptage
                             unit={(n) => libelleUniteQuantite((e.unite ?? "kg") as UniteQuantite, n ?? 2)}
                           />

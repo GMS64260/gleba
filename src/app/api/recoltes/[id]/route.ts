@@ -44,7 +44,7 @@ import {
   jourCivilLocal,
   verrouillerCultures,
 } from '@/lib/cultures/execution'
-import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
+import { refusPeremptionAvantRecolte, refusRecolteApresFin, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
 import { CODE_PEREMPTION_AVANT_VENTE, CODE_RECOLTE_PERIMEE, questionPeremptionAvantVente, refusVentePeremption } from '@/lib/recolte/peremption'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies, suivreLesBlocages } from '@/lib/recolte/lignee'
@@ -331,7 +331,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         const culture = await tx.culture.findUnique({
           where: { id: cultureCible, userId },
           select: {
-            id: true, especeId: true, dateSemis: true, datePlantation: true, semisFait: true, plantationFaite: true,
+            id: true, especeId: true, dateSemis: true, datePlantation: true, semisFait: true, plantationFaite: true, terminee: true, termineeLe: true,
             planche: { select: { statutBio: true, dateDebutConversion: true } },
           },
         })
@@ -339,7 +339,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         if (culture.especeId !== especeCible) return { ok: false as const, response: NextResponse.json(
           { error: `L'espèce de la récolte doit correspondre à l'espèce de la culture #${culture.id}`, champ: 'especeId' }, { status: 400 },
         ) }
-        const refusDate = refusRecolteAvantDebut(culture, dateCible)
+        const refusDate = refusRecolteAvantDebut(culture, dateCible) ?? refusRecolteApresFin(culture, dateCible)
         if (refusDate) return { ok: false as const, response: NextResponse.json({ error: refusDate, champ: 'date' }, { status: 400 }) }
         if (cultureCible !== lot.cultureId || dateChange) {
           statutBioSnapshot = culture.planche

@@ -246,7 +246,7 @@ export async function PATCH(request: NextRequest) {
 // Arrosage avec ses litres : il crée une intervention, un second envoi la rend.
 
 // La réponse gardée d'un arrosage ne vaut que si son intervention existe encore : supprimée
-// depuis (Interventions, annulation rapide), le même envoi le recrée au lieu de l'annoncer noté.
+// depuis (Interventions, annulation rapide), le même envoi le dit au lieu de l'annoncer noté.
 export const POST = creationRejouable(PATCH, {
   encoreLa: async (corps, userId) => {
     const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.interventionId : null

@@ -81,6 +81,30 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     expect((await etat(c.id)).debut).toBe(jour(-6))
   })
 
+  // Fiche du 2027-01-01 : culture terminée le 30, 2,25 kg pesés le 1er depuis un téléphone qui l'avait gardée en mémoire.
+  it('une culture terminée ne reçoit plus de pesée au-delà de sa fin, à la saisie comme à la correction', async () => {
+    const c = await culture(), refus = expect.stringContaining('Cette culture est terminée depuis le')
+    await peser(c.id, 1.25, -6)
+    await db.culture.update({ where: { id: c.id }, data: { terminee: 'x', termineeLe: midi(-3) } })
+    // Rattrapage d'avant la fin, et pesée du dernier jour : acceptés.
+    await peser(c.id, 0.75, -4)
+    const derniere = await peser(c.id, 1, -3)
+    expect(await lire(await PESER(req('recoltes', 'POST', { especeId, cultureId: c.id, quantite: 2.25, date: jour() })), 400)).toMatchObject({ champ: 'date', error: refus })
+    const corriger = async (id: number, corps: object, statut: number) => lire(await CORRIGER(req(`recoltes/${id}`, 'PUT', corps), params(id)), statut)
+    expect(await corriger(derniere.id, { date: jour(-2) }, 400)).toMatchObject({ champ: 'date', error: refus })
+    await corriger(derniere.id, { date: jour(-4) }, 200)
+    await corriger(derniere.id, { date: jour(-3) }, 200)
+    // Une récolte d'une autre culture ne s'y rattache pas non plus.
+    const ailleurs = await peser((await culture()).id, 2, -1)
+    expect(await corriger(ailleurs.id, { cultureId: c.id }, 400)).toMatchObject({ error: refus })
+    expect(await db.recolte.aggregate({ where: { cultureId: c.id }, _sum: { quantite: true } })).toMatchObject({ _sum: { quantite: 3 } })
+    // Lot ancien déjà daté d'après la fin : sa note se corrige toujours. Une vivace laissée en place (« v ») se récolte encore.
+    const ancien = await db.recolte.create({ data: { userId: auth.id, especeId, cultureId: c.id, quantite: 1, unite: 'kg', date: midi(-1) } })
+    await corriger(ancien.id, { notes: 'Pesée fictive' }, 200)
+    await db.culture.update({ where: { id: c.id }, data: { terminee: 'v' } })
+    await peser(c.id, 1, 0)
+  })
+
   it('choisi à la main le jour même de la pesée (plan libéré par la fiche de la culture), il reste aussi', async () => {
     const c = await culture()
     const premiere = await peser(c.id, 2, -4)

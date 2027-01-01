@@ -267,7 +267,13 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/recoltes
-export const POST = creationRejouable(creer)
+// La pesée gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire ni l'annoncer enregistrée.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.recolte.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()

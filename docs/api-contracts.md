@@ -8,6 +8,7 @@
 - **Multi-tenancy** : Les données sont filtrées par `userId: session.user.id`
 - **Pagination** : `page`, `pageSize`, `sortBy`, `sortOrder` (la plupart des endpoints GET list)
 - **Soft deletes** : Factures (statut=annulee), Clients (actif=false), VenteProduit (annule=true)
+- **Créations rejouables** : un envoi renvoyé sous la même clé (`x-cle-creation`) rend la première réponse. Autre contenu : 409 `DEJA_ENREGISTRE`. Pour les ventes, dépenses, factures, consommations, récoltes, cultures, arrosages, interventions, stocks d'œufs et de ruche, le même envoi annulé ou supprimé depuis : 409 `ENVOI_ANNULE`, rien n'est refait
 - **Auto-comptabilité** : Ventes, Récoltes, Abattages créent automatiquement des écritures comptables
 
 ---
@@ -206,6 +207,7 @@
 | GET | `/api/agroclimat/gel` | Gel de la parcelle sur trente ans (`?parcelleId=`, sinon la parcelle de référence) : dernière gelée de printemps, première d'automne, date de prudence, saison sans gel, tendance. États `pret`, `en_preparation`, `hors_couverture`, `indisponible`, `sans_localisation` |
 | GET | `/api/lunaire` | Calendrier lunaire |
 | GET | `/api/sol` | Données pédologiques (SoilGrids) |
+| GET | `/api/portees-creation` | Portées des clés de création, par adresse : l'écran les demande quand une saisie est validée avant l'arrivée de sa liste |
 
 ## Admin
 

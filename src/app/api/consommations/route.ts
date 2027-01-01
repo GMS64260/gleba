@@ -40,6 +40,7 @@ const consommationSchema = z.object({
   recolteId: z.number().int().positive().optional(),
   // Don ou consommation d'un lot pesé pendant un délai avant récolte : décision confirmée à l'écran.
   confirmerDar: z.boolean().optional(),
+  confirmerMisDeCote: z.boolean().optional(),
   // Empreinte des délais montrés avec le refus : la confirmation ne vaut que pour eux.
   darVu: z.string().max(40).optional(),
 })
@@ -107,7 +108,7 @@ export async function GET(request: NextRequest) {
 // (`enregistrerSortieConsommation`, même règle que l'assistant et le MCP).
 // La sortie gardée sous sa clé peut avoir été annulée depuis (ici ou sur un autre poste, pendant que sa
 // réponse se perdait) : ressaisie, elle était annoncée « déjà enregistrée » alors que rien n'existait
-// plus, et le stock restait surévalué (contre-revue du 2026-12-31). Elle est alors créée de nouveau.
+// plus, et le stock restait surévalué (contre-revue du 2026-12-31). Le réessai le dit, sans la refaire.
 export const POST = creationRejouable(creer, {
   encoreLa: async (corps, userId) => {
     const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
@@ -144,7 +145,7 @@ async function creer(request: NextRequest) {
     if (!sortie.ok) {
       return NextResponse.json({
         error: sortie.error, ...(sortie.champ ? { champ: sortie.champ } : {}),
-        ...(sortie.code ? { code: sortie.code, traitements: sortie.traitements ?? [], darVu: sortie.darVu } : {}),
+        ...(sortie.code ? { code: sortie.code } : {}), ...(sortie.darVu !== undefined ? { traitements: sortie.traitements ?? [], darVu: sortie.darVu } : {}),
       }, { status: sortie.status })
     }
 

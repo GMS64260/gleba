@@ -14,9 +14,9 @@ import { avecEtatVu } from '@/lib/api/etat-vu'
 import { appeler, BASE_JETABLE, creerFerme } from '@/lib/comptabilite/__tests__/fixtures/ferme-comptable'
 import { GET as depenses } from '@/app/api/comptabilite/depenses/route'
 import { GET as revenus } from '@/app/api/comptabilite/revenus/route'
-import { DELETE as supprimerVente, PATCH as corrigerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { DELETE as supprimerVente, PATCH as corrigerVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
 import { DELETE as retirerPartage, PUT as partager } from '@/app/api/comptabilite/depenses/[id]/repartition/route'
-import { DELETE as supprimerDepense, PATCH as corrigerDepense } from './route'
+import { DELETE as supprimerDepense, PATCH as corrigerDepense, POST as creerDepense } from './route'
 
 type Ligne = { source: string; sourceId: number; montant: number; vu?: string; corrigeable?: boolean }
 const annee = new Date().getFullYear()
@@ -114,5 +114,23 @@ describe.skipIf(!BASE_JETABLE)('suppression d’une écriture manuelle corrigée
     expect(await actif()).toBeNull()
     // Déjà retiré ailleurs : la fenêtre restée ouverte l'apprend, sans nouvelle suppression.
     expect((await (await retirer(actuel.id)).json()).code).toBe('FICHE_CHANGEE')
+  })
+
+  // Fiche du 2027-01-01 : un virement daté du 10 refusé dans Règlements, accepté par « Payé », neuf jours d'avance au FEC.
+  it.each([
+    ['dépense', creerDepense, corrigerDepense, 'comptabilite/depenses-manuelles', { categorie: 'semences', tauxTVA: 20 }],
+    ['vente', creerVente, corrigerVente, 'comptabilite/ventes-manuelles', { categorie: 'legumes', tauxTVA: 5.5 }],
+  ] as const)('%s datée d’un jour à venir : elle ne se dit pas déjà réglée', async (_nom, creer, corriger, chemin, champs) => {
+    const jour = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+    const envoyer = async (route: (r: NextRequest) => Promise<Response>, method: string, corps: object) => { const r = await route(new NextRequest(`http://localhost/api/${chemin}`, { method, body: JSON.stringify(corps) })); const j = await r.json(); return { statut: r.status, champ: j.champ as string | undefined, id: (j.data?.id ?? j.id) as number } }
+    const base = { description: 'Écriture fictive', montant: 13.67, module: 'potager', modeReglement: null, ...champs }
+    expect(await envoyer(creer, 'POST', { ...base, date: jour(9), paye: true })).toMatchObject({ statut: 400, champ: 'paye' })
+    const { statut, id } = await envoyer(creer, 'POST', { ...base, date: jour(9), paye: false })
+    expect(statut).toBe(201)
+    expect(await envoyer(corriger, 'PATCH', { id, paye: true, modeReglement: 'Virement' })).toMatchObject({ statut: 400, champ: 'paye' })
+    // Une note se corrige ; ramenée à aujourd'hui, l'écriture se règle ; payée, elle ne repart pas dans le futur.
+    expect((await envoyer(corriger, 'PATCH', { id, notes: 'Facture reçue' })).statut).toBe(200)
+    expect((await envoyer(corriger, 'PATCH', { id, date: jour(0), paye: true, modeReglement: 'Virement' })).statut).toBe(200)
+    expect(await envoyer(corriger, 'PATCH', { id, date: jour(9) })).toMatchObject({ statut: 400, champ: 'paye' })
   })
 })

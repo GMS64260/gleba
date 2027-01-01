@@ -51,6 +51,8 @@ export const updateCollecteLaitSchema = z
     confirmerVolumeInhabituel: z.boolean().optional().default(false),
     notes: z.string().max(2000).nullable().optional(),
     lotFromageId: z.string().nullable().optional(),
+    // Traite déjà transformée : volumes que l'écran montrait. Le fromage est alors corrigé avec elle.
+    rectifierFromage: z.object({ quantiteLitres: z.coerce.number(), volumeLaitUtiliseL: z.coerce.number() }).optional(),
   })
 
 export const TRAITEMENTS_THERMIQUES = ['cru', 'thermise', 'pasteurise'] as const

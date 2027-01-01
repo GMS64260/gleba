@@ -675,7 +675,7 @@ export async function GET(request: NextRequest) {
       data: limited,
       stats,
       meta: { year, module: moduleDemande, total: filtered.length },
-    }), session, { '/api/comptabilite/depenses-manuelles': 'depense-manuelle', '/api/comptabilite/ventes-manuelles': 'vente-manuelle' })
+    }), session, ['/api/comptabilite/depenses-manuelles', '/api/comptabilite/ventes-manuelles'])
   } catch (error) {
     console.error('GET /api/comptabilite/depenses error:', error)
     return NextResponse.json(
