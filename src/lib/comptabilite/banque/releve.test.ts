@@ -218,4 +218,16 @@ describe('colonnes Type et Sens', () => {
     expect(cents(avec('XDT', '-29,80'))).toEqual([-2980, -2980])
     expect(cents(avec('', '29,80'))).toEqual([2980, -2980])
   })
+  // Fiche du 2027-01-01 : la colonne remplie l'emportait sur le sens, un retour entrait en achat et l'achat en retour.
+  it('un sens qui contredit la colonne Débit ou Crédit se refuse, avec ou sans colonne Montant', () => {
+    const entete = 'Date;Libellé;Montant;Sens;Débit;Crédit;Référence\n'
+    expect(() => cents(entete + '16/10/2026;Retour plants;+18,75;Crédit;18,75;;E1\n16/10/2026;Achat plants;18,75;Débit;;18,75;E2\n'))
+      .toThrow('Ligne 2 : Le sens « Crédit » contredit la colonne Débit, où le montant est écrit.')
+    expect(() => cents(entete + '16/10/2026;Achat plants;18,75;Débit;;18,75;E2\n')).toThrow(/« Débit » contredit la colonne Crédit/)
+    expect(() => cents(entete + '16/10/2026;Retour plants;-18,75;Crédit;18,75;;E1\n')).toThrow(/contredit la colonne Débit/)
+    expect(() => cents('Date;Libellé;Sens;Débit;Crédit\n16/10/2026;Retour plants;CRDT;18,75;\n')).toThrow(/contredit la colonne Débit/)
+    // D'accord, vide ou sans rapport avec le sens : la colonne remplie suffit.
+    expect(cents(entete + '16/10/2026;Retour plants;+18,75;Crédit;;18,75;E1\n16/10/2026;Achat plants;18,75;Débit;18,75;;E2\n')).toEqual([1875, -1875])
+    expect(cents(entete + '16/10/2026;Achat plants;18,75;;18,75;;E3\n16/10/2026;Achat plants;18,75;Virement;18,75;;E4\n')).toEqual([-1875, -1875])
+  })
 })

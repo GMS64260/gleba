@@ -7,6 +7,7 @@ import { messageErreurReponse } from "@/lib/api-erreur"
 import { jourLocalISO } from "@/lib/jour-civil"
 import { DEJA_ENREGISTRE, ENTETE_CREATION_EN_COURS } from "@/lib/creation-cliente"
 import { PAS_DE_CONNEXION } from "@/lib/reseau-fr"
+import { lireUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 
 import type { MutationLigne } from "./mutations"
 import type { SaisieRecolte } from "./types"
@@ -99,7 +100,11 @@ export async function noterRecolte(
     if (res.status >= 500) return { ok: false, incertain: true, ...(await verdictPeseeSansReponse(saisie.cultureId, jour, quantite, "erreur")) }
     const sansVerdict = await refusPeseeSansVerdict(res)
     if (sansVerdict) return { ok: false, ...sansVerdict }
-    if (!res.ok) return { ok: false, error: await messageErreurReponse(res) }
+    if (!res.ok) {
+      // L'unité de la ferme a changé depuis l'affichage : la saisie reste, elle se relit dans la nouvelle unité.
+      const unite = lireUniteQuantite((await res.clone().json().catch(() => null))?.unite)
+      return { ok: false, error: await messageErreurReponse(res), ...(unite ? { unite } : {}) }
+    }
     const json = await res.json().catch(() => null)
     const recolteId: number | null = json?.data?.id ?? json?.id ?? null
     const marque = await patch(`/api/cultures/${saisie.cultureId}`, { recolteFaite: true })
@@ -112,8 +117,11 @@ export async function noterRecolte(
   }
 }
 
-/** Refus d'une pesée. `incertain` : on ne sait pas si elle est enregistrée ; `titre` remplace « Récolte non enregistrée ». */
-export type RefusPesee = { ok: false; error: string; incertain?: true; titre?: string }
+/**
+ * Refus d'une pesée. `incertain` : on ne sait pas si elle est enregistrée ; `titre` remplace « Récolte non enregistrée » ;
+ * `unite` : la culture se compte maintenant dans cette unité, que la fenêtre affiche avant un nouvel envoi.
+ */
+export type RefusPesee = { ok: false; error: string; incertain?: true; titre?: string; unite?: UniteQuantite }
 
 /**
  * Refus qui n'en sont pas : le serveur dit le premier envoi encore en cours ou interrompu (on ne sait pas

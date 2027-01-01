@@ -206,7 +206,8 @@ export async function GET(request: NextRequest) {
     const ref = i.produitPhytoRef
     const contexte = contextesIntervention[index]
     const culture = i.cultureId ? cultureById.get(i.cultureId) : null
-    const planche = culture?.planche ?? (i.plancheId ? plancheById.get(i.plancheId) : null)
+    // Le lieu enregistré prime : la culture a pu changer de planche depuis le traitement.
+    const planche = (i.plancheId ? plancheById.get(i.plancheId) : null) ?? culture?.planche
     const arbre = i.arbreId ? arbreById.get(i.arbreId) : null
     const espece = culture?.espece.nom ?? culture?.espece.id ?? arbre?.espece ?? null
     const variete = culture?.variete?.nom ?? culture?.variete?.id ?? arbre?.variete ?? null

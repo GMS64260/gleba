@@ -13,6 +13,12 @@ import * as React from "react"
  */
 const ATTENTE_MAX_MS = 8_000
 
+/** Dit à la personne qui coche une étape d'une culture remplacée ou corrigée sur un autre poste. */
+export const CULTURE_MODIFIEE_AILLEURS =
+  "Cette culture a été corrigée ou remplacée sur un autre poste depuis l’affichage. Rien n’est changé : le calendrier se relit, vérifiez la ligne avant de recommencer."
+
+export type VersionsLues = ReturnType<typeof useVersionsLues>
+
 export function useVersionsLues() {
   const versions = React.useRef(new Map<number, number>())
   const files = React.useRef(new Map<number, Promise<void>>())

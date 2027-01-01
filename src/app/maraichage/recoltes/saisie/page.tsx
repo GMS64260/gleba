@@ -21,8 +21,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useToast } from "@/hooks/use-toast"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import {
-  UNITES_QUANTITE,
+  RENDEMENT_COMPTE_EN,
   libelleUniteQuantite,
+  lireUniteQuantite,
   rendementParM2,
   uniteQuantiteRecolte,
   type UniteQuantite,
@@ -345,9 +346,7 @@ export default function SaisieRecoltePage() {
     }
 
     const compterPesee = (lot: { id: number; unite?: string }) => {
-      const unite = lot.unite && (UNITES_QUANTITE as readonly string[]).includes(lot.unite)
-        ? lot.unite as UniteQuantite
-        : uniteQuantiteRecolte(cultureData.espece.uniteRendement)
+      const unite = lireUniteQuantite(lot.unite) ?? uniteQuantiteRecolte(cultureData.espece.uniteRendement)
       // Après rechargement, la réponse perdue a souvent déjà été comptée
       // par GET /api/cultures. Vérifier l'identifiant sur chaque copie.
       appliquer((c) => c.recoltes?.some((r) => r.id === lot.id) ? c : {
@@ -391,6 +390,16 @@ export default function SaisieRecoltePage() {
           if (lue?.id === cultureData.id) {
             appliquer((c) => ({ ...c, recoltes: lue.recoltes, totalRecolte: lue.totalRecolte, totalRecolteParUnite: lue.totalRecolteParUnite }))
           }
+        }
+        // Unité de la ferme changée depuis l'affichage : la quantité tapée reste, l'unité montrée devient la bonne,
+        // pour toutes les cultures de l'espèce. Le rendement affiché comptait dans l'ancienne : 20 tiges/m² ne
+        // font pas 20 bottes/m², l'estimation se tait jusqu'au prochain chargement.
+        const nouvelle = lireUniteQuantite(error?.unite)
+        if (nouvelle) {
+          const changer = (c: Culture): Culture => c.especeId === cultureData.especeId
+            ? { ...c, espece: { ...c.espece, uniteRendement: RENDEMENT_COMPTE_EN[nouvelle], rendement: null } } : c
+          setSelectedCultureData((actuelle) => actuelle && changer(actuelle))
+          setCultures((liste) => liste.map(changer))
         }
         throw new Error(error?.error || "Erreur lors de l'enregistrement")
       }

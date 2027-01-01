@@ -290,7 +290,7 @@ async function creer(request: NextRequest) {
     const uniteAttendue = typeof corps?.uniteAttendue === 'string' ? corps.uniteAttendue : undefined
     const resultat = await creerRecoltes(session!.user.id, [{ ...validation.data, ...(uniteAttendue ? { unite: uniteAttendue } : {}) }])
     if (!resultat.ok) {
-      return NextResponse.json({ error: resultat.error, ...('champ' in resultat ? { champ: resultat.champ } : {}) }, { status: 400 })
+      return NextResponse.json({ error: resultat.error, ...('champ' in resultat ? { champ: resultat.champ } : {}), ...('unite' in resultat ? { unite: resultat.unite } : {}) }, { status: 400 })
     }
     return NextResponse.json(masquerReferentielsEmbarques(resultat.recoltes[0], session!.user.id), { status: 201 })
   } catch (error) {

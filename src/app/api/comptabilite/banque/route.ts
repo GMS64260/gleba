@@ -28,6 +28,7 @@ import { decoderReleve } from '@/lib/comptabilite/banque/decodage-releve'
 import { enregistrerTentativeImport } from '@/lib/comptabilite/banque/tentatives'
 import { verrouillerReglements } from '@/lib/comptabilite/reglements'
 import { FAMILLE_ESPECES } from '@/lib/comptabilite/banque/familles-virement'
+import { DELAI_GESTE_BANQUE, sansToucherExerciceClos } from '@/lib/comptabilite/banque/exercices-clos'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { ENTETE_CLE_CREATION } from '@/lib/creation-cliente'
@@ -252,14 +253,14 @@ async function traiter(request: NextRequest) {
           throw new ErreurReglement('Une opération rapprochée ne peut pas être exclue.')
         if (d.action === 'retablir' && op.statut !== 'ignoree')
           throw new ErreurReglement('Cette opération n’est pas exclue.')
-        await db.operationBancaire.update({
+        await sansToucherExerciceClos(db, userId, { operations: [op.id] }, () => db.operationBancaire.update({
           where: { id: op.id, userId },
           data: {
             statut: d.action === 'exclure' ? 'ignoree' : 'comptabilisee',
             motifExclusion: d.action === 'exclure' ? d.motif : null,
           },
-        })
-      })
+        }))
+      }, DELAI_GESTE_BANQUE)
       return NextResponse.json({ success: true })
     }
   } catch (e) {

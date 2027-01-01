@@ -28,13 +28,16 @@ export function DialogueRecolte({ saisie, enCours, onFermer, onConfirmer, onTerm
   const [erreur, setErreur] = React.useState<string | null>(null)
   const champ = React.useRef<HTMLInputElement>(null)
 
+  // Une autre culture vide le champ ; la même, réécrite au rendu suivant ou passée dans une autre unité, garde
+  // ce qui est tapé : un refus effaçait sinon la quantité à corriger.
+  const culture = saisie?.cultureId ?? null
   React.useEffect(() => {
-    if (saisie) {
+    if (culture !== null) {
       setTexte("")
       setErreur(null)
       window.setTimeout(() => champ.current?.focus(), 50)
     }
-  }, [saisie])
+  }, [culture])
 
   const valider = (e: React.FormEvent) => {
     e.preventDefault()

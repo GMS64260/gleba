@@ -38,7 +38,7 @@ import { useToast } from "@/hooks/use-toast"
 import { refusPeseeSansVerdict, verdictPeseeSansReponse } from "@/lib/accueil/client"
 import { format, startOfWeek, endOfWeek, addWeeks } from "date-fns"
 import { fr } from "date-fns/locale"
-import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
+import { libelleUniteQuantite, lireUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { saisieQuantite } from "@/lib/recolte/quantites"
 import type { ArrosageDuJour } from "@/lib/irrigation/a-arroser"
 import { annulerArrosage, noterArrosage, surPlanche } from "@/lib/irrigation/noter-arrosage"
@@ -291,6 +291,9 @@ function TachesContent() {
         }
         if (!recolteRes.ok) {
           const p = await recolteRes.json().catch(() => null)
+          // Unité de la ferme changée depuis l'affichage : la quantité tapée reste, l'unité montrée devient la bonne.
+          const nouvelle = lireUniteQuantite(p?.unite)
+          if (nouvelle) setPendingAction((a) => (a?.kind === "recolte" ? { ...a, unite: nouvelle } : a))
           toast({ variant: "destructive", title: "Erreur", description: p?.error || "La récolte n'a pas pu être enregistrée." })
           return
         }

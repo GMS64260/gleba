@@ -70,8 +70,9 @@ it("le mois affiché lit aussi les jours voisins de sa grille", async () => {
 })
 
 const evenement = { id: 12, especeId: "poireau", especeNom: "Poireau", varieteId: null, plancheName: "P1", ilot: null, couleur: null, date: new Date().toISOString() }
-const ouvrir = (type: "semis" | "plantation" | "recolte", fait: boolean, onOpenChange: (ouvert: boolean) => void = () => {}) =>
-  render(createElement(EventDialog, { event: { ...evenement, type, fait }, open: true, onOpenChange, onUpdate: () => {} }))
+const versions = { retenir: vi.fn(), adopter: vi.fn(), oublier: vi.fn(), joindre: () => ({ versionLue: 4 }), enFile: async (_id: number, geste: () => Promise<void>) => geste() }
+const ouvrir = (type: "semis" | "plantation" | "recolte", fait: boolean, onOpenChange: (ouvert: boolean) => void = () => {}, plus: object = {}) =>
+  render(createElement(EventDialog, { event: { ...evenement, type, fait, ...plus }, open: true, onOpenChange, onUpdate: () => {}, versions }))
 const noterDeuxKilos = () => {
   fireEvent.change(screen.getByLabelText("Quantité récoltée"), { target: { value: "2" } })
   fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
@@ -147,4 +148,106 @@ it("le délai avant récolte reste à l'écran après la confirmation", async ()
   ouvrir("recolte", false)
   noterDeuxKilos()
   await waitFor(() => expect(toast.mock.lastCall?.[0]).toMatchObject({ title: "Délai avant récolte", description: warnings[0] }))
+})
+
+/** Réponse de la pesée tenue jusqu'à `repondre`, comme sur une connexion lente. */
+const peseeLente = () => {
+  let repondre: (r: Response) => void = () => {}
+  const suite = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    const reponse = suite(url, options)
+    return String(url) === "/api/recoltes" ? new Promise<Response>((fin) => { repondre = fin }) : reponse
+  })
+  return (r: Response) => repondre(r)
+}
+const pesees = () => demandes.filter((d) => d.url === "/api/recoltes").map((d) => d.corps)
+
+// Fiche du 2027-01-01 : Entrée pressée deux fois pendant une réponse lente enregistrait 2,375 kg deux fois.
+it("Entrée pressée de nouveau pendant l'envoi n'enregistre qu'une pesée, et la fenêtre ne se ferme pas avant la réponse", async () => {
+  const repondre = peseeLente(), onOpenChange = vi.fn()
+  ouvrir("recolte", false, onOpenChange)
+  const champ = screen.getByLabelText("Quantité récoltée")
+  fireEvent.change(champ, { target: { value: "2,375" } })
+  fireEvent.keyDown(champ, { key: "Enter" })
+  fireEvent.keyDown(champ, { key: "Enter" })
+  fireEvent.keyDown(champ, { key: "Escape" })
+  await waitFor(() => expect(pesees()).toHaveLength(1))
+  fireEvent.keyDown(champ, { key: "Enter" })
+  expect(onOpenChange).not.toHaveBeenCalled()
+  repondre(Response.json({ id: 1, unite: "kg" }, { status: 201 }))
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  expect(pesees()).toMatchObject([{ quantite: 2.375, uniteAttendue: "kg" }])
+  // La pesée a fait avancer la culture : la prochaine étape attend la relecture du mois.
+  expect(versions.oublier).toHaveBeenCalledWith(12)
+})
+
+// Fiche du 2027-01-01 : neuf tiges affichées devenaient neuf bottes en stock.
+it("l'unité affichée part avec la pesée ; changée ailleurs, elle se montre et la quantité reste à confirmer", async () => {
+  const onOpenChange = vi.fn(), suite = vi.mocked(fetch).getMockImplementation()!
+  let unite = "botte"
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    const reponse = await suite(url, options)
+    return String(url) === "/api/recoltes" && JSON.parse(String(options!.body)).uniteAttendue !== unite
+      ? Response.json({ error: "Cette culture se récolte en botte.", unite }, { status: 400 }) : reponse
+  })
+  ouvrir("recolte", false, onOpenChange, { unite: "tige" })
+  const champ = screen.getByLabelText("Quantité récoltée") as HTMLInputElement
+  expect(screen.getByText("tiges")).toBeTruthy()
+  fireEvent.change(champ, { target: { value: "9" } })
+  fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
+  expect(await screen.findByText("bottes")).toBeTruthy()
+  expect(champ.value).toBe("9")
+  expect(onOpenChange).not.toHaveBeenCalled()
+  fireEvent.change(champ, { target: { value: "2" } })
+  fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  expect(pesees()).toMatchObject([{ quantite: 9, uniteAttendue: "tige" }, { quantite: 2, uniteAttendue: "botte" }])
+  unite = "kg"
+})
+
+it("une étape se coche avec la version de la culture affichée ; remplacée ailleurs, la fenêtre se ferme et le dit", async () => {
+  const onOpenChange = vi.fn()
+  ouvrir("semis", false, onOpenChange)
+  fireEvent.click(screen.getByRole("button", { name: "Marquer comme fait" }))
+  await waitFor(() => expect(demandes.at(-1)).toMatchObject({ url: "/api/cultures/12", corps: { semisFait: true, versionLue: 4 } }))
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  cleanup(); onOpenChange.mockClear()
+  vi.mocked(fetch).mockImplementation(async () => Response.json({ error: "Modifiée", code: "MODIFIE_AILLEURS" }, { status: 409 }))
+  ouvrir("semis", false, onOpenChange)
+  fireEvent.click(screen.getByRole("button", { name: "Marquer comme fait" }))
+  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining("remplacée sur un autre poste") })))
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+})
+
+// Contre-relecture du 2027-01-01 : le second déplacement partait avec la version d'avant le premier.
+it("deux étapes d'une culture glissées sans attendre : la seconde part avec la version que la première a rendue", async () => {
+  const jour = (n: number) => `${annee}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(n).padStart(2, "0")}T12:00:00.000Z`
+  evenements = [{ ...evenement, type: "semis", fait: false, date: jour(10), version: 4 }, { ...evenement, type: "plantation", fait: false, date: jour(12), version: 4 }]
+  const suite = vi.mocked(fetch).getMockImplementation()!, repondre: Array<() => void> = []
+  let version = 4
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method !== "PATCH") return suite(url, options)
+    demandes.push({ url: String(url), corps: JSON.parse(String(options.body)) })
+    await new Promise<void>((fin) => repondre.push(fin))
+    return Response.json({ id: 12, version: ++version })
+  })
+  const { container } = render(createElement(CalendarView, { year: annee }))
+  const dataTransfer = { effectAllowed: "", dropEffect: "" }
+  // Le jour s'ouvre, sa ligne se saisit, puis se dépose sur une autre case de la grille.
+  const glisser = async (jourDepart: RegExp, cible: number) => {
+    fireEvent.click((await screen.findAllByRole("button", { name: jourDepart }))[0])
+    const ligne = await waitFor(() => { const l = document.querySelector('[draggable="true"]'); expect(l).toBeTruthy(); return l! })
+    fireEvent.dragStart(ligne, { dataTransfer })
+    // Cases du mois affiché ; celles des mois voisins sont estompées.
+    const cases = [...container.querySelectorAll('[class*="min-h-[60px]"]:not([class*="opacity-40"])')]
+    fireEvent.drop(cases.find((c) => c.firstElementChild?.textContent === String(cible))!, { dataTransfer })
+  }
+  await glisser(/^10 .*semis/, 14)
+  await glisser(/^12 .*plantation/, 16)
+  const envois = () => demandes.filter((d) => (d.corps as { versionLue?: number } | undefined)?.versionLue !== undefined).map((d) => d.corps)
+  await waitFor(() => expect(repondre).toHaveLength(1))
+  repondre[0]()
+  await waitFor(() => expect(repondre).toHaveLength(2))
+  repondre[1]()
+  expect(envois()).toMatchObject([{ dateSemis: expect.stringContaining("-14"), versionLue: 4 }, { datePlantation: expect.stringContaining("-16"), versionLue: 5 }])
 })

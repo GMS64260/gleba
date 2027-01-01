@@ -308,6 +308,24 @@ describe("Reprise d’une pesée sur l’écran", () => {
     expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 16,875 kg/)
   })
 
+  // Reprise de la fiche du 2027-01-01 : 2 kg/m² ne sont pas 2 bottes/m².
+  it("unité changée ailleurs : la quantité reste, et l'ancien rendement ne sert plus d'estimation", async () => {
+    post.mockResolvedValueOnce(Response.json({ error: "Cette culture se récolte en botte.", unite: "botte" }, { status: 400 }))
+    ouvrir(false)
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 20 kg/)
+    await soumettre()
+    await screen.findByText("Pas de rendement renseigné pour cette espèce")
+    expect(screen.queryByText(/Restant estimé/)).toBeNull()
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2")
+    post.mockResolvedValueOnce(Response.json({ id: 901, unite: "botte" }, { status: 201 }))
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
+    await screen.findByText("Total session (1 saisie)")
+    const envoyees = fetchMock.mock.calls.filter(([, options]) => options?.method === "POST").map(([, options]) => JSON.parse(options!.body as string).uniteAttendue)
+    expect(envoyees).toEqual(["kg", "botte"])
+  })
+
   it("compte aussi la première cagette après la perte de sa réponse puis le choix d’en ajouter une seconde", async () => {
     post.mockRejectedValueOnce(new TypeError("Pas de connexion au serveur. Réessayez."))
       .mockResolvedValueOnce(Response.json({ id: 900, unite: "kg" }, {

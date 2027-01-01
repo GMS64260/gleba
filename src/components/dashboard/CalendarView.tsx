@@ -44,6 +44,8 @@ import {
 import { EventDialog } from "./EventDialog"
 import { YearView } from "./YearView"
 import { useToast } from "@/hooks/use-toast"
+import { CULTURE_MODIFIEE_AILLEURS, useVersionsLues, type VersionsLues } from "@/hooks/use-versions-lues"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import { ErreurChargementPlanification } from "@/components/maraichage/SelecteurAnneePlanification"
@@ -69,6 +71,8 @@ interface CalendarEvent {
   raisonInutile?: "pluie-recente" | "pluie-prevue" | null
   /** Passage manqué de plus d'un cycle : abandonné, plus une action due. */
   perimee?: boolean
+  /** Semis, plantation, récolte : version de la culture affichée. */
+  version?: number
 }
 
 interface CalendarViewProps {
@@ -77,9 +81,13 @@ interface CalendarViewProps {
   version?: number
   /** Une saisie du calendrier a changé une culture : l'écran autour se relit. */
   onModifie?: () => void
+  /** Versions des cultures tenues par l'écran autour : une étape cochée à côté ne fait pas refuser la suivante ici. */
+  versions?: VersionsLues
 }
 
-export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps) {
+export function CalendarView({ year, version = 0, onModifie, versions: versionsPartagees }: CalendarViewProps) {
+  const versionsPropres = useVersionsLues()
+  const versions = versionsPartagees ?? versionsPropres
   const { toast } = useToast()
   const peutEcrire = usePeutEcrire()
   const [viewMode, setViewMode] = React.useState<'month' | 'year'>('month')
@@ -123,6 +131,7 @@ export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps
       if (!response.ok) throw new Error(`Lecture impossible (${response.status})`)
       const data = await response.json()
       if (!estActuelle()) return
+      versions.retenir(data.events)
       ranger(data.events || [])
       setEchec(false)
     } catch (error) {
@@ -133,7 +142,7 @@ export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps
     } finally {
       if (estActuelle()) setIsLoading(false)
     }
-  }, [currentMonth, viewMode, year])
+  }, [currentMonth, viewMode, year, versions])
   const refreshEvents = useDernierChargeur(chargerEvenements)
   const relire = () => {
     setIsLoading(true)
@@ -177,60 +186,53 @@ export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps
     e.preventDefault()
     setDraggedOverDay(null)
 
-    if (!draggedEvent) return
-
+    const deplace = draggedEvent
+    setDraggedEvent(null)
+    // Un arrosage noté ne se déplace pas (plus de passage planifié depuis la
+    // refonte du 2026-10-10) : seuls semis, plantations et récoltes se glissent.
+    if (!deplace || deplace.type === "irrigation") return
+    const field = { semis: "dateSemis", plantation: "datePlantation", recolte: "dateRecolte" }[deplace.type]
     const newDate = new Date(dateKey)
 
-    try {
-      // Un arrosage noté ne se déplace pas (plus de passage planifié depuis la
-      // refonte du 2026-10-10) : seuls semis, plantations et récoltes se glissent.
-      if (draggedEvent.type === "irrigation") {
-        return
-      } else {
-        // Déterminer le champ à mettre à jour selon le type
-        const fieldMap = {
-          semis: "dateSemis",
-          plantation: "datePlantation",
-          recolte: "dateRecolte",
-        }
-
-        const field = fieldMap[draggedEvent.type as keyof typeof fieldMap]
-        if (!field) return
-
-        const response = await fetch(`/api/cultures/${draggedEvent.id}`, {
+    // Un geste à la fois par culture : le semis puis la plantation déplacés sans attendre ne se refusent pas l'un l'autre.
+    await versions.enFile(deplace.id, async () => {
+      try {
+        const response = await fetch(`/api/cultures/${deplace.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             [field]: newDate.toISOString(),
+            ...versions.joindre(deplace.id),
           }),
         })
 
         if (!response.ok) {
-          const error = await response.json()
-          throw new Error(error.error || "Erreur")
+          const error = await response.json().catch(() => null)
+          throw new Error(error?.code === CODE_FICHE_MODIFIEE ? CULTURE_MODIFIEE_AILLEURS : error?.error || "Erreur")
         }
-      }
+        versions.adopter(deplace.id, (await response.json().catch(() => null))?.version)
 
-      // Mettre à jour localement
-      setEvents(prev =>
-        prev.map(ev =>
-          ev.id === draggedEvent.id && ev.type === draggedEvent.type
-            ? { ...ev, date: newDate.toISOString() }
-            : ev
+        // Mettre à jour localement
+        setEvents(prev =>
+          prev.map(ev =>
+            ev.id === deplace.id && ev.type === deplace.type
+              ? { ...ev, date: newDate.toISOString() }
+              : ev
+          )
         )
-      )
 
-      // Rafraîchir depuis l'API
-      refreshEvents()
-      onModifie?.()
-    } catch (error) {
-      // Audit #86 : le déplacement échouait en silence (console.error seul).
-      console.error("Erreur déplacement:", error)
-      toast({ variant: "destructive", title: "Déplacement impossible", description: error instanceof Error ? error.message : "Réessayez." })
-      refreshEvents() // remet l'événement à sa place
-    } finally {
-      setDraggedEvent(null)
-    }
+        // Rafraîchir depuis l'API
+        refreshEvents()
+        onModifie?.()
+      } catch (error) {
+        // Audit #86 : le déplacement échouait en silence (console.error seul).
+        console.error("Erreur déplacement:", error)
+        // Réponse perdue : le déplacement a pu être enregistré, la version affichée n'est plus sûre.
+        if (error instanceof TypeError) versions.oublier(deplace.id)
+        toast({ variant: "destructive", title: "Déplacement impossible", description: error instanceof Error ? error.message : "Réessayez." })
+        refreshEvents() // remet l'événement à sa place
+      }
+    })
   }
 
   const handleDragEnd = () => {
@@ -669,6 +671,7 @@ export function CalendarView({ year, version = 0, onModifie }: CalendarViewProps
               open={eventDialogOpen}
               onOpenChange={setEventDialogOpen}
               onUpdate={() => { void refreshEvents(); onModifie?.() }}
+              versions={versions}
             />
 
             {/* Sheet mobile pour les événements du jour */}

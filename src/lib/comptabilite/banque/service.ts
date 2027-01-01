@@ -13,6 +13,7 @@ import { payerEcheanceTx } from '../emprunts.server'
 import { entierCentimes, ErreurReglement, lireMontant } from '../monnaie'
 import { lireReleveCsv, verifierDeviseReleve } from './releve'
 import { estFamilleVirement, FAMILLE_ESPECES } from './familles-virement'
+import { DELAI_GESTE_BANQUE, sansToucherExerciceClos } from './exercices-clos'
 import { formatJourPiece } from '@/lib/facture-regles'
 export function compteDTO(c: CompteBancaire) {
   return {
@@ -172,7 +173,8 @@ export async function noterMouvementEspeces(userId: string, operationId: string,
     if (!op) throw new ErreurReglement('Opération introuvable.', 404)
     if (annuler) {
       if (op.famille !== FAMILLE_ESPECES) throw new ErreurReglement('Ce mouvement a déjà changé. Actualisez les mouvements.')
-      await db.operationBancaire.update({ where: { id: op.id, userId }, data: { famille: 'releve' } })
+      await sansToucherExerciceClos(db, userId, { operations: [op.id] }, () =>
+        db.operationBancaire.update({ where: { id: op.id, userId }, data: { famille: 'releve' } }))
       return
     }
     if (op.famille === FAMILLE_ESPECES) return
@@ -180,8 +182,9 @@ export async function noterMouvementEspeces(userId: string, operationId: string,
       throw new ErreurReglement('Seule une ligne de relevé bancaire peut être un dépôt ou un retrait d’espèces.')
     if (op.statut !== 'comptabilisee' || op.aVerifier || op.reglements.length || op.virementsSortants.length || op.virementsEntrants.length)
       throw new ErreurReglement('Ce mouvement est déjà rapproché, exclu ou à vérifier.')
-    await db.operationBancaire.update({ where: { id: op.id, userId }, data: { famille: FAMILLE_ESPECES } })
-  })
+    await sansToucherExerciceClos(db, userId, { operations: [op.id] }, () =>
+      db.operationBancaire.update({ where: { id: op.id, userId }, data: { famille: FAMILLE_ESPECES } }))
+  }, DELAI_GESTE_BANQUE)
   invalidateKpi(userId)
 }
 
@@ -203,11 +206,11 @@ export async function defaireRapprochement(userId: string, reglementId: string, 
     const trace = `Rapprochement défait le ${formatJourPiece(new Date())} : ligne bancaire « ${r.operationBancaire.libelle.slice(0, 120)} » du ${formatJourPiece(r.operationBancaire.date)}.`
     // La note du règlement passe avant la trace : c'est elle qui se raccourcit.
     const place = 2000 - (r.notes ? r.notes.length + 1 : 0)
-    return db.reglement.update({
+    return sansToucherExerciceClos(db, userId, { operations: [operationId], reglements: [r.id], rapprochement: true }, () => db.reglement.update({
       where: { id: r.id, userId },
       data: { operationBancaireId: null, partieBancaire: 'principal', notes: [r.notes, place > 0 ? trace.slice(0, place) : null].filter(Boolean).join('\n') },
-    })
-  })
+    }))
+  }, DELAI_GESTE_BANQUE)
   invalidateKpi(userId)
   return reglementDTO(reglement)
 }
@@ -219,63 +222,68 @@ export async function rapprocherOperation(
 ) {
   const reglement = await prisma.$transaction(async (db) => {
     await verrouillerReglements(db, userId)
-    const lien = { operationId: entree.operationId, partie: entree.partie }
-    if (entree.reglementId) {
-      const r = await db.reglement.findFirst({
-        where: { id: entree.reglementId, userId, annuleLe: null },
-        include: { dossier: true },
-      })
-      if (!r) throw new ErreurReglement('Règlement introuvable.', 404)
-      refuserEspeces(r.modeReglement)
-      if (
-        r.operationBancaireId &&
-        (r.operationBancaireId !== lien.operationId || r.partieBancaire !== lien.partie)
-      )
-        throw new ErreurReglement('Ce règlement est déjà rapproché avec une autre opération.')
-      await verifierAllocationBancaire(
-        db,
-        userId,
-        lien,
-        r.dossier.sens,
-        entierCentimes(r.montantCentimes),
-        r.dossier.devise,
-        r.id,
-      )
-      return db.reglement.update({
-        where: { id: r.id, userId },
-        data: { operationBancaireId: lien.operationId, partieBancaire: lien.partie },
-      })
-    }
-    const op = await db.operationBancaire.findFirst({
-      where: { id: entree.operationId, userId },
-      include: { compte: true },
-    })
-    if (!op || !entree.cible || entree.montant === undefined || !entree.modeReglement)
-      throw new ErreurReglement('Opération, pièce ou montant manquant.', 400)
-    refuserEspeces(entree.modeReglement)
-    // Un seul prélèvement paie le capital, les intérêts et l'assurance.
-    if (entree.cible.type === 'EcheanceEmprunt') {
-      if (entree.remboursement || entree.partie === 'frais') throw new ErreurReglement('Une échéance de prêt se règle avec le montant prélevé.')
-      return payerEcheanceTx(db, userId, acteurId, entree.cible.id, { date: op.date, modeReglement: entree.modeReglement, reference: op.referenceExterne, cleIdempotence: entree.cleIdempotence, montant: lireMontant(entree.montant) / 100 }, lien)
-    }
-    return ajouterReglementTx(
-      db,
-      userId,
-      acteurId,
-      {
-        ...entree.cible,
-        montant: entree.montant,
-        date: op.date,
-        modeReglement: entree.modeReglement,
-        reference: op.referenceExterne,
-        cleIdempotence: entree.cleIdempotence,
-        remboursement: entree.remboursement,
-      },
-      lien,
-    )
-  })
+    const objets = { operations: [entree.operationId], reglements: entree.reglementId ? [entree.reglementId] : [], rapprochement: true }
+    return sansToucherExerciceClos(db, userId, objets, () => rapprocherTx(db, userId, acteurId, entree))
+  }, DELAI_GESTE_BANQUE)
   invalidateKpi(userId)
   return reglementDTO(reglement)
+}
+
+async function rapprocherTx(db: Prisma.TransactionClient, userId: string, acteurId: string, entree: z.infer<typeof rapprochementSchema>) {
+  const lien = { operationId: entree.operationId, partie: entree.partie }
+  if (entree.reglementId) {
+    const r = await db.reglement.findFirst({
+      where: { id: entree.reglementId, userId, annuleLe: null },
+      include: { dossier: true },
+    })
+    if (!r) throw new ErreurReglement('Règlement introuvable.', 404)
+    refuserEspeces(r.modeReglement)
+    if (
+      r.operationBancaireId &&
+      (r.operationBancaireId !== lien.operationId || r.partieBancaire !== lien.partie)
+    )
+      throw new ErreurReglement('Ce règlement est déjà rapproché avec une autre opération.')
+    await verifierAllocationBancaire(
+      db,
+      userId,
+      lien,
+      r.dossier.sens,
+      entierCentimes(r.montantCentimes),
+      r.dossier.devise,
+      r.id,
+    )
+    return db.reglement.update({
+      where: { id: r.id, userId },
+      data: { operationBancaireId: lien.operationId, partieBancaire: lien.partie },
+    })
+  }
+  const op = await db.operationBancaire.findFirst({
+    where: { id: entree.operationId, userId },
+    include: { compte: true },
+  })
+  if (!op || !entree.cible || entree.montant === undefined || !entree.modeReglement)
+    throw new ErreurReglement('Opération, pièce ou montant manquant.', 400)
+  refuserEspeces(entree.modeReglement)
+  // Un seul prélèvement paie le capital, les intérêts et l'assurance.
+  if (entree.cible.type === 'EcheanceEmprunt') {
+    if (entree.remboursement || entree.partie === 'frais') throw new ErreurReglement('Une échéance de prêt se règle avec le montant prélevé.')
+    return payerEcheanceTx(db, userId, acteurId, entree.cible.id, { date: op.date, modeReglement: entree.modeReglement, reference: op.referenceExterne, cleIdempotence: entree.cleIdempotence, montant: lireMontant(entree.montant) / 100 }, lien)
+  }
+  return ajouterReglementTx(
+    db,
+    userId,
+    acteurId,
+    {
+      ...entree.cible,
+      montant: entree.montant,
+      date: op.date,
+      modeReglement: entree.modeReglement,
+      reference: op.referenceExterne,
+      cleIdempotence: entree.cleIdempotence,
+      remboursement: entree.remboursement,
+    },
+    lien,
+  )
 }
 
 /** Un virement interne déplace la trésorerie, sans créer recette ni dépense. */
@@ -333,17 +341,19 @@ export async function rapprocherVirement(
       throw new ErreurReglement(
         'Ces opérations ne sont pas disponibles pour un virement réel.',
       )
-    const v = await db.virementBancaire.create({
-      data: { userId, acteurId, operationSortieId: sortie.id, operationEntreeId: entree.id },
+    return sansToucherExerciceClos(db, userId, { operations: [sortie.id, entree.id] }, async () => {
+      const v = await db.virementBancaire.create({
+        data: { userId, acteurId, operationSortieId: sortie.id, operationEntreeId: entree.id },
+      })
+      await db.operationBancaire.updateMany({
+        where: { userId, id: { in: [sortie.id, entree.id] } },
+        // Le motif d'une opération exclue est gardé : défaire le virement la
+        // rend à son exclusion (il n'est affiché que sous le statut « ignoree »).
+        data: { statut: 'comptabilisee' },
+      })
+      return { id: v.id }
     })
-    await db.operationBancaire.updateMany({
-      where: { userId, id: { in: [sortie.id, entree.id] } },
-      // Le motif d'une opération exclue est gardé : défaire le virement la
-      // rend à son exclusion (il n'est affiché que sous le statut « ignoree »).
-      data: { statut: 'comptabilisee' },
-    })
-    return { id: v.id }
-  })
+  }, DELAI_GESTE_BANQUE)
 }
 
 /** Défaire une association conserve les deux mouvements et tous les versements. */
@@ -356,21 +366,20 @@ export async function defaireVirement(userId: string, virementId: string) {
         'Ce rapprochement a déjà changé. Actualisez les mouvements.',
         404,
       )
-    await db.virementBancaire.delete({ where: { id: virement.id, userId } })
-    // Un mouvement exclu avant le virement retrouve son exclusion et son motif.
-    await db.operationBancaire.updateMany({
-      where: {
-        userId,
-        id: { in: [virement.operationSortieId, virement.operationEntreeId] },
-        motifExclusion: { not: null },
-      },
-      data: { statut: 'ignoree' },
+    const operations = [virement.operationSortieId, virement.operationEntreeId]
+    await sansToucherExerciceClos(db, userId, { operations }, async () => {
+      await db.virementBancaire.delete({ where: { id: virement.id, userId } })
+      // Un mouvement exclu avant le virement retrouve son exclusion et son motif.
+      await db.operationBancaire.updateMany({
+        where: { userId, id: { in: operations }, motifExclusion: { not: null } },
+        data: { statut: 'ignoree' },
+      })
     })
     return {
       operationSortieId: virement.operationSortieId,
       operationEntreeId: virement.operationEntreeId,
     }
-  })
+  }, DELAI_GESTE_BANQUE)
 }
 
 /** Accepter les données révisées seulement si les liens existants restent cohérents. */

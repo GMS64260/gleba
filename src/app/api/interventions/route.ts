@@ -29,7 +29,7 @@ import { lireAnnee } from '@/lib/api/annee'
 import { refusDatesFiltre } from '@/lib/api/dates-filtre'
 import { createDepenseFromIntervention, deleteAutoEntry } from '@/lib/auto-compta'
 import { createInterventionSchema, updateInterventionSchema } from '@/lib/validations/intervention'
-import { resoudreIdPlanche } from '@/lib/planches/resolution'
+import { lieuIntervention, resoudreIdPlanche } from '@/lib/planches/resolution'
 import { lotsRecoltesPendantLeDelai } from '@/lib/recolte/lots-sous-delai'
 import { refusPlancheDUneAutreCulture, verifierReferencesIntervention } from '@/lib/interventions/references'
 import { apportDIntervention, apportImporte, estFertilisation, poidsApport, SELECT_FERTILISANT_LU, TYPE_FERTILISATION, uniteImportee } from '@/lib/fertilisation/apports'
@@ -66,17 +66,6 @@ function messageValidation(error: ZodError): string {
   if (!premiere) return 'Données invalides'
   const champ = premiere.path.filter((p) => typeof p === 'string').join('.')
   return champ ? `Données invalides — ${champ} : ${premiere.message}` : `Données invalides — ${premiere.message}`
-}
-
-/**
- * QA cmv29i9ad — une intervention dont la planche n'existe plus affichait
- * l'identifiant brut (« cmv2987co… ») dans la colonne Culture / Planche. Un
- * cuid introuvable devient « Planche supprimée » ; un ancien nom stocké à la
- * place de l'id (avant 2026-09-28) reste lisible tel quel.
- */
-function libellePlancheIntrouvable(plancheId: string | null): string | null {
-  if (!plancheId) return null
-  return /^c[a-z0-9]{24}$/.test(plancheId) ? 'Planche supprimée' : plancheId
 }
 
 /**
@@ -191,7 +180,7 @@ export async function GET(request: NextRequest) {
         source: 'intervention' as const,
         sourceLabel: null as string | null,
         cultureNom: cult ? `${cult.espece?.nom ?? cult.espece?.id ?? '?'}${cult.variete ? ' - ' + (cult.variete.nom ?? cult.variete.id) : ''}` : (arbre ? arbre.nom : null),
-        plancheNom: planche?.nom || cult?.planche?.nom || libellePlancheIntrouvable(i.plancheId),
+        plancheNom: lieuIntervention(i.plancheId, planche, cult?.planche)?.nom || null,
       }
     })
 

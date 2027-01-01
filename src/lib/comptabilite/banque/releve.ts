@@ -274,9 +274,14 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
       if (cred < 0 || (deb > 0 && cred > 0))
         throw new ErreurReglement('Une seule colonne Débit ou Crédit positive est attendue.', 400)
       let cents = cred - deb
+      // Un sens reconnu qui contredit la colonne remplie : rien ne dit lequel des deux est faux. La colonne
+      // l'emportait, et un retour de +18,75 € entrait en achat sans avertir (fiche du 2027-01-01).
+      const sensEcrit = sens >= 0 ? lireSens(row[sens]) : 0
+      if (cents && sensEcrit && sensEcrit !== Math.sign(cents))
+        throw new ErreurReglement('Le sens « ' + row[sens].trim().slice(0, 40) + ' » contredit la colonne ' + (cents < 0 ? 'Débit' : 'Crédit') + ', où le montant est écrit. Corrigez l’un des deux.', 400)
       if (montant >= 0 && row[montant].trim()) {
         const lu = lireMontantReleve(row[montant])
-        const signe = Math.sign(cents) || (sens >= 0 ? lireSens(row[sens]) : 0)
+        const signe = Math.sign(cents) || sensEcrit
         // Un sens écrit et illisible ne se devine pas : « 45,60 ; XDT » entrait en recette. Un montant négatif
         // ailleurs dans le fichier n'y change rien (fiche du 2027-01-01) ; négatif sur sa ligne, il dit son sens.
         if (!signe && sens >= 0 && (!montantsSignes || (lu > 0 && !vide(row, sens))))

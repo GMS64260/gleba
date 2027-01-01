@@ -68,6 +68,8 @@ export function TuileRecoltesSemaine({ recoltes, chargement, rang }: TuileRecolt
     const resultat = await noterRecolte(saisieDe(r), quantite)
     setEnCours(false)
     if (!resultat.ok) {
+      const nouvelle = resultat.unite
+      if (nouvelle) setEnSaisie((s) => s && { ...s, unite: nouvelle })
       toast({ variant: "destructive", title: resultat.titre ?? "Récolte non enregistrée", description: resultat.error, ...(resultat.incertain ? { duration: 30_000 } : {}) })
       return
     }

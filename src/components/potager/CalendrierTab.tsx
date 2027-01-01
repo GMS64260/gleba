@@ -257,6 +257,9 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       if (!resultat.ok) {
         // Pesée peut-être enregistrée : la version de la culture n'est plus sûre.
         if (resultat.incertain) versionsCultures.oublier(cultureId)
+        // Unité de la ferme changée depuis l'affichage : la quantité tapée reste, l'unité montrée devient la bonne.
+        const nouvelle = resultat.unite
+        if (nouvelle) setPendingHarvest((p) => p && { ...p, unite: nouvelle })
         toast({ variant: "destructive", title: resultat.titre ?? "Récolte non enregistrée", description: resultat.error, ...(resultat.incertain ? { duration: 30_000 } : {}) })
         return
       }
@@ -698,6 +701,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
             year={year}
             version={versionCalendrier}
             onModifie={() => { void fetchTaches(); void fetchStats() }}
+            versions={versionsCultures}
           />
         ) : (
           <Card>

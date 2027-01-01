@@ -37,6 +37,9 @@ const UNITE_QUANTITE_PAR_RENDEMENT: Record<UniteRendement, UniteQuantite> = {
   bottes_m2: 'botte',
 }
 
+/** Densité dont les récoltes se comptent dans cette unité, pour un écran qui n'a reçu que l'unité. */
+export const RENDEMENT_COMPTE_EN: Record<UniteQuantite, UniteRendement> = { kg: 'kg_m2', tige: 'tiges_m2', piece: 'pieces_m2', botte: 'bottes_m2' }
+
 const LIBELLE_QUANTITE: Record<UniteQuantite, { un: string; plusieurs: string }> = {
   kg: { un: 'kg', plusieurs: 'kg' },
   tige: { un: 'tige', plusieurs: 'tiges' },
@@ -56,6 +59,11 @@ export function uniteQuantiteRecolte(
 
 /** Unités de quantité connues (valeurs de `Recolte.unite`). */
 export const UNITES_QUANTITE: readonly UniteQuantite[] = ['kg', 'tige', 'piece', 'botte']
+
+/** Unité lue dans une réponse ; `null` si elle manque ou n'est pas connue. */
+export function lireUniteQuantite(valeur: unknown): UniteQuantite | null {
+  return typeof valeur === 'string' && (UNITES_QUANTITE as readonly string[]).includes(valeur) ? (valeur as UniteQuantite) : null
+}
 
 /** Libellé d'une unité de quantité, accordé au nombre. */
 export function libelleUniteQuantite(unite: UniteQuantite, nombre = 2): string {

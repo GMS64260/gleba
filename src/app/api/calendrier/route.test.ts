@@ -38,6 +38,7 @@ const recolte = (id: number, especeId: string, uniteRendement: string | null) =>
   varieteId: null,
   dateRecolte: new Date('2026-10-20T10:00:00.000Z'),
   recolteFaite: false,
+  version: id + 10,
   espece: { couleur: null, nom: especeId, rendement: 5, uniteRendement },
   variete: null,
   planche: { nom: 'P1', ilot: null },
@@ -71,6 +72,8 @@ describe('GET /api/calendrier — unité des récoltes', () => {
       events.filter((e: { type: string }) => e.type === 'recolte').map((e: { especeId: string; unite: string }) => [e.especeId, e.unite]),
     )
     expect(unites).toEqual({ Dahlia: 'tige', Carotte: 'kg', Zinnia: 'tige' })
+    // La fenêtre du mois coche la culture affichée, et pas celle qui l'a remplacée.
+    expect(events.map((e: { version: number }) => e.version).sort()).toEqual([11, 12, 13])
     // Surcharges lues dans le seul compte, pour les espèces récoltées.
     const filtre = mocks.userStockEspeceFindMany.mock.calls[0][0].where
     expect(filtre.userId).toBe('u1')
@@ -104,6 +107,22 @@ describe('GET /api/calendrier — arrosages mesurés (D391)', () => {
     expect(evenements[0]).toMatchObject({ id: -41, fait: true, plancheName: 'P1', especeNom: 'Carotte', cultureId: 7, cultureIds: [7], date: '2026-12-02T09:00:00.000Z' })
     // Seuls les arrosages réalisés du compte et de la période sont lus.
     expect(mocks.interventionFindMany.mock.calls[0][0].where).toMatchObject({ userId: 'u1', fait: true })
+  })
+
+  // Fiche du 2027-01-01 : les radis arrosés au levant, puis déplacés, faisaient croire le couchant arrosé.
+  it('garde la planche arrosée quand la culture a changé de place depuis', async () => {
+    mocks.plancheFindMany.mockResolvedValue([{ id: 'pl-levant', nom: 'Levant', ilot: 'Serres' }])
+    mocks.interventionFindMany.mockResolvedValue([{ id: 43, date: new Date('2026-12-04T09:00:00.000Z'), cultureId: 7, plancheId: 'pl-levant' }])
+    expect(await irrigations()).toMatchObject([{ id: -43, plancheName: 'Levant', ilot: 'Serres', cultureId: 7, especeNom: 'Carotte' }])
+    expect(mocks.plancheFindMany.mock.calls[0][0].where).toMatchObject({ userId: 'u1' })
+  })
+
+  it('une planche supprimée depuis se dit, sans passer à celle de la culture ; sans lieu enregistré, c’est la sienne', async () => {
+    mocks.interventionFindMany.mockResolvedValue([
+      { id: 44, date: new Date('2026-12-04T09:00:00.000Z'), cultureId: 7, plancheId: 'cmv2987co0000abcdefghijkl' },
+      { id: 45, date: new Date('2026-12-05T09:00:00.000Z'), cultureId: 7, plancheId: null },
+    ])
+    expect((await irrigations()).map((e) => [e.id, e.plancheName])).toEqual([[-44, 'Planche supprimée'], [-45, 'P1']])
   })
 
   it('garde un arrosage noté sur la planche seule, sans culture à ouvrir', async () => {

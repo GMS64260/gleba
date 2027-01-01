@@ -28,24 +28,20 @@ import { Sprout, Leaf, Package, Droplets, ExternalLink, Loader2, MapPin } from "
 import { useToast } from "@/hooks/use-toast"
 import {
   libelleUniteQuantite,
-  UNITES_QUANTITE,
+  lireUniteQuantite,
   type UniteQuantite,
 } from "@/lib/recolte/projection"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
+import { CULTURE_MODIFIEE_AILLEURS, type VersionsLues } from "@/hooks/use-versions-lues"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { saisieQuantite } from "@/lib/recolte/quantites"
 import { Input } from "@/components/ui/input"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
-/** Unité servie par la route ; une valeur absente ou inconnue compte des kilos. */
-function uniteConnue(valeur: unknown): UniteQuantite | null {
-  return typeof valeur === "string" && (UNITES_QUANTITE as readonly string[]).includes(valeur)
-    ? (valeur as UniteQuantite)
-    : null
-}
-
 /** Motif donné par le serveur : il dit quoi corriger (plantation avant le semis, étape portée par une récolte). */
 async function motifDuRefus(response: Response): Promise<string> {
   const corps = await response.json().catch(() => null)
+  if (corps?.code === CODE_FICHE_MODIFIEE) return CULTURE_MODIFIEE_AILLEURS
   return typeof corps?.error === "string" ? corps.error : "Impossible de mettre à jour"
 }
 
@@ -72,9 +68,11 @@ interface EventDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onUpdate: () => void
+  /** Versions des cultures affichées : une étape se coche sur la culture montrée, pas sur celle qui l'a remplacée. */
+  versions: VersionsLues
 }
 
-export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialogProps) {
+export function EventDialog({ event, open, onOpenChange, onUpdate, versions }: EventDialogProps) {
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [loading, setLoading] = React.useState(false)
@@ -83,6 +81,11 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
   // Un jour passé s'ouvre d'un clic : la récolte faite ce jour-là partait datée d'aujourd'hui, sans le dire.
   const [dateRecolte, setDateRecolte] = React.useState("")
   const [notes, setNotes] = React.useState("")
+  // L'unité de la ferme a changé depuis l'affichage : le refus la donne, le champ la montre avant un nouvel envoi.
+  const [uniteDuJour, setUniteDuJour] = React.useState<UniteQuantite | null>(null)
+  // Entrée valide sans passer par le bouton, que `loading` grise au rendu suivant : pressée deux fois pendant
+  // une réponse lente, elle enregistrait deux pesées de 2,375 kg (fiche du 2027-01-01).
+  const envoiEnCours = React.useRef(false)
   const eventId = event?.id
   const eventType = event?.type
   const eventFait = event?.fait
@@ -92,6 +95,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
     setQuantite("")
     setDateRecolte(jourLocalISO(new Date()))
     setNotes("")
+    setUniteDuJour(null)
   }, [eventId, eventType, eventFait, open])
 
   if (!event) return null
@@ -133,8 +137,17 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
 
   const config = typeConfig[event.type]
   const Icon = config.icon
+  /** Unité que le champ affiche ; une valeur absente ou inconnue compte des kilos. */
+  const unite = uniteDuJour ?? lireUniteQuantite(event.unite) ?? "kg"
 
   const handleToggle = async () => {
+    if (!open || envoiEnCours.current) return
+    envoiEnCours.current = true
+    // Après un glisser-déposer encore en route sur la même culture, avec la version qu'il aura rendue.
+    try { await versions.enFile(event.id, enregistrer) } finally { envoiEnCours.current = false }
+  }
+
+  const enregistrer = async () => {
     // Les informations complémentaires restent dans ce même overlay : aucune
     // boîte prompt/confirm native et aucun empilement de fenêtres.
     if (!event.fait && (event.type === "recolte" || event.type === "irrigation") && !completionMode) {
@@ -162,16 +175,22 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
       }
 
       setLoading(true)
-      const resultat = await noterRecolte({ cultureId: event.id, especeId: event.especeId }, parsedQuantite, dateRecolte)
+      // L'unité affichée part avec la quantité : 9 tiges devenaient 9 bottes quand la ferme avait changé
+      // d'unité entre-temps (fiche du 2027-01-01).
+      const resultat = await noterRecolte({ cultureId: event.id, especeId: event.especeId, unite }, parsedQuantite, dateRecolte)
       setLoading(false)
+      // La pesée fait avancer la version de la culture ; sans réponse, on ne sait pas.
+      if (resultat.ok || resultat.incertain) versions.oublier(event.id)
       if (!resultat.ok) {
+        // Le mois se relit aussi : fenêtre fermée puis rouverte, l'ancienne unité ne revient pas.
+        if (resultat.unite) { setUniteDuJour(resultat.unite); onUpdate() }
         // Le refus du serveur dit quoi corriger (récolte avant la plantation, cmv2r19al).
         toast({ variant: "destructive", title: resultat.titre ?? "Récolte non enregistrée", description: resultat.error, ...(resultat.incertain ? { duration: 30_000 } : {}) })
         return
       }
       // L'unité est celle que le serveur a figée sur la récolte (comme la
       // page de saisie) : « kg » en dur annonçait 19 kg pour 19 tiges.
-      const uniteEnregistree = uniteConnue((resultat.reponse as { unite?: unknown } | null)?.unite) ?? uniteConnue(event.unite) ?? "kg"
+      const uniteEnregistree = lireUniteQuantite((resultat.reponse as { unite?: unknown } | null)?.unite) ?? unite
       toast({
         title: "Récolte enregistrée",
         description: resultat.avertissement
@@ -207,10 +226,18 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             [config.field]: !event.fait,
+            ...versions.joindre(event.id),
           }),
         })
-        if (!response.ok) throw new Error(await motifDuRefus(response))
-        avertissements = avertissementsReponse(await response.json().catch(() => null))
+        if (!response.ok) {
+          const motif = await motifDuRefus(response)
+          // Cette fenêtre montre l'ancienne culture : elle se ferme, le mois se relit.
+          if (motif === CULTURE_MODIFIEE_AILLEURS) { onUpdate(); onOpenChange(false) }
+          throw new Error(motif)
+        }
+        const reponse = await response.json().catch(() => null)
+        versions.adopter(event.id, reponse?.version)
+        avertissements = avertissementsReponse(reponse)
       }
 
       // Un seul toast est visible à la fois : l'avertissement remplace le succès.
@@ -231,6 +258,8 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
       onUpdate()
       onOpenChange(false)
     } catch (error) {
+      // Réponse perdue : le geste a pu être enregistré, la version affichée n'est plus sûre.
+      if (error instanceof TypeError && event.type !== "irrigation") versions.oublier(event.id)
       toast({
         variant: "destructive",
         title: "Erreur",
@@ -242,7 +271,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(ouvert) => { if (!loading) onOpenChange(ouvert) }}>
       <DialogContent lecture className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-[425px]">
         <DialogHeader>
           <div className="flex items-center gap-2 mb-2">
@@ -320,18 +349,18 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
                 <div className="relative">
                   <ChampNombre
                     id="event-recolte-quantite"
-                    {...saisieQuantite(uniteConnue(event.unite) ?? "kg")}
+                    {...saisieQuantite(unite)}
                     autoFocus
                     value={quantite}
                     onChange={(e) => setQuantite(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") handleToggle()
+                      if (e.key === "Enter" && !e.repeat) void handleToggle()
                     }}
                     placeholder="0,00"
                     className="h-11 pr-16 text-base"
                   />
                   <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm font-medium text-muted-foreground">
-                    {libelleUniteQuantite(uniteConnue(event.unite) ?? "kg")}
+                    {libelleUniteQuantite(unite)}
                   </span>
                 </div>
               </div>
