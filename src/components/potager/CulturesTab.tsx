@@ -31,7 +31,7 @@ import { SourceOpenMeteo } from "@/components/meteo/SourceOpenMeteo"
 import { dureeSansPluie, portionPluie, resumerPluie } from "@/lib/pluie-resume"
 import { formatNombre } from "@/lib/format-utils"
 import { lireJson } from "@/hooks/use-chargement"
-import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
+import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
 
 const CULTURE_ETATS = [
   { value: "all", label: "Toutes", icon: Leaf },
@@ -44,6 +44,9 @@ const CULTURE_ETATS = [
 
 interface CultureWithRelations {
   id: number
+  /** Version de la fiche et lots récoltés, servis par la liste : la suppression dit ce qu'elle a vu. */
+  version?: number
+  recoltes?: Array<{ id: number; quantite?: number | null }>
   especeId: string
   varieteId: string | null
   plancheId: string | null
@@ -647,13 +650,17 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
         onConfirm={async () => {
           if (!cultureToDelete) return
           try {
-            const res = await fetch(`/api/cultures/${cultureToDelete.id}`, { method: "DELETE" })
+            // Ce que la question montrait : la réponse ne vaut que pour cette culture et ces récoltes-là.
+            const vu = vueCultureAffichee(cultureToDelete)
+            const res = await fetch(vu ? avecEtatVu(`/api/cultures/${cultureToDelete.id}`, vu) : `/api/cultures/${cultureToDelete.id}`, { method: "DELETE" })
             if (res.ok) {
               toast({ title: "Culture supprimée" })
               fetchData()
             } else {
               const p = await res.json().catch(() => null)
               toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de supprimer la culture" })
+              // Pesée ou correction faite depuis : rien n'est supprimé, la liste se relit.
+              if (p?.code === CODE_FICHE_CHANGEE) fetchData()
             }
           } catch {
             toast({ variant: "destructive", title: "Erreur" })

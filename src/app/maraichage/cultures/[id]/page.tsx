@@ -37,6 +37,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { useExploitation } from "@/hooks/use-exploitation"
 import { confirmDialog } from "@/lib/global-dialog"
+import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { cultureUpdateFormSchemaPour, type UpdateCultureInput } from "@/lib/validations"
 import { estimerNombrePlantsStrict } from "@/lib/assistant-helpers"
@@ -115,6 +116,8 @@ export default function EditCulturePage() {
   // Version de la fiche à son chargement, renvoyée à l'enregistrement : la
   // route refuse si la culture a changé entre-temps (autre onglet, D74).
   const versionFiche = useVersionFiche()
+  /** Récoltes de la culture telles que lues à l'ouverture : la suppression dit ce qu'elle a vu. */
+  const recoltesLues = React.useRef<unknown[] | null>(null)
   // Quantité saisie à la main : plus de recalcul (ticket cmvnpkkhp, revue).
   const {
     manuelle: quantiteManuelle,
@@ -194,6 +197,7 @@ export default function EditCulturePage() {
     ])
       .then(([cultureData]) => {
         versionFiche.retenir(cultureData)
+        recoltesLues.current = Array.isArray(cultureData.recoltes) ? cultureData.recoltes : null
         // Récoltes saisies : un lot scindé par une sortie partielle reste une récolte.
         const nombreRecoltes = Array.isArray(cultureData.recoltes) ? compterLignees(cultureData.recoltes) : 0
         setEtapesVerrouillees({
@@ -534,16 +538,20 @@ export default function EditCulturePage() {
   }
 
   const handleDelete = async () => {
+    // Ce que la fiche montrait à son ouverture : la réponse ne vaut que pour cette culture et ces récoltes-là.
+    const vu = vueCultureAffichee({ version: versionFiche.lue(), recoltes: recoltesLues.current })
     if (!(await confirmDialog(`Supprimer la culture #${cultureId} ?`))) return
 
     try {
-      const response = await fetch(`/api/cultures/${cultureId}`, {
+      const response = await fetch(vu ? avecEtatVu(`/api/cultures/${cultureId}`, vu) : `/api/cultures/${cultureId}`, {
         method: "DELETE",
       })
 
       if (!response.ok) {
         const error = await response.json()
-        throw new Error(error.error || "Erreur lors de la suppression")
+        throw new Error(error.code === CODE_FICHE_CHANGEE
+          ? `${error.error} Rechargez la page pour voir la fiche à jour.`
+          : error.error || "Erreur lors de la suppression")
       }
 
       toast({

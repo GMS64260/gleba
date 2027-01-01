@@ -21,6 +21,8 @@
  * l'assistant (zone privée, `delete_culture`).
  */
 
+import { CODE_FICHE_CHANGEE, messageFicheChangee, vueCulture } from '@/lib/api/etat-vu'
+import { formatNombre } from '@/lib/format-utils'
 import { commandeQuiAttend, messageLotReserve } from '@/lib/commandes/lot-reserve'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import prisma from '@/lib/prisma'
@@ -148,6 +150,8 @@ export interface OptionsSuppressionCulture {
   invaliderIndicateurs?: boolean
   /** Refuse si la culture porte une récolte, au lieu de la supprimer avec elle. */
   siSansRecolte?: boolean
+  /** Ce que l'écran montrait quand la question s'est affichée (`vueCulture`) ; absent : aucune comparaison. */
+  vu?: string | null
 }
 
 export type ResultatSuppressionCulture =
@@ -156,6 +160,8 @@ export type ResultatSuppressionCulture =
       ok: false
       status: 400 | 404 | 409
       error: string
+      /** `FICHE_CHANGEE` : la culture ou ses récoltes ne sont plus celles que la question montrait. */
+      code?: string
       details?: VentesRecoltesCulture | { traitementsPhyto: number }
     }
 
@@ -188,9 +194,18 @@ export async function supprimerCulture(
     await tx.$queryRaw`SELECT id FROM cultures WHERE id = ${cultureId} AND user_id = ${userId} FOR UPDATE`
     const culture = await tx.culture.findFirst({
       where: { id: cultureId, userId },
-      select: { id: true, especeId: true },
+      select: { id: true, especeId: true, version: true, recoltes: { select: { id: true, quantite: true, unite: true }, orderBy: { id: 'asc' } } },
     })
     if (!culture) return { ok: false, status: 404, error: `Culture #${cultureId} non trouvée` }
+    // La réponse vaut pour la culture et les récoltes que la question montrait : une pesée faite depuis, au
+    // champ, partait avec la culture sur une confirmation restée ouverte au bureau (fiche du 2026-12-31).
+    if (options.vu != null && options.vu !== vueCulture(culture)) {
+      const lots = culture.recoltes.map((r) => `${formatNombre(r.quantite ?? 0, 3)} ${r.unite || 'kg'}`)
+      return {
+        ok: false, status: 409, code: CODE_FICHE_CHANGEE,
+        error: `${messageFicheChangee(`La culture #${cultureId}`)} ${lots.length ? `Elle porte maintenant ${pluriel(lots.length, 'récolte', 'récoltes')} : ${lots.join(', ')}.` : 'Elle ne porte plus de récolte.'}`,
+      }
+    }
 
     if (await tx.mouvementStockCommercial.count({ where: { userId, recolte: { cultureId } } })) {
       return {

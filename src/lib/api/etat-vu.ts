@@ -125,3 +125,25 @@ export const vueVersion = (fiche: { version?: number | null }) => empreinteVue({
 /** Campagne de plantation : ses étapes et ses observations partent avec elle. */
 export const vueCampagne = (campagne: { updatedAt: Date | string; _count: { etapes: number; observations: number } }) =>
   empreinteVue({ modif: new Date(campagne.updatedAt).toISOString(), etapes: campagne._count.etapes, observations: campagne._count.observations })
+
+/**
+ * Culture à supprimer, avec ses récoltes : la version de la fiche et chaque lot (identifiant et poids). La
+ * version d'une culture n'avance qu'à sa première récolte : sans les lots, une pesée faite au champ pendant
+ * que la question restait ouverte au bureau partait avec la culture (fiche du 2026-12-31).
+ */
+export const vueCulture = (culture: { version?: number | null; recoltes: ReadonlyArray<{ id: number; quantite?: number | null }> }) =>
+  empreinteVue({
+    version: culture.version,
+    recoltes: [...culture.recoltes].sort((a, b) => a.id - b.id).map((r) => `${r.id}:${Math.round((r.quantite ?? 0) * 1000) / 1000}`).join(','),
+  })
+
+/**
+ * Ce qu'un écran peut dire d'une culture au moment de poser la question ; `null` s'il n'a lu ni sa version
+ * ni ses récoltes : la suppression part alors sans empreinte, comme avant, plutôt qu'avec une empreinte fausse.
+ */
+export function vueCultureAffichee(culture: { version?: unknown; recoltes?: unknown } | null | undefined): string | null {
+  if (!culture || typeof culture.version !== 'number' || !Array.isArray(culture.recoltes)) return null
+  if (!culture.recoltes.every((r) => r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'number')) return null
+  return vueCulture(culture as { version: number; recoltes: Array<{ id: number; quantite?: number | null }> })
+}
+

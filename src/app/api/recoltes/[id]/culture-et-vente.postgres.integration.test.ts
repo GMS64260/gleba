@@ -16,7 +16,9 @@ vi.mock('@/lib/auth-utils', () => ({
 import db from '@/lib/prisma'
 import { GET as LIRE, POST as PESER } from '@/app/api/recoltes/route'
 import { DELETE as SUPPRIMER, PATCH as CHANGER, PUT as CORRIGER } from '@/app/api/recoltes/[id]/route'
-import { avecEtatVu, vueRecolte, vueVente } from '@/lib/api/etat-vu'
+import { avecEtatVu, vueCultureAffichee, vueRecolte, vueVente } from '@/lib/api/etat-vu'
+import { GET as LISTER_CULTURES } from '@/app/api/cultures/route'
+import { DELETE as SUPPRIMER_CULTURE } from '@/app/api/cultures/[id]/route'
 import { bloquerLot } from '@/lib/blocage/blocage.server'
 import { nomDuLot } from '@/lib/blocage/nom-lot.server'
 import { POST as SORTIR_DU_STOCK } from '@/app/api/consommations/route'
@@ -281,6 +283,30 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     expect(jourDe((await lot(r.id)).dateVente)).toBe(jour(-3))
     // Sans changer de jour, la vente se corrige encore.
     await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(-3), notes: 'Calibre contrôlé' }), params(r.id)))
+  })
+
+  // Fiche du 2026-12-31 : la confirmation de suppression restée ouverte au bureau emportait la pesée faite au champ.
+  it('supprimer une culture : la réponse vaut pour les récoltes montrées ; pesée depuis, rien n’est supprimé', async () => {
+    const c = await culture()
+    await peser(c.id, 2, -2)
+    const lue = async () => ((await lire(await LISTER_CULTURES(req('cultures?pageSize=50')))).data as Array<{ id: number; version?: number; recoltes?: unknown[]; totalRecolte?: number; totalRecolteParUnite?: Record<string, number> }>).find((x) => x.id === c.id)
+    const vu = vueCultureAffichee(await lue())
+    expect(vu).not.toBeNull()
+    // Au champ, une seconde pesée pendant que la question reste ouverte au bureau.
+    await peser(c.id, 2.875, -1)
+    // Le cumul pesé de la culture garde le gramme (fiche du 2026-12-31 : 3,125 kg lus « 3,13 kg »).
+    expect([(await lue())?.totalRecolte, (await lue())?.totalRecolteParUnite]).toEqual([4.875, { kg: 4.875 }])
+    const refus = await lire(await SUPPRIMER_CULTURE(req(avecEtatVu(`cultures/${c.id}`, vu!), 'DELETE'), params(c.id)), 409)
+    expect(refus.code).toBe('FICHE_CHANGEE')
+    expect(refus.error).toMatch(/rien n’a été supprimé.*Elle porte maintenant 2 récoltes : 2 kg, 2,875 kg\./)
+    expect([await db.culture.count({ where: { id: c.id } }), await db.recolte.count({ where: { cultureId: c.id } })]).toEqual([1, 2])
+    // Sur la culture relue, avec ses deux récoltes, la suppression passe.
+    await lire(await SUPPRIMER_CULTURE(req(avecEtatVu(`cultures/${c.id}`, vueCultureAffichee(await lue())!), 'DELETE'), params(c.id)))
+    expect([await db.culture.count({ where: { id: c.id } }), await db.recolte.count({ where: { cultureId: c.id } })]).toEqual([0, 0])
+    // Sans rien dire de ce qu'il voyait (assistant, ancien écran), l'appelant garde le comportement d'avant.
+    const autre = await culture()
+    await lire(await SUPPRIMER_CULTURE(req(`cultures/${autre.id}`, 'DELETE'), params(autre.id)))
+    expect(await db.culture.count({ where: { id: autre.id } })).toBe(0)
   })
 
   // Fiche du 2026-12-31 : la péremption d'un lot vendu, ramenée avant sa vente, était acceptée sans un mot.

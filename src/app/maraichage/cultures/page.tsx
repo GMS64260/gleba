@@ -21,6 +21,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
+import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { masquerActionPlantation } from "@/components/potager/CulturesTab"
 import { etatCulture } from "@/lib/cultures/etat"
@@ -47,6 +48,9 @@ const FIELD_LABELS: Record<string, string> = {
 // Type pour les cultures avec relations
 interface CultureWithRelations {
   id: number
+  /** Version de la fiche et lots récoltés, servis par la liste : la suppression dit ce qu'elle a vu. */
+  version?: number
+  recoltes?: Array<{ id: number; quantite?: number | null }>
   especeId: string
   varieteId: string | null
   plancheId: string | null
@@ -533,14 +537,18 @@ function CulturesPageInner() {
     const annonce = nbRecoltes > 0
       ? `Supprimer la culture #${row.id} ?\n\n${nbRecoltes > 1 ? `Ses ${nbRecoltes} récoltes seront supprimées` : "Sa récolte sera supprimée"} avec elle. Si une récolte est vendue, la suppression sera refusée : supprimez d'abord sa vente.`
       : `Supprimer la culture #${row.id} ?`
+    // Ce que la question montre : la réponse ne vaut que pour cette culture et ces récoltes-là.
+    const vu = vueCultureAffichee(row)
     if (!(await confirmDialog(annonce))) return
 
     try {
-      const response = await fetch(`/api/cultures/${row.id}`, {
+      const response = await fetch(vu ? avecEtatVu(`/api/cultures/${row.id}`, vu) : `/api/cultures/${row.id}`, {
         method: "DELETE",
       })
       if (!response.ok) {
         const payload = await response.json().catch(() => null)
+        // Pesée ou correction faite depuis : rien n'est supprimé, la liste se relit.
+        if (payload?.code === CODE_FICHE_CHANGEE) fetchData()
         throw new Error(payload?.error || "Impossible de supprimer la culture")
       }
       toast({

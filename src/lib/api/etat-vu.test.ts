@@ -107,3 +107,28 @@ describe('long texte dans une empreinte', () => {
     expect(vueTravail({ ...travail, notes: 'Soufre' })).toContain('notes=Soufre')
   })
 })
+
+// Fiche du 2026-12-31 : une pesée faite au champ pendant que la question de suppression restait ouverte au
+// bureau partait avec la culture. La version d'une culture n'avance qu'à sa première récolte.
+describe('empreinte d’une culture et de ses récoltes', () => {
+  it('change avec une pesée de plus, un poids corrigé ou la version, pas avec l’ordre des lots', async () => {
+    const { vueCulture } = await import('./etat-vu')
+    const base = vueCulture({ version: 1, recoltes: [{ id: 7, quantite: 2 }] })
+    expect(vueCulture({ version: 1, recoltes: [{ id: 7, quantite: 2 }, { id: 9, quantite: 2.875 }] })).not.toBe(base)
+    expect(vueCulture({ version: 1, recoltes: [{ id: 7, quantite: 2.5 }] })).not.toBe(base)
+    expect(vueCulture({ version: 2, recoltes: [{ id: 7, quantite: 2 }] })).not.toBe(base)
+    expect(vueCulture({ version: 1, recoltes: [] })).not.toBe(base)
+    const deux = [{ id: 7, quantite: 2 }, { id: 9, quantite: 2.875 }]
+    expect(vueCulture({ version: 1, recoltes: [...deux].reverse() })).toBe(vueCulture({ version: 1, recoltes: deux }))
+  })
+
+  it('un écran qui n’a lu ni la version ni les récoltes ne dit rien, plutôt qu’une empreinte fausse', async () => {
+    const { vueCulture, vueCultureAffichee } = await import('./etat-vu')
+    expect(vueCultureAffichee({ version: 1, recoltes: [{ id: 7, quantite: 2 }] })).toBe(vueCulture({ version: 1, recoltes: [{ id: 7, quantite: 2 }] }))
+    expect(vueCultureAffichee({ version: 0, recoltes: [] })).toBe(vueCulture({ version: 0, recoltes: [] }))
+    for (const inconnue of [null, undefined, {}, { version: 1 }, { recoltes: [] }, { version: null, recoltes: [] }, { version: 1, recoltes: [{ quantite: 2 }] }]) {
+      expect(vueCultureAffichee(inconnue as never), JSON.stringify(inconnue)).toBeNull()
+    }
+  })
+})
+

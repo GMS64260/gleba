@@ -48,6 +48,7 @@ import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { appliquerDecalageItp, decalageItpPourLecteur } from '@/lib/calendrier-climat'
 import { zoneEffectiveUser } from '@/lib/terroir'
 import { supprimerCulture } from '@/lib/cultures/suppression'
+import { etatVu } from '@/lib/api/etat-vu'
 import { quantiteCultureApresModification } from '@/lib/cultures/quantite-plants'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 import { MESSAGE_JOUR_INEXISTANT, jourCivilInexistant } from '@/lib/validations/jour-reel'
@@ -930,10 +931,11 @@ export async function DELETE(
       )
     }
 
-    const resultat = await supprimerCulture(session!.user.id, cultureId)
+    // `vu` : ce que l'écran montrait de la culture et de ses récoltes quand la question s'est affichée.
+    const resultat = await supprimerCulture(session!.user.id, cultureId, { vu: etatVu(request) })
     if (!resultat.ok) {
       return NextResponse.json(
-        resultat.details ? { error: resultat.error, details: resultat.details } : { error: resultat.error },
+        { error: resultat.error, ...(resultat.details ? { details: resultat.details } : {}), ...(resultat.code ? { code: resultat.code } : {}) },
         { status: resultat.status }
       )
     }
