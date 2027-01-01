@@ -28,6 +28,9 @@ export const annulerReglementSchema = z.object({
   motif: z.string().trim().min(3).max(500),
   /** `erreur` : la saisie était fausse ; `rejet` : l'argent est venu puis reparti. */
   nature: z.enum(['erreur', 'rejet']).default('erreur'),
+  /** Référence et note que la fenêtre d'annulation montrait ; absentes (ancien écran), rien n'est comparé. */
+  referenceLue: z.string().nullable().optional(),
+  notesLue: z.string().nullable().optional(),
 })
 /**
  * Correction en place d'un règlement : référence et note seulement. Tout autre

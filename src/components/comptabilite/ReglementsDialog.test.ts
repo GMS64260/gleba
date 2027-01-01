@@ -212,3 +212,42 @@ describe('Versement interrompu', () => {
     expect(screen.getByRole('alert').textContent).not.toContain('enregistré')
   })
 })
+
+// Fiches du 2026-12-31 : la fenêtre d'annulation, restée ouverte, annulait un encaissement corrigé sur un autre
+// poste sans montrer sa nouvelle référence ; deux annulations contradictoires étaient annoncées réussies.
+describe('Annulation d’un versement', () => {
+  const demander = async (refus: object) => {
+    const corps: Array<Record<string, unknown>> = []
+    let lectures = 0
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') { corps.push(JSON.parse(String(init.body))); return Response.json(refus, { status: 409 }) }
+      lectures += 1
+      return suivi(5)
+    }))
+    render(ouvrir())
+    fireEvent.click(await screen.findByRole('button', { name: 'Annuler la saisie' }))
+    fireEvent.change(screen.getByLabelText('Motif'), { target: { value: 'Saisie en double' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer l’annulation' }))
+    await waitFor(() => expect(corps).toHaveLength(1))
+    return { corps, lectures: () => lectures }
+  }
+
+  it('dit la référence et la note montrées ; corrigé ailleurs, rien n’est annulé, la liste se relit et la fenêtre reste ouverte', async () => {
+    const message = 'Ce versement a été corrigé depuis l’ouverture de la fenêtre : référence « CHQ 2 », note « Reçu vérifié ». Rien n’a été annulé : vérifiez-le, puis confirmez de nouveau si l’annulation est toujours voulue.'
+    const { corps, lectures } = await demander({ error: message, code: 'FICHE_CHANGEE' })
+    expect(corps[0]).toEqual({ id: 'virement', motif: 'Saisie en double', nature: 'erreur', referenceLue: 'ACOMPTE', notesLue: null })
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    expect(lectures()).toBe(2)
+    expect(screen.getByRole('button', { name: 'Confirmer l’annulation' })).toBeTruthy()
+    expect((screen.getByLabelText('Motif') as HTMLTextAreaElement).value).toBe('Saisie en double')
+  })
+
+  it('déjà annulé autrement : le traitement enregistré est dit, et la fenêtre d’annulation se ferme', async () => {
+    const message = 'Ce versement est déjà annulé comme paiement rejeté, avec le motif « Chèque revenu impayé ». Votre demande (erreur de saisie) n’a pas été enregistrée : le premier choix est conservé.'
+    const { lectures } = await demander({ error: message, code: 'REGLEMENT_DEJA_ANNULE' })
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    expect(lectures()).toBe(2)
+    expect(screen.queryByRole('button', { name: 'Confirmer l’annulation' })).toBeNull()
+  })
+})
+

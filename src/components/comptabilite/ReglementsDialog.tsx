@@ -18,6 +18,8 @@ import { MODES_REGLEMENT } from '@/lib/validations/reglement'
 import { todayLocalISO } from '@/lib/format-utils'
 import type { TypeCibleReglement } from '@/lib/comptabilite/cle-reglement'
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { CODE_FICHE_CHANGEE } from '@/lib/api/etat-vu'
+import { CODE_REGLEMENT_DEJA_ANNULE } from '@/lib/comptabilite/annulation-reglement'
 interface LigneReglement {
   id: string
   montant: number
@@ -287,15 +289,28 @@ export function ReglementsDialog({
   const confirmerAnnulation = async () => {
     if (!annuler || charge || enCours || lectureSeule) return
     const memePiece = surLaPiece()
+    const ligneAnnulee = suivi?.reglements.find((x) => x.id === annuler)
     setEnCours(true)
     setRefus(null)
     try {
       const r = await fetch('/api/comptabilite/reglements', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: annuler, motif, nature: natureAnnulation }),
+        // La demande dit la référence et la note que cette fenêtre montre : corrigées sur un autre poste
+        // entre-temps (reçu vérifié), le versement n'est pas annulé sans les avoir vues.
+        body: JSON.stringify({ id: annuler, motif, nature: natureAnnulation, ...(ligneAnnulee ? { referenceLue: ligneAnnulee.reference ?? null, notesLue: ligneAnnulee.notes ?? null } : {}) }),
       })
       const d = await r.json()
+      if (!r.ok && memePiece() && (d.code === CODE_FICHE_CHANGEE || d.code === CODE_REGLEMENT_DEJA_ANNULE)) {
+        // Corrigé depuis l'ouverture : la liste relue montre la référence et la note du moment, la fenêtre
+        // d'annulation reste ouverte pour confirmer de nouveau. Déjà annulé autrement : elle se ferme, le
+        // traitement enregistré est dit, et la pièce se relit partout.
+        if (d.code === CODE_REGLEMENT_DEJA_ANNULE) { setAnnuler(null); setMotif('') }
+        await charger()
+        if (memePiece()) setRefus(d.error || 'Annulation impossible.')
+        if (d.code === CODE_REGLEMENT_DEJA_ANNULE) onChange?.()
+        return
+      }
       if (!r.ok) throw new Error(d.error || 'Annulation impossible.')
       try {
         if (memePiece()) {

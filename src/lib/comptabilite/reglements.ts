@@ -15,6 +15,7 @@ import {
 } from './cibles-reglement'
 import { nomDevise } from './devise-reglement'
 import { entierCentimes, ErreurReglement, lireMontant, soldeReglement } from './monnaie'
+import { controlerAnnulationDemandee, type DemandeAnnulation } from './annulation-reglement'
 
 type EntreeReglement = z.infer<typeof nouveauReglementSchema>
 export type LienBancaire = { operationId: string; partie: 'principal' | 'frais' }
@@ -273,22 +274,27 @@ export async function annulerReglement(
   motif: string,
   /** Une erreur de saisie ne compte à aucune date pour la TVA ; un paiement rejeté en sort au jour du rejet (revue du 2026-12-28). */
   nature: 'erreur' | 'rejet' = 'erreur',
+  /** Demande d'un écran : ce qu'il montrait du versement (`controlerAnnulationDemandee`). */
+  demande?: Pick<DemandeAnnulation, 'referenceLue' | 'notesLue'>,
 ) {
   await prisma.$transaction(async (db) => {
     await verrouillerReglements(db, userId)
-    await annulerReglementTx(db, userId, acteurId, id, motif, nature)
+    await annulerReglementTx(db, userId, acteurId, id, motif, nature, demande)
   })
   invalidateKpi(userId)
 }
 
 /** Annulation dans une transaction qui tient déjà le verrou des règlements. */
-export async function annulerReglementTx(db: DbReglement, userId: string, acteurId: string, id: string, motif: string, nature: 'erreur' | 'rejet' = 'erreur') {
+export async function annulerReglementTx(db: DbReglement, userId: string, acteurId: string, id: string, motif: string, nature: 'erreur' | 'rejet' = 'erreur', demande?: Pick<DemandeAnnulation, 'referenceLue' | 'notesLue'>) {
   const r = await db.reglement.findFirst({
     where: { id, userId },
     include: { dossier: { include: { cibles: true } } },
   })
   if (!r) throw new ErreurReglement('Règlement introuvable.', 404)
-  if (r.annuleLe) return
+  // Demande d'un écran : le versement relu sous le verrou doit être celui que la fenêtre montrait, et une
+  // annulation déjà enregistrée autrement n'est pas annoncée réussie. Un appel interne (prêt) garde la
+  // répétition silencieuse.
+  if (demande ? controlerAnnulationDemandee(r, { motif, nature, ...demande }) : r.annuleLe) return
   const candidats = r.dossier.cibles.sort(
     (a, b) => Number(b.type === 'Facture') - Number(a.type === 'Facture'),
   )

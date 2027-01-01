@@ -13,6 +13,7 @@ import { POST as avoirRoute } from '@/app/api/comptabilite/factures/route'
 import { GET as bilanRoute } from '@/app/api/comptabilite/bilan/route'
 import { GET as sourcesRoute } from '@/app/api/comptabilite/depenses/route'
 import { PATCH as corrigerVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { DELETE as annulerRoute } from '@/app/api/comptabilite/reglements/route'
 import { PATCH as corrigerConsommation, POST as creerConsommation } from '@/app/api/elevage/consommations-aliments/route'
 import { PATCH as modifierAbattage, POST as creerAbattage } from '@/app/api/elevage/abattages/route'
 import { PATCH as modifierRecolte } from '@/app/api/recoltes/[id]/route'
@@ -62,6 +63,34 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
     expect([avant.passif.avancesClients, avant.actif.creances, avant.passif.clientsARembourser]).toEqual([30, 0, 0])
     expect((await soldesFec(2025))['411000']).toBe(-30)
     expect([apres.passif.avancesClients, apres.actif.creances]).toEqual([0, 75.5])
+  })
+
+  // Fiches du 2026-12-31 : l'ancienne fenêtre annulait un encaissement corrigé entre-temps sur un autre poste ;
+  // deux annulations contradictoires du même versement étaient toutes deux annoncées réussies.
+  it('l’annulation vaut pour le versement que la fenêtre montrait, et la seconde, contradictoire, est refusée', async () => {
+    const userId = await creerFerme()
+    const d = await prisma.depenseManuelle.create({ data: { userId, date: jour('2026-12-01'), categorie: 'semences', description: 'Semences', montant: 100, montantHT: 100, montantTVA: 0, tauxTVA: 0, paye: false, comptable: true } })
+    const v = await regler(userId, 'DepenseManuelle', d.id, 100, '2026-12-02')
+    const annuler = (corps: object) => appeler(annulerRoute, 'comptabilite/reglements', 'DELETE', { id: v.id, ...corps })
+    // Sur un autre poste, la référence et la note sont corrigées.
+    await prisma.reglement.update({ where: { id: v.id }, data: { reference: 'CHQ 2', notes: 'Reçu vérifié' } })
+    await expect(annuler({ motif: 'Saisie en double', nature: 'erreur', referenceLue: null, notesLue: null }))
+      .rejects.toThrow(/corrigé depuis l’ouverture de la fenêtre : référence « CHQ 2 », note « Reçu vérifié »\. Rien n’a été annulé.*"code":"FICHE_CHANGEE"/)
+    expect((await prisma.reglement.findUniqueOrThrow({ where: { id: v.id } })).annuleLe).toBeNull()
+    expect((await prisma.depenseManuelle.findUniqueOrThrow({ where: { id: d.id } })).paye).toBe(true)
+    // Confirmée sur le versement relu, l'annulation passe ; redemandée à l'identique, elle reste silencieuse.
+    const vue = { referenceLue: 'CHQ 2', notesLue: 'Reçu vérifié' }
+    await annuler({ motif: 'Saisie en double', nature: 'erreur', ...vue })
+    await annuler({ motif: 'Saisie en double', nature: 'erreur', ...vue })
+    // Une autre décision sur le même versement : refusée, le premier choix reste.
+    await expect(annuler({ motif: 'Chèque revenu impayé', nature: 'rejet', ...vue }))
+      .rejects.toThrow(/déjà annulé comme erreur de saisie, avec le motif « Saisie en double »\. Votre demande \(paiement rejeté\) n’a pas été enregistrée.*"code":"REGLEMENT_DEJA_ANNULE"/)
+    expect(await prisma.reglement.findUniqueOrThrow({ where: { id: v.id } })).toMatchObject({ natureAnnulation: 'erreur', motifAnnulation: 'Saisie en double' })
+    // Un ancien écran, qui ne dit rien de ce qu'il montrait, annule comme avant.
+    const autre = await regler(userId, 'DepenseManuelle', d.id, 40, '2026-12-05')
+    await prisma.reglement.update({ where: { id: autre.id }, data: { reference: 'VIR 9' } })
+    await appeler(annulerRoute, 'comptabilite/reglements', 'DELETE', { id: autre.id, motif: 'Saisie en double' })
+    expect((await prisma.reglement.findUniqueOrThrow({ where: { id: autre.id } })).annuleLe).not.toBeNull()
   })
 
   it('C19 : un achat payé au-delà de son montant se voit au bilan, et ne se crée plus par annulation', async () => {
