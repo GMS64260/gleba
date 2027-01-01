@@ -13,6 +13,7 @@ import { aujourdhuiPiece } from '@/lib/facture-regles'
 import { jourPeremptionFr } from '@/lib/recolte/peremption'
 import type { UniteQuantite } from '@/lib/recolte/projection'
 import { formatQuantite } from '@/lib/recolte/quantites'
+import { estAuMillieme } from '@/lib/stocks/milliemes'
 import { recolteDeLigne } from './livraisons'
 import { estAHonorer, type ContenuPreparation } from './regles'
 import { ErreurCommande, chargerBesoins, lireAHonorer, retenuDe, verrouillerVersion, type CommandeVue } from './service'
@@ -169,6 +170,9 @@ async function verifierLots(tx: Prisma.TransactionClient, userId: string, id: st
     const demande = commande.suivi.find(memeUnite(lot))
     if (!demande) throw new ErreurCommande('Un des lots choisis ne correspond à aucun produit de cette commande.', 400)
     if (lot.unite !== 'kg' && lots.some((l) => l.recolteId === lotId && !Number.isInteger(l.quantite))) throw new ErreurCommande('Les pièces, les bottes et les tiges se comptent : indiquez un nombre entier', 400)
+    // 0,0004 kg, saisi pour 0,4, s'arrondissait à zéro : la caisse disparaissait et la commande restait
+    // « Prête » (fiche du 2026-12-31). Refusé ici, avant que la préparation précédente ne soit remplacée.
+    if (lot.unite === 'kg' && lots.some((l) => l.recolteId === lotId && !estAuMillieme(l.quantite))) throw new ErreurCommande(`« ${demande.produit} » : un poids se note au gramme près, soit trois chiffres après la virgule. Corrigez la quantité de la caisse.`, 400)
     if (lot.jusquAu && lot.jusquAu < commande.dateLivraison) {
       throw new ErreurCommande(`Un lot de « ${demande.produit} » se vend jusqu’au ${jourPeremptionFr(lot.jusquAu)}, avant cette livraison. Choisissez-en un autre.`, 409)
     }

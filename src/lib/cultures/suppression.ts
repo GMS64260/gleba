@@ -21,6 +21,7 @@
  * l'assistant (zone privée, `delete_culture`).
  */
 
+import { commandeQuiAttend, messageLotReserve } from '@/lib/commandes/lot-reserve'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { invalidateKpi } from '@/lib/kpi'
@@ -229,6 +230,9 @@ export async function supprimerCulture(
     if (options.siSansRecolte && recoltes.length > 0) {
       return { ok: false, status: 409, error: `La culture #${cultureId} (${culture.especeId}) porte déjà ${pluriel(recoltes.length, 'récolte', 'récoltes')} : elle est conservée.` }
     }
+    // Une pesée mise de côté pour une commande partirait avec la culture, et la commande resterait prête sans son lot.
+    const attendue = await commandeQuiAttend(tx, userId, recoltes.map((r) => r.id))
+    if (attendue) return { ok: false, status: 409, error: messageLotReserve('Une pesée de cette culture', attendue.clientNom) }
     if (recoltes.length > 0) {
       await tx.venteManuelle.deleteMany({
         where: { userId, sourceType: 'recolte', sourceId: { in: recoltes.map((r) => r.id) }, auto: true },

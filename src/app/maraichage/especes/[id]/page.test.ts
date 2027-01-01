@@ -114,6 +114,34 @@ describe("Fiche espèce : une fiche partagée se consulte, une fiche personnelle
     expect(ecritures[0].corps).toMatchObject({ nom: "Marocaine Nanah", versionLue: 1 })
   })
 
+  // Fiches du 2026-12-31 : corriger un texte renvoyait le stock tel qu'ouvert, écrasait un comptage plus récent et redatait l'inventaire.
+  it("variété personnelle : corriger son nom n'envoie pas son stock", async () => {
+    varietes = [variete({ userStockGraines: 20, userStockNbGraines: null, userStockPlants: 4 })]
+    window.history.replaceState(null, "", "/maraichage/especes/menthe-perso?tab=varietes")
+    render(React.createElement(EditEspecePage))
+    await screen.findByText("Marocaine")
+    fireEvent.click(screen.getByTitle("Modifier"))
+    const nom = (await screen.findByLabelText("Nom de la variété *")) as HTMLInputElement
+    fireEvent.change(nom, { target: { value: "Marocaine Nanah" } })
+    fireEvent.submit(nom.closest("form")!)
+    await waitFor(() => expect(ecritures).toHaveLength(1))
+    expect(ecritures[0].corps).toMatchObject({ nom: "Marocaine Nanah", versionLue: 1 })
+    for (const champ of ["stockGraines", "stockNbGraines", "stockPlants"]) expect(ecritures[0].corps).not.toHaveProperty(champ)
+  })
+
+  it("variété du catalogue : sans stock changé, rien n'est envoyé et le comptage en base garde sa date", async () => {
+    varietes = [variete({ userId: null, userStockGraines: 5, userStockNbGraines: null, userStockPlants: null })]
+    window.history.replaceState(null, "", "/maraichage/especes/menthe-perso?tab=varietes")
+    render(React.createElement(EditEspecePage))
+    await screen.findByText("Marocaine")
+    fireEvent.click(screen.getByTitle(/Modifier|Mon stock/))
+    // Une variété du catalogue n'ouvre que son stock : le formulaire s'enregistre tel qu'il s'est ouvert.
+    const fenetre = await screen.findByRole("dialog")
+    fireEvent.submit(fenetre.querySelector("form")!)
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(ecritures).toEqual([])
+  })
+
   // FB-X7RLIX : le corps rejoué dans la validation est celui que l'écran envoie.
   const unitePrix = () => screen.getByRole("combobox", { name: "Unité du prix" })
   async function choisirUnite(nom: string) {

@@ -4,6 +4,7 @@
  */
 
 import { chargerOccupantsPlanches, chargerRealisesParCulture, dateDuReste, resteARecolter, surfacePrevisionCulture, type OccupantPlanche } from '@/lib/recolte/prevision-culture'
+import { vueProposition } from '@/lib/rotation/vue-proposition'
 import prisma from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
 import { differenceInCalendarISOWeeks, getISOWeek, getISOWeekYear, getISOWeeksInYear } from 'date-fns'
@@ -1835,8 +1836,20 @@ async function chargerVoisinesAutresSaisons(userId: string, annee: number): Prom
   })
 }
 
-/** Lignes d'un lot de création, telles que l'écran « Créer les cultures » les envoie. */
-type LigneLot = { plancheId: string; plancheRef?: string | null; itpId: string; annee: number; varieteId?: string }
+/** Les propositions du moment pour les années des lignes qui portent une `vue` ; `null` si aucune n'en porte. */
+async function vuesDesPropositionsActuelles(userId: string, lignes: readonly LigneLot[]): Promise<Set<string> | null> {
+  const annees = [...new Set(lignes.filter((l) => l.vue !== undefined).map((l) => l.annee))]
+  if (!annees.length) return null
+  const vues = new Set<string>()
+  for (const annee of annees) {
+    const { cultures, etapesNonSuivies } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { includeAllCultures: true })
+    for (const l of [...cultures.filter((c) => !c.existante), ...etapesNonSuivies]) vues.add(vueProposition(l))
+  }
+  return vues
+}
+
+/** Lignes d'un lot de création, telles que l'écran « Créer les cultures » les envoie ; `vue` : la proposition affichée. */
+type LigneLot = { plancheId: string; plancheRef?: string | null; itpId: string; annee: number; varieteId?: string; vue?: string }
 
 type ResultatLot = {
   created: number
@@ -1868,7 +1881,9 @@ export async function creerCulturesBatch(userId: string, cultures: LigneLot[]): 
   return prisma.$transaction(
     async (tx) => {
       await verrouillerOccupationExploitation(tx, userId)
-      return creerCulturesDuLot(tx, userId, userZone, cultures)
+      // Relues avant toute création : deux itinéraires d'une même étape ne se périment pas l'un l'autre.
+      const propositions = await vuesDesPropositionsActuelles(userId, cultures)
+      return creerCulturesDuLot(tx, userId, userZone, cultures, propositions)
     },
     { timeout: DELAI_LOT_MS, maxWait: DELAI_LOT_MS }
   )
@@ -1878,7 +1893,9 @@ async function creerCulturesDuLot(
   tx: Prisma.TransactionClient,
   userId: string,
   userZone: Awaited<ReturnType<typeof zoneEffectiveUser>>,
-  cultures: LigneLot[]
+  cultures: LigneLot[],
+  /** Propositions du moment (`vuesDesPropositionsActuelles`) ; `null` : aucune ligne ne dit ce que l'écran montrait. */
+  propositions: Set<string> | null = null
 ): Promise<ResultatLot> {
   const results: { id: number; plancheId: string; especeId: string }[] = []
   // Quatre motifs faisaient jusqu'ici disparaître une ligne en silence : la
@@ -1945,6 +1962,16 @@ async function creerCulturesDuLot(
   const varieteRepliParEspece = new Map<string, string>()
 
   for (const culture of cultures) {
+    // La proposition cochée n'est plus celle du plan : rien n'est créé pour elle, la liste relue montre la nouvelle.
+    // Une culture hors plan reste possible, volontairement, par « Nouvelle culture ».
+    if (culture.vue !== undefined && propositions && !propositions.has(culture.vue)) {
+      ignorees.push({
+        plancheId: culture.plancheId,
+        itpId: culture.itpId,
+        motif: "le plan de rotation de cette planche a changé depuis l’affichage : cette proposition n’est plus la sienne",
+      })
+      continue
+    }
     const itp = itpMap.get(culture.itpId)
     if (!itp) {
       ignorees.push({

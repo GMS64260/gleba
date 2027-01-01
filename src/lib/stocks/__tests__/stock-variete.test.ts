@@ -131,6 +131,30 @@ describe('enregistrerStockVariete', () => {
     expect(data.dateStock).toBeInstanceOf(Date)
   })
 
+  // Fiches du 2026-12-31 : une correction de texte renvoyait les mêmes quantités, et redatait l'inventaire.
+  it("des quantités inchangées, sans date, ne sont pas un comptage : rien n'est écrit, la date reste", async () => {
+    const ligne = { stockGraines: 5, stockNbGraines: null, stockPlants: 12, dateStock: new Date('2026-09-01') }
+    const { db, update } = fauxDb(ligne)
+    await expect(enregistrerStockVariete(db, 'u1', 'v', { stockGraines: 5, stockNbGraines: null, stockPlants: 12 })).resolves.toBe(ligne)
+    await expect(enregistrerStockVariete(db, 'u1', 'v', { stockGraines: 5 })).resolves.toBe(ligne)
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it("recompté à quantité égale avec sa date (Stocks), l'inventaire est bien redaté", async () => {
+    const date = new Date('2026-12-31T10:00:00Z')
+    const { db, update } = fauxDb({ stockGraines: 5, stockNbGraines: null, stockPlants: null, dateStock: new Date('2026-09-01') })
+    await enregistrerStockVariete(db, 'u1', 'v', { stockGraines: 5, dateStock: date })
+    expect(update.mock.calls[0][0].data).toEqual({ stockGraines: 5, dateStock: date })
+  })
+
+  it("une quantité qui change, même sans date, reste un comptage daté d'aujourd'hui", async () => {
+    const { db, update } = fauxDb({ stockGraines: 20, stockNbGraines: null, stockPlants: null, dateStock: new Date('2026-09-01') })
+    await enregistrerStockVariete(db, 'u1', 'v', { stockGraines: 5 })
+    const { data } = update.mock.calls[0][0]
+    expect(data).toMatchObject({ stockGraines: 5 })
+    expect((data.dateStock as Date).getTime()).toBeGreaterThan(new Date('2026-09-01').getTime())
+  })
+
   it("une date seule corrige la date d'une ligne existante", async () => {
     const date = new Date('2026-09-01')
     const { db, update } = fauxDb({ stockGraines: 80, stockPlants: null, dateStock: new Date() })

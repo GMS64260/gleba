@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/irrigation-cache', () => ({ irrigationCache: { invalidateUser: vi.fn() } }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: mocks.invalidateKpi }))
+// Aucune commande n'attend ces lots : le contrôle des pesées mises de côté a ses propres tests.
+vi.mock('@/lib/commandes/lot-reserve', async (original) => ({ ...(await original<typeof import('@/lib/commandes/lot-reserve')>()), commandeQuiAttend: vi.fn(async () => null) }))
 // Contrôles et suppression se font dans la transaction, sous le verrou commun
 // des ventes (revue Codex MAR-05) : le client transactionnel porte tout.
 vi.mock('@/lib/prisma', () => {

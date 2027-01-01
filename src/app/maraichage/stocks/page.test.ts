@@ -159,6 +159,31 @@ describe("Stocks du maraîchage", () => {
     expect(screen.queryByRole("button", { name: /Jamais comptée.*seuil/ })).toBeNull()
   })
 
+  // Fiche du 2026-12-31 : recompter les mêmes 10 g ne partait pas, et l'inventaire gardait sa vieille date.
+  it("des semences recomptées à quantité égale partent quand même : c'est ce qui redate l'inventaire", async () => {
+    m.onglet = "graines"
+    graines = [variete("v1", "Nantaise 2", { stockGraines: 10, stockMinNbGraines: 30, stockNbGraines: 35 })]
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: /Nantaise 2.*grammes/ }))
+    const champ = screen.getByRole("textbox", { name: /Nantaise 2.*grammes/ })
+    // « 10,0 » pour 10 g affichés : une frappe a eu lieu, sans écart de quantité.
+    fireEvent.change(champ, { target: { value: "10,0" } })
+    fireEvent.blur(champ)
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, i]) => i?.method === "PATCH" && String(i.body) === JSON.stringify({ type: "graines", id: "v1", stock: 10 }))).toBe(true))
+  })
+
+  it("un seuil d'alerte retapé à l'identique ne part pas : ce n'est pas un comptage", async () => {
+    m.onglet = "graines"
+    graines = [variete("v1", "Nantaise 2", { stockNbGraines: 35, stockMinNbGraines: 30 })]
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: /Nantaise 2.*seuil d’alerte en graines/ }))
+    const champ = screen.getByRole("textbox", { name: /Nantaise 2.*seuil d’alerte en graines/ })
+    fireEvent.change(champ, { target: { value: "30,0" } })
+    fireEvent.blur(champ)
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: /seuil d’alerte en graines/ })).toBeNull())
+    expect(fetchMock.mock.calls.filter(([, i]) => i?.method === "PATCH")).toEqual([])
+  })
+
   it.each([
     [29, 30, "Stock bas"],
     [0, 30, "Épuisé"],

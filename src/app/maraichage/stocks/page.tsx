@@ -923,6 +923,8 @@ function StocksPageContent() {
                           <StockInput
                             quoi={`${nomVariete(v)}, stock en grammes`}
                             value={v.stockGraines}
+                            // Recompté à quantité égale, le stock de semences se redate aussi : c'est le seul geste qui le fait (fiche du 2026-12-31).
+                            comptage
                             attente={attentes[`graines:${v.id}`]}
                             onSave={(val) => void enregistrer({ type: "graines", id: v.id, libelle: nomVariete(v), unite: () => "g", efface: "stock en grammes effacé", confirmee: v.stockGraines }, val)}
                             unit="g"
@@ -932,6 +934,7 @@ function StocksPageContent() {
                           <StockInput
                             quoi={`${nomVariete(v)}, nombre de graines`}
                             value={v.stockNbGraines}
+                            comptage
                             attente={attentes[`nbGraines:${v.id}`]}
                             onSave={(val) => void enregistrer({ type: "nbGraines", id: v.id, libelle: nomVariete(v), unite: accorderGraines, efface: "nombre de graines effacé", confirmee: v.stockNbGraines }, val)}
                             isInteger
@@ -1018,6 +1021,7 @@ function StocksPageContent() {
                           <StockInput
                             quoi={`${nomVariete(v)}, nombre de plants`}
                             value={v.stockPlants}
+                            comptage
                             attente={attentes[`plants:${v.id}`]}
                             onSave={(val) => void enregistrer({ type: "plants", id: v.id, libelle: nomVariete(v), unite: accorderPlants, efface: "nombre de plants effacé", confirmee: v.stockPlants }, val)}
                             isInteger

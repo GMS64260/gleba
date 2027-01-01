@@ -45,6 +45,8 @@ interface CulturePrevue {
   semaineRecolte: number | null
   surface: number
   existante: boolean
+  /** Ce que la proposition montre, servi par la lecture et rendu tel quel à la création. */
+  vue?: string
 }
 
 /** QA cmv2r2rl8 — étape de rotation prévue que la planche ne suit pas. */
@@ -66,6 +68,7 @@ interface EtapeNonSuivie {
   especesPresentes: string[]
   etapeEntamee?: boolean
   itineraireIndisponible?: boolean
+  vue?: string
 }
 
 const AUCUNE_CULTURE: CulturePrevue[] = []
@@ -152,6 +155,8 @@ function CreerCulturesContent() {
         plancheRef: c.plancheRef ?? undefined,
         itpId: c.itpId!,
         annee: c.annee,
+        // La proposition telle qu'elle est affichée : changée depuis sur un autre poste, elle n'est pas créée.
+        ...(c.vue ? { vue: c.vue } : {}),
       }))
 
       const response = await fetch("/api/planification/creer-cultures", {
