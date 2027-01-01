@@ -22,6 +22,8 @@ export class ErreurStockMisDeCote extends ErreurCommerciale {
   constructor(message: string) { super(message, 422) }
 }
 
+const SELECT_LOT_GARDE = { id: true, unite: true, quantite: true, stockDisponibleCommercial: true, date: true, datePeremption: true, especeId: true, espece: { select: { nom: true } } } as const
+
 /** Ce que les commandes à honorer gardent de chaque lot ; `sauf` : celle qu'on sert. */
 async function lireGardes(db: Prisma.TransactionClient, userId: string, ids: readonly number[], sauf?: string | null) {
   if (!ids.length) return []
@@ -29,7 +31,7 @@ async function lireGardes(db: Prisma.TransactionClient, userId: string, ids: rea
   if (!commandes.length) return []
   const lots = await db.recolte.findMany({
     where: { userId, id: { in: commandes.flatMap((c) => c.retenus.map((r) => r.id)).filter((id) => ids.includes(id)) } },
-    select: { id: true, unite: true, quantite: true, stockDisponibleCommercial: true, date: true, datePeremption: true, especeId: true, espece: { select: { nom: true } } },
+    select: SELECT_LOT_GARDE,
   })
   return lots.flatMap((l) => {
     const lot = { id: l.id, jusquAu: l.datePeremption ? dateIsoFacture(l.datePeremption) : null, recolteLe: dateIsoFacture(l.date) }
@@ -100,4 +102,46 @@ export async function controlerMisDeCote(
   const pris = await lotsEntames(tx, userId, lignes, sauf)
   if (!pris.length) return
   throw new ErreurStockMisDeCote(`${pris.map((l) => `Dans ce lot de « ${l.nom} », vous avez mis de côté ${enTexte(l.gardes, l.unite)}. Cette sortie en prend une partie : il resterait ${formatQuantite(Math.max(0, Math.round((l.reste - l.sortie) * 1000) / 1000), l.unite)}.`).join(' ')} Prévoyez ensuite un autre lot pour ${pris.length > 1 || pris[0].gardes.length > 1 ? 'ces commandes' : 'cette commande'}.`)
+}
+
+/** Lot tel que sa fiche corrigée le laisse ; un champ absent ne change pas. */
+export type LotCorrige = { id: number; quantite?: number; date?: Date; datePeremption?: Date | null }
+
+/**
+ * Correction d'une pesée dont une part attend une commande : poids ramené sous ce qui est mis de côté, récolte
+ * redatée après la livraison, péremption ramenée avant elle. Rend la question à confirmer et les commandes à
+ * refaire ; `null` quand ce qui est gardé reste servi. À lire avant d'écrire la correction, sans rien écrire.
+ *
+ * Fiche du 2027-01-01 : 10 kg pesés, 6 kg en caisse pour une commande prête, corrigés à 5 kg. La correction
+ * passait, la commande restait « Prête » avec 6 kg sur un lot de 5. Ramener le lot à 6 kg, exactement ce qui
+ * est gardé, ne demande rien ; une fiche déjà trop juste reste corrigeable sur ses autres champs.
+ */
+export async function correctionDeLotsGardes(tx: Prisma.TransactionClient, userId: string, lots: readonly LotCorrige[]): Promise<{ question: string; caisses: CaissesARefaire } | null> {
+  const ids = lots.map((l) => l.id)
+  const commandes = (await lireAHonorer(userId, aujourdhuiPiece(new Date()), tx)).filter((c) => c.retenus.some((r) => ids.includes(r.id)))
+  if (!commandes.length) return null
+  const atteintes: Garde[] = [], phrases: string[] = []
+  for (const lot of await tx.recolte.findMany({ where: { userId, id: { in: ids } }, select: SELECT_LOT_GARDE })) {
+    const corrige = lots.find((l) => l.id === lot.id)!
+    const peremption = corrige.datePeremption === undefined ? lot.datePeremption : corrige.datePeremption
+    const vu = (date: Date, jusquAu: Date | null) => ({ id: lot.id, jusquAu: jusquAu ? dateIsoFacture(jusquAu) : null, recolteLe: dateIsoFacture(date) })
+    const avant = vu(lot.date, lot.datePeremption), apres = vu(corrige.date ?? lot.date, peremption)
+    const gardes = commandes
+      .map((c) => ({ commandeId: c.id, clientNom: c.clientNom, quantite: retenuDe(c, avant), encore: retenuDe(c, apres) }))
+      .filter((g) => g.quantite > 0)
+    const unite = uniteConnue(lot.unite), nom = lot.espece.nom || lot.especeId
+    const baisse = corrige.quantite === undefined ? 0 : lot.quantite - corrige.quantite
+    const reste = (lot.stockDisponibleCommercial ?? lot.quantite) - baisse
+    const perdues = gardes.filter((g) => g.encore < g.quantite - 1e-6)
+    const servies = gardes.filter((g) => !perdues.includes(g))
+    if (perdues.length) phrases.push(`Dans ce lot de « ${nom} », vous avez mis de côté ${enTexte(perdues, unite)}. Avec ces dates, il ne pourra plus servir ${perdues.length > 1 ? 'ces livraisons' : 'cette livraison'}.`)
+    if (baisse > 0 && servies.reduce((n, g) => n + g.encore, 0) > reste + 1e-6) {
+      phrases.push(`Dans ce lot de « ${nom} », vous avez mis de côté ${enTexte(servies, unite)}. Après cette correction, il n’y resterait que ${formatQuantite(Math.max(0, Math.round(reste * 1000) / 1000), unite)}.`)
+      atteintes.push(...servies)
+    }
+    atteintes.push(...perdues)
+  }
+  if (!phrases.length) return null
+  const caisses = { ids: [...new Set(atteintes.map((g) => g.commandeId))], clients: [...new Set(atteintes.map((g) => g.clientNom))] }
+  return { caisses, question: `${phrases.join(' ')} ${caisses.ids.length > 1 ? 'Ces commandes seront à préparer de nouveau.' : 'Cette commande sera à préparer de nouveau.'}` }
 }

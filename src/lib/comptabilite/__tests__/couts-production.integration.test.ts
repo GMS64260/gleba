@@ -158,6 +158,39 @@ describe.skipIf(!active)('coûts de production', () => {
       expect(Object.fromEntries(couts.parCulture.map((c) => [c.cultureId === enTerre.id ? '30 m²' : '10 m²', c.coutSemences]))).toEqual({ '30 m²': 30, '10 m²': 10 })
     })
 
+    // Fiche du 2027-01-01 : le travail et le produit notés sur un artichaut planté l'an dernier restaient au
+    // maraîchage sans culture ; une pesée faisait apparaître la culture et ses frais, la retirer les effaçait.
+    it('une vivace plantée avant porte ses frais dès que le travail est fait, pesée ou non', async () => {
+      const f = await ferme()
+      const artichaut = await f.espece({ nom: 'Artichaut fictif', vivace: true })
+      const planche = await f.planche(10)
+      const vivace = await f.culture(artichaut.id, { plancheId: planche.id, annee: 2025, datePlantation: jour('2025-04-10') })
+      await f.intervention({ cultureId: vivace.id, type: 'fertilisation', dureeMinutes: 15, coutMainOeuvre: 4.25, intrantCout: '3.25' })
+      const frais = async () => {
+        const c = await f.lire(), ligne = c.parCulture.find((x) => x.cultureId === vivace.id)
+        return { travail: ligne?.coutMainOeuvre, intrants: ligne?.coutIntrants, total: ligne?.coutTotal, espece: c.parEspece.map((e) => [e.especeNom, e.coutTotal]), ferme: c.totaux.coutTotal, kilos: ligne?.production }
+      }
+      const sansPesee = { travail: 4.25, intrants: 3.25, total: 7.5, espece: [['Artichaut fictif', 7.5]], ferme: 7.5, kilos: 0 }
+      expect(await frais()).toEqual(sansPesee)
+      const pesee = await prisma.recolte.create({ data: { userId: f.userId, especeId: artichaut.id, cultureId: vivace.id, date: jour('2026-06-20'), quantite: 1.5 } })
+      expect(await frais()).toEqual({ ...sansPesee, kilos: 1.5 })
+      await prisma.recolte.delete({ where: { id: pesee.id } })
+      expect(await frais()).toEqual(sansPesee)
+    })
+
+    it('le travail de sa planche lui revient aussi sans pesée, pas celui d’une planche préparée pour l’an prochain', async () => {
+      const f = await ferme()
+      const artichaut = await f.espece({ nom: 'Artichaut fictif', vivace: true })
+      const [planche, nue] = [await f.planche(10), await f.planche(10)]
+      const vivace = await f.culture(artichaut.id, { plancheId: planche.id, annee: 2025, datePlantation: jour('2025-04-10') })
+      await f.culture(artichaut.id, { plancheId: nue.id, annee: 2027, datePlantation: jour('2027-03-01') })
+      await f.intervention({ plancheId: planche.id, coutMainOeuvre: 20 })
+      await f.intervention({ plancheId: nue.id, coutMainOeuvre: 30 })
+      const c = await f.lire()
+      expect(c.parCulture.map((x) => [x.cultureId, x.coutTotal])).toEqual([[vivace.id, 20]])
+      expect(c.totaux.coutTotal).toBe(50)
+    })
+
     it('une culture de l’an dernier, vendue cette année, ne prend rien des coûts de sa planche', async () => {
       const f = await ferme()
       const tomate = await f.espece()

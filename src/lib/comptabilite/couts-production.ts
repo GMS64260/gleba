@@ -36,7 +36,7 @@ import { chargerCoutsSemis } from '@/lib/semences/couts-semis-cultures'
 import { arrondiEuros, lignesAuCentime } from './arrondi'
 import { repartirAuProrata } from './categorie-fec'
 import { bucketModuleCompta, MODULES_COMPTA, type ModuleCompta } from './modules'
-import { culturesDuJour } from './occupation-du-jour'
+import { culturesDuJour, culturesEnPlace } from './occupation-du-jour'
 import { compteAchat } from './plan-comptable-agricole'
 import { POSTES_COUT, type CoutsParPoste } from './postes-couts'
 import { lignesParAtelier, type BaseRepartition } from './repartition-charges'
@@ -207,11 +207,26 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // ============================================================
   // 1. POTAGER : Cultures + Récoltes + Interventions + Fertilisations
   // ============================================================
+  // Travaux de l'exercice, lus avant les cultures : une vivace plantée les années d'avant n'était là que pesée
+  // cette année. Ses 15 minutes et ses 7,50 € restaient au maraîchage sans culture, apparaissaient avec une
+  // pesée et repartaient avec elle (fiche du 2027-01-01). Un travail nomme sa culture, ou revient à celles en
+  // place ce jour-là sur sa planche ; seuls le rendement et le coût par kilo attendent la pesée.
+  const travaux = await prisma.intervention.findMany({ where: { userId, fait: true, date: dateRange } })
+  const fertilisations = await prisma.fertilisation.findMany({
+    where: { userId, date: dateRange },
+    include: { fertilisant: { select: selectPrixFertilisant(userId) } },
+  })
+  const surPlanche = [...travaux.filter((i) => !i.cultureId), ...fertilisations].flatMap((t) => (t.plancheId ? [{ plancheId: t.plancheId, date: t.date }] : []))
+  const occupantsTravailles = await chargerOccupantsPlanches(prisma, userId, surPlanche.map((t) => t.plancheId))
+  const enPlaceTravaillees = new Set(surPlanche.flatMap((t) => culturesEnPlace(occupantsTravailles.get(t.plancheId) ?? [], t.date)))
+  const travaillees = new Set([...enPlaceTravaillees, ...travaux.flatMap((i) => i.cultureId ?? [])])
+
   const cultures = await prisma.culture.findMany({
     where: {
       userId,
       OR: [
         ...(ventesParCulture.size ? [{ id: { in: [...ventesParCulture.keys()] } }] : []),
+        ...(travaillees.size ? [{ id: { in: [...travaillees] } }] : []),
         { annee: year },
         { recoltes: { some: { date: dateRange } } },
         { dateSemis: dateRange },
@@ -247,12 +262,6 @@ export async function computeCoutsProduction(userId: string, year: number) {
     userId,
     [...new Set(cultures.map(c => c.especeId).filter(Boolean))],
   )
-
-  // Fertilisations sur les planches
-  const fertilisations = await prisma.fertilisation.findMany({
-    where: { userId, date: dateRange },
-    include: { fertilisant: { select: selectPrixFertilisant(userId) } },
-  })
 
   // Toutes les charges de l'exercice, lues une fois : chacune tombe dans un seul
   // poste, celui de son atelier, sinon les frais généraux. Une opération du
@@ -314,7 +323,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
 
   // Interventions par culture, par planche partagée, ou sans culture cette année
   // Une culture finie, présente ici pour son seul reliquat vendu, n'a rien reçu de sa planche cette année.
-  const surPiedDansLAnnee = (c: (typeof cultures)[number]) => c.annee === year || c.recoltes.length > 0
+  const surPiedDansLAnnee = (c: (typeof cultures)[number]) => c.annee === year || c.recoltes.length > 0 || enPlaceTravaillees.has(c.id)
     || [c.dateSemis, c.datePlantation].some((d) => d !== null && d >= startOfYear && d <= finAnnee)
   const culturesParPlanche = new Map<string, number[]>()
   for (const c of cultures) if (c.plancheId && surPiedDansLAnnee(c)) culturesParPlanche.set(c.plancheId, [...(culturesParPlanche.get(c.plancheId) ?? []), c.id])
@@ -324,7 +333,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
     const deLAnnee = culturesParPlanche.get(plancheId) ?? [], visees = culturesDuJour(occupants.get(plancheId) ?? [], date)
     return visees.length === 0 ? deLAnnee : deLAnnee.filter((id) => visees.includes(id))
   }
-  const interventions = (await prisma.intervention.findMany({ where: { userId, fait: true, date: dateRange } }))
+  const interventions = travaux
     .map((i) => ({ ...i, auVerger: i.arbreId != null || interventionsAuVerger.has(i.id) }))
   const idsCultures = new Set(cultures.map((c) => c.id))
   const intByCulture = new Map<number, typeof interventions>()

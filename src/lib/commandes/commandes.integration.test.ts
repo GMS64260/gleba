@@ -23,7 +23,7 @@ import { GET as feuille } from '@/app/api/planification/commandes/preparation/ro
 import { PUT as preparer } from '@/app/api/planification/commandes/[id]/preparation/route'
 import { POST as annulerRecolte } from '@/app/api/cultures/[id]/annuler-recolte/route'
 import { supprimerCulture } from '@/lib/cultures/suppression'
-import { DELETE as supprimerRecolte, PATCH as corrigerRecolte } from '@/app/api/recoltes/[id]/route'
+import { DELETE as supprimerRecolte, PATCH as corrigerRecolte, PUT as rectifierRecolte } from '@/app/api/recoltes/[id]/route'
 import { facturerDocuments } from '@/lib/commercial/service'
 import { POST as actionFacture } from '@/app/api/comptabilite/factures/[id]/stock/route'
 import { GET as stockAChoisir } from '@/app/api/comptabilite/documents/stock/route'
@@ -502,6 +502,71 @@ describe.skipIf(!active)('commandes des clients', () => {
     expect(f.produits).toMatchObject([{ enStock: 0, aCueillir: 5 }])
     ;[c] = f.commandes
     expect(await mettreDeCote(id, [], { preparation: 'prete', versionLue: c.version })).toMatchObject({ status: 200 })
+  })
+
+  // Fiche du 2027-01-01 : 10 kg pesés, 6 kg en caisse pour une commande prête, la pesée corrigée à 5 kg. La
+  // correction passait, et la commande restait « Prête » avec 6 kg sur un lot de 5.
+  describe('pesée corrigée sous ce qui est mis de côté', () => {
+    const fiche = async (recolteId: number, corps: object) => {
+      const r = await rectifierRecolte(new NextRequest('http://localhost/api/recoltes/1', { method: 'PUT', body: JSON.stringify(corps) }), { params: Promise.resolve({ id: String(recolteId) }) })
+      return { status: r.status, ...(await r.json()) as { code?: string; error?: string; quantite?: number; caissesARefaire?: string[] } }
+    }
+    const etat = async (id: string) => { const c = await prisma.commandeClient.findUniqueOrThrow({ where: { id } }); return [c.preparation, c.version] as const }
+    const poids = async (id: number) => (await prisma.recolte.findUniqueOrThrow({ where: { id } })).quantite
+    /** Commande prête de `quantite` kg sur ce lot, à livrer ce jour-là. */
+    const prete = async (lot: number, quantite: number, jour = 0) => {
+      const id = await confirmee({ dateLivraison: jourDans(jour), lignes: [{ especeId, produit: '', quantite, unite: 'kg' }] })
+      const vue = (await preparation(`?jour=${jourDans(jour)}`)).commandes.find((c) => c.id === id)!
+      expect(await mettreDeCote(id, [{ recolteId: lot, quantite }], { preparation: 'prete', versionLue: vue.version })).toMatchObject({ status: 200 })
+      return id
+    }
+
+    it('à 5 kg : une question, rien d’écrit ; décidée, la commande repasse à préparer ; à 6 kg, aucune question', async () => {
+      const lot = await lotDe(10, { cultureId: await culturePassee() })
+      const id = await prete(lot.id, 6), avant = await etat(id)
+      const question = await fiche(lot.id, { quantite: 5 })
+      expect(question).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE' })
+      expect(question.error).toMatch(/mis de côté 6 kg pour Restaurant fictif\. Après cette correction, il n’y resterait que 5 kg\. Cette commande sera à préparer de nouveau\.$/)
+      expect([await poids(lot.id), await etat(id)]).toEqual([10, avant])
+      // Exactement ce qui est gardé : la caisse est servie.
+      expect(await fiche(lot.id, { quantite: 6 })).toMatchObject({ status: 200, quantite: 6 })
+      expect((await etat(id))[0]).toBe('prete')
+      expect(await fiche(lot.id, { quantite: 5, confirmerMisDeCote: true })).toMatchObject({ status: 200, quantite: 5, caissesARefaire: ['Restaurant fictif'] })
+      expect((await etat(id))[0]).toBe('a_preparer')
+      // Déjà trop juste, la fiche reste corrigeable sur ses autres champs, et vers le haut.
+      expect((await fiche(lot.id, { quantite: 5, notes: 'Repesé au quai' })).status).toBe(200)
+      expect((await fiche(lot.id, { quantite: 10 })).status).toBe(200)
+    })
+
+    it('additionne toutes les commandes du lot, et les nomme', async () => {
+      const lot = await lotDe(10, { cultureId: await culturePassee() })
+      await prete(lot.id, 4)
+      await prete(lot.id, 3, 1)
+      expect((await fiche(lot.id, { quantite: 7 })).status).toBe(200)
+      const question = await fiche(lot.id, { quantite: 6.5 })
+      expect(question).toMatchObject({ status: 422, error: expect.stringContaining('4 kg pour Restaurant fictif, 3 kg pour Restaurant fictif') })
+      expect(question.error).toMatch(/Ces commandes seront à préparer de nouveau\.$/)
+    })
+
+    it('confirmée mais refusée pour une autre raison, la correction ne touche pas à la commande', async () => {
+      const lot = await lotDe(10, { cultureId: await culturePassee() })
+      const id = await prete(lot.id, 6), avant = await etat(id)
+      expect((await fiche(lot.id, { quantite: 5, date: `${jourDans(-120)}T12:00:00.000Z`, confirmerMisDeCote: true })).status).toBe(400)
+      expect([await poids(lot.id), await etat(id)]).toEqual([10, avant])
+    })
+
+    it('une péremption ramenée avant la livraison se demande aussi ; une autre espèce se refuse', async () => {
+      const lot = await lotDe(10, { cultureId: await culturePassee() })
+      const id = await prete(lot.id, 6, 2)
+      const question = await fiche(lot.id, { datePeremption: `${jourDans(1)}T00:00:00.000Z` })
+      expect(question).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('Avec ces dates, il ne pourra plus servir cette livraison.') })
+      expect((await etat(id))[0]).toBe('prete')
+      const autre = await prisma.espece.create({ data: { id: `Radis-${userId}`, nom: 'Radis', userId } })
+      const planche = await prisma.planche.create({ data: { userId, nom: 'P10', largeur: 1, longueur: 4 } })
+      const semis = new Date(`${jourDans(-90)}T12:00:00Z`)
+      const cultureId = (await prisma.culture.create({ data: { userId, especeId: autre.id, plancheId: planche.id, annee: semis.getUTCFullYear(), datePlantation: semis } })).id
+      expect(await fiche(lot.id, { especeId: autre.id, cultureId, confirmerMisDeCote: true })).toMatchObject({ status: 409, error: expect.stringContaining('mise de côté pour la commande de Restaurant fictif') })
+    })
   })
 
   // Fiche du 2026-12-31 : 10 kg pesés, 6 kg mis de côté pour une commande prête ; la vente des 10 kg au marché

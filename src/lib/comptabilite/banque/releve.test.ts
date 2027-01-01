@@ -122,8 +122,19 @@ describe('devise du relevé (FB-QWHXIC)', () => {
     ['des francs CFP sur un compte en euros', panier('Montant (F CFP)', '3 500'), 'EUR', '2 (francs CFP)'],
     ['le nom complet du franc Pacifique', panier('Montant en francs Pacifique', '3 500'), 'EUR', '2 (francs CFP)'],
     ['des francs suisses sur un compte en francs CFP', panier('Montant;Devise', '29,52;Francs suisses'), 'XPF', '2 (Francs suisses)'],
+    // Fiche du 2027-01-01 : la colonne Montant vide cachait la devise des deux colonnes où le montant était lu.
+    ['Débit et Crédit, à côté d’une colonne Montant vide', panier('Montant;Débit (USD);Crédit (USD);Référence', ';45,60;;S', ';;45,60;R'), 'EUR', null],
+    ['Crédit, sur la seule ligne où Montant est vide', panier('Montant;Débit (USD);Crédit (USD)', '12,50;;', ';;45,60'), 'EUR', '3 (USD)'],
+    ['Débit, même quand Montant répète la somme', panier('Montant;Débit (USD);Crédit (USD)', '45,60;45,60;'), 'EUR', '2 (USD)'],
   ])('refuse une autre devise lue dans %s', (_cas, csv, compte, ligne) =>
-    expect(verifier(csv, compte)).toThrow('Ligne concernée : ' + ligne + '.'))
+    expect(verifier(csv, compte)).toThrow(ligne === null ? 'Lignes concernées : 2 (USD), 3 (USD).' : 'Ligne concernée : ' + ligne + '.'))
+  it('une colonne Montant vide ne change rien à la lecture : mêmes montants, mêmes références', () => {
+    const lignes = ['06/04/2026;Semences;45,60;', '07/04/2026;Retour;;45,60']
+    const sans = lireReleveCsv('Date;Libellé;Débit;Crédit\n' + lignes.join('\n'))
+    const avec = lireReleveCsv('Date;Libellé;Montant;Débit;Crédit\n' + lignes.map((l) => l.replace(/^([^;]*;[^;]*);/, '$1;;')).join('\n'))
+    expect(avec).toEqual(sans)
+    expect(sans.map((l) => l.montantCentimes)).toEqual([-4560, 4560])
+  })
   it('nomme cinq lignes au plus, puis compte les autres', () => {
     const lignes = (n: number) => panier('Montant (USD)', ...Array.from({ length: n }, (_, i) => String(i + 1)))
     expect(verifier(lignes(5), 'EUR')).toThrow('Lignes concernées : 2 (USD), 3 (USD), 4 (USD), 5 (USD), 6 (USD). Rien')
@@ -136,6 +147,7 @@ describe('devise du relevé (FB-QWHXIC)', () => {
     ['symbole € et mot euros', panier('Montant en €;Devise', '29,52 €;Euros'), 'EUR'],
     ['colonne Devise vide ou sans objet', panier('Montant;Devise', '29,52;', '30,00;-', '31,00;N/A'), 'EUR'],
     ['autre devise dans une colonne qui n’est pas lue', panier('Montant(EUROS);Montant(FRANCS);Devise locale', '29,52;193,64;USD'), 'EUR'],
+    ['Débit et Crédit en euros, à côté d’une colonne Montant vide', panier('Montant;Débit (EUR);Crédit (EUR)', ';45,60;', ';;45,60'), 'EUR'],
     ['francs CFP écrits en toutes lettres', panier('Montant (francs CFP);Devise', '3 500;F CFP'), 'XPF'],
     ['la devise en toutes lettres dans le nom de la colonne', panier('Montant en francs Pacifique', '3 500'), 'XPF'],
     ['montants suivis de leur devise', panier('Montant', '3 500 XPF', '1 200 F CFP'), 'XPF'],

@@ -226,13 +226,15 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
     throw new ErreurReglement('Le relevé doit faire moins de 1 Mo.', 413)
   texte = texte.replace(/^﻿/, '')
   const { rows, entete, colonnes } = trouverEntete(texte)
-  const { date, libelle, montant, ref, devises: colonnesDevise } = colonnes
-  let { debit, credit } = colonnes
+  const { date, libelle, ref, devises: colonnesDevise } = colonnes
+  let { montant, debit, credit } = colonnes
   const largeur = rows[entete].length
-  const montants = montant >= 0 ? [montant] : [debit, credit]
   const vide = (row: string[], i: number) => !(row[i] ?? '').trim()
-  // Seule la colonne lue compte : « Montant(FRANCS) » à côté de « Montant(EUROS) » ne gêne pas.
-  const devisesEntete = montants.flatMap((i) => devisesEcrites(rows[entete][i]))
+  // Une colonne Montant laissée vide partout ne dit rien : le relevé se lit comme sans elle. Elle écartait
+  // « Débit (USD) » et « Crédit (USD) » du contrôle de la devise, et leurs dollars entraient sur un compte
+  // en euros (fiche du 2027-01-01).
+  if (montant >= 0 && debit >= 0 && credit >= 0 && rows.slice(entete + 1).every((row) => vide(row, montant))) montant = -1
+  const montants = montant >= 0 ? [montant] : [debit, credit]
   // Une ligne sans date ni montant (titre, total, ligne de séparation) n'est
   // pas une opération ; toute autre ligne illisible arrête l'import.
   const operations = rows
@@ -285,6 +287,9 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
         cents = signe ? signe * Math.abs(lu) : lu
       }
       if (!cents) throw new ErreurReglement('Montant nul.', 400)
+      // La devise d'une ligne est celle des colonnes qui donnent son montant : « Montant(FRANCS) » à côté de
+      // « Montant(EUROS) » ne gêne pas ; « Débit (USD) » compte dès que la ligne y lit son montant ou son sens.
+      const lues = [...(montant >= 0 && !vide(row, montant) ? [montant] : []), ...(deb > 0 ? [debit] : []), ...(cred > 0 ? [credit] : [])]
       const empreinte = createHash('sha256')
         .update(JSON.stringify([d.toISOString(), label, cents]))
         .digest('hex')
@@ -300,13 +305,13 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
       const devisesColonnes = colonnesDevise.flatMap((i) => {
         const ecrite = row[i].trim()
         const entiere = /^fr?\.?$/i.test(ecrite) ? 'XPF' : codeDevise(sansAccent(ecrite))
-        const lues = entiere ? [entiere] : devisesEcrites(ecrite).filter((d) => CODES_DEVISE.has(d))
-        return lues.length || SANS_DEVISE.test(sansAccent(ecrite)) ? lues : [ecrite.slice(0, 20)]
+        const ecrites = entiere ? [entiere] : devisesEcrites(ecrite).filter((d) => CODES_DEVISE.has(d))
+        return ecrites.length || SANS_DEVISE.test(sansAccent(ecrite)) ? ecrites : [ecrite.slice(0, 20)]
       })
       const devises = [
-        ...devisesEntete,
+        ...lues.flatMap((i) => devisesEcrites(rows[entete][i])),
         ...devisesColonnes,
-        ...montants.flatMap((i) => devisesEcrites(row[i])),
+        ...lues.flatMap((i) => devisesEcrites(row[i])),
       ]
       return { date: d, libelle: label, montantCentimes: cents, reference, numero, devises, sensLu: sens >= 0 }
     } catch (e) {

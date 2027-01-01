@@ -8,7 +8,10 @@ import { deviseDeLaVente } from '@/lib/comptabilite/montant-exigible'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
-import { controlerMisDeCote, ErreurStockMisDeCote, lireCaissesARefaire, rendreAPreparer, type CaissesARefaire } from '@/lib/commandes/mis-de-cote'
+import { controlerMisDeCote, correctionDeLotsGardes, ErreurStockMisDeCote, lireCaissesARefaire, rendreAPreparer, type CaissesARefaire } from '@/lib/commandes/mis-de-cote'
+import { commandeQuiAttend, messageLotReserve } from '@/lib/commandes/lot-reserve'
+import { verrouillerAffectations } from '@/lib/commandes/service'
+import { CODE_STOCK_MIS_DE_COTE } from '@/lib/elevage/lait-indisponible'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { verdictDarLegume } from '@/lib/recolte/dar'
 import { CODE_DAR_EN_COURS, corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
@@ -150,6 +153,9 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     const userId = session!.user.id
     const data = validation.data
     const resultat = await prisma.$transaction(async tx => {
+      // Poids et dates décident de ce qu'une commande peut prendre dans ce lot : même verrou que
+      // l'enregistrement d'une préparation, pris avant celui du lot comme elle le fait.
+      await verrouillerAffectations(tx, userId)
       // Contre-revue adverse 2 (2026-11-15) : avancer la date d'une récolte ne
       // touche pas la clé étrangère, donc n'attendait pas le verrou commun des
       // étapes de culture. Un PUT culture validé sur l'ancienne première
@@ -290,6 +296,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         (data.especeId !== undefined && data.especeId !== lot.especeId) ||
         (data.cultureId !== undefined && data.cultureId !== lot.cultureId)
       )) throw new ErreurCommerciale('Ce lot est vendu : corrigez ou annulez d’abord sa vente avant de modifier sa quantité ou sa culture.')
+      let caissesARefaire: string[] = []
       const cultureCible = data.cultureId ?? lot.cultureId
       const especeCible = data.especeId ?? lot.especeId
       const dateCible = data.date ?? lot.date
@@ -339,6 +346,24 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
             ? snapshotStatutBio(culture.planche.statutBio, culture.planche.dateDebutConversion, dateCible)
             : null
         }
+      }
+      // Mis de côté pour une commande : rangé sous une autre espèce, le lot ne la sert plus ; moins lourd ou
+      // daté autrement, la correction se confirme et la commande repasse « à préparer ». Après tous les
+      // refus : une correction refusée ne change rien aux commandes.
+      if (lot.statut === 'en_stock') {
+        if (especeCible !== lot.especeId) {
+          const attendue = await commandeQuiAttend(tx, userId, [recolteId])
+          if (attendue) throw new ErreurCommerciale(messageLotReserve('Cette récolte', attendue.clientNom), 409)
+        }
+        const corriges = [
+          { id: recolteId, quantite: data.quantite ?? undefined, ...(dateChange ? { date: data.date } : {}), ...(peremptionChange ? { datePeremption: data.datePeremption } : {}) },
+          ...(dateChange ? autresParts.filter((p) => p.statut === 'en_stock').map((p) => ({ id: p.id, date: data.date })) : []),
+        ]
+        const garde = await correctionDeLotsGardes(tx, userId, corriges)
+        if (garde && (corps as { confirmerMisDeCote?: unknown } | null)?.confirmerMisDeCote !== true) {
+          return { ok: false as const, response: NextResponse.json({ error: garde.question, code: CODE_STOCK_MIS_DE_COTE }, { status: 422 }) }
+        }
+        if (garde) { await rendreAPreparer(tx, userId, garde.caisses.ids); caissesARefaire = garde.caisses.clients }
       }
       // Lignée : rattachée à une autre culture ou à une autre espèce, une
       // récolte saisie laisse ses parts à la plus ancienne d'entre elles.
@@ -408,12 +433,12 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         const recalage = etat ? ecrituresApresRetraitRecolte(etat, lot.date, await premierePesee(lot.cultureId)) : {}
         if (Object.keys(recalage).length > 0) await tx.culture.update({ where: { id: lot.cultureId }, data: { ...recalage, ...INCREMENT_VERSION } })
       }
-      if (cultureEcrite) return { ok: true as const, recolte: { ...recolte, culture: cultureEcrite } }
-      return { ok: true as const, recolte }
+      if (cultureEcrite) return { ok: true as const, caissesARefaire, recolte: { ...recolte, culture: cultureEcrite } }
+      return { ok: true as const, caissesARefaire, recolte }
     }, OPTIONS_TRANSACTION_CULTURE)
     if (!resultat.ok) return resultat.response
     invalidateKpi(userId)
-    return NextResponse.json(masquerReferentielsEmbarques(resultat.recolte, userId))
+    return NextResponse.json({ ...masquerReferentielsEmbarques(resultat.recolte, userId), ...(resultat.caissesARefaire.length ? { caissesARefaire: resultat.caissesARefaire } : {}) })
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
