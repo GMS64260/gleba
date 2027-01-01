@@ -293,6 +293,49 @@ describe('élevage : sortie d’œufs et vente gardées sous la portée reçue a
   })
 })
 
+// Fiche du 2026-12-31 (semis compté deux fois) : une culture se crée depuis trois écrans qui ne lisent pas
+// les mêmes listes. La portée part en en-tête des lectures, et l'envoi la relève sans rien recopier.
+describe('portée reçue en en-tête d’une lecture', () => {
+  const PORTEE = 'a'.repeat(64)
+  const semis = { method: 'POST', body: JSON.stringify({ especeId: 'radis', plancheId: 'p1', nbRangs: 2 }) } as RequestInit
+  const page = (cles: string[], entete: string | null) => {
+    let repondre: () => Promise<Response> | Response = () => Response.json({ id: 31 }, { status: 201 })
+    const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST') return Response.json({ data: [] }, entete === null ? {} : { headers: { 'x-portees-creation': entete } })
+      cles.push(new Headers(init.headers).get(ENTETE_CLE_CREATION)!)
+      return repondre()
+    }) as typeof fetch)
+    return { envoyer, reseau: (suite: typeof repondre) => { repondre = suite } }
+  }
+  beforeEach(() => { window.localStorage.clear(); garderSousPortee('/api/cultures', null) })
+  afterEach(() => garderSousPortee('/api/cultures', null))
+
+  it('la lecture des planches suffit : réponse perdue, page rechargée, le même semis reprend sa clé', async () => {
+    const cles: string[] = []
+    const avant = page(cles, `/api/cultures=${PORTEE}`)
+    await avant.envoyer('/api/planches?pageSize=500')
+    avant.reseau(async () => { throw new TypeError('Failed to fetch') })
+    await expect(avant.envoyer('/api/cultures', semis)).rejects.toThrow()
+    expect(window.localStorage.length).toBe(1)
+    const apres = page(cles, `/api/cultures=${PORTEE}`)
+    await apres.envoyer('/api/especes?pageSize=500')
+    expect((await apres.envoyer('/api/cultures', semis)).status).toBe(201)
+    expect(cles[1]).toBe(cles[0])
+    expect(window.localStorage.length).toBe(0)
+  })
+
+  it('un en-tête absent ou mal formé ne pose rien : la reprise ne vaut alors que dans la page ouverte', async () => {
+    for (const entete of [null, 'sans forme', '/api/cultures=trop-court', `https://ailleurs.example/api/cultures=${PORTEE}`]) {
+      window.localStorage.clear()
+      const ecran = page([], entete)
+      await ecran.envoyer('/api/planches?pageSize=500')
+      ecran.reseau(async () => { throw new TypeError('Failed to fetch') })
+      await expect(ecran.envoyer('/api/cultures', semis)).rejects.toThrow()
+      expect(window.localStorage.length, String(entete)).toBe(0)
+    }
+  })
+})
+
 /**
  * Contre-relecture du 2026-12-31 (banque) : une même adresse sert plusieurs actions. « Ajouter » resté
  * sans réponse, l'import suivant partait avec sa clé, sa réponse la libérait, et « Ajouter » repressé

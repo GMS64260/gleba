@@ -247,7 +247,15 @@ export async function GET(request: NextRequest) {
 /** La place lue avant le verrou a été prise par une création concurrente. */
 class OccupationPriseEntreTemps extends Error {}
 
-export const POST = creationRejouable(creer)
+// La culture gardée sous sa clé peut avoir été supprimée depuis : ressaisie, elle est alors créée de nouveau.
+// Sa portée part avec les lectures des écrans qui la créent (`GET /api/planches`, `GET /api/especes`) :
+// réponse perdue, formulaire rechargé, le même semis ressaisi comptait deux fois (fiche du 2026-12-31).
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.culture.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()

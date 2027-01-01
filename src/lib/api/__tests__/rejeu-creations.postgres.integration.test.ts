@@ -1,0 +1,76 @@
+/**
+ * Fiches du 2026-12-31 : un semis, un binage ou la perte d'un lot livré, dont la réponse se perd puis que
+ * l'on ressaisit après rechargement, comptaient deux fois. Le serveur rend la première réponse sous la même
+ * clé, recrée l'enregistrement s'il a été supprimé depuis, et sert la portée sous laquelle l'écran garde
+ * cette clé. Base jetable uniquement.
+ */
+import { randomUUID } from 'node:crypto'
+import { NextRequest } from 'next/server'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/lib/auth-utils', async () => (await import('@/lib/comptabilite/__tests__/fixtures/ferme-comptable')).authFictive)
+
+import prisma from '@/lib/prisma'
+import { ENTETE_CLE_CREATION, ENTETE_DEJA_CREE, ENTETE_PORTEES_CREATION } from '@/lib/creation-cliente'
+import { BASE_JETABLE, creerFerme } from '@/lib/comptabilite/__tests__/fixtures/ferme-comptable'
+import { GET as lireConsommations } from '@/app/api/consommations/route'
+import { POST as creerCulture } from '@/app/api/cultures/route'
+import { GET as lireEspeces } from '@/app/api/especes/route'
+import { GET as lireInterventions, POST as intervenir } from '@/app/api/interventions/route'
+import { GET as lirePlanches } from '@/app/api/planches/route'
+import { GET as lireRecoltes } from '@/app/api/recoltes/route'
+
+type Route = (r: NextRequest) => Promise<Response>
+const envoyer = (route: Route, chemin: string, corps: object, cle: string) =>
+  route(new NextRequest(`http://localhost${chemin}`, { method: 'POST', headers: { 'content-type': 'application/json', [ENTETE_CLE_CREATION]: cle }, body: JSON.stringify(corps) }))
+const lire = (route: Route, chemin: string) => route(new NextRequest(`http://localhost${chemin}`))
+const rejouee = (r: Response) => [r.status, r.headers.has(ENTETE_DEJA_CREE)]
+
+describe.skipIf(!BASE_JETABLE)('créations rejouées : une seule fois, et la portée part avec les lectures', () => {
+  afterAll(async () => { await prisma.$disconnect() })
+
+  it('semis : même clé, une seule culture, même ressaisi après un accord de rotation ; supprimée, elle se recrée', async () => {
+    const userId = await creerFerme('franchise-293b')
+    const espece = await prisma.espece.create({ data: { userId, nom: `Radis fictif ${randomUUID().slice(0, 8)}`, nomNormalise: `radis fictif ${randomUUID()}`, type: 'legume' } })
+    const planche = await prisma.planche.create({ data: { userId, nom: `Planche fictive ${randomUUID().slice(0, 8)}`, largeur: 1, longueur: 10 } })
+    const semis = { especeId: espece.id, plancheId: planche.id, annee: 2026, longueur: 4, nbRangs: 2, espacement: 20, dateSemis: '2026-05-07', semisFait: true, plantationFaite: false, recolteFaite: false, confirmRotation: false }
+    const cle = randomUUID()
+    const premiere = await envoyer(creerCulture, '/api/cultures', semis, cle)
+    expect(premiere.status, JSON.stringify(await premiere.clone().json())).toBe(201)
+    expect(rejouee(await envoyer(creerCulture, '/api/cultures', semis, cle))).toEqual([201, true])
+    // L'accord à une question du serveur ne fait pas une autre saisie.
+    expect(rejouee(await envoyer(creerCulture, '/api/cultures', { ...semis, confirmRotation: true }, cle))).toEqual([201, true])
+    expect(await prisma.culture.count({ where: { userId } })).toBe(1)
+    await prisma.culture.deleteMany({ where: { userId } })
+    expect(rejouee(await envoyer(creerCulture, '/api/cultures', semis, cle))).toEqual([201, false])
+    expect(await prisma.culture.count({ where: { userId } })).toBe(1)
+
+    // Les lectures des écrans qui créent une culture portent sa portée, la même partout.
+    const portees = await Promise.all([lire(lirePlanches, '/api/planches?pageSize=500'), lire(lireEspeces, '/api/especes?pageSize=500')])
+    const valeurs = portees.map((r) => r.headers.get(ENTETE_PORTEES_CREATION))
+    expect(valeurs[0]).toMatch(/^\/api\/cultures=[0-9a-f]{64}$/)
+    expect(valeurs[1]).toBe(valeurs[0])
+  })
+
+  it('binage : même clé, une seule intervention ; supprimée, elle se recrée ; la lecture sert la portée', async () => {
+    const userId = await creerFerme('franchise-293b')
+    const binage = { type: 'binage', date: new Date(Date.now() - 86_400_000).toISOString().slice(0, 10), fait: true, dureeMinutes: 15, nbPersonnes: 1, description: 'Binage fictif' }
+    const cle = randomUUID()
+    const premiere = await envoyer(intervenir, '/api/interventions', binage, cle)
+    expect(premiere.status, JSON.stringify(await premiere.clone().json())).toBe(201)
+    expect(rejouee(await envoyer(intervenir, '/api/interventions', binage, cle))).toEqual([201, true])
+    expect(await prisma.intervention.count({ where: { userId } })).toBe(1)
+    await prisma.intervention.deleteMany({ where: { userId } })
+    expect(rejouee(await envoyer(intervenir, '/api/interventions', binage, cle))).toEqual([201, false])
+    expect(await prisma.intervention.count({ where: { userId } })).toBe(1)
+    expect((await (await lire(lireInterventions, '/api/interventions?annee=all')).json()).porteeSaisie).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('perte d’un lot livré : Récoltes sert la portée des sorties, la même que Stocks > Consommations', async () => {
+    await creerFerme('franchise-293b')
+    const recoltes = await (await lire(lireRecoltes, '/api/recoltes?statut=en_stock&pageSize=50')).json()
+    const consommations = await (await lire(lireConsommations, '/api/consommations')).json()
+    expect(recoltes.porteeSortie).toMatch(/^[0-9a-f]{64}$/)
+    expect(recoltes.porteeSortie).toBe(consommations.porteeSortie)
+  })
+})

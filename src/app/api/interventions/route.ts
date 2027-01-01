@@ -13,6 +13,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 
 import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueVersion } from '@/lib/api/etat-vu'
@@ -568,7 +569,9 @@ export async function GET(request: NextRequest) {
 
     const stats = calculerStatsInterventions(allEntries)
 
-    return NextResponse.json({ data: allEntries.slice(0, LIGNES_RENDUES), stats, total: allEntries.length })
+    // `porteeSaisie` : sous elle, l'écran garde la clé d'une intervention envoyée jusqu'à sa réponse. Réponse
+    // perdue, page rechargée, le même binage ressaisi doublait les heures, la dépense et le FEC (fiche du 2026-12-31).
+    return NextResponse.json({ data: allEntries.slice(0, LIGNES_RENDUES), stats, total: allEntries.length, porteeSaisie: porteeDeCreation('intervention', session) })
   } catch (err) {
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('Erreur GET /api/interventions:', err)
@@ -579,7 +582,13 @@ export async function GET(request: NextRequest) {
 /** L'arrosage noté à remplacer n'existe plus : un autre envoi l'a déjà complété. */
 class ArrosageDejaComplete extends Error {}
 
-export const POST = creationRejouable(creer)
+// L'intervention gardée sous sa clé peut avoir été supprimée depuis : ressaisie, elle est alors créée de nouveau.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.intervention.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()

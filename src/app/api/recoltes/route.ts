@@ -21,6 +21,7 @@ import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 import { chargerMonnaiesVentesBrutes, monnaieVenteBrute } from '@/lib/comptabilite/devise-ecritures'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { repartirAvoirsParLot } from '@/lib/comptabilite/avoirs-bois'
 import { STATUTS_FACTURE_HORS_VENTES } from '@/lib/kpi/compta'
@@ -236,6 +237,9 @@ export async function GET(request: NextRequest) {
     // Espèce et variété embarquées : jamais l'id de l'auteur d'une entrée
     // partagée par un autre compte (revue 2026-10-20).
     return NextResponse.json({
+      // Même portée que Stocks > Consommations : la perte d'un lot déjà livré part d'ici vers la même adresse,
+      // et sa clé doit survivre au rechargement (fiche du 2026-12-31 : la même casse déduite deux fois).
+      porteeSortie: porteeDeCreation('sortie', session!),
       data: masquerReferentielsEmbarques(recoltesValorisees, session!.user.id),
       total,
       page,

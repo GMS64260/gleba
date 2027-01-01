@@ -10,6 +10,7 @@ import prisma from '@/lib/prisma'
 import { createPlancheSchema } from '@/lib/validations'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { avecPortees } from '@/lib/api/portee-creation'
 import { invalidateKpi } from '@/lib/kpi'
 import { surfaceRetenue } from '@/lib/planches/surface'
 import { parcelleRefusee } from '@/lib/parcelles/appartenance'
@@ -81,13 +82,15 @@ export async function GET(request: NextRequest) {
       prisma.planche.count({ where }),
     ])
 
-    return NextResponse.json({
+    // Le formulaire de culture, le plan du jardin et l'assistant lisent les planches avant de créer une
+    // culture : la portée sous laquelle ils gardent la clé de cet envoi part avec cette lecture.
+    return avecPortees(NextResponse.json({
       data: planches,
       total,
       page,
       pageSize,
       totalPages: Math.ceil(total / pageSize),
-    })
+    }), session!, { '/api/cultures': 'culture' })
   } catch (error) {
     console.error('GET /api/planches error:', error)
     return NextResponse.json(

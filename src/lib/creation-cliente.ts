@@ -65,6 +65,22 @@ export function garderSousPortee(chemin: string, portee: string | null | undefin
 }
 
 /**
+ * En-tête d'une lecture : les portées des créations que ses écrans envoient ensuite, sous la forme
+ * `/api/adresse=portée;/api/autre=portée`. Une même création part de plusieurs écrans (une culture : le
+ * formulaire, le plan du jardin, l'assistant), qui ne lisent pas les mêmes listes ; posée par le serveur
+ * sur ces lectures (`avecPortees`, `src/lib/api/portee-creation.ts`) et relevée ici pour tous, la portée
+ * n'a pas à être recopiée écran par écran.
+ */
+export const ENTETE_PORTEES_CREATION = 'x-portees-creation'
+function noterPortees(valeur: string | null | undefined): void {
+  if (!valeur) return
+  for (const paire of valeur.split(';')) {
+    const [chemin, portee] = paire.split('=')
+    if (chemin?.startsWith('/api/') && /^[0-9a-f]{64}$/.test(portee ?? '')) porteesParAdresse.set(chemin, portee)
+  }
+}
+
+/**
  * Action portée par le corps, pour les adresses qui en servent plusieurs (banque : ajouter un compte,
  * importer un relevé, synchroniser). L'envoi sans réponse d'une action n'est repris que par la même :
  * « Ajouter » resté sans réponse, l'import suivant partait avec sa clé, sa réponse la libérait, et
@@ -95,7 +111,13 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
   /** Envois sans réponse, par adresse. */
   const sansReponse = new Map<string, Envoi[]>()
   const envoyer: typeof fetch = async (entree, init) => {
-    if (typeof entree !== 'string' || !entree.startsWith('/api/') || entree.startsWith('/api/auth/') || init?.method?.toUpperCase() !== 'POST') return brut(entree, init)
+    if (typeof entree !== 'string' || !entree.startsWith('/api/') || entree.startsWith('/api/auth/')) return brut(entree, init)
+    if (init?.method?.toUpperCase() !== 'POST') {
+      const lue = await brut(entree, init)
+      // Une lecture peut porter les portées des créations que son écran enverra ensuite.
+      if (!init?.method || init.method.toUpperCase() === 'GET') noterPortees(lue?.headers?.get?.(ENTETE_PORTEES_CREATION))
+      return lue
+    }
     const chemin = entree.split('?')[0]
     const { porteePesee, porteeArrosage, avantSecondePesee, ...options } = init as OptionsCreation
     const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : porteesParAdresse.get(chemin)

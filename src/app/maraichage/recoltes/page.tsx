@@ -54,6 +54,7 @@ import {
 } from "@/components/ui/table"
 import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { nomEspece } from "@/lib/especes/affichage"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -283,6 +284,8 @@ export default function RecoltesPage() {
         const [stock, historique] = await Promise.all([stockRes.json(), historiqueRes.json()])
         if (demande !== demandeRef.current) return
         setErreurChargement(false)
+        // La perte d'un lot déjà livré part vers Consommations : sa clé est gardée sous la portée reçue ici.
+        if (stock.porteeSortie) garderSousPortee("/api/consommations", stock.porteeSortie)
         setData([...(stock.data || []), ...(historique.data || [])])
         setHistoriqueTronque(
           typeof historique.total === "number" && historique.total > (historique.data?.length ?? 0)
@@ -687,6 +690,8 @@ export default function RecoltesPage() {
         if (!confirme) return
         res = await fetch(...requeteDe(typeof refus.darVu === "string" ? refus.darVu : ""))
       }
+      // Une passerelle qui répond à la place du serveur ne dit pas si la sortie est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
       if (res.ok) {
         setSortieRecolte(null)
         toast({ title: MOTIFS_SORTIE[sortieData.motif].fait })
@@ -695,8 +700,19 @@ export default function RecoltesPage() {
         const payload = await res.json().catch(() => null)
         toast({ variant: "destructive", title: "Erreur", description: payload?.error || "La sortie n'a pas pu être enregistrée" })
       }
-    } catch {
-      toast({ title: "Erreur", variant: "destructive" })
+    } catch (cause) {
+      // Réponse non reçue : la sortie est peut-être enregistrée. Ressaisie après rechargement, la même casse
+      // était déduite deux fois (fiche du 2026-12-31). La liste se relit derrière la saisie.
+      const sansReponse = envoiIncertain(cause)
+      toast({
+        variant: "destructive",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "La sortie est peut-être enregistrée : la liste se relit, vérifiez le reste du lot avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : "La sortie n'a pas pu être enregistrée.",
+        ...(sansReponse ? { duration: 30_000 } : {}),
+      })
+      if (sansReponse) fetchData()
     } finally {
       setSortieSubmitting(false)
     }

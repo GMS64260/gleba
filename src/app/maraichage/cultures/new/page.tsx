@@ -44,6 +44,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { cultureFormSchema, type CreateCultureInput } from "@/lib/validations"
 import type { AjustementOccupation } from "@/lib/planche-validation"
@@ -745,6 +746,8 @@ export default function NewCulturePage() {
       // `rotationViolation` (le second appel jette « body already read »), ce
       // qui transformait un refus métier explicite en erreur incompréhensible.
       // Une seule lecture, réutilisée ensuite.
+      // Une passerelle qui répond à la place du serveur ne dit pas si la culture est créée.
+      if (STATUTS_SANS_VERDICT.includes(response.status)) throw new TypeError("Réponse de passerelle")
       const payload = await response.json().catch(() => null)
 
       if (response.status === 409 && payload?.rotationViolation) {
@@ -785,10 +788,16 @@ export default function NewCulturePage() {
       }
       router.push("/maraichage/cultures")
     } catch (error) {
+      // Réponse non reçue : la culture est peut-être créée. Ressaisie après rechargement, le même semis
+      // comptait deux fois (fiche du 2026-12-31).
+      const sansReponse = envoiIncertain(error)
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: error instanceof Error ? error.message : "Erreur inconnue",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "La culture est peut-être enregistrée : vérifiez la liste des cultures avant de recommencer. Un nouvel essai avec les mêmes valeurs ne créera pas une seconde culture sans vous le demander, même après avoir rechargé la page."
+          : error instanceof Error ? error.message : "Erreur inconnue",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
     } finally {
       if (!creee) setIsSubmitting(false)

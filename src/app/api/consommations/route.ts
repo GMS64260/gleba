@@ -4,10 +4,9 @@
  * POST /api/consommations - Créer une sortie
  */
 
-import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import { getActeurId } from '@/lib/exploitation/garde-session'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { z } from 'zod'
@@ -86,7 +85,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       // Portée opaque (personne, ferme) sous laquelle l'écran garde la clé d'une sortie envoyée, le
       // temps d'en recevoir la réponse : ni identifiant ni quantité ne restent dans le navigateur.
-      porteeSortie: createHash('sha256').update(JSON.stringify(['sortie', getActeurId(session), session!.user.id])).digest('hex'),
+      porteeSortie: porteeDeCreation('sortie', session!),
       consommations: consommations.map((c) => ({
         ...c,
         unite: uniteConsommation(c),

@@ -39,6 +39,7 @@ import {
 import { AppHeader } from "@/components/shell/AppHeader"
 
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { lireConflitVersion } from "@/hooks/use-version-fiche"
 import { confirmDialog } from "@/lib/global-dialog"
 import { libelleCulture } from "@/lib/cultures/label"
@@ -343,8 +344,12 @@ export default function InterventionsPage() {
   const urlListe = `/api/interventions?${demande}`
   const { donnees, erreur: erreurListe, enChargement: isLoading, recharger: fetchInterventions } = useChargement(
     session?.user && anneeRestauree ? urlListe : null,
-    (signal) => lireJson<{ data: Intervention[]; stats: StatsInterventions | null; total?: number }>(urlListe, signal),
+    (signal) => lireJson<{ data: Intervention[]; stats: StatsInterventions | null; total?: number; porteeSaisie?: string }>(urlListe, signal),
   )
+  // Sous cette portée, la clé d'une intervention envoyée est gardée jusqu'à sa réponse, rechargement compris.
+  React.useEffect(() => {
+    if (donnees?.porteeSaisie) garderSousPortee("/api/interventions", donnees.porteeSaisie)
+  }, [donnees?.porteeSaisie])
   const interventions = donnees?.data ?? AUCUNE_INTERVENTION
   const stats = donnees?.stats ?? null
   const nonAffichees = Math.max(0, (donnees?.total ?? 0) - interventions.length)
@@ -669,6 +674,8 @@ export default function InterventionsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si l'intervention est créée.
+      if (!editingIntervention && STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
 
       if (res.ok) {
         toast({
@@ -705,11 +712,18 @@ export default function InterventionsPage() {
         throw new Error(d.error ?? `Erreur ${res.status}`)
       }
     } catch (e) {
+      // Réponse non reçue : l'intervention est peut-être créée. Ressaisie après rechargement, elle comptait
+      // deux fois ses heures et sa dépense (fiche du 2026-12-31). La liste se relit derrière la saisie.
+      const sansReponse = !editingIntervention && envoiIncertain(e)
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: e instanceof Error && e.message ? e.message : "Impossible d'enregistrer l'intervention",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "L'intervention est peut-être enregistrée : la liste se relit, vérifiez-la avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : e instanceof Error && e.message ? e.message : "Impossible d'enregistrer l'intervention",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void fetchInterventions()
     } finally {
       setIsSubmitting(false)
     }
