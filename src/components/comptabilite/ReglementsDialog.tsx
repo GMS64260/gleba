@@ -301,13 +301,15 @@ export function ReglementsDialog({
         body: JSON.stringify({ id: annuler, motif, nature: natureAnnulation, ...(ligneAnnulee ? { referenceLue: ligneAnnulee.reference ?? null, notesLue: ligneAnnulee.notes ?? null } : {}) }),
       })
       const d = await r.json()
-      if (!r.ok && memePiece() && (d.code === CODE_FICHE_CHANGEE || d.code === CODE_REGLEMENT_DEJA_ANNULE)) {
+      if (!r.ok && (d.code === CODE_FICHE_CHANGEE || d.code === CODE_REGLEMENT_DEJA_ANNULE)) {
         // Corrigé depuis l'ouverture : la liste relue montre la référence et la note du moment, la fenêtre
         // d'annulation reste ouverte pour confirmer de nouveau. Déjà annulé autrement : elle se ferme, le
-        // traitement enregistré est dit, et la pièce se relit partout.
-        if (d.code === CODE_REGLEMENT_DEJA_ANNULE) { setAnnuler(null); setMotif('') }
-        await charger()
-        if (memePiece()) setRefus(d.error || 'Annulation impossible.')
+        // traitement enregistré est dit, et la pièce se relit partout, même si cette fenêtre en montre une autre.
+        if (memePiece()) {
+          if (d.code === CODE_REGLEMENT_DEJA_ANNULE) { setAnnuler(null); setMotif('') }
+          await charger()
+          if (memePiece()) setRefus(d.error || 'Annulation impossible.')
+        }
         if (d.code === CODE_REGLEMENT_DEJA_ANNULE) onChange?.()
         return
       }

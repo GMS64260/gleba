@@ -61,23 +61,32 @@ async function lotsEntames(tx: Prisma.TransactionClient, userId: string, lignes:
     .filter((l) => l.sortie > l.reste - l.gardes.reduce((s, g) => s + g.quantite, 0) + 1e-6)
 }
 
+/** Commandes dont une sortie entame la caisse : leurs identifiants, et leurs clients pour le dire à l'écran. */
+export type CaissesARefaire = { ids: string[]; clients: string[] }
+
 /**
- * Sortie confirmée qui entame un lot mis de côté : les commandes qui le gardaient repassent « à préparer »,
- * leur caisse est à refaire. À appeler AVANT d'écrire la sortie (ce qui est gardé se lit sur le stock du
- * moment), dans la même transaction. Rend les clients concernés, pour le dire à l'écran.
- * Fiche du 2026-12-31 : la commande restait « prête » avec une caisse de 6 kg sur un lot vendu en entier.
+ * Commandes qu'une sortie confirmée entame. Se lit AVANT d'écrire la sortie (ce qui est gardé se juge sur le
+ * stock du moment), sans rien écrire : un refus venu ensuite (délai avant récolte, date, prix) ne doit pas
+ * laisser une commande « à préparer » pour une vente qui n'a pas eu lieu (contre-relecture du 2027-01-01).
  */
-export async function signalerCaissesARefaire(
+export async function lireCaissesARefaire(
   tx: Prisma.TransactionClient,
   userId: string,
   lignes: readonly { articleStockType?: string | null; articleStockId?: string | null; quantite: number }[],
   { sauf }: { sauf?: string | null } = {},
-): Promise<string[]> {
+): Promise<CaissesARefaire> {
   const gardes = (await lotsEntames(tx, userId, lignes, sauf)).flatMap((l) => l.gardes)
-  const ids = [...new Set(gardes.map((g) => g.commandeId))]
-  if (!ids.length) return []
-  await tx.commandeClient.updateMany({ where: { id: { in: ids }, userId, preparation: { not: 'a_preparer' } }, data: { preparation: 'a_preparer', ...INCREMENT_VERSION } })
-  return [...new Set(gardes.map((g) => g.clientNom))]
+  return { ids: [...new Set(gardes.map((g) => g.commandeId))], clients: [...new Set(gardes.map((g) => g.clientNom))] }
+}
+
+/**
+ * La sortie s'écrit : les commandes qu'elle entame repassent « à préparer », leur caisse est à refaire. À
+ * appeler une fois tous les refus passés, dans la transaction de la sortie.
+ * Fiche du 2026-12-31 : la commande restait « prête » avec une caisse de 6 kg sur un lot vendu en entier.
+ */
+export async function rendreAPreparer(tx: Prisma.TransactionClient, userId: string, ids: readonly string[]): Promise<void> {
+  if (!ids.length) return
+  await tx.commandeClient.updateMany({ where: { id: { in: [...ids] }, userId, preparation: { not: 'a_preparer' } }, data: { preparation: 'a_preparer', ...INCREMENT_VERSION } })
 }
 
 /** Avant une sortie : elle ne prend ce qui est gardé pour une autre commande que sur confirmation. */

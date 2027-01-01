@@ -11,6 +11,8 @@ import * as React from "react"
  *   attendre, le second part avec la version que le premier a fait avancer.
  * Une version n'avance jamais à reculons : une lecture partie avant un geste ne remplace pas ce qu'il a rendu.
  */
+const ATTENTE_MAX_MS = 8_000
+
 export function useVersionsLues() {
   const versions = React.useRef(new Map<number, number>())
   const files = React.useRef(new Map<number, Promise<void>>())
@@ -34,7 +36,8 @@ export function useVersionsLues() {
       },
       /** Un geste à la fois par fiche ; `geste` ne doit pas rejeter. */
       enFile(id: number, geste: () => Promise<void>): Promise<void> {
-        const suite = (files.current.get(id) ?? Promise.resolve()).then(geste, geste)
+        // Au plus quelques secondes d'attente : une requête restée sans réponse ne retient pas les gestes suivants.
+        const suite = Promise.race([files.current.get(id) ?? Promise.resolve(), new Promise((fin) => setTimeout(fin, ATTENTE_MAX_MS))]).then(geste, geste)
         const gardee = suite.catch(() => undefined)
         files.current.set(id, gardee)
         void gardee.then(() => { if (files.current.get(id) === gardee) files.current.delete(id) })

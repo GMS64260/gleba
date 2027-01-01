@@ -617,7 +617,10 @@ export default function RecoltesPage() {
       if (res.ok) {
         const rendu = await res.clone().json().catch(() => null)
         const caisses = Array.isArray(rendu?.caissesARefaire) && rendu.caissesARefaire.length > 0
-          ? `Caisse à refaire pour ${rendu.caissesARefaire.join(", ")} : la commande est repassée « à préparer ».` : null
+          ? rendu.caissesARefaire.length > 1
+            ? `Caisses à refaire pour ${rendu.caissesARefaire.join(", ")} : ces commandes sont repassées « à préparer ».`
+            : `Caisse à refaire pour ${rendu.caissesARefaire[0]} : la commande est repassée « à préparer ».`
+          : null
         setShowVenteDialog(false)
         setSelectedRecolte(null)
         toast({

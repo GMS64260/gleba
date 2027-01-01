@@ -8,7 +8,7 @@ import { deviseDeLaVente } from '@/lib/comptabilite/montant-exigible'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
-import { controlerMisDeCote, ErreurStockMisDeCote, signalerCaissesARefaire } from '@/lib/commandes/mis-de-cote'
+import { controlerMisDeCote, ErreurStockMisDeCote, lireCaissesARefaire, rendreAPreparer, type CaissesARefaire } from '@/lib/commandes/mis-de-cote'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { verdictDarLegume } from '@/lib/recolte/dar'
 import { CODE_DAR_EN_COURS, corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
@@ -437,6 +437,9 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const body = await request.json()
     const userId = session!.user.id
     const resultat = await prisma.$transaction(async tx => {
+      // Un changement de statut peut sortir le lot : même verrou que l'enregistrement d'une préparation, pris
+      // avant celui du lot comme elle le fait, pour qu'une mise de côté en cours soit vue par le contrôle.
+      if (body?.statut !== undefined) await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:affectations`}, 0))`
       // Relire TOUT l'état après le verrou : une vente concurrente peut avoir
       // changé statut, quantité et facture pendant l'attente.
       const existing = await verrouillerRecolteLibre(tx, userId, recolteId)
@@ -511,8 +514,9 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       // Vente ou sortie depuis Récoltes : comme une livraison, elle ne prend ce qui est mis de côté pour une
       // commande que sur confirmation. Les 10 kg d'un lot dont 6 kg attendaient une commande prête partaient
       // au marché sans un mot (fiche du 2026-12-31). Lu après le verrou du lot, qui attend une préparation en
-      // cours d'enregistrement ; confirmée, la sortie rend « à préparer » les commandes qu'elle entame.
-      let caissesARefaire: string[] = []
+      // cours d'enregistrement ; confirmée, la sortie rend « à préparer » les commandes qu'elle entame, mais
+      // seulement une fois tous les refus passés : lues ici, écrites avec la sortie.
+      let caissesARefaire: CaissesARefaire = { ids: [], clients: [] }
       const quantitePrise = existing.statut !== 'en_stock' ? 0 : sortie?.ok ? existing.quantite - sortie.reliquat : statut === 'vendu' ? quantiteVendue : 0
       if (quantitePrise > 0) {
         const prises = [{ articleStockType: 'recolte', articleStockId: String(recolteId), quantite: quantitePrise }]
@@ -522,7 +526,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           if (!(e instanceof ErreurStockMisDeCote)) throw e
           return refuser(e.message, 422, { code: e.code })
         }
-        if (body.confirmerMisDeCote === true) caissesARefaire = await signalerCaissesARefaire(tx, userId, prises)
+        if (body.confirmerMisDeCote === true) caissesARefaire = await lireCaissesARefaire(tx, userId, prises)
       }
       // Le nom enregistré sur la vente est celui de la fiche choisie, comme sur
       // la facture : une fiche renommée pendant la saisie donnait « A » dans la
@@ -728,6 +732,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         // Mis de côté pour une commande : c'est le reste qui l'attend, pas la part partie.
         await tx.affectationCommande.updateMany({ where: { recolteId, commande: { userId, statut: { in: ['a_confirmer', 'confirmee'] } } }, data: { recolteId: reste.id } })
       }
+      // Plus aucun refus ne suit : les commandes que cette sortie entame repassent « à préparer ».
+      await rendreAPreparer(tx, userId, caissesARefaire.ids)
       // Une vente ou une sortie partielle change la quantité de la fiche : sa
       // version avance. Le statut, le prix et le client seuls ne la touchent pas.
       const recolte = await tx.recolte.update({ where: { id: recolteId }, data: avecVersionSiFiche(updateData, CHAMPS_HORS_FICHE.recolte),
@@ -735,7 +741,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       })
       if (statut === 'vendu') await createVenteFromRecolte(userId, recolte, tx)
       else if (existing.statut === 'vendu') await deleteAutoEntry('recolte', recolteId, 'vente', userId, tx)
-      return { ok: true as const, recolte, avertissementsDar: dar?.rappels, caissesARefaire }
+      return { ok: true as const, recolte, avertissementsDar: dar?.rappels, caissesARefaire: caissesARefaire.clients }
     })
     if (!resultat.ok) return resultat.response
     invalidateKpi(userId)

@@ -522,6 +522,12 @@ describe.skipIf(!active)('commandes des clients', () => {
     expect(question).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('mis de côté 6 kg pour Restaurant fictif') })
     expect(await prisma.recolte.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ statut: 'en_stock', quantite: 10 })
     expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id } })).preparation).toBe('prete')
+    // Décidée, mais refusée pour une autre raison (datée dans le futur) : rien n'est vendu, et la commande
+    // ne repasse pas à préparer pour une vente qui n'a pas eu lieu (contre-relecture du 2027-01-01).
+    const avant = await prisma.commandeClient.findUniqueOrThrow({ where: { id } })
+    expect(await vendre(lot.id, 10, { confirmerMisDeCote: true, dateVente: jourDans(3) })).toMatchObject({ status: 400 })
+    expect(await prisma.commandeClient.findUniqueOrThrow({ where: { id } })).toMatchObject({ preparation: 'prete', version: avant.version })
+    expect((await prisma.recolte.findUniqueOrThrow({ where: { id: lot.id } })).statut).toBe('en_stock')
     // Décidée : la vente passe, et la commande entamée repasse à préparer, sa caisse est à refaire.
     const decidee = await vendre(lot.id, 10, { confirmerMisDeCote: true })
     expect(decidee).toMatchObject({ status: 200, caissesARefaire: ['Restaurant fictif'] })
@@ -531,8 +537,13 @@ describe.skipIf(!active)('commandes des clients', () => {
     const autre = await lotDe(10, { cultureId })
     const seconde = await confirmee({ lignes: [{ especeId, produit: '', quantite: 6, unite: 'kg' }] })
     await mettreDeCote(seconde, [{ recolteId: autre.id, quantite: 6 }])
-    expect(await vendre(autre.id, 4)).toMatchObject({ status: 200 })
-    expect(await vendre(autre.id, 4)).not.toHaveProperty('caissesARefaire')
+    const libre = await vendre(autre.id, 4)
+    expect(libre).toMatchObject({ status: 200 })
+    expect(libre).not.toHaveProperty('caissesARefaire')
+    expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id: seconde } })).preparation).toBe('en_cours')
+    // Une vente partielle qui entame ce qui est gardé le demande aussi : 5 kg des 6 kg restants, dont 6 kg gardés.
+    const reliquat = await prisma.recolte.findFirstOrThrow({ where: { userId, statut: 'en_stock', quantite: 6 } })
+    expect(await vendre(reliquat.id, 5)).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE' })
   })
 
   // Fiche du 2026-12-31 : le lundi était « Couvert » par 6 kg dont la seule récolte était prévue le vendredi.
