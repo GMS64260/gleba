@@ -107,10 +107,10 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
       // Dans l'exercice 2027, les deux virements sont annulés : écritures en 2025, extournes en 2027.
       await annulerReglement(userId, userId, juin.id, 'Erreur de saisie')
       await annulerReglement(userId, userId, juillet.id, 'Erreur de saisie')
-      await expect(supprimer(ancienne.id)).rejects.toThrow(/Cette vente porte un versement annulé dans un autre exercice.*Elle ne peut être ni supprimée ni ramenée à zéro/)
+      await expect(supprimer(ancienne.id)).rejects.toThrow(/Un versement de cette vente a été annulé une autre année.*Elle ne peut être ni supprimée ni ramenée à zéro/)
       expect(await prisma.venteManuelle.count({ where: { id: ancienne.id } })).toBe(1)
       // La ramener à zéro laisserait le même trou : refusé de la même façon.
-      await expect(appeler(corrigerVente, 'comptabilite/ventes-manuelles', 'PATCH', { id: ancienne.id, montant: 0 })).rejects.toThrow(/Cette pièce porte un versement annulé dans un autre exercice/)
+      await expect(appeler(corrigerVente, 'comptabilite/ventes-manuelles', 'PATCH', { id: ancienne.id, montant: 0 })).rejects.toThrow(/Un versement de cette vente a été annulé une autre année/)
       expect((await prisma.venteManuelle.findUniqueOrThrow({ where: { id: ancienne.id } })).montant).toBe(105.5)
       // La pièce gardée, le journal de 2025 reste justifié : la vente et ses deux virements se soldent.
       expect((await soldesFec(2025))['411000'] ?? 0).toBe(0)
@@ -125,7 +125,9 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
 
   // Fiche du 2026-12-31 : la conciliation des récoltes gardait « en stock » le kilo déjà vendu en boutique,
   // qui ne ressortait dans aucune sortie.
-  it('un lot dont le stock vit en boutique compte le reliquat de la boutique, et sa vente sort une seule fois', async () => {
+  // Édition publique seulement : dans l'édition complète, publier un lot en répartit le stock en base et la
+  // fiche a son propre essai (publication suivie).
+  it.skipIf('sourceStockSuivi' in prisma.produitBoutique.fields)('un lot dont le stock vit en boutique compte le reliquat de la boutique, et sa vente sort une seule fois', async () => {
     const userId = await creerFerme()
     const annee = new Date().getFullYear()
     const espece = await prisma.espece.create({ data: { id: `Radis-${userId}`, nom: 'Radis', type: 'legume', rendement: 2, uniteRendement: 'kg_m2', userId } })

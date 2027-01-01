@@ -61,7 +61,9 @@ function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: C
   const dateApres = (l: LotProposable) => l.recolteLe > (c.dateLivraison > aujourdhui ? c.dateLivraison : aujourdhui)
   const perdus = c.lots.filter((l) => { const lot = parId.get(String(l.recolteId)); return !lot || dateApres(lot) })
   const enregistree = (): Saisie => ({
-    etat: c.preparation, responsable: c.responsable ?? "",
+    // Une caisse dont le lot n'est plus utilisable est à refaire : la carte, l'impression et l'enregistrement
+    // suivant ne la disent plus « Prête ».
+    etat: c.preparation === "prete" && perdus.length ? (perdus.length < c.lots.length ? "en_cours" : "a_preparer") : c.preparation, responsable: c.responsable ?? "",
     lots: c.lots.filter((l) => !perdus.includes(l)).map((l) => ({ cle: crypto.randomUUID(), recolteId: String(l.recolteId), quantite: enVirgule(String(l.quantite)), caisse: l.caisse ?? "" })),
   })
   const [{ etat, responsable, lots: saisis }, setSaisie] = React.useState<Saisie>(enregistree)

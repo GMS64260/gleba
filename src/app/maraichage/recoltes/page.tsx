@@ -131,6 +131,8 @@ interface RecolteWithRelations extends PieceAvecDevise {
   produitsBoutique?: Array<{ id: number }>
   /** Lot dont le stock vit en boutique, hors du stock de l'espèce (même règle que lui, servie par `GET /api/recoltes`). */
   horsStock?: boolean
+  /** Part confiée à la boutique et pas encore vendue, dans l'unité du lot. */
+  stockBoutique?: number | null
   /** Sorties du journal d'un lot suivi, par nature (livraison, perte, don…). */
   sorties?: Record<string, number>
   blocage?: BlocageActif | null
@@ -339,7 +341,11 @@ export default function RecoltesPage() {
   // Lots dont le stock vit en boutique : ni au stock de l'espèce, ni vendus, ni
   // sortis. Ils n'étaient dans aucun onglet, et le registre semblait vide pour
   // une récolte bien réalisée (fiche du 2026-12-30). Montrés en lecture seule.
-  const enBoutiqueRecoltes = data.filter(r => (!r.statut || r.statut === "en_stock") && r.horsStock)
+  // Une part seulement confiée s'y montre aussi : elle n'est ni à la ferme, ni vendue, et Sorties la disait
+  // « Livrée ou facturée » avant toute commande (fiche du 2026-12-31).
+  const enBoutiqueRecoltes = data.filter(r => (!r.statut || r.statut === "en_stock") && (r.horsStock || (r.stockBoutique ?? 0) > 0))
+  // Un lot en partie à la ferme et en partie en boutique est dans les deux tableaux : il compte une fois.
+  const nombreEnStock = new Set([...stockRecoltes, ...enBoutiqueRecoltes].map((r) => r.id)).size
   const venduRecoltes = data.filter(r => r.statut === "vendu")
   // QA 2026-07-30 — L'auto-consommation était rangée avec les pertes : le KPI
   // annonçait « Pertes 0,8 kg » pour une récolte simplement consommée à la
@@ -976,7 +982,7 @@ export default function RecoltesPage() {
           <TabsList className="mb-4 flex-wrap h-auto gap-y-1">
             <TabsTrigger value="stock" className="flex items-center gap-2">
               <Package className="h-4 w-4" />
-              Stock ({stockRecoltes.length + enBoutiqueRecoltes.length})
+              Stock ({nombreEnStock})
             </TabsTrigger>
             <TabsTrigger value="vendu" className="flex items-center gap-2">
               <ShoppingCart className="h-4 w-4" />
@@ -1022,7 +1028,7 @@ export default function RecoltesPage() {
                           </TableCell>
                           <TableCell>{r.culture?.variete?.nom ?? r.culture?.variete?.id ?? "-"}</TableCell>
                           <TableCell>{r.culture?.planche?.nom || "-"}</TableCell>
-                          <TableCell className="text-right">{formatQuantite(r.quantite, uniteRecolte(r.unite))}</TableCell>
+                          <TableCell className="text-right">{formatQuantite(r.quantite, uniteRecolte(r.unite))}{!r.horsStock && <span className="block text-xs text-muted-foreground">dont {formatQuantite(r.stockBoutique ?? 0, uniteRecolte(r.unite))} en boutique</span>}</TableCell>
                           <TableCell><Badge variant="outline" className="border-blue-300 text-blue-800" title="Son stock se suit et se corrige sur son produit de la boutique">En boutique</Badge></TableCell>
                         </TableRow>
                       ))}
@@ -1325,7 +1331,7 @@ export default function RecoltesPage() {
                           <TableCell className="text-right">{formatQuantite(quantite, unite)}</TableCell>
                           <TableCell className="text-muted-foreground">
                             Part d’un lot de {formatQuantite(r.quantite, uniteRecolte(r.unite))}
-                            {(r.stockDisponibleCommercial ?? 0) > 0 ? `, ${formatQuantite(r.stockDisponibleCommercial!, uniteRecolte(r.unite))} encore en stock` : ", soldé"}
+                            {(r.stockDisponibleCommercial ?? 0) > 0 ? `, ${formatQuantite(r.stockDisponibleCommercial!, uniteRecolte(r.unite))} encore en stock` : (r.stockBoutique ?? 0) > 0 ? "" : ", soldé"}{(r.stockBoutique ?? 0) > 0 && `, ${formatQuantite(r.stockBoutique!, uniteRecolte(r.unite))} en boutique`}
                           </TableCell>
                           <TableCell>-</TableCell>
                           <TableCell className="text-right">

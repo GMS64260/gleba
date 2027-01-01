@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { concilierRecoltes, resteAvecBoutique } from './conciliation-recoltes'
+import { concilierRecoltes, resteAvecBoutique, stockBoutiqueDuLot } from './conciliation-recoltes'
 
 describe('concilierRecoltes (D388)', () => {
   it('retire du stock la part livrée d’un lot resté « en stock », sans toucher au total récolté', () => {
@@ -81,5 +81,14 @@ describe('lot dont une part est en boutique', () => {
     expect(resteAvecBoutique({ quantite: 10, stockDisponibleCommercial: 8 }, undefined, false)).toBe(8)
     expect(resteAvecBoutique({ quantite: 10, stockDisponibleCommercial: 0 }, -2, true)).toBe(0)
   })
-})
 
+  it('la boutique ne dit rien d’un lot quand son produit est illimité ou vendu dans une autre unité', () => {
+    expect(stockBoutiqueDuLot('kg', [{ stockDispo: 3.375, unite: 'kg' }, { stockDispo: 1, unite: 'KG' }])).toBe(4.375)
+    expect(stockBoutiqueDuLot('piece', [{ stockDispo: 4, unite: 'pièce' }])).toBe(4)
+    expect(stockBoutiqueDuLot(null, [{ stockDispo: 0, unite: 'kg' }])).toBe(0)
+    expect(stockBoutiqueDuLot('kg', [{ stockDispo: null, unite: 'kg' }])).toBeNull()
+    expect(stockBoutiqueDuLot('kg', [{ stockDispo: 3, unite: 'botte' }, { stockDispo: 2, unite: 'kg' }])).toBeNull()
+    expect(stockBoutiqueDuLot('kg', [])).toBeNull()
+    expect(stockBoutiqueDuLot('kg', undefined)).toBeNull()
+  })
+})

@@ -31,9 +31,18 @@ export async function annulationsSurDeuxExercices(db: Db, userId: string, cle: s
   const annules = await db.reglement.findMany({ where: { userId, dossierId: suivi.dossierId, annuleLe: { not: null } }, select: { date: true, annuleLe: true } })
   return annules.filter((r) => r.annuleLe!.getFullYear() !== r.date.getFullYear()).length
 }
+/**
+ * Correction à la main qui ramène une pièce à zéro : elle ne justifierait plus le versement et son extourne,
+ * comme supprimée. Une écriture automatique suit sa source et n'est pas jugée ici : la refuser ferait
+ * échouer toute modification de la source (contre-relecture du 2027-01-01).
+ */
+export async function refuserMiseAZeroApresExtourne(db: Db, userId: string, cle: string, actuel: number, voulu: number, piece: string): Promise<void> {
+  if (voulu > 0 || !(actuel > 0)) return
+  if (await annulationsSurDeuxExercices(db, userId, cle)) throw new ErreurReglement(refusSuppressionApresExtourne(piece))
+}
 /** Refus de supprimer une pièce dont le journal garde un versement et son extourne dans deux exercices. */
 export const refusSuppressionApresExtourne = (piece: string) =>
-  `${piece} porte un versement annulé dans un autre exercice que celui de sa date : son écriture et son extourne restent au journal de ces deux années, et cette pièce les justifie. Elle ne peut être ni supprimée ni ramenée à zéro. Gleba ne propose pas encore d’écriture de régularisation pour l’annuler : conservez-la, et voyez avec votre comptable la façon de la solder.`
+  `Un versement de ${piece} a été annulé une autre année que celle où il était daté : son écriture et son extourne restent au journal de ces deux années, et cette pièce les justifie. Elle ne peut être ni supprimée ni ramenée à zéro. Gleba ne propose pas encore d’écriture de régularisation pour l’annuler : conservez-la, et voyez avec votre comptable la façon de la solder.`
 
 /**
  * Revue du 2026-10-29 : un dossier dont tous les versements sont annulés ne
@@ -54,13 +63,8 @@ export async function synchroniserReglementSource(
   const suivi = await suiviReglementParCle(db, userId, cle)
   if (!suivi) return {}
   const total = enCentimes(montant)
-  // Sans versement actif, rien n'empêche d'effacer la pièce : son miroir disparaît. Sauf si un versement
-  // annulé dans un autre exercice reste au journal : ramenée à zéro, la pièce ne le justifierait plus, comme
-  // supprimée (contre-relecture du 2027-01-01).
-  if (total <= 0 && !suivi.actifs) {
-    if (await annulationsSurDeuxExercices(db, userId, cle)) throw new ErreurReglement(refusSuppressionApresExtourne('Cette pièce'))
-    return {}
-  }
+  // Sans versement actif, rien n'empêche d'effacer la pièce : son miroir disparaît.
+  if (total <= 0 && !suivi.actifs) return {}
   if (total <= 0)
     throw new ErreurReglement(
       'Cette pièce possède un historique de règlements. Conservez sa référence et son journal au lieu d’effacer son montant.',

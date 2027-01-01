@@ -12,7 +12,7 @@ import { stockDuLotFromage } from '@/lib/elevage/stock-fromage'
 import { stockRestantLotOeufs } from '@/lib/elevage/stock-oeufs'
 import { FENETRE_BILAN_LAIT_JOURS } from '@/lib/elevage/bilan-lait'
 import { formatNombre } from '@/lib/format-utils'
-import { resteAvecBoutique } from '@/lib/comptabilite/conciliation-recoltes'
+import { resteAvecBoutique, stockBoutiqueDuLot } from '@/lib/comptabilite/conciliation-recoltes'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
 import { SUFFIXE_LOT_DESIGNE } from '@/lib/stocks/sortie-lots'
@@ -46,7 +46,7 @@ async function lireLot(tx: Tx, userId: string, ref: RefLot): Promise<{ lot: LotT
     case 'recolte': {
       const vise = await tx.recolte.findFirstOrThrow({ where: { id, userId }, select: { recolteOrigineId: true } })
       const racine = vise.recolteOrigineId ?? id
-      const parts = await tx.recolte.findMany({ where: { userId, OR: [{ id: racine }, { recolteOrigineId: racine }] }, orderBy: { id: 'asc' }, select: { id: true, date: true, unite: true, quantite: true, statut: true, stockDisponibleCommercial: true, produitsBoutique: { where: { userId }, select: { stockDispo: true } } } })
+      const parts = await tx.recolte.findMany({ where: { userId, OR: [{ id: racine }, { recolteOrigineId: racine }] }, orderBy: { id: 'asc' }, select: { id: true, date: true, unite: true, quantite: true, statut: true, stockDisponibleCommercial: true, produitsBoutique: { where: { userId }, select: { stockDispo: true, unite: true } } } })
       // Publiée en boutique : son stock vit sur le produit quand le lot est hors du stock de la ferme. Une part
       // seulement confiée à la boutique laisse le reste à la ferme : les deux emplacements justifient le lot.
       // Les 6,125 kg restés à la ferme étaient dits « sans sortie enregistrée » (fiche du 2026-12-31).
@@ -54,7 +54,7 @@ async function lireLot(tx: Tx, userId: string, ref: RefLot): Promise<{ lot: LotT
       const horsStock = new Set(confiees ? await chargerIdsRecoltesHorsStock(userId, tx) : [])
       const restant = parts.filter((p) => p.statut === 'en_stock')
         .reduce((n, p) => n + (p.produitsBoutique.length
-          ? resteAvecBoutique(p, p.produitsBoutique.reduce((s, b) => s + (b.stockDispo ?? 0), 0), horsStock.has(p.id))
+          ? resteAvecBoutique(p, stockBoutiqueDuLot(p.unite, p.produitsBoutique), horsStock.has(p.id))
           : p.stockDisponibleCommercial ?? p.quantite), 0)
       const r = lot({ date: jour(parts[0].date), unite: parts[0].unite ?? 'kg', produit: parts.reduce((n, p) => n + p.quantite, 0), restant }, parts.map((p) => p.id))
       return { ...r, lot: { ...r.lot, id: String(racine) } }

@@ -17,6 +17,7 @@ import { ajouterQuantite, arrondirQuantites, partKg, type QuantiteParUnite } fro
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { chargerPrixVentesMoyens, valoriserLot } from '@/lib/recolte/valorisation'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
+import { stockBoutiqueDuLot } from '@/lib/comptabilite/conciliation-recoltes'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
@@ -109,7 +110,7 @@ export async function GET(request: NextRequest) {
       prisma.recolte.findMany({
         where,
         include: {
-          produitsBoutique: { select: { id: true } },
+          produitsBoutique: { select: { id: true, stockDispo: true, unite: true } },
           espece: {
             include: { famille: true },
           },
@@ -208,6 +209,8 @@ export async function GET(request: NextRequest) {
       ...(sortiesParLot.has(r.id) ? { sorties: sortiesParLot.get(r.id) } : {}),
       blocage: blocages.get(r.id) ?? null,
       horsStock: horsStock.has(r.id),
+      // Part confiée à la boutique et pas encore vendue, dans l'unité du lot ; `null` : elle n'en dit rien.
+      stockBoutique: r.statut === 'en_stock' ? stockBoutiqueDuLot(r.unite, r.produitsBoutique) : null,
       // Facture annulée ou couverte par des avoirs : la vente peut s'annuler, le lot revient en stock.
       factureCouverte: couvertes.has(r.factureId!),
       valorisation:

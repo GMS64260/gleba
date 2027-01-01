@@ -4,7 +4,7 @@ import type { Prisma, VenteManuelle } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { cleMiroirReglement, estAcompteReservation, venteAnnuleePar } from './cle-reglement'
 import { chargerNetsVentesAnnulees } from './commandes-annulees'
-import { verifierModeDetaille, verifierPointageDetaille } from './suivi-reglement-source'
+import { refuserMiseAZeroApresExtourne, verifierModeDetaille, verifierPointageDetaille } from './suivi-reglement-source'
 import { modeEncaisse } from './vente-commande'
 
 export class ReglementVenteError extends Error {}
@@ -90,6 +90,7 @@ export async function enregistrerReglementVente(
     if (courante.auto && estAcompteReservation(courante) && data.paye === false) {
       throw new ReglementVenteError('Un acompte de réservation est déjà encaissé : choisissez le mode reçu. S’il n’a pas été versé, remettez-le à 0 sur la réservation, dans Élevage.')
     }
+    if (typeof data.montant === 'number') await refuserMiseAZeroApresExtourne(tx, userId, cleMiroirReglement('vente', courante), courante.montant, data.montant, 'cette vente')
     const projection = await verifierPointageDetaille(tx, userId, cleMiroirReglement('vente', courante), typeof data.montant === 'number' ? data.montant : courante.montant, typeof data.paye === 'boolean' ? data.paye : undefined, modeChange(data, courante))
     return tx.venteManuelle.update({ where: { id: existing.id, userId }, data: { ...data, ...projection } })
   })

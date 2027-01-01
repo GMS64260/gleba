@@ -391,7 +391,7 @@ export async function DELETE(request: NextRequest) {
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('vente', existing))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
       // Sauf s'ils l'ont été dans un autre exercice : le journal garde le versement et son extourne.
-      if (await annulationsSurDeuxExercices(db, session.user.id, cleMiroirReglement('vente', existing))) throw new ErreurReglement(refusSuppressionApresExtourne('Cette vente'))
+      if (await annulationsSurDeuxExercices(db, session.user.id, cleMiroirReglement('vente', existing))) throw new ErreurReglement(refusSuppressionApresExtourne('cette vente'))
       await refuserSiBienLie(db, session.user.id, { venteId: existing.id })
       await db.venteManuelle.delete({ where: { id: existing.id, userId: session.user.id } })
     })

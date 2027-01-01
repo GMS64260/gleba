@@ -80,3 +80,18 @@ it("montre dans Stock, en lecture seule, la récolte dont le stock vit en boutiq
   expect(screen.getByText(/Aucune autre récolte en stock/)).toBeTruthy()
 })
 
+// Fiche du 2026-12-31 : confier une part d'un lot à la boutique la disait « Livrée ou facturée » avant toute commande.
+it("une part confiée à la boutique reste en stock : le lot compte une fois, avec ses deux emplacements", async () => {
+  stock = [lot(8, { stockDisponibleCommercial: 6.125, stockBoutique: 4.375, produitsBoutique: [{ id: 7 }] })]
+  render(createElement(RecoltesPage))
+  expect(await screen.findByRole("tab", { name: "Stock (1)" })).toBeTruthy()
+  expect(screen.getByRole("tab", { name: "Sorties (0)" })).toBeTruthy()
+  expect(within(await screen.findByTestId("recoltes-en-boutique")).getByText("dont 4,375 kg en boutique")).toBeTruthy()
+})
+
+it("confié en entier à la boutique, rien de vendu : le lot se voit en boutique, pas dans Sorties", async () => {
+  stock = [lot(9, { stockDisponibleCommercial: 0, stockBoutique: 10.5, produitsBoutique: [{ id: 7 }] })]
+  render(createElement(RecoltesPage))
+  expect(await screen.findByRole("tab", { name: "Stock (1)" })).toBeTruthy()
+  expect(screen.getByRole("tab", { name: "Sorties (0)" })).toBeTruthy()
+})

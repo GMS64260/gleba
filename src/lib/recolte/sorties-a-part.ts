@@ -19,6 +19,8 @@ export interface LotSuivi {
   stockDisponibleCommercial?: number | null
   /** Lot dont le stock vit en boutique : sa baisse n'est pas une livraison. */
   horsStock?: boolean
+  /** Part confiée à la boutique et pas encore vendue : elle n'est pas sortie non plus (fiche du 2026-12-31). */
+  stockBoutique?: number | null
   /** Sorties du journal par nature, servies par `GET /api/recoltes`. */
   sorties?: Record<string, number>
 }
@@ -38,7 +40,7 @@ export const LIBELLES_SORTIE_A_PART: Readonly<Record<string, string>> = {
 export function sortiesAPart<T extends LotSuivi>(lots: readonly T[]): SortieAPart<T>[] {
   return lots.flatMap((lot) => {
     if ((lot.statut && lot.statut !== 'en_stock') || lot.horsStock || lot.stockDisponibleCommercial == null) return []
-    const { parStatut } = concilierRecoltes([{ statut: 'en_stock', unite: lot.unite, quantite: lot.quantite, stockDisponibleCommercial: lot.stockDisponibleCommercial, sorties: lot.sorties }])
+    const { parStatut } = concilierRecoltes([{ statut: 'en_stock', unite: lot.unite, quantite: lot.quantite, stockDisponibleCommercial: lot.stockDisponibleCommercial, stockBoutique: lot.stockBoutique, sorties: lot.sorties }])
     return Object.entries(parStatut)
       .filter(([poste]) => poste !== 'en_stock')
       .flatMap(([poste, parUnite]) => Object.entries(parUnite).map(([unite, quantite]) => ({ lot, poste, unite: unite as UniteQuantite, quantite: quantite ?? 0 })))

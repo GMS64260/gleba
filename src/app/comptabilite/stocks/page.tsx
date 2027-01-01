@@ -305,7 +305,7 @@ export default function StocksPage() {
               </div>
               <p className="text-xs text-violet-700 mt-2">
                 Le total récolté du tableau de bord inclut les récoltes en stock,
-                vendues, données ou perdues.{filteredStocks.some((s) => s.categorie === CATEGORIE_RECOLTES) && <> La table « {CATEGORIE_RECOLTES} »
+                vendues, données ou perdues. Ce qui est confié à la boutique et pas encore vendu compte en stock.{filteredStocks.some((s) => s.categorie === CATEGORIE_RECOLTES) && <> La table « {CATEGORIE_RECOLTES} »
                 ci-dessous ne montre que celles qui sont encore en stock.</>}
               </p>
             </CardContent>

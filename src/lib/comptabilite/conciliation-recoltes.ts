@@ -18,6 +18,24 @@ export type RecolteConciliee = {
   horsStock?: boolean
 }
 
+const uniteComparable = (unite: string) => unite.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+/**
+ * Ce que la boutique a encore d'un lot, dans l'unité du lot. `null` quand elle n'en dit rien : aucun produit
+ * lié, ou un produit sans stock suivi (illimité) ou vendu dans une autre unité. Lu par la conciliation, la
+ * traçabilité et l'écran Récoltes, pour que les trois comptent le même lot de la même façon.
+ */
+export function stockBoutiqueDuLot(unite: string | null | undefined, produits: ReadonlyArray<{ stockDispo?: number | null; unite?: string | null }> | null | undefined): number | null {
+  if (!produits?.length) return null
+  const duLot = uniteComparable(unite ?? 'kg')
+  let total = 0
+  for (const p of produits) {
+    if (p.stockDispo == null || uniteComparable(p.unite ?? '') !== duLot) return null
+    total += p.stockDispo
+  }
+  return auGramme(total)
+}
+
 /**
  * Reste d'un lot en stock quand la boutique en tient une part (fiches du 2026-12-31). Une seule règle, pour
  * la conciliation et la traçabilité :
