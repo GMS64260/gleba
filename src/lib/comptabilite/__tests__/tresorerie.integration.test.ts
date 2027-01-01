@@ -186,7 +186,9 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
 
   it('cochée payée à une date à venir, une dépense compte ce jour-là', async () => {
     await solde(2000, '2027-01-05')
-    await depenser({ montant: 2600, description: 'Plants commandés' })
+    // La saisie le refuse désormais (`paiement-futur.ts`) ; une dépense d'avant cette règle reste en base.
+    const { id } = await depenser({ montant: 2600, description: 'Plants commandés', paye: false })
+    await prisma.depenseManuelle.update({ where: { id }, data: { paye: true } })
     const t = await tresorerie()
     expect(t.flux.map((f) => [f.jour, f.montant])).toEqual([['2027-02-10', -260_000]])
     expect(projection(t).premierDecouvert).toEqual({ jour: '2027-02-10', manque: 60_000 })

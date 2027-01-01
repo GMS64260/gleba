@@ -18,6 +18,7 @@ import { GET as lire, PATCH as changer, PUT as modifier } from '@/app/api/planif
 import { agirSurDocument, creerDocument, modifierDocument, supprimerBrouillon } from '@/lib/commercial/service'
 import type { ContenuDocument } from '@/lib/commercial/regles'
 import { aujourdhuiPiece } from '@/lib/facture-regles'
+import { enregistrerSortieConsommation } from '@/lib/stocks/sortie-consommation'
 import { lundiDe } from './couverture'
 import { GET as feuille } from '@/app/api/planification/commandes/preparation/route'
 import { PUT as preparer } from '@/app/api/planification/commandes/[id]/preparation/route'
@@ -249,6 +250,79 @@ describe.skipIf(!active)('commandes des clients', () => {
     return { status: r.status, error: (await r.json()).error as string | undefined }
   }
 
+  // Fiche du 2027-01-01 : deux caisses d'un même lot, la seconde part en premier. Le bon ne retenait que le lot :
+  // la feuille demandait de livrer à nouveau la caisse partie, et celle qui restait avait disparu.
+  describe('deux caisses du même lot', () => {
+    const caissesDe = async (id: string) => (await preparation()).commandes.find((c) => c.id === id)!.lots.map(({ caisse, quantite, aPorter }) => ({ caisse, quantite, aPorter }))
+    const deuxCaisses = async (poids: [number, number] = [1.375, 4.625]) => {
+      await exploitation()
+      const lot = await lotDe(8)
+      const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: poids[0] + poids[1], unite: 'kg' }] })
+      const caisses = [{ recolteId: lot.id, quantite: poids[0], caisse: 'QA 1' }, { recolteId: lot.id, quantite: poids[1], caisse: 'QA 2' }]
+      expect((await mettreDeCote(id, caisses, { preparation: 'prete' })).status).toBe(200)
+      return { lot, id }
+    }
+    const bonDe = (lot: number, quantite: number, caisse: string | null): ContenuDocument => ({ ...bonLibre(quantite), lignes: [{ ...bonLibre(quantite).lignes[0], articleStockType: 'recolte', articleStockId: String(lot), caisse }] })
+
+    it('la seconde livrée, la première reste seule à livrer, sous son nom et avec son poids', async () => {
+      const { lot, id } = await deuxCaisses()
+      const bon = await creerDocument(userId, randomUUID(), bonDe(lot.id, 4.625, 'QA 2'), { id })
+      // Dès le brouillon, c'est la caisse QA 2 qui est portée.
+      expect(await caissesDe(id)).toEqual([{ caisse: 'QA 1', quantite: 1.375, aPorter: 1.375 }, { caisse: 'QA 2', quantite: 4.625, aPorter: 0 }])
+      // Rouvert puis enregistré, le brouillon garde sa caisse.
+      expect((await modifierDocument(userId, bon.id, bonDe(lot.id, 4.625, 'QA 2'), bon.version)).lignes).toMatchObject([{ caisse: 'QA 2' }])
+      await agirSurDocument(userId, bon.id, 'emettre')
+      await agirSurDocument(userId, bon.id, 'livrer', jourDans(0))
+      expect(await caissesDe(id)).toEqual([{ caisse: 'QA 1', quantite: 1.375, aPorter: 1.375 }])
+      expect(await reste(lot.id)).toBe(3.375)
+
+      // Feuille enregistrée à nouveau, puis bon retourné : les deux caisses reviennent, chacune la sienne.
+      expect((await mettreDeCote(id, [{ recolteId: lot.id, quantite: 1.375, caisse: 'QA 1' }], { preparation: 'prete' })).status).toBe(200)
+      expect(await caissesDe(id)).toEqual([{ caisse: 'QA 1', quantite: 1.375, aPorter: 1.375 }])
+      await agirSurDocument(userId, bon.id, 'retourner', undefined, { dateRetour: jourDans(0) })
+      expect(await caissesDe(id)).toEqual(expect.arrayContaining([{ caisse: 'QA 1', quantite: 1.375, aPorter: 1.375 }, { caisse: 'QA 2', quantite: 4.625, aPorter: 4.625 }]))
+    })
+
+    it('de même poids, seul leur nom les distingue ; sans lui, la caisse de ce poids est servie', async () => {
+      const { lot, id } = await deuxCaisses([3, 3])
+      const bon = await creerDocument(userId, randomUUID(), bonDe(lot.id, 3, 'QA 2'), { id })
+      await agirSurDocument(userId, bon.id, 'emettre')
+      await agirSurDocument(userId, bon.id, 'livrer', jourDans(0))
+      expect(await caissesDe(id)).toEqual([{ caisse: 'QA 1', quantite: 3, aPorter: 3 }])
+      // Bon d'avant ce lien : la quantité le rapproche de sa caisse.
+      await prisma.ligneDocumentCommercial.updateMany({ where: { documentId: bon.id }, data: { caisse: null } })
+      await prisma.affectationCommande.updateMany({ where: { commandeId: id, caisse: 'QA 1' }, data: { quantite: 2 } })
+      expect(await caissesDe(id)).toEqual([{ caisse: 'QA 1', quantite: 2, aPorter: 2 }])
+    })
+
+    it('commande réduite à ce que porte son bon : la caisse du bon est gardée, l’autre est rendue', async () => {
+      const { lot, id } = await deuxCaisses()
+      await creerDocument(userId, randomUUID(), bonDe(lot.id, 4.625, 'QA 2'), { id })
+      const { version } = await prisma.commandeClient.findUniqueOrThrow({ where: { id } })
+      const r = await modifier(appel('PUT', { ...contenu({ dateLivraison: jourDans(0), lignes: [{ especeId, produit: '', quantite: 4.625, unite: 'kg' }] }), versionLue: version }), de(id))
+      expect(r.status).toBe(200)
+      expect((await r.json()).data.liberes).toMatchObject([{ quantite: 1.375, unite: 'kg' }])
+      expect(await prisma.affectationCommande.findMany({ where: { commandeId: id }, select: { caisse: true, quantite: true } })).toEqual([{ caisse: 'QA 2', quantite: 4.625 }])
+    })
+  })
+
+  // Voisine de la fiche du 2027-01-01 : choisi sous « Navet », le lot rangé ailleurs en poireaux partait dans la caisse
+  // de poireaux de la même commande, sans un mot.
+  it('un lot rangé sous une autre espèce pendant la préparation n’est pas mis de côté pour un autre produit', async () => {
+    await exploitation()
+    const poireau = `Poireau-${userId}`
+    await prisma.espece.create({ data: { id: poireau, nom: 'Poireau', userId, type: 'legume' } })
+    const lot = await lotDe(2)
+    const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 2, unite: 'kg' }, { especeId: poireau, produit: '', quantite: 2, unite: 'kg' }] })
+    await prisma.recolte.update({ where: { id: lot.id }, data: { especeId: poireau, version: { increment: 1 } } })
+    const refus = await mettreDeCote(id, [{ recolteId: lot.id, quantite: 2, caisse: '', especeLue: especeId }], { preparation: 'prete' })
+    expect(refus).toMatchObject({ status: 409, error: expect.stringContaining('rangé sous une autre espèce') })
+    expect(await prisma.affectationCommande.count({ where: { commandeId: id } })).toBe(0)
+    expect(await prisma.commandeClient.findUniqueOrThrow({ where: { id } })).toMatchObject({ preparation: 'a_preparer' })
+    // Relu à sa place, il sert le produit qu'il est devenu.
+    expect((await mettreDeCote(id, [{ recolteId: lot.id, quantite: 2, caisse: '', especeLue: poireau }])).status).toBe(200)
+  })
+
   // Recette du 2026-12-27 : 3 et 5 kg le même jour, un troisième client le lendemain.
   it('prépare un jour : 8 kg dont 2 mis de côté, 6 à cueillir, sans vente ni double sortie', async () => {
     await exploitation()
@@ -394,22 +468,24 @@ describe.skipIf(!active)('commandes des clients', () => {
       expect(f.commandes.flatMap((c) => c.retenus.filter((r) => r.id === lot.id).map((r) => r.quantite)).reduce((x, y) => x + y, 0)).toBe(10)
     })
 
-    it('reportée au-delà de la garde de son lot puis ramenée : ses caisses se recalent sur ce qui est resté libre', async () => {
+    it('reportée au-delà de la garde de son lot : elle rend ses caisses, le dit, et ne les reprend pas une fois ramenée', async () => {
       await exploitation()
       const lot = await lotDe(10, { datePeremption: new Date(`${jourDans(3)}T00:00:00Z`) })
       const autre = (await prisma.client.create({ data: { userId, nom: 'Épicerie fictive' } })).id
       const a = await confirmee({ dateLivraison: jourDans(2), lignes: kg(6) })
       expect((await mettreDeCote(a, [{ recolteId: lot.id, quantite: 6, caisse: 'A1' }], { preparation: 'prete' })).status).toBe(200)
-      // Reportée après la date limite du lot, elle ne le retient plus ; une autre commande le prend en entier.
-      expect((await patch(a, { dateLivraison: jourDans(8) })).status).toBe(200)
+      // Encore dans la garde du lot, rien ne change.
+      expect(((await patch(a, { dateLivraison: jourDans(3) })) as { data?: { aReaffecter?: unknown[] } }).data?.aReaffecter ?? []).toEqual([])
+      expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id: a } })).preparation).toBe('prete')
+      // Reportée après la date limite du lot : elle restait « Prête » avec un lot invendable ce jour-là (fiche
+      // du 2027-01-01). Elle le rend, l'écran le dit, et une autre commande le prend en entier.
+      expect(await patch(a, { dateLivraison: jourDans(8) })).toMatchObject({ status: 200, data: { aReaffecter: [{ produit: 'Navet', unite: 'kg', quantite: 6 }] } })
+      expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id: a } })).preparation).toBe('a_preparer')
       const b = await confirmee({ clientId: autre, dateLivraison: jourDans(1), lignes: kg(10) })
       expect((await mettreDeCote(b, [{ recolteId: lot.id, quantite: 10, caisse: 'B1' }])).status).toBe(200)
 
-      const ramenee = await changer(appel('PATCH', { dateLivraison: jourDans(2) }), de(a))
-      expect(ramenee.status).toBe(200)
-      expect((await ramenee.json()).data.aReaffecter).toEqual([{ produit: 'Navet', unite: 'kg', quantite: 6 }])
+      expect((await patch(a, { dateLivraison: jourDans(2) })).status).toBe(200)
       expect([await caisses(a), await caisses(b)]).toEqual([[], [[10, 'B1']]])
-      // Sans ses caisses, elle n'est plus « Prête » (contre-relecture du 2027-01-01).
       expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id: a } })).preparation).toBe('a_preparer')
     })
 
@@ -578,6 +654,45 @@ describe.skipIf(!active)('commandes des clients', () => {
       const semis = new Date(`${jourDans(-90)}T12:00:00Z`)
       const cultureId = (await prisma.culture.create({ data: { userId, especeId: autre.id, plancheId: planche.id, annee: semis.getUTCFullYear(), datePlantation: semis } })).id
       expect(await fiche(lot.id, { especeId: autre.id, cultureId, confirmerMisDeCote: true })).toMatchObject({ status: 409, error: expect.stringContaining('mise de côté pour la commande de Restaurant fictif') })
+    })
+
+    // Contre-relecture du 2027-01-01 : 3 kg frais gardés, 2 kg hors date libres ; « les lots à date ne suffisent pas » était faux.
+    it('un don qui prendrait du hors date parce que le frais est gardé le dit, et nomme la commande comme cause', async () => {
+      await prisma.destination.upsert({ where: { id: 'Don' }, create: { id: 'Don' }, update: {} })
+      const cultureId = await culturePassee()
+      const frais = await lotDe(3, { cultureId, datePeremption: new Date(`${jourDans(3)}T00:00:00Z`) })
+      const perime = await lotDe(2, { cultureId, datePeremption: new Date(`${jourDans(-1)}T00:00:00Z`) })
+      const id = await prete(frais.id, 3, 1)
+      const don = await enregistrerSortieConsommation(userId, { especeId, quantite: 2, unite: 'kg', destinationId: 'Don' })
+      expect(don).toMatchObject({ ok: false, status: 422, code: 'RECOLTE_PERIMEE' })
+      if (don.ok) return
+      expect(don.error).toContain('3 kg encore à date sont gardés pour une commande : cette sortie prendrait 2 kg du lot récolté')
+      expect(don.error).toContain('retirez-les d’abord de sa préparation')
+      expect(await enregistrerSortieConsommation(userId, { especeId, quantite: 2, unite: 'kg', destinationId: 'Don', confirmerPeremption: true, peremptionVue: don.peremptionVue })).toMatchObject({ ok: true, lots: [{ id: perime.id, quantite: 2 }] })
+      expect((await etat(id))[0]).toBe('prete')
+    })
+
+    // Fiche du 2027-01-01 (QA-142) : 2 kg prêts pour le 2, la limite du lot ramenée au 1er ; la feuille disait « prête » et « 2 kg introuvables ».
+    it('la limite ramenée avant la livraison, par la fiche ou par la liste : décidée, la commande repasse à préparer', async () => {
+      const partielle = async (id: number, corps: object) => {
+        const r = await corrigerRecolte(new NextRequest('http://localhost/api/recoltes/1', { method: 'PATCH', body: JSON.stringify(corps) }), { params: Promise.resolve({ id: String(id) }) })
+        return { status: r.status, ...(await r.json()) as { code?: string; error?: string; caissesARefaire?: string[] } }
+      }
+      const cultureId = await culturePassee()
+      for (const corriger of [fiche, partielle]) {
+        const lot = await lotDe(3, { cultureId, datePeremption: new Date(`${jourDans(2)}T00:00:00Z`) })
+        const id = await prete(lot.id, 2, 1)
+        // Encore bonne le jour promis : rien à demander.
+        expect(await corriger(lot.id, { datePeremption: `${jourDans(1)}T00:00:00.000Z` })).toMatchObject({ status: 200 })
+        expect((await etat(id))[0]).toBe('prete')
+        const limite = { datePeremption: `${jourDans(0)}T00:00:00.000Z` }
+        expect(await corriger(lot.id, limite)).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('mis de côté 2 kg pour Restaurant fictif') })
+        expect([(await etat(id))[0], (await prisma.recolte.findUniqueOrThrow({ where: { id: lot.id } })).datePeremption?.toISOString().slice(0, 10)]).toEqual(['prete', jourDans(1)])
+        expect(await corriger(lot.id, { ...limite, confirmerMisDeCote: true })).toMatchObject({ status: 200, caissesARefaire: ['Restaurant fictif'] })
+        const feuille = await preparation(`?jour=${jourDans(1)}`)
+        expect(feuille.commandes.find((c) => c.id === id)?.preparation).toBe('a_preparer')
+        expect(feuille.lots.find((l) => l.id === lot.id)?.reserves ?? []).toEqual([])
+      }
     })
   })
 

@@ -47,7 +47,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     throw err
   }
 
-  const pdf = await genererPdfFacture(facture, preparation.emetteur, { facturX: { xml, profil: PROFIL_CII } })
+  const pdf = await genererPdfFacture(facture, preparation.emetteur, { facturX: { xml, profil: PROFIL_CII }, paiement: preparation.paiement })
   const nom = `${facture.numero.replace(/[^a-zA-Z0-9_-]/g, "_")}-facturx.pdf`
   return new NextResponse(new Uint8Array(pdf), {
     status: 200,

@@ -40,7 +40,8 @@ vi.mock('@/lib/prisma', () => {
     recolteArbre: { findUnique: vi.fn(async () => mocks.lot), update: mocks.update },
     productionBois: { findUnique: vi.fn(async () => null) },
     venteManuelle: { findFirst: vi.fn(async () => mocks.historique) },
-    mouvementStockCommercial: { findMany: vi.fn(async () => mocks.mouvements) },
+    mouvementStockCommercial: { findMany: vi.fn(async () => mocks.mouvements), findUnique: vi.fn(async () => null) },
+    genericCache: { count: vi.fn(async () => 0) },
     client: { findFirst: vi.fn(async () => mocks.client) },
     exploitation: { findUnique: vi.fn(async () => ({ territoire: mocks.territoire })) },
     // Comme en base : seuls les blocages posés au plus tard le jour demandé.
@@ -195,6 +196,15 @@ describe('fenêtre de vente ouverte sur un lot corrigé depuis (ONGLET)', () => 
 
   it('sans version lue, comportement inchangé', async () => {
     await expect(vendre()).rejects.toBe(SUITE)
+  })
+
+  // Voisine de la fiche du 2027-01-01 : « 10 kg en perte » confirmés sur les oranges se notaient sur les mangues.
+  it('une perte ou un usage interne confirmé sur l’ancienne fiche ne sort rien', async () => {
+    for (const statut of ['perte', 'consomme']) {
+      await expect(modifierVenteVerger('fruit', 'u1', 'u1', 3, { statut, quantite: 10, versionLue: 0, cleIdempotence: `cle-${statut}-0001` }))
+        .rejects.toMatchObject({ status: 409, code: 'LOT_CHANGE', message: expect.stringMatching(/Manguier du Sud.*Rien n’est sorti du stock/) })
+    }
+    expect(mocks.update).not.toHaveBeenCalled()
   })
 
   it('refuse une version illisible', async () => {

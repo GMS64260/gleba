@@ -6,8 +6,9 @@ import { attacherFacturX, creerDocumentPdfA3, terminerPdf, type ProfilFacturX } 
 import { LABELS_CATEGORIE_OPERATION, MENTION_OPTION_DEBITS, mentionsCodifiees, type CategorieOperation } from "@/lib/facture-regles"
 import { formatPrixUnitaire, mentionPrixUnitaireTTC } from "@/lib/comptabilite/prix-unitaire"
 import { uniteAccordee } from "@/lib/comptabilite/unites-facture"
-import type { EncaissementFacture } from "@/lib/comptabilite/encaissement-facture"
+import type { EncaissementFacture, PaiementFacture } from "@/lib/comptabilite/encaissement-facture"
 import { sansEspaceFine, symboleDevise } from "@/lib/format-utils"
+import { modePaiementDepuisReglement } from "@/lib/validations/reglement"
 import { formatSiren, formatSiret } from "@/lib/siret"
 import { acheteurDeFacture } from "@/lib/comptabilite/rattachement-client"
 import { labelMentionAB, ligneJugeeBio, mentionABFacture } from "@/lib/statut-bio"
@@ -65,7 +66,7 @@ export function blocAcheteurPdf(facture: FacturePourExport): { nom: string; lign
   return { nom: acheteur.nom || "—", lignes }
 }
 
-export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExport, emetteur: EmetteurSnapshot | null, encaissement: EncaissementFacture | null = null): void {
+export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExport, emetteur: EmetteurSnapshot | null, encaissement: EncaissementFacture | null = null, paiement?: PaiementFacture | null): void {
   const typeLabel = TYPE_LABELS[facture.type] || facture.type.toUpperCase()
   const avoir = facture.type === "avoir"
   // Bas utile de la page : un texte posé plus bas ferait ouvrir une page à
@@ -346,18 +347,15 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
   }
 
   // Statut payée / annulée
-  if (facture.statut === "payee") {
-    reserver(16)
-    doc.fontSize(10).fillColor("#059669").font("Helvetica-Bold")
-    doc.text(
-      `Payée le ${facture.datePaiement ? formatDate(facture.datePaiement) : ""}${
-        facture.modePaiement ? ` — ${labelModePaiement(facture.modePaiement)}` : ""
-      }`,
-      50,
-      ly,
-      { width: 495 }
-    )
-    ly += 16
+  const acquittee = paiement !== undefined ? paiement
+    : facture.statut === "payee" ? { date: facture.datePaiement, recus: [], rembourse: 0, avoirs: 0 } : null
+  if (acquittee) {
+    const mention = mentionPaiement(acquittee, facture.modePaiement, (centimes) => `${formatMontant(centimes / 100, devise)} ${sym}`)
+    doc.fontSize(10).font("Helvetica-Bold")
+    const hauteur = doc.heightOfString(mention, { width: 495 }) + 4
+    reserver(hauteur)
+    doc.fontSize(10).fillColor("#059669").font("Helvetica-Bold").text(mention, 50, ly, { width: 495 })
+    ly += hauteur
   } else if (facture.statut === "annulee") {
     reserver(16)
     doc.fontSize(11).fillColor("#dc2626").font("Helvetica-Bold").text(avoir ? "AVOIR ANNULÉ" : "FACTURE ANNULÉE", 50, ly)
@@ -461,6 +459,11 @@ export interface OptionsPdfFacture {
   facturX?: { xml: string; profil: ProfilFacturX } | null
   /** Acompte déjà reçu (`lireEncaissementFacture`). Jamais avec `facturX` : le PDF contredirait son XML. */
   encaissement?: EncaissementFacture | null
+  /**
+   * Paiement d'une facture soldée (`lirePaiementFacture`), ou à l'émission pour un Factur-X (`preparerExportFacture`).
+   * `null` : rien à imprimer. Absent : celui que la facture porte.
+   */
+  paiement?: PaiementFacture | null
 }
 
 export function genererPdfFacture(facture: FacturePourExport, emetteur: EmetteurSnapshot | null, options: OptionsPdfFacture = {}): Promise<Buffer> {
@@ -469,7 +472,7 @@ export function genererPdfFacture(facture: FacturePourExport, emetteur: Emetteur
     ? creerDocumentPdfA3({ titre, auteur: emetteur?.raisonSociale, sujet: `${titre} — ${facture.clientNom}` })
     : new PDFDocument({ size: "A4", margin: 50 })
   return terminerPdf(doc, () => {
-    dessinerFacture(doc, facture, emetteur, options.facturX ? null : options.encaissement)
+    dessinerFacture(doc, facture, emetteur, options.facturX ? null : options.encaissement, options.paiement)
     if (options.facturX) attacherFacturX(doc, options.facturX.xml, options.facturX.profil)
   })
 }
@@ -479,6 +482,21 @@ function lignesEncaissement({ regle, avoirs, versement, rembourse }: Encaissemen
   const reglement = versement ? `Déjà réglé le ${formatDate(versement.date)} (${versement.modeReglement})`
     : rembourse ? "Déjà réglé, remboursement déduit" : "Déjà réglé en plusieurs fois"
   return [...(regle > 0 ? [{ libelle: reglement, centimes: regle }] : []), ...(avoirs > 0 ? [{ libelle: "Avoir déduit", centimes: avoirs }] : [])]
+}
+
+/**
+ * « Payée le 01/01/2027 — Virement », ou le montant de chaque mode s'il y en a plusieurs : le dernier
+ * passait pour le seul, et 7,25 € de virement se cherchaient en caisse (fiche du 2027-01-01).
+ */
+function mentionPaiement({ date, recus, rembourse, avoirs }: PaiementFacture, modeFacture: string | null, montant: (centimes: number) => string): string {
+  const le = date ? `Payée le ${formatDate(date)}` : "Payée"
+  const nom = (mode: string) => labelModePaiement(modePaiementDepuisReglement(mode) ?? mode)
+  if (recus.length > 1) {
+    const sommes = recus.map((r) => `${nom(r.mode)} ${montant(r.centimes)}`).join(", ")
+    return `${le} — Paiement mixte : ${sommes}${rembourse > 0 ? ` (dont ${montant(rembourse)} remboursés)` : ""}${avoirs > 0 ? `, avoir déduit ${montant(avoirs)}` : ""}`
+  }
+  const mode = recus.length ? nom(recus[0].mode) : modeFacture && labelModePaiement(modeFacture)
+  return mode ? `${le} — ${mode}` : le
 }
 
 function formatDate(d: Date | string): string {

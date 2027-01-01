@@ -4383,6 +4383,8 @@ model LigneDocumentCommercial {
   @@map("lignes_documents_commerciaux")
   articleStockType String? @map("article_stock_type")
   articleStockId String? @map("article_stock_id")
+  /// Caisse de la préparation que cette ligne emporte : deux caisses d'un même lot ne se distinguent pas par le lot.
+  caisse         String?
   mouvementsCommerciaux MouvementStockCommercial[]
 
 }

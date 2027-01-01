@@ -5,6 +5,7 @@
  * Mettre un lot de côté est une intention : aucune vente, aucune sortie de
  * stock. Le bon de livraison reprend ces lots, et lui seul les sort.
  */
+import { CODE_LOT_CHANGE } from '@/lib/api/lot-change'
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { INCREMENT_VERSION, type VersionLue } from '@/lib/api/version-fiche'
@@ -139,19 +140,21 @@ export async function enregistrerPreparation(userId: string, id: string, contenu
     const commande = await verrouillerVersion(tx, userId, id, lue)
     if (!estAHonorer(commande.statut)) throw new ErreurCommande('Cette commande est close : elle ne se prépare plus.', 409)
     await verifierLots(tx, userId, id, contenu)
-    const sortis = new Map<number, number>()
-    for (const l of commande.bons.filter((b) => b.statut === 'livre').flatMap((b) => b.lignes)) {
+    // L'écran montre ce qui attend : ce qu'un bon livré a déjà sorti de ces lots s'y ajoute, caisse par caisse
+    // et avant elles. Ajouté à la première, il faisait porter à une caisse à livrer le nom d'une autre.
+    const choisis = new Set(contenu.lots.map((l) => l.recolteId))
+    const parties = commande.bons.filter((b) => b.statut === 'livre').flatMap((b) => b.lignes).flatMap((l) => {
       const recolteId = recolteDeLigne(l)
-      if (recolteId !== null) sortis.set(recolteId, (sortis.get(recolteId) ?? 0) + l.quantite)
-    }
+      return recolteId !== null && choisis.has(recolteId) ? [{ recolteId, quantite: l.quantite, caisse: l.caisse }] : []
+    })
+    const maintenant = Date.now()
     await tx.affectationCommande.deleteMany({ where: { commandeId: id } })
     await tx.affectationCommande.createMany({
-      data: contenu.lots.map((l) => {
-        // L'écran montre ce qui attend : ce qu'un bon livré a déjà sorti de ce lot s'y ajoute.
-        const parti = sortis.get(l.recolteId) ?? 0
-        sortis.delete(l.recolteId)
-        return { commandeId: id, recolteId: l.recolteId, quantite: millieme(l.quantite + parti), caisse: l.caisse }
-      }),
+      data: [...parties, ...contenu.lots].map((l, rang) => ({
+        commandeId: id, recolteId: l.recolteId, quantite: millieme(l.quantite), caisse: l.caisse,
+        // Les caisses se relisent dans cet ordre : écrites au même instant, rien ne le garantissait.
+        createdAt: new Date(maintenant + rang),
+      })),
     })
     await tx.commandeClient.update({ where: { id }, data: { preparation: contenu.preparation, responsable: contenu.responsable, ...INCREMENT_VERSION } })
   })
@@ -169,6 +172,9 @@ async function verifierLots(tx: Prisma.TransactionClient, userId: string, id: st
   const choisis = [...parLot].map(([lotId, quantite]) => {
     const lot = ferme.find((f) => f.id === lotId)
     if (!lot) throw new ErreurCommande('Un des lots choisis n’est plus en stock. Rechargez la feuille, puis choisissez-en un autre.', 409)
+    if (lots.some((l) => l.recolteId === lotId && l.especeLue !== undefined && l.especeLue !== lot.especeId)) {
+      throw new ErreurCommande('Un des lots choisis a été rangé sous une autre espèce depuis l’ouverture de cette feuille : rien n’est enregistré. La feuille vient d’être relue, vérifiez les lots de chaque produit, puis enregistrez à nouveau.', 409, CODE_LOT_CHANGE)
+    }
     const demande = commande.suivi.find(memeUnite(lot))
     if (!demande) throw new ErreurCommande('Un des lots choisis ne correspond à aucun produit de cette commande.', 400)
     if (lot.unite !== 'kg' && lots.some((l) => l.recolteId === lotId && !Number.isInteger(l.quantite))) throw new ErreurCommande('Les pièces, les bottes et les tiges se comptent : indiquez un nombre entier', 400)

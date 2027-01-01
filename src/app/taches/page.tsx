@@ -41,7 +41,7 @@ import { fr } from "date-fns/locale"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { saisieQuantite } from "@/lib/recolte/quantites"
 import type { ArrosageDuJour } from "@/lib/irrigation/a-arroser"
-import { annulerArrosage, noterArrosage } from "@/lib/irrigation/noter-arrosage"
+import { annulerArrosage, noterArrosage, surPlanche } from "@/lib/irrigation/noter-arrosage"
 import { detailArrosageNote } from "@/lib/irrigation/quantite-versee"
 import { phraseExcluesTournee, phraseHorsTournee, type CultureHorsTournee } from "@/lib/irrigation/hors-tournee"
 import { notifierEnregistrement } from "@/lib/notifications-ecran"
@@ -511,14 +511,15 @@ function TachesContent() {
   const marquerIrrigation = async (arrosage: ArrosageDuJour, litres: number | null, notes: string | null) => {
     if (dejaAboutie() || !commencerEcriture()) return
     try {
-      const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "taches", arrosage.porteeArrosage)
+      const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "taches", arrosage.porteeArrosage, surPlanche(arrosage.cultureIds, arrosage.plancheRefId))
       if (!resultat.ok) {
-        // Plus en place : le refus dit que la liste a changé, elle se relit (FB-BM5XD9).
+        // Plus en place, ou déplacée : la liste a changé, elle se relit (FB-BM5XD9).
         if (resultat.perimee) { setPendingAction(null); fetchData({ silencieux: true }) }
         throw new Error(resultat.erreur)
       }
 
-      if (litres) {
+      // Culture déplacée entre-temps : la ligne affichée n'est plus la bonne, la liste se relit.
+      if (litres || resultat.plancheNom) {
         fetchData({ silencieux: true })
       } else {
         setData(prev => {
@@ -534,7 +535,7 @@ function TachesContent() {
       // Un geste de trop s'annule : inverse exact (revue du 2026-10-10).
       notifierEnregistrement({
         titre: "Arrosage noté",
-        detail: detailArrosageNote(arrosage.plancheNom ?? arrosage.especes, litres),
+        detail: detailArrosageNote(resultat.plancheNom ?? arrosage.plancheNom ?? arrosage.especes, litres),
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
           // Refusée (arrosage corrigé ailleurs depuis) : la liste se relit aussi, elle montre ce qu'il porte.

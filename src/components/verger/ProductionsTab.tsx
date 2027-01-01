@@ -72,6 +72,7 @@ import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
 import { refusVenteBloquee, repereBlocage, type BlocageActif } from '@/lib/blocage/blocage'
 import { avecEtatVu, vueLot, vueVente } from '@/lib/api/etat-vu'
+import { CODE_LOT_CHANGE } from '@/lib/api/lot-change'
 import { CODE_ENVOI_ANNULE } from '@/lib/creation-cliente'
 import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, nombreArbres, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
 import { lireNoterOuverture } from '@/lib/verger/noter-sur-lot'
@@ -846,7 +847,7 @@ function RecoltesFruitsSubTab() {
         // Lot corrigé entre-temps : la fenêtre reprend le lot du moment (fruit,
         // parcelle, numéro, poids, version), le total se recalcule sous les
         // yeux, et la vente se valide à nouveau.
-        const corrige = json.code === "LOT_CHANGE"
+        const corrige = json.code === CODE_LOT_CHANGE
         // Fiche client renommée pendant la saisie : la liste est relue avant de
         // rendre la main, puis le champ prend le nom du moment.
         const { clientNomActuel } = json as { clientNomActuel?: unknown }
@@ -911,13 +912,16 @@ function RecoltesFruitsSubTab() {
     setSortieEnCours(true)
     try {
       const lot = stockRecoltes.find(r => r.id === id)
-      if (!lot || !(await confirmDialog(`Enregistrer ${formatNombre(lot.quantite, 3)} kg ${statut === 'perte' ? 'en perte' : 'en usage interne'} ? Cette sortie sera conservée dans l’historique.`))) return
+      if (!lot || !(await confirmDialog(`Enregistrer ${formatNombre(lot.quantite, 3)} kg de ${cibleDe(lot).nom} ${statut === 'perte' ? 'en perte' : 'en usage interne'} ? Cette sortie sera conservée dans l’historique.`))) return
       const res = await fetch(`/api/arbres/recoltes/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ statut, quantite: lot.quantite, cleIdempotence: cleDeSortie.lire(id, statut, lot.quantite) }) })
+        // La réponse vaut pour le lot que la question nommait : corrigé depuis, rien n'est sorti.
+        body: JSON.stringify({ statut, quantite: lot.quantite, versionLue: lot.version, cleIdempotence: cleDeSortie.lire(id, statut, lot.quantite) }) })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
         // Notée puis annulée ailleurs : recommencer est une nouvelle sortie, sous une clé neuve.
         if (data.code === CODE_ENVOI_ANNULE) { cleDeSortie.oublier(); await fetchData() }
+        // Lot corrigé entre-temps : la liste montre celui du moment avant toute nouvelle question.
+        else if (data.code === CODE_LOT_CHANGE) await fetchData()
         throw new Error(data.error || `Erreur ${res.status}`)
       }
       cleDeSortie.oublier()
@@ -1877,7 +1881,7 @@ function ProductionBoisSubTab() {
         fetchData()
       } else {
         const data = await res.json().catch(() => ({}))
-        const corrige = data.code === "LOT_CHANGE"
+        const corrige = data.code === CODE_LOT_CHANGE
         const renomme = data.code === "CLIENT_CHANGE" && typeof data.clientNomActuel === "string"
         if (renomme) setVenteData((v) => ({ ...v, clientNom: data.clientNomActuel }))
         toast({ title: corrige ? "Quantité du lot modifiée" : renomme ? "Client renommé" : "Échec de la vente", description: data.error || `Erreur ${res.status}`, variant: "destructive", ...(corrige || renomme ? { duration: 15_000 } : {}) })

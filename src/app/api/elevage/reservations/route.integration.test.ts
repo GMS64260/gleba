@@ -372,6 +372,8 @@ describe.skipIf(!active)('réservation d’un animal : annulation et solde en co
 
       expect((await modifier({ id: payee.id, statut: 'livree' })).status).toBe(200)
       const { id } = await payee.vente('solde')
+      // Le jour du solde : un paiement à venir ne se coche plus.
+      nous('2025-12-20')
       expect((await suivreVente(requete('PATCH', '/api/comptabilite/ventes-manuelles', { id, paye: true, modeReglement: 'Chèque' }))).status).toBe(200)
       expect(await modifier({ id: payee.id, statut: 'confirmee' })).toMatchObject({ status: 409,
         corps: { error: 'Le solde de cette réservation est payé : elle reste livrée. Si la vente n’a pas eu lieu, annulez la réservation.' } })

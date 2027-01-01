@@ -43,6 +43,9 @@ const consommationSchema = z.object({
   confirmerMisDeCote: z.boolean().optional(),
   // Empreinte des délais montrés avec le refus : la confirmation ne vaut que pour eux.
   darVu: z.string().max(40).optional(),
+  // Don ou consommation qui prend un lot hors date, faute de lots encore à date : confirmé à l'écran.
+  confirmerPeremption: z.boolean().optional(),
+  peremptionVue: z.string().max(40).optional(),
 })
 
 // GET /api/consommations
@@ -104,7 +107,8 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/consommations
-// Une sortie prend les lots libres de l'espèce, du plus ancien au plus récent
+// Une sortie prend les lots libres de l'espèce, du plus ancien au plus récent ;
+// un don ou une consommation commence par ceux encore à date
 // (`enregistrerSortieConsommation`, même règle que l'assistant et le MCP).
 // La sortie gardée sous sa clé peut avoir été annulée depuis (ici ou sur un autre poste, pendant que sa
 // réponse se perdait) : ressaisie, elle était annoncée « déjà enregistrée » alors que rien n'existait
@@ -146,6 +150,7 @@ async function creer(request: NextRequest) {
       return NextResponse.json({
         error: sortie.error, ...(sortie.champ ? { champ: sortie.champ } : {}),
         ...(sortie.code ? { code: sortie.code } : {}), ...(sortie.darVu !== undefined ? { traitements: sortie.traitements ?? [], darVu: sortie.darVu } : {}),
+        ...(sortie.peremptionVue !== undefined ? { peremptionVue: sortie.peremptionVue } : {}),
       }, { status: sortie.status })
     }
 
@@ -157,7 +162,7 @@ async function creer(request: NextRequest) {
       },
     })
     return NextResponse.json(
-      { ...consommation, couvert: sortie.couvert, lots: sortie.lots, ...(sortie.avertissementComptage ? { avertissementComptage: sortie.avertissementComptage } : {}) },
+      { ...consommation, couvert: sortie.couvert, lots: sortie.lots, ...(sortie.avertissementComptage ? { avertissementComptage: sortie.avertissementComptage } : {}), ...(sortie.avertissementPeremption ? { avertissementPeremption: sortie.avertissementPeremption } : {}) },
       { status: 201 },
     )
   } catch (error) {

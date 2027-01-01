@@ -3,7 +3,7 @@ import { montantAvoirsEmis } from '@/lib/facture-utils'
 import { cleFacture } from './cle-reglement'
 import { enCentimes, entierCentimes } from './monnaie'
 import { suiviReglementActif } from './suivi-reglement-source'
-import { lireVersementsActifs } from './versement-qui-solde'
+import { lireVersementsActifs, type VersementActif } from './versement-qui-solde'
 
 /** Ce qu'une facture émise a déjà reçu, en centimes de sa devise. */
 export type EncaissementFacture = {
@@ -39,4 +39,39 @@ export async function lireEncaissementFacture(
   const reste = enCentimes(facture.totalTTC) - avoirs - regle
   if ((regle <= 0 && avoirs <= 0) || reste < 0) return null
   return { regle, avoirs, reste, versement: versements.length === 1 ? versements[0] : null, rembourse: versements.some((v) => entierCentimes(v.montantCentimes) < 0) }
+}
+
+/** Paiement imprimé sur une facture acquittée : son jour, et ce qui a été reçu par mode, en centimes de sa devise. */
+export type PaiementFacture = { date: Date | null; recus: { mode: string; centimes: number }[]; rembourse: number; /** Avoirs émis sur la facture : avec eux, les sommes reçues font le total. */ avoirs: number }
+
+/** Sommes reçues, réunies par mode dans l'ordre où l'argent est arrivé, et total rendu au client. */
+export function paiementParMode(date: Date | null, versements: readonly VersementActif[], avoirs = 0): PaiementFacture {
+  const recus: PaiementFacture['recus'] = []
+  let rembourse = 0
+  for (const v of versements) {
+    const centimes = entierCentimes(v.montantCentimes)
+    if (centimes <= 0) { rembourse -= centimes; continue }
+    const mode = recus.find((r) => r.mode === v.modeReglement)
+    if (mode) mode.centimes += centimes
+    else recus.push({ mode: v.modeReglement, centimes })
+  }
+  return { date, recus, rembourse, avoirs }
+}
+
+/**
+ * Détail du paiement d'une facture soldée. Elle ne retient que le mode du
+ * versement qui la solde : 7,25 € de virement puis 16,75 € d'espèces
+ * s'imprimaient « Payée le 01/01/2027 — Espèces » (fiche du 2027-01-01).
+ * Sans journal, `recus` est vide : la facture, pointée payée, dit seule son
+ * mode. `null` si elle n'est pas soldée.
+ */
+export async function lirePaiementFacture(
+  db: Prisma.TransactionClient,
+  userId: string,
+  facture: { id: number; type: string; statut: string; datePaiement: Date | null },
+): Promise<PaiementFacture | null> {
+  if (facture.type === 'avoir' || facture.statut !== 'payee') return null
+  const suivi = await suiviReglementActif(db, userId, cleFacture(facture.id))
+  const versements = suivi ? await lireVersementsActifs(db, userId, suivi.dossierId) : []
+  return paiementParMode(facture.datePaiement, versements, enCentimes(await montantAvoirsEmis(db, userId, facture.id)))
 }

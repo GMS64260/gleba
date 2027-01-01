@@ -42,7 +42,7 @@ import {
 import { Info } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import type { ArrosageDuJour } from "@/lib/irrigation/a-arroser"
-import { annulerArrosage, noterArrosage } from "@/lib/irrigation/noter-arrosage"
+import { annulerArrosage, noterArrosage, surPlanche } from "@/lib/irrigation/noter-arrosage"
 import { detailArrosageNote } from "@/lib/irrigation/quantite-versee"
 import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { LigneArrosage, LigneTache } from "@/components/potager/LigneTache"
@@ -380,9 +380,11 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // compte comme complet.
   const noterArrosagePlanche = async (arrosage: ArrosageDuJour, litres: number | null, notes: string | null) => {
     setArrosageEnCours(true)
-    const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "calendrier", arrosage.porteeArrosage)
+    const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "calendrier", arrosage.porteeArrosage, surPlanche(arrosage.cultureIds, arrosage.plancheRefId))
     setArrosageEnCours(false)
     if (!resultat.ok) {
+      // Culture retirée ou déplacée : la ligne ouverte n'existe plus, les tâches se relisent.
+      if (resultat.perimee) setArrosageANoter(null)
       toast({ variant: "destructive", title: "Erreur", description: resultat.erreur })
       return
     }
@@ -400,7 +402,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     // Un tap de trop s'annule : inverse exact (revue du 2026-10-10).
     notifierEnregistrement({
       titre: "Arrosage noté",
-      detail: detailArrosageNote(arrosage.plancheNom ?? arrosage.especes, litres),
+      detail: detailArrosageNote(resultat.plancheNom ?? arrosage.plancheNom ?? arrosage.especes, litres),
       annuler: async () => {
         const annule = await annulerArrosage(resultat.annulation)
         if (!annule.ok) throw new Error(annule.erreur)

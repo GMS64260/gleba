@@ -12,6 +12,7 @@ import { creationRejouable } from "@/lib/api/creation-rejouable"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from "@/lib/api/version-fiche"
+import { FicheChangee, exigerFicheVue } from "@/lib/api/suppression-vue"
 import {
   estLotApicole,
   PRODUITS_RUCHE,
@@ -433,6 +434,10 @@ export async function DELETE(request: NextRequest) {
       })
       if (!courante) throw new StockRucheError("Récolte introuvable", 404)
       await verrouillerStockRuche(tx, session.user.id, courante.produit as ProduitRuche)
+      // Relue sous le verrou : corrigée depuis que la question s'est affichée, la récolte reste.
+      const vue = await tx.productionRuche.findFirst({ where: { id: courante.id, userId: session.user.id }, select: { version: true } })
+      if (!vue) throw new StockRucheError("Récolte introuvable", 404)
+      exigerFicheVue(request, vue, "Cette récolte")
       const mouvements = await tx.mouvementStockRuche.count({
         where: { productionId: courante.id, userId: session.user.id },
       })
@@ -447,6 +452,7 @@ export async function DELETE(request: NextRequest) {
   } catch (cause) {
     const clos = refusExerciceClos(cause)
     if (clos) return clos
+    if (cause instanceof FicheChangee) return cause.reponse()
     const conflitCaisse = messageConflitStockCaisse(cause)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (cause instanceof StockRucheError) {

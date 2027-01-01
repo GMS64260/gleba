@@ -62,7 +62,9 @@ async function preparer(tx: Tx, userId: string, contenu: ContenuDocument) {
   const refusIdentite = refusIdentiteClient(client)
   if (refusIdentite) throw new ErreurCommerciale(`La fiche client « ${client.nom} » est à corriger avant d’établir ce document. ${refusIdentite.message}`)
   const emetteur = await emetteurAu(tx, userId, jourDeLivraison(contenu.type, contenu.dateLivraison ? dateCivile(contenu.dateLivraison) : null))
-  const montants = calculerDocument(await verifierLignesStock(tx, userId, contenu.lignes, dateCivile(contenu.dateLivraison ?? contenu.date)), factureSansTaxe(emetteur.regimeTva) || client.exonererTVA, emetteur.devise)
+  // La caisse ne se lit que sur un bon, pour un lot de récolte : ailleurs, elle ne désigne rien.
+  const lignesLues = contenu.lignes.map((l) => ({ ...l, caisse: (contenu.type === 'livraison' && l.articleStockType === 'recolte' && l.caisse) || null }))
+  const montants = calculerDocument(await verifierLignesStock(tx, userId, lignesLues, dateCivile(contenu.dateLivraison ?? contenu.date)), factureSansTaxe(emetteur.regimeTva) || client.exonererTVA, emetteur.devise)
   if (montants.totalTTC <= 0 || montants.totalTTC > 1_000_000_000) throw new ErreurCommerciale('Le total doit être positif et inférieur à un milliard', 400)
   return {
     type: contenu.type,
@@ -126,7 +128,7 @@ async function verifierCommandeALivrer(tx: Tx, userId: string, { id, version }: 
   if (produits.every((p) => p.aPreparer === 0)) throw new ErreurCommerciale('Tout ce que demande cette commande est déjà livré ou sur un bon de livraison. Ouvrez ce bon depuis l’écran Commandes.')
   if (version !== undefined || !commande.bons.length) return
   // Copie d'un bon annulé ou retourné : ses quantités datent d'avant les autres bons.
-  const lignes = contenu.lignes.map((l) => ({ ...l, articleStockType: l.articleStockType ?? null, articleStockId: l.articleStockId ?? null }))
+  const lignes = contenu.lignes.map((l) => ({ ...l, articleStockType: l.articleStockType ?? null, articleStockId: l.articleStockId ?? null, caisse: l.caisse ?? null }))
   const avec = await lireSuivi(tx, userId, { ...commande, bons: [...commande.bons, { id: '', numero: '', statut: 'brouillon', dateLivraison: null, lignes }] })
   avec.produits.forEach((p, i) => {
     const { enBon, aPreparer } = produits[i]
@@ -201,10 +203,10 @@ function memeSaisieBrute(contenu: ContenuDocument, d: DocumentComplet): boolean 
 /** Ce que la personne a saisi, tel qu'il s'enregistre : reconnaît un envoi répété à l'identique. */
 const saisie = (
   d: { clientId: number | null; date: Date; dateValidite?: Date | null; dateLivraison?: Date | null; objet?: string | null; notes?: string | null; categorieOperation?: string | null; adresseLivraison?: string | null; totalTTC: number },
-  lignes: ReadonlyArray<{ description: string; quantite: number; unite: string; prixUnitaire: number; tauxTVA: number; articleStockType?: string | null; articleStockId?: string | null }>,
+  lignes: ReadonlyArray<{ description: string; quantite: number; unite: string; prixUnitaire: number; tauxTVA: number; articleStockType?: string | null; articleStockId?: string | null; caisse?: string | null }>,
 ) => JSON.stringify([
   d.clientId, d.date.toISOString(), d.dateValidite?.toISOString() ?? null, d.dateLivraison?.toISOString() ?? null, d.objet ?? null, d.notes ?? null, d.categorieOperation ?? null, d.adresseLivraison ?? null, d.totalTTC,
-  lignes.map((l) => [l.description, l.quantite, l.unite, l.prixUnitaire, l.tauxTVA, l.articleStockType ?? null, l.articleStockId ?? null]),
+  lignes.map((l) => [l.description, l.quantite, l.unite, l.prixUnitaire, l.tauxTVA, l.articleStockType ?? null, l.articleStockId ?? null, l.caisse ?? null]),
 ])
 
 /**

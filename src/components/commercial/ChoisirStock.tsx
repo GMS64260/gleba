@@ -20,7 +20,7 @@ export function prixHTDuStock(a: ArticleStockCommercial, fermeSansTaxe: boolean)
 }
 
 /** Lot mis de côté pour une commande : ajouté d'office dès que le stock est lu. */
-export type LotMisDeCote = { cle: string; quantite: number; produit: string }
+export type LotMisDeCote = { cle: string; quantite: number; produit: string; caisse: string | null }
 
 export function ChoisirStock({ onChoisir, onStocks, preselection, misDeCote, commandeId, dateEffet }: { onChoisir: (a: ArticleStockCommercial, lot?: LotMisDeCote) => void; /** Stocks à la date de la pièce : les lignes déjà ajoutées y relisent leur blocage. */ onStocks?: (articles: ArticleStockCommercial[]) => void; preselection?: string; misDeCote?: LotMisDeCote[]; commandeId?: string; dateEffet?: string }) {
   const [articles, setArticles] = React.useState<ArticleStockCommercial[]>([])

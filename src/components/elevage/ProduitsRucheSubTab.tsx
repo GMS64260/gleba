@@ -40,6 +40,7 @@ import { useToast } from "@/hooks/use-toast"
 import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import {
   PRODUITS_RUCHE,
   PRODUITS_RUCHE_LABELS,
@@ -47,7 +48,7 @@ import {
   recoltesADetruire,
   uniteProduitRucheParDefaut,
 } from "@/lib/elevage/produits-ruche"
-import { todayLocalISO } from "@/lib/format-utils"
+import { formatNombre, todayLocalISO } from "@/lib/format-utils"
 import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { confirmDialog } from "@/lib/global-dialog"
 import { ChampNombre } from "@/components/ui/champ-decimal"
@@ -296,11 +297,17 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
     }
   }
 
-  const handleDelete = async (id: number) => {
-    if (!(await confirmDialog("Supprimer cette récolte ?"))) return
+  const handleDelete = async (production: ProductionRuche) => {
+    if (!(await confirmDialog(`Supprimer cette récolte de ${formatNombre(production.quantite, 3)} ${production.unite} (${PRODUITS_RUCHE_LABELS[production.produit]}) ?`))) return
     try {
-      const response = await fetch(`/api/elevage/production-ruche?id=${id}`, { method: "DELETE" })
+      const response = await fetch(avecEtatVu(`/api/elevage/production-ruche?id=${production.id}`, vueVersion(production)), { method: "DELETE" })
       const result = await response.json().catch(() => ({}))
+      if (result?.code === CODE_FICHE_CHANGEE) {
+        // Corrigée sur un autre poste : rien n'est supprimé, la décision se reprend sur la liste relue.
+        toast({ variant: "destructive", title: "Récolte modifiée ailleurs", description: result.error })
+        await fetchData()
+        return
+      }
       if (!response.ok) throw new Error(result?.error || "Impossible de supprimer la récolte")
       toast({ title: "Récolte supprimée" })
       await fetchData()
@@ -390,7 +397,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
         size="icon"
         aria-label={`Supprimer la récolte de ${PRODUITS_RUCHE_LABELS[production.produit]}`}
         disabled={!peutEcrire}
-        onClick={() => handleDelete(production.id)}
+        onClick={() => handleDelete(production)}
       >
         <Trash2 className="h-4 w-4 text-red-600" />
       </Button>

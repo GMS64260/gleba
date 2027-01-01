@@ -56,3 +56,25 @@ it("une seule des deux caisses est à refaire : la commande repasse en cours", a
   render(createElement(FeuillePreparation))
   expect(await etat()).toBe("en_cours")
 })
+
+// Voisine de la fiche du 2027-01-01 : le lot choisi sous « Mâche », rangé ailleurs sous une autre espèce de la même
+// commande, était mis de côté pour elle sans un mot.
+it("l'enregistrement dit sous quelle espèce chaque lot était affiché ; refusé, la feuille est relue et le message reste", async () => {
+  lots = [lot(1, "2026-12-31")]; ranges = [range(1, 6)]
+  const MESSAGE = "Un des lots choisis a été rangé sous une autre espèce depuis l’ouverture de cette feuille."
+  const servir = globalThis.fetch
+  let lectures = 0
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method !== "PUT") { lectures++; return servir(url, init) }
+    envois.push(JSON.parse(String(init.body)))
+    return Response.json({ error: MESSAGE, code: "LOT_CHANGE" }, { status: 409 })
+  }))
+  render(createElement(FeuillePreparation))
+  expect(await etat()).toBe("prete")
+  const avant = lectures
+  fireEvent.change(screen.getByLabelText("Responsable"), { target: { value: "Équipe fictive" } })
+  fireEvent.click(screen.getByRole("button", { name: "Enregistrer la préparation" }))
+  await waitFor(() => expect(screen.getByText(MESSAGE)).toBeTruthy())
+  expect(envois).toEqual([expect.objectContaining({ lots: [{ recolteId: 1, quantite: 6, caisse: "", especeLue: "mache" }] })])
+  await waitFor(() => expect(lectures).toBe(avant + 1))
+})

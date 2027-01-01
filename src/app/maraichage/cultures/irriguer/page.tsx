@@ -39,7 +39,7 @@ import { useToast } from "@/hooks/use-toast"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { SaisieArrosage } from "@/components/potager/SaisieArrosage"
 import { consommationHebdoTotale } from "@/lib/irrigation/consommation"
-import { annulerArrosage, noterArrosage } from "@/lib/irrigation/noter-arrosage"
+import { annulerArrosage, noterArrosage, surPlanche } from "@/lib/irrigation/noter-arrosage"
 import {
   contexteQuantiteVersee,
   detailArrosageNote,
@@ -282,9 +282,9 @@ function CulturesIrriguerContent() {
   ) => {
     setArrosageEnCours(true)
     try {
-      const resultat = await noterArrosage([culture.id], notes, litres, "irriguer", culture.porteeArrosage)
+      const resultat = await noterArrosage([culture.id], notes, litres, "irriguer", culture.porteeArrosage, surPlanche([culture.id], culture.plancheId))
       if (!resultat.ok) {
-        // Plus en place : le refus dit que la liste a changé, elle se relit (FB-BM5XD9).
+        // Plus en place, ou déplacée : la liste a changé, elle se relit (FB-BM5XD9).
         if (resultat.perimee) { setArrosageANoter(null); void relire.current(true) }
         throw new Error(resultat.erreur)
       }
@@ -295,7 +295,7 @@ function CulturesIrriguerContent() {
       notifierEnregistrement({
         titre: "Arrosage noté",
         // `||` : un nom de planche vide tombe sur le repli.
-        detail: detailArrosageNote(culture.planche?.nom || culture.espece?.nom || culture.especeId, litres),
+        detail: detailArrosageNote(resultat.plancheNom || culture.planche?.nom || culture.espece?.nom || culture.especeId, litres),
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
           // Refusée (arrosage corrigé ailleurs depuis) : la liste se relit aussi, elle montre ce qu'il porte.
@@ -337,7 +337,8 @@ function CulturesIrriguerContent() {
     try {
       // Même client que « Noter » : événement `gleba:irrigation-updated` pour
       // les autres vues, et annulation exacte du geste.
-      const resultat = await noterArrosage(culturesIlot.map(c => c.id), null, null, "irriguer")
+      const resultat = await noterArrosage(culturesIlot.map(c => c.id), null, null, "irriguer", undefined,
+        Object.fromEntries(culturesIlot.map(c => [c.id, c.plancheId ?? null])))
       if (!resultat.ok) {
         if (resultat.perimee) void relire.current(true)
         throw new Error(resultat.erreur)

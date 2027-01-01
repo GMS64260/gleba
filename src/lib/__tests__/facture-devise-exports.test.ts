@@ -7,7 +7,8 @@ vi.mock('@/lib/prisma', () => ({ default: {
 } }))
 
 // L'acompte reçu est rejoué sur base réelle par `encaissement-facture.integration.test.ts`.
-vi.mock('@/lib/comptabilite/encaissement-facture', () => ({ lireEncaissementFacture: async () => null }))
+vi.mock('@/lib/comptabilite/encaissement-facture', () => ({ lireEncaissementFacture: async () => null, lirePaiementFacture: async () => null, paiementParMode: () => null }))
+vi.mock('@/lib/comptabilite/suivi-reglement-source', () => ({ suiviReglementActif: async () => null }))
 
 import { dessinerFacture } from '@/lib/facture-pdf'
 import { donneesFactureStructuree, emetteurDeFacture, preparerExportFacture, type FacturePourExport } from '@/lib/facture-structuree'

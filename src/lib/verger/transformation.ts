@@ -20,6 +20,7 @@ import { STATUTS_BIO, type StatutBio } from '@/lib/statut-bio'
 import { dateRecolteApi } from './creation-recolte'
 import { SELECT_LOT_CIBLE } from './cible'
 import { ErreurVerger } from './erreur'
+import { exigerFruitLu } from './fruit-lu'
 import { messageFruitsPerimes } from './saisie-transformation'
 import { prochainNumeroLotVerger } from './numero-lot'
 import { exigerHorsMarche, NATURE_TRANSFORMATION, restituerSortieVerger, verrouillerLotVerger } from './sortie-stock'
@@ -52,6 +53,8 @@ const saisieSchema = z.object({
     fruitId: z.number({ error: 'Lot de fruits invalide.' }).int().positive(),
     quantite: z.number({ error: 'Indiquez les kilos de fruits utilisés.' }).finite().positive('Indiquez les kilos de fruits utilisés.')
       .refine(q => quantiteCanonique(q) > 0, 'Indiquez les kilos de fruits utilisés.'),
+    /** Version du lot affiché : corrigé depuis (oranges devenues mangues), il ne se transforme pas. */
+    versionLue: z.number({ error: 'Version de fiche illisible.' }).int().min(0).optional(),
   }), { error: 'Choisissez au moins un lot de fruits.' }).min(1, 'Choisissez au moins un lot de fruits.').max(20),
 })
 
@@ -142,6 +145,9 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
     for (const source of [...saisie.sources].sort((a, b) => a.fruitId - b.fruitId)) {
       const fruit = await verrouillerLotVerger(tx, userId, 'fruit', source.fruitId) as RecolteArbre | null
       if (!fruit) throw new ErreurVerger('Lot de fruits introuvable.', 404, 'sources')
+      if (source.versionLue !== undefined && source.versionLue !== fruit.version) {
+        exigerFruitLu(source, await tx.recolteArbre.findUniqueOrThrow({ where: { id: fruit.id, userId }, include: { arbre: true, lotArbres: { select: SELECT_LOT_CIBLE } } }), 'transforme')
+      }
       const nom = fruit.numLot ?? `du ${fruit.date.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })}`
       if (fruit.statut !== 'en_stock' || fruit.factureId) throw new ErreurVerger(`Le lot ${nom} n’est plus en stock.`, 409, 'sources')
       const blocage = blocages.get(fruit.id)

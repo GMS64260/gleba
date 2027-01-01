@@ -26,6 +26,7 @@ import { Prisma, type SoinAnimal } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
+import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { soinPatchSchema } from '@/lib/validations/elevage-soin'
@@ -724,6 +725,7 @@ export async function DELETE(request: NextRequest) {
       annulation: corps?.annulation,
       rappels: corps?.rappels,
       acteurId: session.user.acteurId ?? session.user.id,
+      controlerVue: (soin) => exigerFicheVue(request, soin, 'Ce soin'),
     })
     if (!resultat.ok) {
       return NextResponse.json(
@@ -736,6 +738,7 @@ export async function DELETE(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof FicheChangee) return error.reponse()
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/soins error:', error)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })

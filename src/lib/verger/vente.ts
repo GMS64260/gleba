@@ -1,8 +1,10 @@
 import { messageBlocage } from '@/lib/blocage/blocage'
 import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { etatSortiesLotVerger, exigerHorsMarche, NATURES_SORTIE_VERGER, sortirReliquatVerger } from './sortie-stock'
-import { INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { CODE_FICHE_CHANGEE, messageFicheChangee, vueVente } from '@/lib/api/etat-vu'
+import { CODE_LOT_CHANGE } from '@/lib/api/lot-change'
+import { exigerFruitLu } from './fruit-lu'
 import { normaliserNomClient } from '@/lib/comptabilite/rattachement-client'
 import { clientExonereDeLaVente, tauxFruitsVerger } from '@/lib/comptabilite/tva-vente'
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
@@ -50,7 +52,7 @@ function exigerQuantiteLue(lue: unknown, lot: { quantite: number; unite: string 
   if (quantiteCanonique(lue) === quantiteCanonique(lot.quantite)) return
   const dire = (q: number) => `${formatNombre(q, 3)} ${lot.unite}`
   throw new ErreurVerger(`Ce lot a été corrigé depuis l’ouverture de cette fenêtre : il contient ${dire(lot.quantite)}, et non ${dire(lue)}. Rien n’est vendu. Vérifiez le total, puis validez à nouveau.`,
-    409, undefined, 'LOT_CHANGE', { quantiteActuelle: lot.quantite })
+    409, undefined, CODE_LOT_CHANGE, { quantiteActuelle: lot.quantite })
 }
 
 /** Lecture et décision sous le même verrou que les BL et les règlements. */
@@ -82,7 +84,7 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const bois = type === 'bois' ? await tx.productionBois.findUnique({ where: { id, userId }, include: { arbre: true, lotArbres: { select: SELECT_LOT_CIBLE } } }) : null
     const courant = fruit ?? bois
     if (!courant) throw new ErreurVerger('Lot introuvable.', 404)
-    if (sortiePhysique) return sortirReliquatVerger(tx, userId, type, courant, saisie)
+    if (sortiePhysique) return sortirReliquatVerger(tx, userId, type, courant, saisie, () => { if (fruit) exigerFruitLu(saisie, fruit, 'sorti') })
     if (fruit && saisie.datePeremption !== undefined) {
       const peremption = dateRecolteApi(saisie.datePeremption, 'datePeremption')
       if (jourCivilStocke(peremption) !== jourCivilStocke(fruit.datePeremption)) {
@@ -101,17 +103,8 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
     const sourceType = fruit ? 'recolte_arbre' : 'production_bois'
     if (nouvelleVente && courant.statut !== 'en_stock') throw new ErreurVerger('Remettez ce lot en stock avant de le vendre.', 409)
     if (nouvelleVente) exigerQuantiteLue(saisie.quantiteLue, fruit ? { quantite: fruit.quantite, unite: 'kg' } : quantiteBois(bois!))
-    // À poids égal, le lot peut être devenu un autre fruit d'une autre parcelle
-    // (revue du 2026-12-31) : la fenêtre ouverte sur 10 kg d'oranges facturait
-    // 10 kg de mangues au prix des oranges. La version lue par l'écran le dit.
     if (nouvelleVente && fruit) {
-      const lue = lireVersionLue(saisie)
-      if (!lue.ok) throw new ErreurVerger(lue.erreur, 400, 'versionLue')
-      if (versionFichePerimee(lue.version, fruit)) {
-        const origine = cibleDe(fruit)
-        throw new ErreurVerger(`Ce lot a été corrigé depuis l’ouverture de cette fenêtre : c’est maintenant ${origine.nom}${origine.espece ? ` (${origine.espece})` : ''}, ${formatNombre(fruit.quantite, 3)} kg${fruit.numLot ? `, lot ${fruit.numLot}` : ''}. Rien n’est vendu. Vérifiez le lot et son prix, puis validez à nouveau.`,
-          409, undefined, 'LOT_CHANGE', { quantiteActuelle: fruit.quantite, versionActuelle: fruit.version })
-      }
+      exigerFruitLu(saisie, fruit, 'vendu')
       // Le lot se vend entier : pas avec des kilos emportés au marché.
       await exigerHorsMarche(tx, userId, fruit.id, { disponible: fruit.stockDisponibleCommercial ?? fruit.quantite, resteApres: 0 })
     }

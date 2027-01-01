@@ -13,6 +13,7 @@ import { commandeQuiAttend, messageLotReserve } from '@/lib/commandes/lot-reserv
 import { verrouillerAffectations } from '@/lib/commandes/service'
 import { CODE_STOCK_MIS_DE_COTE } from '@/lib/elevage/lait-indisponible'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { documentQuiPorte, messageLotDeDocument } from '@/lib/commercial/lot-de-document'
 import { verdictDarLegume } from '@/lib/recolte/dar'
 import { CODE_DAR_EN_COURS, corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
 import { CODE_DAR_A_CONFIRMER, avecTrace, delaisDuVerdict, messageDarAConfirmer, sansTraceSortie, traceRecolteRedateeSousDar, traceSortieSousDar, vueDelais } from '@/lib/recolte/sortie-sous-dar'
@@ -49,9 +50,11 @@ import { CODE_PEREMPTION_AVANT_VENTE, CODE_RECOLTE_PERIMEE, questionPeremptionAv
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies, suivreLesBlocages } from '@/lib/recolte/lignee'
 import { CODE_FICHE_CHANGEE, etatVu, etatVuPerime, messageFicheChangee, vueRecolte, vueVente } from '@/lib/api/etat-vu'
+import { CODE_LOT_CHANGE, messageLotChange } from '@/lib/api/lot-change'
 import { oublierCreationDe } from '@/lib/api/creation-traces'
 import { normaliserNomClient } from '@/lib/comptabilite/rattachement-client'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
+import { formatQuantite } from '@/lib/recolte/quantites'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { snapshotStatutBio } from '@/lib/statut-bio'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
@@ -354,6 +357,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         if (especeCible !== lot.especeId) {
           const attendue = await commandeQuiAttend(tx, userId, [recolteId])
           if (attendue) throw new ErreurCommerciale(messageLotReserve('Cette récolte', attendue.clientNom), 409)
+          const document = await documentQuiPorte(tx, userId, 'recolte', recolteId)
+          if (document) throw new ErreurCommerciale(messageLotDeDocument(document), 409)
         }
         const corriges = [
           { id: recolteId, quantite: data.quantite ?? undefined, ...(dateChange ? { date: data.date } : {}), ...(peremptionChange ? { datePeremption: data.datePeremption } : {}) },
@@ -462,11 +467,14 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const recolteId = Number((await params).id)
     if (!Number.isInteger(recolteId) || recolteId <= 0) return NextResponse.json({ error: 'ID de récolte invalide' }, { status: 400 })
     const body = await request.json()
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const userId = session!.user.id
     const resultat = await prisma.$transaction(async tx => {
-      // Un changement de statut peut sortir le lot : même verrou que l'enregistrement d'une préparation, pris
-      // avant celui du lot comme elle le fait, pour qu'une mise de côté en cours soit vue par le contrôle.
-      if (body?.statut !== undefined) await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:affectations`}, 0))`
+      // Un changement de statut ou de date limite peut retirer le lot à une commande : même verrou que
+      // l'enregistrement d'une préparation, pris avant celui du lot comme elle le fait, pour qu'une mise de
+      // côté en cours soit vue par le contrôle.
+      if (body?.statut !== undefined || body?.datePeremption !== undefined) await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:affectations`}, 0))`
       // Relire TOUT l'état après le verrou : une vente concurrente peut avoir
       // changé statut, quantité et facture pendant l'attente.
       const existing = await verrouillerRecolteLibre(tx, userId, recolteId)
@@ -485,6 +493,15 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         && body.vu !== vueVente({ statut: existing.statut, version: existing.version, clientId: existing.clientId, clientNom: existing.clientNom,
           dateVente: existing.dateVente, montant: existing.prixTotal, factureId: existing.factureId })) {
         return refuser(messageFicheChangee(existing.statut === 'vendu' ? 'Cette vente' : 'Ce lot', 'annulé'), 409, { code: CODE_FICHE_CHANGEE })
+      }
+      // Fenêtre « Vendre » ou « Sortir du stock » restée ouverte pendant qu'un autre poste corrigeait le lot : à
+      // poids égal, les radis affichés étaient devenus des poireaux, et la vente passait (fiche du 2027-01-01).
+      // Un lot déjà sorti du stock a son propre refus, plus bas.
+      const sortDuStock = body.statut === 'vendu' || estSortieRecolte(body.statut)
+      if (sortDuStock && existing.statut === 'en_stock' && versionFichePerimee(lecture.version, existing)) {
+        const variete = existing.culture?.variete
+        const lot = `${existing.espece.nom ?? existing.espece.id}${variete ? ` (${variete.nom ?? variete.id})` : ''}, ${formatQuantite(existing.quantite, (existing.unite ?? 'kg') as UniteQuantite)}, récolté le ${jourSortie(existing.date).split('-').reverse().join('/')}`
+        return refuser(messageLotChange(lot, body.statut === 'vendu' ? 'vendu' : 'sorti'), 409, { code: CODE_LOT_CHANGE, versionActuelle: existing.version })
       }
       const effectif = {
         ...body, statut,
@@ -611,6 +628,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         if (existing.statut === 'vendu' && body.confirmerPeremption !== true) {
           const question = questionPeremptionAvantVente(donnees.datePeremption, existing.dateVente)
           if (question) return refuser(question, 409, { code: CODE_PEREMPTION_AVANT_VENTE, champ: 'datePeremption' })
+        }
+        // Ramenée avant une livraison qui attend ce lot en caisse, même question aussi : la commande restait
+        // « Prête » avec un lot que sa date ne permettait plus de livrer (fiche du 2027-01-01).
+        if (existing.statut === 'en_stock' && statut === 'en_stock') {
+          const garde = await correctionDeLotsGardes(tx, userId, [{ id: recolteId, datePeremption: donnees.datePeremption }])
+          if (garde && body.confirmerMisDeCote !== true) return refuser(garde.question, 422, { code: CODE_STOCK_MIS_DE_COTE })
+          if (garde) caissesARefaire = garde.caisses
         }
       }
       // Revue du 2026-12-19 : le jour de la vente se saisit (une vente de la

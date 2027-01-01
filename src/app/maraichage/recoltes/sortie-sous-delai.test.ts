@@ -54,9 +54,9 @@ it("le délai est montré avant d'enregistrer ; confirmé, le don repart avec la
   await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Don enregistré" })))
   expect(confirmDialog).toHaveBeenCalledWith(DELAI, expect.objectContaining({ title: "Délai avant récolte en cours", confirmLabel: "Enregistrer le don", cancelLabel: "Ne rien enregistrer" }))
   expect(envois).toEqual([
-    { url: "/api/recoltes/41", statut: "don", quantiteSortie: 2 },
+    { url: "/api/recoltes/41", statut: "don", versionLue: 0, quantiteSortie: 2 },
     // La confirmation renvoie l'empreinte des délais montrés : elle ne vaut que pour eux.
-    { url: "/api/recoltes/41", statut: "don", quantiteSortie: 2, confirmerDar: true, darVu: "1:fictif" },
+    { url: "/api/recoltes/41", statut: "don", versionLue: 0, quantiteSortie: 2, confirmerDar: true, darVu: "1:fictif" },
   ])
 })
 
@@ -64,7 +64,7 @@ it("sans confirmation, rien n'est enregistré et la saisie reste ouverte", async
   confirmDialog.mockResolvedValue(false)
   await donner()
   await waitFor(() => expect(confirmDialog).toHaveBeenCalled())
-  expect(envois).toEqual([{ url: "/api/recoltes/41", statut: "don", quantiteSortie: 2 }])
+  expect(envois).toEqual([{ url: "/api/recoltes/41", statut: "don", versionLue: 0, quantiteSortie: 2 }])
   expect(toast).not.toHaveBeenCalled()
   expect(screen.getByLabelText(/Quantité/)).toBeTruthy()
 })

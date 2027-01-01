@@ -252,7 +252,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
             {['emis', 'accepte'].includes(d.statut) && !converti && <Button size="sm" variant="ghost" disabled={actionEnCours} onClick={() => agir(d, 'annuler')}>Annuler le document</Button>}
           </>}
         </div>
-        <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">Détail des lignes et conditions</summary><div className="mt-2 space-y-2">{d.lignes.map((l) => <p key={l.id} className="break-words">{l.description} · {l.quantite.toLocaleString('fr-FR')} {l.unite}{l.articleStockId ? ' · Liée au stock' : ''} · TVA {l.tauxTVA.toLocaleString('fr-FR')} %</p>)}{d.notes && <p className="whitespace-pre-wrap break-words border-t pt-2">{d.notes}</p>}</div></details>
+        <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">Détail des lignes et conditions</summary><div className="mt-2 space-y-2">{d.lignes.map((l) => <p key={l.id} className="break-words">{l.description} · {l.quantite.toLocaleString('fr-FR')} {l.unite}{l.articleStockId ? ' · Liée au stock' : ''}{l.caisse && ` · Caisse ${l.caisse}`} · TVA {l.tauxTVA.toLocaleString('fr-FR')} %</p>)}{d.notes && <p className="whitespace-pre-wrap break-words border-t pt-2">{d.notes}</p>}</div></details>
       </article>
     })}
     {!charge && total > 50 && <div className="flex items-center justify-center gap-3"><Button variant="outline" disabled={page <= 1} onClick={() => setPage((v) => v - 1)}>Précédente</Button><span>Page {page} / {Math.ceil(total / 50)}</span><Button variant="outline" disabled={page * 50 >= total} onClick={() => setPage((v) => v + 1)}>Suivante</Button></div>}

@@ -14,6 +14,7 @@ import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
+import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { lireAnnee } from '@/lib/api/annee'
 import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { createVenteFromAbattage, deleteAutoEntry } from '@/lib/auto-compta'
@@ -656,6 +657,8 @@ export async function DELETE(request: NextRequest) {
       await tx.$queryRaw`SELECT id FROM abattages WHERE id = ${existing.id} AND user_id = ${session.user.id} FOR UPDATE`
       const courante = await tx.abattage.findFirst({ where: { id: existing.id, userId: session.user.id } })
       if (!courante || courante.annule) throw new ErreurElevage('Abattage déjà annulé ou introuvable. Rechargez la liste.')
+      // Ce que la question annonçait (effectif rendu, vente retirée) doit être ce qui se fait.
+      exigerFicheVue(request, courante, 'Cet abattage', 'annulé')
       if (courante.lotId) await verrouillerLots(tx, session.user.id, [courante.lotId])
       if (courante.factureId) {
         const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId)
@@ -696,6 +699,7 @@ export async function DELETE(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof FicheChangee) return error.reponse()
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, details: error.details }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })

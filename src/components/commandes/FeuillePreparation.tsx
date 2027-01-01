@@ -5,6 +5,7 @@
  * et l'imprimante : ce qu'il faut prendre, cueillir ou trouver, puis chaque client.
  * Mettre un lot de côté ne vend rien et ne sort rien du stock.
  */
+import { CODE_LOT_CHANGE } from "@/lib/api/lot-change"
 import * as React from "react"
 import Link from "next/link"
 import { Printer } from "lucide-react"
@@ -118,7 +119,7 @@ function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: C
 
   async function enregistrer() {
     if (envoi) return
-    const choisis = saisis.filter(montre).map((l) => ({ recolteId: Number(l.recolteId), quantite: lireNombreSaisi(l.quantite), caisse: l.caisse }))
+    const choisis = saisis.filter(montre).map((l) => ({ recolteId: Number(l.recolteId), quantite: lireNombreSaisi(l.quantite), caisse: l.caisse, especeLue: parId.get(l.recolteId)?.especeId }))
     if (choisis.some((l) => !l.quantite || l.quantite <= 0)) return setErreur("Indiquez la quantité prise dans chaque lot")
     setErreur("")
     setEnvoi(true)
@@ -131,7 +132,11 @@ function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: C
     } catch (e) {
       // La saisie reste : la commande relue donne sa version, un second envoi l'impose.
       if ((e as { code?: string }).code === "MODIFIE_AILLEURS") onRelire()
-      else setErreur(e instanceof Error ? e.message : "Enregistrement impossible")
+      else {
+        setErreur(e instanceof Error ? e.message : "Enregistrement impossible")
+        // Lot rangé sous une autre espèce : la feuille le montre à sa place avant un nouvel envoi.
+        if ((e as { code?: string }).code === CODE_LOT_CHANGE) onRelire()
+      }
     } finally {
       setEnvoi(false)
     }

@@ -5,6 +5,7 @@ import { controlerPromessesBoutique, lirePromessesBoutique, type PromessesBoutiq
 import { chargerCatalogueStock } from './catalogue-stock'
 import { cleArticle, stockEstDenombrable, type ReferenceArticleStock } from './stock-types'
 import { ErreurCommerciale } from './regles'
+import { exigerArticleLu, sansNomLu } from './lot-de-document'
 import { formatNombre } from '@/lib/format-utils'
 import { livraisonFuture, finJourLivraison, dateEffetStockCommercial } from './dates-stock'
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
@@ -17,12 +18,12 @@ import { controlerSortieFromages } from './refus-fromage'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 
 type Tx = Prisma.TransactionClient
-type Ligne = ReferenceArticleStock & { id?: string | number; description: string; quantite: number; unite: string; statutBio?: string | null }
+type Ligne = ReferenceArticleStock & { id?: string | number; description: string; quantite: number; unite: string; statutBio?: string | null; articleNom?: string | null }
 type Origine = { documentId?: string; factureId?: number; commandeBoutiqueId?: number; numero: string; date: Date; confirmerLaitEcarte?: boolean; confirmerStockPromis?: boolean }
 
 /** Le navigateur choisit une référence ; l'appartenance, l'unité et le bio viennent du serveur. */
 export async function verifierLignesStock<T extends Ligne>(tx: Tx, userId: string, lignes: T[], dateEffet = new Date()): Promise<T[]> {
-  if (!lignes.some((l) => l.articleStockType || l.articleStockId)) return lignes
+  if (!lignes.some((l) => l.articleStockType || l.articleStockId)) return lignes.map(sansNomLu)
   // Revue du 2026-12-19 : une DLC dépassée à la date de la pièce est refusée en
   // nommant le lot ; le catalogue l'écartait avec un refus générique qui
   // proposait une ligne libre. Le lait écarté se confirme à la sortie.
@@ -34,13 +35,14 @@ export async function verifierLignesStock<T extends Ligne>(tx: Tx, userId: strin
   }
   const catalogue = new Map((await chargerCatalogueStock(userId, tx, dateEffet)).map((a) => [cleArticle(a), a]))
   return lignes.map((l) => {
-    if (!l.articleStockType && !l.articleStockId) return l
+    if (!l.articleStockType && !l.articleStockId) return sansNomLu(l)
     const a = catalogue.get(`${l.articleStockType}:${l.articleStockId}`)
     if (a?.blocageDar) throw new ErreurDarEnCours(a.blocageDar)
     if (!a) throw new ErreurCommerciale(`Le stock lié à « ${l.description} » n'est plus disponible. Choisissez un autre stock ou une ligne libre.`)
+    exigerArticleLu(a, l)
     if (a.unite !== l.unite) throw new ErreurCommerciale(`Conservez l'unité du stock « ${a.nom} » : ${a.unite}.`, 400)
     if (stockEstDenombrable(a.unite) && !Number.isInteger(l.quantite)) throw new ErreurCommerciale(`« ${a.nom} » se compte en quantités entières.`, 400)
-    return { ...l, statutBio: a.statutBio }
+    return { ...sansNomLu(l), statutBio: a.statutBio }
   })
 }
 

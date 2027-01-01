@@ -12,6 +12,7 @@ import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
+import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { naissanceSchema } from '@/lib/validations/elevage-naissance'
 import { isAssignableAnimalLot } from '@/lib/elevage/animal-lot'
 import { noterFichesEnTrop, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
@@ -512,8 +513,9 @@ export async function DELETE(request: NextRequest) {
         throw new NaissanceLieeError('Cette naissance a créé des fiches de petits. Conservez-la pour préserver leur origine et l’effectif du lot.')
       }
       // Le lot et le nombre se lisent sur la ligne verrouillée : une correction a pu passer juste avant.
-      const courante = await tx.naissanceAnimale.findFirst({ where: { id: existing.id, userId: session.user.id }, select: { lotId: true, nombreVivants: true } })
+      const courante = await tx.naissanceAnimale.findFirst({ where: { id: existing.id, userId: session.user.id }, select: { lotId: true, nombreVivants: true, version: true } })
       if (!courante) throw new NaissanceLieeError('Cette naissance est déjà supprimée. Rechargez la liste.')
+      exigerFicheVue(request, courante, 'Cette naissance')
       if (courante.lotId && courante.nombreVivants > 0) {
         await verrouillerLots(tx, session.user.id, [courante.lotId])
         const lot = await tx.lotAnimaux.findFirst({
@@ -552,6 +554,7 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ success: true })
   } catch (error) {
     if (error instanceof NaissanceLieeError) return NextResponse.json({ error: error.message }, { status: 409 })
+    if (error instanceof FicheChangee) return error.reponse()
     console.error('DELETE /api/elevage/naissances error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

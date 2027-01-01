@@ -1,5 +1,6 @@
 import { corpsRefusStockPromis } from "@/lib/boutique/stock-promis"
 import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { documentQuiPorte, messageLotDeDocument } from '@/lib/commercial/lot-de-document'
 import { calculerStatutBioOrigine, chargerSourceRecolte, effectifConcerneDuJour, effectifDuLotAu, exigerStatutBioSaisi, prixFruitApi, dateRecolteApi, statutBioApresModification, type SourceRecolte } from "@/lib/verger/creation-recolte"
 import { cleCible, lireRefCible, refCible, SELECT_LOT_CIBLE, type RefCible } from "@/lib/verger/cible"
 import { avertissementsDarFruit } from "@/lib/verger/dar"
@@ -11,7 +12,7 @@ import { TransformesAReclasser, exigerPeremptionApresFabrications, reclasserTran
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
 import { refusRecolteApresRetrait, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { jourCivilStocke } from '@/lib/jour-civil'
-import { ecartIdentiteFruit } from '@/lib/verger/identite-fruit'
+import { ecartIdentiteFruit, identiteFruit } from '@/lib/verger/identite-fruit'
 import { formatJourPiece } from '@/lib/facture-regles'
 import { etatSortiesLotVerger, exigerHorsMarche, NATURE_TRANSFORMATION, reliquatApresCorrection } from "@/lib/verger/sortie-stock"
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
@@ -357,6 +358,12 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // demande explicite, celles que la fiche de l'arbre porte aujourd'hui.
       const identite = nouvelleCible?.source
         ?? (body.reprendreIdentite === true ? await chargerSourceRecolte(tx, userId, refCible(existing)) : undefined)
+      // Sur un devis ou un bon encore à livrer, le lot garde son fruit : sa ligne en porte le nom et le prix. C'est
+      // l'étiquette du lot qui compte, pas la fiche de l'arbre, corrigée ou surgreffée depuis la pesée.
+      if (identite && (identite.espece ?? null) !== identiteFruit(existing, cibleActuelle ?? {}).espece) {
+        const document = await documentQuiPorte(tx, userId, 'fruit', recolteId)
+        if (document) throw new ErreurVerger(messageLotDeDocument(document), 409)
+      }
       // Reprise demandée : l'ancienne étiquette reste écrite dans les notes du lot,
       // elle ne disparaît pas sans trace (les étiquettes déjà imprimées la portent).
       const etiquetteAvant = body.reprendreIdentite === true && !nouvelleCible && identite ? ecartIdentiteFruit(existing, identite)?.etiquette : null

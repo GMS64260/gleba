@@ -11,7 +11,7 @@
  */
 import { dateIsoFacture } from '@/lib/facture-regles'
 
-/** Récolte périmée : 422 confirmable pour une commande, 409 pour une vente directe. */
+/** Récolte périmée : 422 confirmable pour une commande, un don ou une consommation, 409 pour une vente directe. */
 export const CODE_RECOLTE_PERIMEE = 'RECOLTE_PERIMEE'
 
 /** Jour « AAAA-MM-JJ » de la péremption quand elle est dépassée à `date`, `null` sinon. */

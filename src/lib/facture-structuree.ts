@@ -5,6 +5,7 @@ import { cleFacture } from "@/lib/comptabilite/cle-reglement"
 import { monnaieFacture } from "@/lib/comptabilite/devise-reglement"
 import { enCentimes } from "@/lib/comptabilite/monnaie"
 import { acheteurDeFacture, AVERTISSEMENT_ACHETEUR_NON_FIGE } from "@/lib/comptabilite/rattachement-client"
+import { paiementParMode, type PaiementFacture } from "@/lib/comptabilite/encaissement-facture"
 import { suiviReglementActif } from "@/lib/comptabilite/suivi-reglement-source"
 import { lireVersementsActifs, versementQuiSolde, type VersementActif } from "@/lib/comptabilite/versement-qui-solde"
 import { cadreFacturation, dateIsoFacture, mentionsCodifiees, traitementFacture, type CategorieOperation, type MentionCodifiee } from "@/lib/facture-regles"
@@ -113,6 +114,10 @@ export function noteLibreDeFacture(facture: Pick<FacturePourExport, "notes" | "o
   return note
 }
 
+/** Versements du jour de l'émission ou d'avant ; `null` sans journal. */
+const recusAvant = (versements: VersementActif[] | null, emission: Date) =>
+  versements && versements.filter((v) => dateIsoFacture(v.date) <= dateIsoFacture(emission))
+
 export function donneesFactureStructuree(
   facture: FacturePourExport,
   emetteur: EmetteurSnapshot,
@@ -134,12 +139,15 @@ export function donneesFactureStructuree(
   // export changerait après coup sous le même numéro. Jamais pour un avoir.
   // Le journal, s'il existe, dit seul ce qui était reçu ce jour-là : un avoir
   // émis plus tard peut solder la facture sans qu'elle ait été payée en entier
-  // à son émission (FB-D8GC95).
+  // à son émission (FB-D8GC95), et un remboursement du lendemain la rouvre sans
+  // effacer ce paiement. Jugée sur son statut du jour, elle redemandait ses
+  // 17,40 € sous le même numéro (fiche du 2027-01-01).
   const jourEmission = dateIsoFacture(facture.date)
-  const datePaiement = versements
-    ? versementQuiSolde(versements.filter((v) => dateIsoFacture(v.date) <= jourEmission), enCentimes(facture.totalTTC))?.date
-    : facture.datePaiement || facture.date
-  const payeeALEmission = facture.statut === "payee" && typeCode !== "381" && !!datePaiement && dateIsoFacture(datePaiement) <= jourEmission
+  const recusALEmission = recusAvant(versements, facture.date)
+  const datePaiement = recusALEmission
+    ? versementQuiSolde(recusALEmission, enCentimes(facture.totalTTC))?.date
+    : facture.statut === "payee" ? facture.datePaiement || facture.date : null
+  const payeeALEmission = typeCode !== "381" && !!datePaiement && dateIsoFacture(datePaiement) <= jourEmission
   const paiement = payeeALEmission ? { date: datePaiement, montant: facture.totalTTC } : null
 
   return {
@@ -214,6 +222,8 @@ export type PreparationExport =
       ok: true
       donnees: DonneesFactureStructuree
       emetteur: EmetteurSnapshot
+      /** Paiement à l'émission, à imprimer sur le PDF qui porte ces données : il dit la même chose que son XML. */
+      paiement: PaiementFacture | null
       /** Rapport d'export : ce que l'utilisateur doit savoir de la pièce (ex. acheteur non figé). */
       avertissements: string[]
     }
@@ -253,8 +263,10 @@ export async function preparerExportFacture(facture: FacturePourExport, userId: 
   if (facture.type === "avoir" && facture.factureOrigineId) {
     origine = await prisma.facture.findFirst({ where: { id: facture.factureOrigineId, userId }, select: { numero: true, date: true } })
   }
-  const suivi = facture.statut === "payee" ? await suiviReglementActif(prisma, userId, cleFacture(facture.id)) : null
+  const suivi = facture.type === "avoir" ? null : await suiviReglementActif(prisma, userId, cleFacture(facture.id))
   const versements = suivi ? await lireVersementsActifs(prisma, userId, suivi.dossierId) : null
   const avertissements = acheteurDeFacture(facture).fige ? [] : [AVERTISSEMENT_ACHETEUR_NON_FIGE]
-  return { ok: true, donnees: donneesFactureStructuree(facture, emetteur, origine, versements), emetteur, avertissements }
+  const donnees = donneesFactureStructuree(facture, emetteur, origine, versements)
+  const paiement = donnees.paiement && paiementParMode(donnees.paiement.date, recusAvant(versements, facture.date) ?? [])
+  return { ok: true, donnees, emetteur, paiement, avertissements }
 }

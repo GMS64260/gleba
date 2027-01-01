@@ -195,6 +195,42 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
   const lot = (id: number) => db.recolte.findUniqueOrThrow({ where: { id } })
 
   // QA-22 : la vente directe au 30 était refusée sous un blocage du 29, mais la vente du 28 se redatait au 30.
+  // Fiche du 2027-01-01 : « Radis - 2,5 kg » au téléphone, le lot rattaché aux poireaux au bureau, vendu au prix des radis.
+  it('vendre ou sortir : la réponse vaut pour le lot lu ; corrigé vers une autre culture, rien n’est écrit', async () => {
+    const poireau = `poireau-${auth.id.slice(0, 8)}`
+    await db.espece.create({ data: { id: poireau, nom: 'Poireau fictif', userId: auth.id } })
+    const radis = await culture()
+    const poireaux = await db.culture.create({ data: { userId: auth.id, especeId: poireau, annee: radis.annee, dateSemis: midi(-60), semisFait: true, dateRecolte: midi(0) } })
+    const lot = await peser(radis.id, 2.5, 0)
+    const { version: lue } = await db.recolte.findUniqueOrThrow({ where: { id: lot.id } })
+    await lire(await CORRIGER(req(`recoltes/${lot.id}`, 'PUT', { date: jour(), quantite: 2.5, notes: null, versionLue: lue, cultureId: poireaux.id, especeId: poireau }), params(lot.id)))
+    const avant = await db.recolte.findUniqueOrThrow({ where: { id: lot.id } })
+    expect(avant).toMatchObject({ especeId: poireau, version: lue + 1 })
+
+    const vente = { statut: 'vendu', dateVente: jour(), prixKg: 4, prixTotal: 10, quantiteVendue: 2.5, clientNom: 'Marché fictif', creerFacture: true }
+    const refus = await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { ...vente, versionLue: lue }), params(lot.id)), 409)
+    expect(refus).toMatchObject({ code: 'LOT_CHANGE', versionActuelle: lue + 1 })
+    expect(refus.error).toMatch(/Poireau fictif, 2,5 kg, récolté le .*Rien n’est vendu/)
+    for (const statut of ['perte', 'don', 'consomme']) {
+      const sortie = await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { statut, quantiteSortie: 1, versionLue: lue }), params(lot.id)), 409)
+      expect(sortie).toMatchObject({ code: 'LOT_CHANGE', error: expect.stringContaining('Rien n’est sorti du stock') })
+    }
+    expect(await db.recolte.findUniqueOrThrow({ where: { id: lot.id } })).toEqual(avant)
+    expect(await db.recolte.count({ where: { userId: auth.id } })).toBe(1)
+    expect(await db.venteManuelle.count({ where: { userId: auth.id } })).toBe(0)
+    expect(await db.facture.count({ where: { userId: auth.id } })).toBe(0)
+    await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { ...vente, versionLue: 'hier' }), params(lot.id)), 400)
+
+    // Le lot relu se vend ; une part vendue ne fait pas croire le reste corrigé.
+    await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { ...vente, creerFacture: false, quantiteVendue: 1, prixTotal: 4, versionLue: lue + 1 }), params(lot.id)))
+    const reste = await db.recolte.findFirstOrThrow({ where: { userId: auth.id, statut: 'en_stock' } })
+    await lire(await CHANGER(req(`recoltes/${reste.id}`, 'PATCH', { statut: 'perte', quantiteSortie: 1.5, versionLue: reste.version }), params(reste.id)))
+    // Une application qui n'envoie pas de version garde le comportement d'avant.
+    const autre = await peser(radis.id, 2, 0)
+    await lire(await CORRIGER(req(`recoltes/${autre.id}`, 'PUT', { date: jour(), quantite: 2, notes: 'Calibre' }), params(autre.id)))
+    await lire(await CHANGER(req(`recoltes/${autre.id}`, 'PATCH', { ...vente, creerFacture: false, quantiteVendue: 2, prixTotal: 8 }), params(autre.id)))
+  })
+
   it('une vente déjà notée ne se redate pas dans le blocage du lot ; la ramener avant reste permis', async () => {
     const c = await culture()
     const r = await peser(c.id, 2, -5)
@@ -452,7 +488,7 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     const refus = await lire(await sortir({ destinationId: 'Don' }), 409)
     expect(refus).toMatchObject({ code: 'DAR_A_CONFIRMER', traitements: [{ produit: 'Produit fictif' }] })
     // Personne n'a choisi de lot ici : le message dit lequel la sortie prendrait.
-    expect(refus.error).toMatch(/^Délai avant récolte en cours sur le lot que cette sortie prendrait, le plus ancien en stock\. .*Produit fictif/)
+    expect(refus.error).toMatch(/^Délai avant récolte en cours sur un lot que cette sortie prendrait dans le stock\. .*Produit fictif/)
     // Rien n'est sorti : ni en-tête, ni part de lot.
     expect(await db.consommation.count({ where: { userId: auth.id } })).toBe(0)
     expect(await lot(r.id)).toMatchObject({ statut: 'en_stock', quantite: 5 })

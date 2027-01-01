@@ -21,7 +21,7 @@ export interface MontantAuTaux { tauxTVA: number; montantTTC: number }
 // Même clé que `plafonds-avoir.ts` : 5.5 et 5.500000001 sont le même taux.
 const cleTaux = (taux: number) => (Math.round(Number(taux) * 1000) / 1000).toString()
 
-type AvoirAReparti = { totalTTC: number; lignes: ReadonlyArray<MontantAuTaux> }
+export type AvoirAReparti = { totalTTC: number; lignes: ReadonlyArray<MontantAuTaux> }
 
 /**
  * Part de l'avoir (euros, positive) de chaque ligne de `origine`, dans son
@@ -43,7 +43,8 @@ export function repartirAvoirSurOrigine(
   return repartirSurRestes(avoir, origine, restes)
 }
 
-function repartirSurRestes(avoir: AvoirAReparti, origine: ReadonlyArray<MontantAuTaux>, restes: readonly number[]): number[] {
+/** Un avoir réparti sur ce que les précédents ont laissé à chaque ligne. */
+export function repartirSurRestes(avoir: AvoirAReparti, origine: ReadonlyArray<MontantAuTaux>, restes: readonly number[]): number[] {
   const parts = origine.map(() => 0)
   // Facture déjà rendue en entier (avoirs anciens, sans contrôle) : ses montants d'origine servent encore de clé.
   const poids = restes.some((r) => r > 0) ? restes : origine.map((l) => Math.max(0, Number(l.montantTTC) || 0))

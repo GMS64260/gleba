@@ -2253,8 +2253,14 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
     if (!ok) return
     setAnnulationEnCours(a.id)
     try {
-      const res = await fetch(`/api/elevage/abattages?id=${a.id}`, { method: "DELETE" })
+      const res = await fetch(avecEtatVu(`/api/elevage/abattages?id=${a.id}`, vueVersion(a)), { method: "DELETE" })
       const p = await res.json().catch(() => null)
+      if (p?.code === CODE_FICHE_CHANGEE) {
+        // La question annonçait un effectif et un montant d'avant la correction : elle se repose sur la liste relue.
+        toast({ variant: "destructive", title: "Abattage modifié ailleurs", description: p.error })
+        await fetchData()
+        return
+      }
       if (!res.ok) {
         toast({ variant: "destructive", title: "Abattage non annulé", description: p?.error || "Réessayez dans un instant." })
         return

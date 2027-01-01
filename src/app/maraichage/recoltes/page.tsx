@@ -92,6 +92,7 @@ import {
 } from "@/lib/comptabilite/rattachement-client"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueRecolte, vueVente } from "@/lib/api/etat-vu"
+import { CODE_LOT_CHANGE } from "@/lib/api/lot-change"
 import { CODE_DAR_A_CONFIRMER } from "@/lib/recolte/sortie-sous-dar"
 import { CODE_STOCK_MIS_DE_COTE } from "@/lib/elevage/lait-indisponible"
 
@@ -416,6 +417,17 @@ export default function RecoltesPage() {
     stockRecoltes.flatMap((r) => (r.valorisation ? [r.valorisation] : [])),
   )
 
+  // Lot corrigé ailleurs pendant qu'une fenêtre le montrait (vente ou sortie refusée) : elle reprend le lot du
+  // moment, ou se ferme s'il n'est plus en stock ou ne se relit pas. Jamais un lot qu'on sait changé à l'écran.
+  const relireLotOuvert = async (lot: RecolteWithRelations): Promise<RecolteWithRelations | null> => {
+    void fetchData()
+    const lu = await fetch(`/api/recoltes/${lot.id}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    return lu?.id === lot.id && lu.statut === "en_stock" ? { ...lot, ...lu, valorisation: null } : null
+  }
+  /** Quantité déjà saisie : elle suit le lot quand c'était le lot entier, sinon elle reste celle de la personne. */
+  const quantiteSuivie = (saisie: string, avant: number, apres: number) =>
+    milliemesDuReste(parseFloat(saisie.replace(",", "."))) === milliemesDuReste(avant) ? apres.toString() : saisie
+
   const handleDelete = async (id: number) => {
     const ligne = data.find((r) => r.id === id)
     if (!ligne) return
@@ -593,6 +605,8 @@ export default function RecoltesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: "vendu",
+          // La vente vaut pour le lot affiché : corrigé depuis (autre culture, autre espèce), le serveur refuse.
+          versionLue: selectedRecolte.version,
           ...(confirmerMisDeCote ? { confirmerMisDeCote: true } : {}),
           // Le jour saisi, pas l'instant du clic : une vente de la veille
           // saisie le 1er tombait dans le mois suivant (revue du 2026-12-19).
@@ -646,12 +660,25 @@ export default function RecoltesPage() {
         // Fiche client renommée pendant la saisie : rien n'est vendu. La liste des
         // clients est relue, le champ prend le nom du moment, et la vente se valide à nouveau.
         const renomme = payload?.code === "CLIENT_CHANGE" && typeof payload.clientNomActuel === "string"
+        const corrige = payload?.code === CODE_LOT_CHANGE
         toast({
           variant: "destructive",
-          title: renomme ? "Client renommé" : "Erreur",
+          title: corrige ? "Lot modifié" : renomme ? "Client renommé" : "Erreur",
           description: payload?.error || "La vente n'a pas pu être enregistrée",
-          ...(renomme ? { duration: 15_000 } : {}),
+          ...(corrige || renomme ? { duration: 15_000 } : {}),
         })
+        if (corrige) {
+          const lot = await relireLotOuvert(selectedRecolte)
+          if (!lot) {
+            setShowVenteDialog(false)
+            setSelectedRecolte(null)
+            return
+          }
+          // Le prix saisi était celui des radis : pour une autre espèce ou une autre unité, il se redonne.
+          const memeProduit = lot.especeId === selectedRecolte.especeId && uniteRecolte(lot.unite) === unite
+          setVenteData((v) => ({ ...v, prixKg: memeProduit ? v.prixKg : "", quantiteVendue: quantiteSuivie(v.quantiteVendue, selectedRecolte.quantite, lot.quantite) }))
+          setSelectedRecolte(lot)
+        }
         if (renomme) {
           // La fiche prend son nom du moment ici même : si la relecture échoue,
           // le champ ne doit pas porter un nom qu'aucune fiche de la liste ne
@@ -701,6 +728,8 @@ export default function RecoltesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: sortieData.motif,
+          // Comme la vente : la sortie vaut pour le lot affiché.
+          versionLue: sortieRecolte.version,
           quantiteSortie: quantite,
           // Aujourd'hui (jour du navigateur) : pas de date, le serveur garde l'instant.
           dateSortie: sortieData.date && sortieData.date !== jourLocalISO(new Date()) ? sortieData.date : undefined,
@@ -749,7 +778,13 @@ export default function RecoltesPage() {
         fetchData()
       } else {
         const payload = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: payload?.error || "La sortie n'a pas pu être enregistrée" })
+        const corrige = payload?.code === CODE_LOT_CHANGE
+        toast({ variant: "destructive", title: corrige ? "Lot modifié" : "Erreur", description: payload?.error || "La sortie n'a pas pu être enregistrée", ...(corrige ? { duration: 15_000 } : {}) })
+        if (corrige) {
+          const lot = await relireLotOuvert(sortieRecolte)
+          if (lot) setSortieData((s) => ({ ...s, quantite: quantiteSuivie(s.quantite, sortieRecolte.quantite, lot.quantite) }))
+          setSortieRecolte(lot)
+        }
       }
     } catch (cause) {
       // Réponse non reçue : la sortie est peut-être enregistrée. Ressaisie après rechargement, la même casse

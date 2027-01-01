@@ -21,8 +21,8 @@ export function delaisDuVerdict(verdict: Pick<VerdictDarLot, 'blocages' | 'retra
 /** Ce que l'écran montre avant d'enregistrer la sortie. */
 export function messageDarAConfirmer(statut: 'don' | 'consomme', verdict: Pick<VerdictDarLot, 'blocages' | 'retrait'>, depuis: 'lot' | 'stock' = 'lot'): string {
   const geste = statut === 'don' ? 'le donner' : 'le consommer'
-  // Depuis Stocks > Consommations, personne n'a choisi de lot : la sortie prend le plus ancien en stock.
-  const quoi = depuis === 'lot' ? 'sur ce lot' : 'sur le lot que cette sortie prendrait, le plus ancien en stock'
+  // Depuis Stocks > Consommations, personne n'a choisi de lot : la sortie prend le plus ancien encore à date.
+  const quoi = depuis === 'lot' ? 'sur ce lot' : 'sur un lot que cette sortie prendrait dans le stock'
   return `Délai avant récolte en cours ${quoi}. ${delaisDuVerdict(verdict).join(' ')} Sa mise en vente serait refusée ; ${geste} reste votre décision, à confirmer. `
     + `Si la sortie a déjà eu lieu, confirmez pour l’enregistrer : elle restera notée avec ce délai. Pour un lot à écarter, notez plutôt une perte.`
 }

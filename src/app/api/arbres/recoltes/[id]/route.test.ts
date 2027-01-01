@@ -42,6 +42,9 @@ vi.mock("@/lib/prisma", () => ({
     mouvementLotArbres: { findMany: vi.fn(async () => mocks.mouvementsLot) },
     mouvementStockCommercial: { findMany: vi.fn(async () => mocks.fabrications) },
     zoneVerger: { findFirst: vi.fn(async () => null) },
+    // Aucun document à livrer ne porte ces lots (`lot-corrige.postgres.integration.test.ts` rejoue le refus).
+    documentCommercial: { findFirst: vi.fn(async () => null) },
+    facture: { findFirst: vi.fn(async () => null) },
   },
 }))
 vi.mock("@/lib/auto-compta", () => ({ createVenteFromRecolteArbre: vi.fn(), deleteAutoEntry: vi.fn() }))

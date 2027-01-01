@@ -2,6 +2,7 @@
 
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { PAS_LISTE } from "@/lib/api/plafond-liste"
 import { SuiteListe } from "@/components/ui/suite-liste"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
@@ -615,6 +616,8 @@ function StocksSubTab() {
 // ============================================================
 
 interface Consommation {
+  /** Version de fiche, renvoyée à la modification et à la suppression. */
+  version?: number
   id: number
   date: string
   quantite: number
@@ -668,7 +671,8 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
   // de test (« accepté silencieusement »). Migration vers ConfirmDialog
   // in-app. `stockConfirm` porte le message serveur (422 STOCK_*).
   const [stockConfirm, setStockConfirm] = React.useState<{ message: string } | null>(null)
-  const [deletingConsoId, setDeletingConsoId] = React.useState<number | null>(null)
+  // La consommation telle que la question la montre : c'est elle, et pas une autre version, qu'on supprime.
+  const [consoASupprimer, setConsoASupprimer] = React.useState<Consommation | null>(null)
   const [isSubmittingConso, setIsSubmittingConso] = React.useState(false)
 
   const resetConsoForm = (open = false) => {
@@ -810,11 +814,17 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
   }
 
   const handleDeleteConfirm = async () => {
-    if (deletingConsoId == null) return
+    if (consoASupprimer == null) return
     try {
-      const res = await fetch(`/api/elevage/consommations-aliments?id=${deletingConsoId}`, { method: "DELETE" })
+      const res = await fetch(avecEtatVu(`/api/elevage/consommations-aliments?id=${consoASupprimer.id}`, vueVersion(consoASupprimer)), { method: "DELETE" })
       if (!res.ok) {
         const p = await res.json().catch(() => null)
+        if (p?.code === CODE_FICHE_CHANGEE) {
+          // Corrigée sur un autre poste : rien n'est supprimé, la décision se reprend sur la liste relue.
+          toast({ variant: "destructive", title: "Consommation modifiée ailleurs", description: p.error })
+          fetchData()
+          return
+        }
         toast({ variant: "destructive", title: "Erreur", description: p?.error || "Suppression impossible" })
         return
       }
@@ -823,7 +833,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
     } finally {
-      setDeletingConsoId(null)
+      setConsoASupprimer(null)
     }
   }
 
@@ -999,7 +1009,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
                         <Button variant="ghost" size="sm" onClick={() => handleEditConso(c)} title="Modifier" className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setDeletingConsoId(c.id)} className="text-red-600 hover:text-red-700" title="Supprimer">
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setConsoASupprimer(c)} className="text-red-600 hover:text-red-700" title="Supprimer">
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
@@ -1035,10 +1045,10 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
 
       {/* Suppression d'une consommation — modale in-app (remplace confirm()). */}
       <ConfirmDialog
-        open={deletingConsoId !== null}
-        onOpenChange={(o) => !o && setDeletingConsoId(null)}
+        open={consoASupprimer !== null}
+        onOpenChange={(o) => !o && setConsoASupprimer(null)}
         title="Supprimer cette consommation ?"
-        description="Le stock de l'aliment sera restauré. Cette action est irréversible."
+        description={consoASupprimer ? `${consoASupprimer.aliment.nom}, ${formatNombre(consoASupprimer.quantite, 3)} kg le ${jourAffiche(consoASupprimer.date)} : cette quantité revient en stock. Cette action est irréversible.` : undefined}
         confirmLabel="Supprimer"
         variant="destructive"
         onConfirm={handleDeleteConfirm}
@@ -1290,7 +1300,10 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
     ))) return
     setIsDeletingSoin(true)
     try {
-      const effacer = (rappels?: "annuler" | "garder") => fetch(`/api/elevage/soins?id=${editingSoinId}`, {
+      // La version ouverte part avec la demande : corrigé depuis sur un autre poste, le soin reste.
+      const versionLue = versionSoin.lue()
+      const adresse = `/api/elevage/soins?id=${editingSoinId}`
+      const effacer = (rappels?: "annuler" | "garder") => fetch(typeof versionLue === "number" ? avecEtatVu(adresse, vueVersion({ version: versionLue })) : adresse, {
         method: "DELETE",
         ...(annulation || rappels
           ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(annulation ? { annulation } : {}), ...(rappels ? { rappels } : {}) }) }
@@ -1304,6 +1317,14 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
         if (!choix) return
         res = await effacer(choix)
         payload = await res.json().catch(() => null)
+      }
+      if (payload?.code === CODE_FICHE_CHANGEE) {
+        // Le formulaire montre l'ancien soin : il se ferme, la liste relue montre celui du moment.
+        toast({ variant: "destructive", title: "Soin modifié ailleurs", description: payload.error })
+        setIsDialogOpen(false)
+        resetSoinForm()
+        fetchData()
+        return
       }
       if (!res.ok) {
         toast({ variant: "destructive", title: "Suppression impossible", description: payload?.error })

@@ -9,6 +9,10 @@
 - **Pagination** : `page`, `pageSize`, `sortBy`, `sortOrder` (la plupart des endpoints GET list)
 - **Soft deletes** : Factures (statut=annulee), Clients (actif=false), VenteProduit (annule=true)
 - **Créations rejouables** : un envoi renvoyé sous la même clé (`x-cle-creation`) rend la première réponse. Autre contenu : 409 `DEJA_ENREGISTRE`. Pour les ventes, dépenses, factures, consommations, récoltes, cultures, arrosages, interventions, stocks d'œufs et de ruche, le même envoi annulé ou supprimé depuis : 409 `ENVOI_ANNULE`, rien n'est refait
+- **Suppression de la fiche affichée** : une suppression ou une annulation qui joint `?vu=<empreinte>` (`avecEtatVu`, `src/lib/api/etat-vu.ts`) est refusée si la fiche a changé depuis : 409 `FICHE_CHANGEE`, rien n'est écrit. Sans `vu`, pas de contrôle
+- **Vente ou sortie du lot affiché** : `PATCH /api/recoltes/{id}` et `PATCH /api/arbres/recoltes/{id}` acceptent `versionLue`, la version du lot montré. Lot corrigé depuis : 409 `LOT_CHANGE`, rien n'est écrit, et le message nomme le lot du moment. Sans `versionLue`, pas de contrôle. Même règle par lot de fruits dans `POST /api/arbres/transformations` (`sources[].versionLue`)
+- **Lot choisi pour un document ou une caisse de commande** : une ligne de devis, de bon ou de facture reliée au stock peut dire `articleNom`, le nom lu au choix du stock (409 si le lot en a changé ; le nom ne s'enregistre pas). `PUT /api/planification/commandes/{id}/preparation` accepte `lots[].especeLue` (409 `LOT_CHANGE`). Une ligne de bon garde `caisse`, le nom de la caisse préparée qu'elle emporte : la préparation la déduit de celle-là. Une récolte portée par un document encore à livrer ou à facturer ne change plus d'espèce (409 qui nomme le document)
+- **Sortie de stock à confirmer** : le refus porte un code et le même envoi repart avec l'accord : `STOCK_INSUFFISANT`, `STOCK_MIS_DE_COTE` (422, `confirmerMisDeCote`), `DAR_A_CONFIRMER` (409, avec `darVu`), `RECOLTE_PERIMEE` (`confirmerPeremption`, avec `peremptionVue` sur une consommation)
 - **Auto-comptabilité** : Ventes, Récoltes, Abattages créent automatiquement des écritures comptables
 
 ---
@@ -33,7 +37,7 @@
 | PUT | `/api/cultures/[id]` | Mise à jour complète |
 | PATCH | `/api/cultures/[id]` | Mise à jour partielle (semisFait, plantationFaite, etc.) |
 | DELETE | `/api/cultures/[id]` | Supprimer (cascade récoltes) |
-| PATCH | `/api/cultures/irriguer` | Noter un arrosage (ou l'annuler), cocher « à irriguer » |
+| PATCH | `/api/cultures/irriguer` | Noter un arrosage (ou l'annuler), cocher « à irriguer ». `planchesVues` (`{ idCulture: idPlanche ou null }`) dit la planche affichée : 409 `CULTURE_DEPLACEE` si toutes ses cultures l'ont quittée |
 
 ## Module Récoltes
 

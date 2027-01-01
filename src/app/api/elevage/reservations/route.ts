@@ -12,6 +12,7 @@ import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
+import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { upsertVenteFromReservationElevage } from '@/lib/auto-compta'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import {
@@ -75,7 +76,7 @@ function modeRecuLu(value: unknown): string | undefined {
 
 /** Refus à montrer tel quel au producteur ; `null` pour une panne. */
 function reponseRefus(e: unknown): NextResponse | null {
-  if (e instanceof FicheModifieeAilleurs) return e.reponse()
+  if (e instanceof FicheModifieeAilleurs || e instanceof FicheChangee) return e.reponse()
   if (e instanceof ReservationValidationError) return NextResponse.json({ error: e.message }, { status: 400 })
   // L'écran pose alors la question, avec la somme que les comptes connaissent.
   if (e instanceof ErreurArgentRecu) return NextResponse.json({ error: e.message, code: e.code, montant: e.montant, modeRecuInconnu: e.modeRecuInconnu, gardeEnIndemnite: e.gardeEnIndemnite }, { status: e.status })
@@ -351,8 +352,9 @@ export async function DELETE(request: NextRequest) {
     const supprimee = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       // Son statut se lit sous le verrou : il décide de ce qui peut quitter les comptes.
-      const existing = await tx.reservationElevage.findFirst({ where: { id, userId }, select: { id: true, statut: true } })
+      const existing = await tx.reservationElevage.findFirst({ where: { id, userId }, select: { id: true, statut: true, version: true } })
       if (!existing) return false
+      exigerFicheVue(request, existing, 'Cette réservation')
       await supprimerRecettesReservation(tx, session!.user.acteurId ?? userId, userId, existing)
       await tx.reservationElevage.delete({ where: { id, userId } })
       return true

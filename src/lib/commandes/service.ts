@@ -10,7 +10,7 @@ import { rendementEffectif, chargerSurchargesRendement } from '@/lib/recolte/ren
 import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
 import { anneeIso, etalerRecolte, lundiDe, lundiDeSemaineIso, type Apport } from './couverture'
 import { disponibleParJour, type BesoinJour } from './disponible'
-import { RELATIONS_LIVRAISON, ajusterStatut, especesDesLots, lireSuivi, nomDeLigne, recolteDeLigne, suiviDe, verrouillerCommande, type CommandeAvecBons } from './livraisons'
+import { RELATIONS_LIVRAISON, ajusterStatut, especesDesLots, lireSuivi, nomDeLigne, recolteDeLigne, resteDesCaisses, suiviDe, verrouillerCommande, type CommandeAvecBons } from './livraisons'
 import { bonALivrer, estAHonorer, memeProduit, type ContenuCommande, type EtatPreparation, type LigneNonComparee, type StatutCommande, type SuiviProduit } from './regles'
 import { chargerLots, recolteATemps, uniteConnue, type AutreCanal, type LotFerme, type LotRetire } from './stock-promis'
 
@@ -25,7 +25,7 @@ export class ErreurCommande extends Error {
 
 export const RELATIONS_COMMANDE = {
   ...RELATIONS_LIVRAISON,
-  affectations: { orderBy: { createdAt: 'asc' }, select: { recolteId: true, quantite: true, caisse: true, recolte: { select: { especeId: true, unite: true } } } },
+  affectations: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { recolteId: true, quantite: true, caisse: true, recolte: { select: { especeId: true, unite: true } } } },
 } satisfies Prisma.CommandeClientInclude
 export type CommandeLue = Prisma.CommandeClientGetPayload<{ include: typeof RELATIONS_COMMANDE }>
 
@@ -84,15 +84,11 @@ function prisParLot(bons: CommandeAvecBons['bons']): Map<number, number> {
  * livré en entier avec un autre lot, ou retiré de la commande, rend le sien.
  */
 function lotsEnAttente(commande: CommandeLue, produits: readonly SuiviProduit[]): CommandeVue['lots'] {
-  const [sortis, portes] = [prisParLot(commande.bons.filter((b) => b.statut === 'livre')), prisParLot(commande.bons.filter((b) => b.statut !== 'livre'))]
-  const deduire = (lots: Map<number, number>, id: number, quantite: number) => {
-    const part = Math.min(quantite, lots.get(id) ?? 0)
-    lots.set(id, (lots.get(id) ?? 0) - part)
-    return millieme(quantite - part)
-  }
-  return commande.affectations.flatMap(({ recolte, ...a }) => {
-    const quantite = deduire(sortis, a.recolteId, a.quantite)
-    const lot = { ...a, especeId: recolte.especeId, unite: uniteConnue(recolte.unite), quantite, aPorter: deduire(portes, a.recolteId, quantite) }
+  const attendent = resteDesCaisses(commande.affectations, commande.bons.filter((b) => b.statut === 'livre'))
+  const aPorter = resteDesCaisses(commande.affectations.map((a, i) => ({ ...a, quantite: attendent[i] })), commande.bons.filter((b) => b.statut !== 'livre'))
+  return commande.affectations.flatMap(({ recolte, ...a }, i) => {
+    const quantite = attendent[i]
+    const lot = { ...a, especeId: recolte.especeId, unite: uniteConnue(recolte.unite), quantite, aPorter: aPorter[i] }
     return quantite > 0 && produits.some((p) => p.reste > 0 && dansLunite(lot)({ especeId: p.especeId ?? '', unite: p.unite })) ? [lot] : []
   })
 }
@@ -417,31 +413,30 @@ export const verrouillerAffectations = (tx: Prisma.TransactionClient, userId: st
 async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: string, auLibre = false): Promise<LotsLiberes> {
   const rangs = await tx.affectationCommande.findMany({
     where: { commandeId: id, commande: { userId } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, recolteId: true, quantite: true, recolte: { select: { especeId: true, unite: true, espece: { select: { nom: true } } } } },
+    select: { id: true, recolteId: true, quantite: true, caisse: true, recolte: { select: { especeId: true, unite: true, espece: { select: { nom: true } } } } },
   })
   const lue = rangs.length ? await tx.commandeClient.findFirst({ where: { id, userId }, include: RELATIONS_COMMANDE }) : null
   if (!lue) return []
   const aujourdhui = aujourdhuiPiece(new Date())
   const { produits } = suiviDe(lue, await especesDesLots(tx, userId, [lue]))
-  const sortis = prisParLot(lue.bons.filter((b) => b.statut === 'livre'))
-  // Les lots déjà portés sur un bon qui attend passent d'abord : le bon les retient de toute façon, et
+  const attendent = resteDesCaisses(rangs, lue.bons.filter((b) => b.statut === 'livre'))
+  const horsBon = resteDesCaisses(rangs.map((r, i) => ({ ...r, quantite: attendent[i] })), lue.bons.filter((b) => bonALivrer(b)))
+  // Les caisses déjà portées sur un bon qui attend passent d'abord : le bon les retient de toute façon, et
   // garder une autre caisse à leur place retenait deux fois le besoin (contre-relecture du 2027-01-01).
-  const surBon = prisParLot(lue.bons.filter((b) => bonALivrer(b)))
-  rangs.sort((a, b) => Number(surBon.has(b.recolteId)) - Number(surBon.has(a.recolteId)))
+  const caisses = rangs.map((rang, i) => ({ rang, attend: attendent[i], surBon: horsBon[i] < attendent[i] })).sort((a, b) => Number(b.surBon) - Number(a.surBon))
   const libres = new Map<number, number>()
   if (auLibre) {
     const { lots: ferme } = await chargerLots(userId, aujourdhui, tx)
     const autres = (await lireAHonorer(userId, aujourdhui, tx)).filter((c) => c.id !== id)
     // Un lot daté d'après la livraison n'a rien de libre pour elle : avancée à la veille, la commande rend sa caisse.
+    // De même reportée après la date limite du lot : elle restait « Prête » avec un lot invendable ce jour-là.
     const jourPromis = dateIsoFacture(lue.dateLivraison)
-    for (const lot of ferme) libres.set(lot.id, recolteATemps(lot, jourPromis, aujourdhui) ? Math.max(0, millieme(lot.libre - autres.reduce((s, c) => s + retenuDe(c, lot), 0))) : 0)
+    const sert = (lot: (typeof ferme)[number]) => recolteATemps(lot, jourPromis, aujourdhui) && !(lot.jusquAu !== null && lot.jusquAu < jourPromis)
+    for (const lot of ferme) libres.set(lot.id, sert(lot) ? Math.max(0, millieme(lot.libre - autres.reduce((s, c) => s + retenuDe(c, lot), 0))) : 0)
   }
   const besoins = new Map(produits.map((p) => [p, p.reste]))
   const liberes = new Map<string, LotsLiberes[number]>()
-  for (const rang of rangs) {
-    const parti = Math.min(rang.quantite, sortis.get(rang.recolteId) ?? 0)
-    sortis.set(rang.recolteId, (sortis.get(rang.recolteId) ?? 0) - parti)
-    const attend = millieme(rang.quantite - parti)
+  for (const { rang, attend } of caisses) {
     if (attend <= 0) continue
     const lot = { especeId: rang.recolte.especeId, unite: uniteConnue(rang.recolte.unite) }
     const produit = produits.find((p) => dansLunite(lot)({ especeId: p.especeId ?? '', unite: p.unite }))
@@ -452,7 +447,7 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
     if (produit) besoins.set(produit, millieme((besoins.get(produit) ?? 0) - garde))
     if (libres.has(rang.recolteId)) libres.set(rang.recolteId, millieme(libres.get(rang.recolteId)! - garde))
     if (garde >= attend) continue
-    const reste = millieme(parti + garde)
+    const reste = millieme(rang.quantite - attend + garde)
     if (reste > 0) await tx.affectationCommande.update({ where: { id: rang.id }, data: { quantite: reste } })
     else await tx.affectationCommande.delete({ where: { id: rang.id } })
     const cle = `${lot.especeId}|${lot.unite}`
@@ -488,7 +483,7 @@ export async function modifierCommande(userId: string, id: string, contenu: Cont
     const { produits } = await lireSuivi(tx, userId, commande)
     refuserSousLeServi(produits, commande, donnees.clientId, lignes)
     // Un autre jour de livraison peut rendre actives des caisses qui ne comptaient plus (lot périmé à
-    // l'ancienne date, réservé depuis à une autre commande) : elles se recalent alors sur le libre.
+    // l'ancienne date, réservé depuis à une autre commande), ou les périmer : elles se recalent alors.
     const autreJour = +donnees.dateLivraison !== +commande.dateLivraison
     if (memesLignes(commande.lignes, lignes)) {
       await tx.commandeClient.update({ where: { id }, data: { ...donnees, ...INCREMENT_VERSION } })

@@ -16,9 +16,20 @@ vi.mock('@/lib/auth-utils', () => ({
   requireAuthApi: async () => ({ error: null, session: { user: { id: identite.userId, acteurId: identite.userId, peutEcrireExploitation: true, estProprietaireExploitation: true } } }),
 }))
 
+// La police du PDF/A-3 est incorporée : son texte ne se relit pas. Le dessin demandé par la route, si, en police standard.
+const facturx = vi.hoisted(() => ({ dessin: async (): Promise<Buffer> => { throw new Error('aucun Factur-X dessiné') } }))
+vi.mock('@/lib/facture-pdf', async (original) => {
+  const reel = await original<typeof import('@/lib/facture-pdf')>()
+  return { ...reel, genererPdfFacture: (...[facture, emetteur, options]: Parameters<typeof reel.genererPdfFacture>) => {
+    if (options?.facturX) facturx.dessin = () => reel.genererPdfFacture(facture, emetteur, { ...options, facturX: null })
+    return reel.genererPdfFacture(facture, emetteur, options)
+  } }
+})
+
 import prisma from '@/lib/prisma'
 import { GET as facturxRoute } from '@/app/api/comptabilite/factures/[id]/facturx/route'
 import { GET as pdfRoute } from '@/app/api/comptabilite/factures/[id]/pdf/route'
+import { GET as ublRoute } from '@/app/api/comptabilite/factures/[id]/ubl/route'
 import { POST as creerPiece } from '@/app/api/comptabilite/factures/route'
 import { chargerCible } from '@/lib/commercial/envois'
 import { annulerReglement, enregistrerReglement } from '@/lib/comptabilite/reglements'
@@ -59,7 +70,8 @@ describe.skipIf(!active)('acompte reçu sur une facture', () => {
       expect(r.status).toBe(200)
       return Buffer.from(await r.arrayBuffer())
     }
-    return { userId, id, emettre, facture, regler, lire, pdf }
+    const texteFacturx = async () => { await pdf(facturxRoute); return textePdf(await facturx.dessin()) }
+    return { userId, id, emettre, facture, regler, lire, pdf, texteFacturx }
   }
 
   it('un acompte : le PDF, et celui envoyé au client, disent le réglé et le reste ; le Factur-X ne bouge pas', async () => {
@@ -91,8 +103,39 @@ describe.skipIf(!active)('acompte reçu sur une facture', () => {
     expect((await f.facture()).statut).toBe('payee')
     const solde = textePdf(await f.pdf())
     expect(solde).toMatch(/Net à payer TTC\n105,50 €/)
-    expect(solde).toMatch(/Payée le 26\/12\/2026/)
+    // Deux moyens de paiement : chacun avec son montant, sur le PDF et sur sa copie envoyée (fiche du 2027-01-01).
+    const envoye = textePdf(await (await chargerCible(f.userId, { type: 'facture', id: String(f.id) })).pdf())
+    for (const texte of [solde, envoye]) expect(texte).toContain('Payée le 26/12/2026 — Paiement mixte : Espèces 20,50 €, Virement 85,00 €')
     expect(solde).not.toMatch(/Déjà réglé|Reste à payer/)
+    // Le Factur-X garde la facture telle qu'émise, le 20 : ni son XML ni son PDF ne la disent payée.
+    const emise = await f.texteFacturx()
+    expect(emise).toMatch(/Net à payer TTC\n105,50 €/)
+    expect(emise).not.toContain('Payée')
+  })
+
+  it('payée le jour de l’émission puis remboursée en partie : les deux exports gardent ce paiement, le suivi dit le reste', async () => {
+    const f = await facturer()
+    await f.regler(40, '2026-12-20', 'Virement')
+    await f.regler(65.5, '2026-12-20', 'Espèces')
+    const xml = async () => {
+      const r = await ublRoute(new NextRequest(`http://localhost/api/comptabilite/factures/${f.id}/ubl`), { params: Promise.resolve({ id: String(f.id) }) })
+      expect(r.status).toBe(200)
+      return await r.text()
+    }
+    const avant = await xml()
+    expect(avant).toMatch(/PrepaidAmount currencyID="EUR">105\.50<[\s\S]*PayableAmount currencyID="EUR">0\.00</)
+    const visible = await f.texteFacturx()
+    expect(visible).toContain('Payée le 20/12/2026 — Paiement mixte : Virement 40,00 €, Espèces 65,50 €')
+
+    await f.regler(2.4, '2026-12-21', 'Virement', { remboursement: true })
+    expect((await f.facture()).statut).toBe('emise')
+    expect(await f.lire()).toMatchObject({ regle: 10310, reste: 240, rembourse: true })
+    expect(textePdf(await f.pdf())).toMatch(/Reste à payer\n2,40 €/)
+    expect(await xml()).toBe(avant)
+    expect(await f.texteFacturx()).toBe(visible)
+    // Soldée à nouveau le lendemain : toujours le même document.
+    await f.regler(2.4, '2026-12-22', 'Virement')
+    expect(await xml()).toBe(avant)
   })
 
   it('une partie rendue au client : le réglé est net, et le PDF ne parle pas de plusieurs paiements', async () => {

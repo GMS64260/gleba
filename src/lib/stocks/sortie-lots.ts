@@ -8,7 +8,9 @@
  * puis identifiant), et ne prend jamais un lot récolté après le jour de la
  * sortie. Un écart d'inventaire (comptage), lui, se prend sur les plus récents
  * d'abord : même convention que le catalogue de la caisse, qui donne le stock
- * aux plus anciens. Un lot pris en entier passe au statut de la sortie ; un lot
+ * aux plus anciens. Un don ou une consommation prend d'abord les lots encore à
+ * date ce jour-là (`perimesEnDernier`) ; une perte garde l'ordre des dates. Un
+ * lot pris en entier passe au statut de la sortie ; un lot
  * pris en partie est scindé : il GARDE son identité et le reste (et sa
  * réservation de marché éventuelle), une nouvelle ligne porte la part sortie,
  * avec le jour de sortie et le lien vers la consommation.
@@ -35,6 +37,9 @@ import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { restituerAuLot } from '@/lib/stocks/milliemes-sql'
 import { retirerDuStock } from '@/lib/stocks/milliemes'
 import { jourSortie } from '@/lib/recolte/sortie-lot'
+import { peremptionDepassee } from '@/lib/recolte/peremption'
+import { disponibleDepuis } from '@/lib/commercial/solde-date'
+import { dateIsoFacture } from '@/lib/facture-regles'
 import { sansTraceSortie } from '@/lib/recolte/sortie-sous-dar'
 import type { StatutSortieLot } from '@/lib/validations/recolte'
 import type { UniteQuantite } from '@/lib/recolte/projection'
@@ -91,9 +96,17 @@ export interface SortieParLots {
   horsLots: number
   /** Quantité que des lots bloqués retiennent. */
   retenu: number
+  /** Quantité revenue en stock (retour, correction) après le jour de la sortie : pas encore là ce jour-là. */
+  revenuApres: number
   lots: LotSorti[]
   /** Lots dont la sortie entame ce qu'une commande attend (`gardes`), et ce qu'il en reste. */
   entames: Array<{ id: number; reste: number }>
+  /** Lots pris alors que leur date de péremption était passée au jour de la sortie (« AAAA-MM-JJ »). */
+  perimes: Array<{ id: number; recolte: Date; peremption: string; quantite: number }>
+  /** Quantité hors date, libre, que la sortie a laissée en stock ; `liee` : dans des lots liés à un document. */
+  perimesLaisses: { quantite: number; liee: number }
+  /** Quantité encore à date, libre, que la sortie a laissée : si elle prend du hors date, c'est qu'une commande la retient. */
+  aDateLaisse: number
 }
 
 export async function sortirParLots(
@@ -116,6 +129,8 @@ export async function sortirParLots(
     ordre?: 'anciens' | 'recents'
     /** Ce que chaque lot garde pour des commandes : pris en dernier, et signalé (`entames`). */
     gardes?: ReadonlyMap<number, number>
+    /** Don ou consommation : un lot hors date ne sort qu'à défaut de lots encore à date, et il est signalé (`perimes`). */
+    perimesEnDernier?: boolean
   },
 ): Promise<SortieParLots> {
   const jour = jourSortie(sortie.date)
@@ -137,18 +152,35 @@ export async function sortirParLots(
   })
   const reserves = candidats.length ? await quantitesCaisse(tx, userId) : new Map<string, number>()
   const reserveDe = (l: { id: number; unite: string | null }) => reserves.get(`recolte:${l.id}:${l.unite ?? 'kg'}`) ?? 0
+  // Lot suivi par le journal : un retour enregistré après le jour de la sortie ne le remplissait pas
+  // encore ce jour-là. Le don du 31 décembre ne prend pas ce qui est revenu le 1er (fiche du 2027-01-01).
+  const plafondDate = new Map<number, number>()
+  const journalises = sortie.dateMax || jour >= dateIsoFacture(new Date()) ? [] : candidats.filter((l) => l.stockDisponibleCommercial != null)
+  if (journalises.length) {
+    const mouvements = await tx.mouvementStockCommercial.findMany({ where: { userId, recolteId: { in: journalises.map((l) => l.id) } }, select: { recolteId: true, quantite: true, date: true } })
+    for (const l of journalises) plafondDate.set(l.id, Math.max(0, disponibleDepuis(l.stockDisponibleCommercial!, mouvements.filter((m) => m.recolteId === l.id), jour)))
+  }
   const reste = (l: { quantite: number; stockDisponibleCommercial: number | null }) => l.stockDisponibleCommercial ?? l.quantite
+  const plafondDe = (l: { id: number }) => plafondDate.get(l.id) ?? Infinity
   // Une sortie d'espèce ne désigne pas de lot : elle ne prend jamais dans un lot
   // bloqué, qui se détruit depuis sa ligne de Récoltes > Stock. Un écart
   // d'inventaire, lui, compte tout.
   const bloques = sortie.consommationId == null || sortie.lotId != null ? new Map() : await chargerBlocages(tx, userId, 'recolte', candidats.map((l) => l.id), { le: sortie.date })
   const possibles = candidats.filter(
     (l) => (sortie.lotId == null || l.id === sortie.lotId) && (sortie.dateMax ? l.date <= sortie.dateMax : jourSortie(l.date) <= jour)
-      && reste(l) - reserveDe(l) > EPSILON,
+      && Math.min(reste(l) - reserveDe(l), plafondDe(l)) > EPSILON,
   )
+  // Ce qui est libre aujourd'hui mais n'était pas encore revenu ce jour-là : le refus le dit.
+  const revenuApres = auMillieme(candidats
+    .filter((l) => (sortie.lotId == null || l.id === sortie.lotId) && jourSortie(l.date) <= jour)
+    .reduce((n, l) => n + Math.max(0, reste(l) - reserveDe(l) - Math.max(0, plafondDe(l))), 0))
   const lots = possibles.filter((l) => !bloques.has(l.id))
-  const retenu = auMillieme(possibles.filter((l) => bloques.has(l.id)).reduce((n, l) => n + reste(l) - reserveDe(l), 0))
+  const retenu = auMillieme(possibles.filter((l) => bloques.has(l.id)).reduce((n, l) => n + Math.min(reste(l) - reserveDe(l), plafondDe(l)), 0))
   if (sortie.ordre === 'recents') lots.reverse()
+  // Le lot périmé du 28 partait en don à la place de celui du 31, encore bon, et la fiche de don nommait
+  // le mauvais lot (fiche du 2027-01-01). À date d'abord, chaque groupe gardant son ordre.
+  const peremptionDe = new Map(lots.map((l) => [l.id, peremptionDepassee(l.datePeremption, sortie.date)]))
+  if (sortie.perimesEnDernier) lots.sort((a, b) => Number(peremptionDe.get(a.id) != null) - Number(peremptionDe.get(b.id) != null))
   if (lots.length) {
     await tx.$queryRaw`SELECT id FROM recoltes WHERE id = ANY(${lots.map((l) => l.id)}::int[]) AND user_id = ${userId} FOR UPDATE`
   }
@@ -161,7 +193,8 @@ export async function sortirParLots(
   for (const menagerLesCaisses of sortie.gardes?.size ? [true, false] : [false]) {
     for (const lot of lots) {
       if (restant <= EPSILON) break
-      const deja = prises.get(lot.id) ?? 0, dispo = menagerLesCaisses ? auMillieme(libreDe(lot) - (sortie.gardes?.get(lot.id) ?? 0)) : auMillieme(libreDe(lot) - deja)
+      const deja = prises.get(lot.id) ?? 0
+      const dispo = auMillieme(Math.min(libreDe(lot) - (menagerLesCaisses ? sortie.gardes?.get(lot.id) ?? 0 : deja), plafondDe(lot) - deja))
       if (dispo <= EPSILON) continue
       const prise = restant + EPSILON < dispo ? auMillieme(restant) : dispo
       prises.set(lot.id, auMillieme(deja + prise))
@@ -216,7 +249,15 @@ export async function sortirParLots(
   }
 
   const horsLots = restant > EPSILON ? auMillieme(restant) : 0
-  return { couvert: auMillieme(sortie.quantite - horsLots), horsLots, retenu, lots: sortis, entames }
+  const laisseDe = (l: (typeof lots)[number]) => Math.max(0, Math.min(libreDe(l), plafondDe(l)) - (prises.get(l.id) ?? 0))
+  const somme = (pris: typeof lots) => auMillieme(pris.reduce((n, l) => n + laisseDe(l), 0))
+  const horsDate = lots.filter((l) => peremptionDe.get(l.id) != null)
+  return {
+    couvert: auMillieme(sortie.quantite - horsLots), horsLots, retenu, revenuApres, lots: sortis, entames,
+    perimes: horsDate.map((l) => ({ id: l.id, recolte: l.date, peremption: peremptionDe.get(l.id)!, quantite: prises.get(l.id) ?? 0 })).filter((l) => l.quantite > EPSILON),
+    perimesLaisses: { quantite: somme(horsDate), liee: somme(horsDate.filter((l) => l.stockDisponibleCommercial != null)) },
+    aDateLaisse: somme(lots.filter((l) => peremptionDe.get(l.id) == null)),
+  }
 }
 
 /**

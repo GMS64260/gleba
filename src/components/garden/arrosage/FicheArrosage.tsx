@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog"
 import type { EtatArrosage } from "@/hooks/use-arrosage-plan"
 import { useToast } from "@/hooks/use-toast"
-import { annulerArrosage, noterArrosage } from "@/lib/irrigation/noter-arrosage"
+import { annulerArrosage, noterArrosage, surPlanche } from "@/lib/irrigation/noter-arrosage"
 import { detailArrosageNote } from "@/lib/irrigation/quantite-versee"
 import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
 import { conduiteEau, LIBELLES_INCONNU, phraseDernierArrosage, phraseMm, phrasePluieAnnoncee, precisionsEau, titreEau } from "@/lib/jardin/phrases-eau"
@@ -28,16 +28,18 @@ function NoterArrosage({ eau }: { eau: EauPlanche }) {
 
   async function noter(litres: number | null, notes: string | null) {
     setEnCours(true)
-    const resultat = await noterArrosage(eau.cultureIds, notes, litres, "plan-jardin")
+    const resultat = await noterArrosage(eau.cultureIds, notes, litres, "plan-jardin", undefined, surPlanche(eau.cultureIds, eau.plancheId))
     setEnCours(false)
     if (!resultat.ok) {
+      // Culture retirée ou déplacée : le plan se relit, la saisie ouverte ne vaut plus.
+      if (resultat.perimee) setOuvert(false)
       toast({ variant: "destructive", title: "Erreur", description: resultat.erreur })
       return
     }
     setOuvert(false)
     notifierEnregistrement({
       titre: "Arrosage noté",
-      detail: detailArrosageNote(eau.nom, litres),
+      detail: detailArrosageNote(resultat.plancheNom ?? eau.nom, litres),
       annuler: async () => {
         const annulation = await annulerArrosage(resultat.annulation)
         if (!annulation.ok) throw new Error(annulation.erreur)

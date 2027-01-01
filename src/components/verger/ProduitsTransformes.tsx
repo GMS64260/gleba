@@ -24,6 +24,7 @@ import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE } from "@/lib/creation-cliente"
+import { CODE_LOT_CHANGE } from "@/lib/api/lot-change"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { EchecChargement } from "./EchecChargement"
 import { todayLocalISO, formatNombre, symboleDevise } from "@/lib/format-utils"
@@ -36,6 +37,8 @@ import { uniteAccordee } from "@/lib/comptabilite/unites-facture"
 
 interface LotFruit extends LigneCiblee {
   id: number
+  /** Version de la fiche : toute correction la change. */
+  version?: number
   date: string
   quantite: number
   statut: string
@@ -91,6 +94,12 @@ function formulaireVierge(lotInitialId?: number | null) {
   }
 }
 
+const lireLotsFruits = async (): Promise<LotFruit[]> => {
+  const r = await fetch("/api/arbres/recoltes?statut=en_stock")
+  if (!r.ok) throw new Error()
+  return ((await r.json()) as LotFruit[]).filter(l => disponible(l) > 0 && !recolteArbreAVenir(l))
+}
+
 /** Dialogue autonome : il charge lui-même les lots de fruits en stock. */
 export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree }: {
   open: boolean
@@ -113,9 +122,8 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
     setControle(false)
     let actif = true
     setEchec(false)
-    fetch("/api/arbres/recoltes?statut=en_stock").then(r => (r.ok ? r.json() : Promise.reject(new Error()))).then((liste: LotFruit[]) => {
+    lireLotsFruits().then((enStock) => {
       if (!actif) return
-      const enStock = liste.filter(l => disponible(l) > 0 && !recolteArbreAVenir(l))
       setLots(enStock)
       // Par défaut, tout le reliquat du lot choisi depuis sa ligne.
       const choisi = enStock.find(l => l.id === lotInitialId)
@@ -170,7 +178,8 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sources,
+          // La transformation vaut pour les lots affichés : corrigés depuis, rien n'en sort.
+          sources: sources.map(s => ({ ...s, versionLue: lots.find(l => l.id === s.fruitId)?.version })),
           confirmerStockPromis: confirmations.stockPromis,
           produit: form.produit.trim(),
           quantite: nombre(form.quantite),
@@ -219,6 +228,8 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
       if (res.status >= 502 && res.status <= 504) throw new TypeError(`Erreur ${res.status}`)
       // Annulée ailleurs depuis le premier envoi : la valider de nouveau en crée une autre, volontairement.
       if (reponse.json.code === CODE_ENVOI_ANNULE) { cle.current = crypto.randomUUID(); onCree?.() }
+      // Lot corrigé entre-temps : la fenêtre montre ceux du moment avant une nouvelle validation.
+      if (reponse.json.code === CODE_LOT_CHANGE) await lireLotsFruits().then(setLots, () => { setLots([]); setEchec(true) })
       if (!res.ok) throw new Error(reponse.json.error || `Erreur ${res.status}`)
       const data = reponse.json as unknown as Pick<LotTransforme, "produit" | "numLot" | "quantite" | "unite" | "warnings">
       // Un seul message tient à l'écran : le second remplaçait la confirmation.

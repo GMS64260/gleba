@@ -51,11 +51,11 @@ export function disponibleDepuis(stockCourant: number, mouvements: readonly Mouv
 
 interface LigneLivree { description: string; quantite: number; unite: string; articleStockType?: string | null; articleStockId?: string | null }
 
-const COLONNE = { fruit: 'fruitId', bois: 'boisId', transforme: 'lotTransformeId' } as const
+const COLONNE = { recolte: 'recolteId', fruit: 'fruitId', bois: 'boisId', transforme: 'lotTransformeId' } as const
 type TypeDate = keyof typeof COLONNE
 
 /**
- * Sortie antidatée d'un lot du verger : le solde qui manquerait, et son jour,
+ * Sortie antidatée d'un lot (récolte de légumes, verger) : le solde qui manquerait, et son jour,
  * si le lot ne couvrait pas `quantite` à cette date ou à un mouvement suivant ;
  * `null` si tout va bien ou si la sortie est d'aujourd'hui. `courant` : le
  * reste d'aujourd'hui, lu sous le verrou du lot. Sert aux bons, aux factures,
@@ -76,12 +76,14 @@ export const quandLeLotManque = (manque: { jour: string }, jourSortie: Date) =>
   (manque.jour !== dateIsoFacture(jourSortie) ? `le ${formatJourPiece(manque.jour)}` : 'ce jour-là')
 
 /**
- * Livraison antidatée : chaque lot du verger doit couvrir la quantité à la
- * date du bon et à chaque date suivante. À appeler sous le verrou des lots,
- * avant la sortie de stock. Une livraison du jour n'a rien à vérifier de plus.
+ * Livraison antidatée : chaque lot doit couvrir la quantité à la date du bon et
+ * à chaque date suivante. À appeler sous le verrou des lots, avant la sortie de
+ * stock. Une livraison du jour n'a rien à vérifier de plus. Les récoltes de
+ * légumes y sont depuis la fiche du 2027-01-01 : 1,25 kg livrés le 31, rendus
+ * le 1er, puis 1,25 kg livrés « le 31 » sortaient 2,50 kg d'un lot de 2 kg.
  */
 export async function exigerStockALaDate(tx: Tx, userId: string, lignes: readonly LigneLivree[], livraison: Date, maintenant = new Date()) {
-  // Aucune ligne de stock daté (fruits, bois, transformés) : rien à juger, quelle que soit la date.
+  // Aucune ligne de stock daté (légumes, fruits, bois, transformés) : rien à juger, quelle que soit la date.
   if (!lignes.some((l) => l.articleStockId && l.articleStockType && l.articleStockType in COLONNE)) return
   if (dateIsoFacture(livraison) >= dateIsoFacture(maintenant)) return
   // Plusieurs lignes du même lot se jugent ensemble.
@@ -94,7 +96,9 @@ export async function exigerStockALaDate(tx: Tx, userId: string, lignes: readonl
     demandes.set(cle, { type: l.articleStockType as TypeDate, id, quantite: (deja?.quantite ?? 0) + l.quantite, description: deja?.description ?? l.description, unite: l.unite })
   }
   for (const d of demandes.values()) {
-    const courant = d.type === 'fruit'
+    const courant = d.type === 'recolte'
+      ? await tx.recolte.findFirst({ where: { id: d.id, userId }, select: { quantite: true, stockDisponibleCommercial: true } }).then((r) => r && (r.stockDisponibleCommercial ?? r.quantite))
+      : d.type === 'fruit'
       ? await tx.recolteArbre.findFirst({ where: { id: d.id, userId }, select: { quantite: true, stockDisponibleCommercial: true } }).then((r) => r && (r.stockDisponibleCommercial ?? r.quantite))
       : d.type === 'bois'
         ? await tx.productionBois.findFirst({ where: { id: d.id, userId } }).then((b) => b && (b.stockDisponibleCommercial ?? quantiteBois(b).quantite))
@@ -106,7 +110,10 @@ export async function exigerStockALaDate(tx: Tx, userId: string, lignes: readonl
       // Le jour où le lot manquerait, pas forcément celui du bon : 10 kg le 15, 1 kg en novembre.
       throw new ErreurCommerciale(
         `Stock insuffisant pour livrer « ${d.description} » le ${formatJourPiece(livraison)} : ${formatNombre(d.quantite, 3)} ${d.unite} demandé(s), et le lot n’en avait que ${formatNombre(Math.max(0, manque.quantite), 3)} ${quandLeLotManque(manque, livraison)}. `
-          + 'Le stock d’aujourd’hui lui est revenu ensuite, par un retour ou une correction. Indiquez la date réelle de cette livraison ; si le retour a eu lieu plus tôt qu’enregistré, c’est sa date qui est à reprendre (« Retour en stock » la demande).',
+          // Le reste d'aujourd'hui ne suffit pas non plus : aucune date ne changerait rien, seule la quantité est en cause.
+          + (courant + 1e-6 < d.quantite
+            ? `Il en reste ${formatNombre(Math.max(0, courant), 3)} aujourd’hui : corrigez la quantité, ou choisissez un autre lot.`
+            : 'Le stock d’aujourd’hui lui est revenu ensuite, par un retour ou une correction. Indiquez la date réelle de cette livraison ; si le retour a eu lieu plus tôt qu’enregistré, c’est sa date qui est à reprendre (« Retour en stock » la demande).'),
       )
     }
   }

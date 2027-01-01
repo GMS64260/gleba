@@ -59,6 +59,8 @@ import { ListesNonLues } from '@/components/ui/listes-non-lues'
 interface LigneFacture {
   articleStockType?: string | null
   articleStockId?: string | null
+  /** Nom du stock quand il a été choisi : le serveur refuse la ligne si le lot a été corrigé depuis. */
+  articleNom?: string
   id: string
   description: string
   quantite: number
@@ -604,7 +606,7 @@ export default function FacturesPage() {
     const prix = prixHTDuStock(a, fermeSansTaxe) ?? 0
     const ligne = recalcLigne({ id: crypto.randomUUID(), description: a.nom, quantite: 1, unite: a.unite,
       prixUnitaire: prix, prixAffiche: prixDansUnChamp(prix), tauxTVA: a.tauxTVA, tauxChoisi: a.tauxTVA,
-      montantHT: 0, montantTVA: 0, montantTTC: 0, articleStockType: a.type, articleStockId: a.id })
+      montantHT: 0, montantTVA: 0, montantTTC: 0, articleStockType: a.type, articleStockId: a.id, articleNom: a.nom })
     setLignes((ls) => ls.length === 1 && !ls[0].description ? [ligne] : [...ls, ligne])
   }
   /** « soit 7,00 € TTC » sous un prix repris du stock. */
@@ -685,7 +687,7 @@ export default function FacturesPage() {
           villeLivraison: factureData.livraisonDifferente ? factureData.villeLivraison || null : null,
           paysLivraison: factureData.livraisonDifferente ? factureData.paysLivraison || null : null,
           lignes: lignes.map(l => ({
-            articleStockType: l.articleStockType, articleStockId: l.articleStockId,
+            articleStockType: l.articleStockType, articleStockId: l.articleStockId, articleNom: l.articleNom,
             description: l.description,
             quantite: l.quantite,
             unite: l.unite,
@@ -1472,7 +1474,7 @@ export default function FacturesPage() {
                               onChange={(e) => updateLigne(ligne.id, 'description', e.target.value)}
                               placeholder="Description"
                             />
-                            {ligne.articleStockId && <div className="mt-1 text-xs text-green-800">Liée au stock <button type="button" className="underline" onClick={() => setLignes((ls) => ls.map((l) => l.id === ligne.id ? { ...l, articleStockType: null, articleStockId: null } : l))}>Détacher</button></div>}
+                            {ligne.articleStockId && <div className="mt-1 text-xs text-green-800">Liée au stock <button type="button" className="underline" onClick={() => setLignes((ls) => ls.map((l) => l.id === ligne.id ? { ...l, articleStockType: null, articleStockId: null, articleNom: undefined } : l))}>Détacher</button></div>}
                           </TableCell>
                           <TableCell>
                             {/* D416 — comme le prix : « 2,5 » kg ne devient pas 25. */}
