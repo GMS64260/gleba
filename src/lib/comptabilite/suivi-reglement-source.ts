@@ -71,8 +71,8 @@ async function pieceExiste(db: Db, userId: string, c: { type: string; cle: strin
 /** Refus quand le détachement est impossible (`detacherVersementsAnnules`). */
 export const refusSansJustification = (piece: string, raison: VersementsGardes) =>
   `${raison === 'rejet'
-    ? `Un versement de ${piece} a été rejeté par la banque : il a bien eu lieu, et le journal garde son écriture et son rejet sur deux années.`
-    : `Un versement de ${piece} est daté d’un exercice clos : son écriture y reste, même annulée depuis.`} Cette pièce la justifie. Elle ne peut être ni supprimée ni ramenée à zéro : conservez-la, et voyez avec votre comptable la façon de la solder.`
+    ? `Un versement de ${piece} a été rejeté par la banque : il a bien eu lieu, et le journal garde son écriture et son rejet.`
+    : `Un versement de ${piece} est daté d’avant la clôture d’un exercice : son écriture y reste, même annulée depuis.`} Cette pièce la justifie. Elle ne peut être ni annulée, ni supprimée, ni ramenée à zéro : conservez-la, et voyez avec votre comptable la façon de la solder.`
 
 /**
  * Revue du 2026-10-29 : un dossier dont tous les versements sont annulés ne

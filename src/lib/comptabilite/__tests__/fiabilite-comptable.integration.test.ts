@@ -18,12 +18,13 @@ import { DELETE as annulerRoute } from '@/app/api/comptabilite/reglements/route'
 import { PATCH as corrigerConsommation, POST as creerConsommation } from '@/app/api/elevage/consommations-aliments/route'
 import { PATCH as modifierAbattage, POST as creerAbattage } from '@/app/api/elevage/abattages/route'
 import { PATCH as modifierRecolte } from '@/app/api/recoltes/[id]/route'
-import { createDepenseFromConsommationAliment, createDepenseFromLotAnimaux, upsertVenteFromReservationElevage } from '@/lib/auto-compta'
+import { deleteAutoEntry, createDepenseFromConsommationAliment, createDepenseFromLotAnimaux, upsertVenteFromReservationElevage } from '@/lib/auto-compta'
 import { enregistrerReglement, annulerReglement } from '@/lib/comptabilite/reglements'
+import { rattacherReglementsFacture } from '@/lib/comptabilite/suivi-reglement-source'
 import { calculerStatsExercice } from '@/lib/comptabilite/stats-exercice'
 import { computeStocksUnifies } from '@/lib/comptabilite/stocks-unifies'
 import { chargerRevenusCultures } from '@/lib/comptabilite/revenus-cultures'
-import { creerFacture } from '@/lib/facture-utils'
+import { annulerFactureLiee, creerFacture } from '@/lib/facture-utils'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { chargerFacturesRevenus } from '@/lib/kpi/compta'
 import { modifierVenteVerger } from '@/lib/verger/vente'
@@ -131,6 +132,27 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
       const userId = await creerFerme(), id = await annulees(userId, 'rejet')
       await expect(supprimer(id)).rejects.toThrow(/Un versement de cette vente a été rejeté par la banque/)
       expect(await prisma.venteManuelle.count({ where: { id } })).toBe(1)
+      // La ramener à zéro laisserait le même trou : refusé de même, montant gardé.
+      await expect(appeler(corrigerVente, 'comptabilite/ventes-manuelles', 'PATCH', { id, montant: 0 })).rejects.toThrow(/Un versement de cette vente a été rejeté par la banque/)
+      expect((await prisma.venteManuelle.findUniqueOrThrow({ where: { id } })).montant).toBe(105.5)
+    })
+
+    it('versement noté sur la vente avant sa facture : la facture le justifie tant qu’elle existe, plus une fois annulée', async () => {
+      const userId = await creerFerme()
+      const miroir = await prisma.venteManuelle.create({ data: { userId, date: jour('2025-06-10'), categorie: 'oeufs', description: 'Œufs', montant: 105.5, montantHT: 105.5, montantTVA: 0, tauxTVA: 0, module: 'elevage', paye: false, auto: true, sourceType: 'vente_produit', sourceId: 900001 } })
+      const v = await regler(userId, 'VenteManuelle', miroir.id, 105.5, '2025-06-20')
+      const f = await facture(userId, '2025-06-21', [{ ttc: 105.5 }])
+      await prisma.$transaction((tx) => rattacherReglementsFacture(tx, userId, 'vente', 'vente_produit', 900001, f.id))
+      await annulerReglement(userId, userId, v.id, 'Erreur de saisie')
+      const cibles = () => prisma.cibleReglement.count({ where: { userId } })
+      // L'écriture de la vente part : la facture porte encore ces versements, rien n'est détaché.
+      await deleteAutoEntry('vente_produit', 900001, 'vente', userId)
+      expect(await cibles()).toBe(2)
+      expect((await soldesFec(2027))['411000'] ?? 0).toBe(105.5)
+      // La facture annulée à son tour, plus aucune pièce ne les justifie.
+      await prisma.$transaction((tx) => annulerFactureLiee(tx, userId, f.id))
+      expect(await cibles()).toBe(0)
+      expect([(await soldesFec(2025))['411000'] ?? 0, (await soldesFec(2027))['411000'] ?? 0]).toEqual([0, 0])
     })
 
     it('une facture annulée ne laisse pas davantage son versement seul au journal', async () => {
