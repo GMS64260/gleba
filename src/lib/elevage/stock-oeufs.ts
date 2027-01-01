@@ -129,3 +129,19 @@ export function refusModificationCollecteEntamee(
   }
   return null
 }
+
+/**
+ * Lot proposé d'office à l'ouverture d'une sortie de stock : le premier encore consommable, dans l'ordre reçu
+ * (date limite la plus proche d'abord). La fenêtre présélectionnait la ponte la plus ancienne, donc celle
+ * dont la date de consommation recommandée était dépassée, avec « Autoconsommation » (fiche du 2026-12-31).
+ * Aucun lot consommable : rien n'est présélectionné, le choix reste à faire.
+ */
+export function lotDeSortieParDefaut<L extends { statut: string }>(lots: readonly L[]): L | null {
+  return lots.find((lot) => lot.statut === "commercialisable" || lot.statut === "a_consumer") ?? null
+}
+
+/** Une sortie qui fait consommer des œufs (autoconsommation, don) d'une ponte hors date se confirme ; casse, destruction et ajustement restent libres. */
+export function sortieHorsDateAConfirmer(lot: { statut: string } | null | undefined, type: string): boolean {
+  return lot?.statut === "perime" && (type === "autoconsommation" || type === "don")
+}
+

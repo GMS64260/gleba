@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { datesLotOeufs, refusModificationCollecteEntamee, statutLotOeufs, stockRestantLotOeufs } from "./stock-oeufs"
+import { lotDeSortieParDefaut, sortieHorsDateAConfirmer, datesLotOeufs, refusModificationCollecteEntamee, statutLotOeufs, stockRestantLotOeufs } from "./stock-oeufs"
 
 describe("stock d'œufs", () => {
   it("calcule la limite de vente à J+21 et la DCR à J+28", () => {
@@ -67,3 +67,19 @@ describe("refusModificationCollecteEntamee", () => {
     expect(refusModificationCollecteEntamee(collecte, { ...collecte, lotId: 72 }, sorties)).toContain("lot")
   })
 })
+
+// Fiche du 2026-12-31 : la fenêtre de sortie proposait d'office, en autoconsommation, la ponte « DCR dépassée ».
+describe("sortie de stock d'œufs : lot proposé et confirmation", () => {
+  const lots = [{ id: 1, statut: "perime" }, { id: 2, statut: "bloque_lot" }, { id: 3, statut: "a_consumer" }, { id: 4, statut: "commercialisable" }]
+  it("propose le premier lot encore consommable, jamais une ponte hors date ni un lot bloqué", () => {
+    expect(lotDeSortieParDefaut(lots)?.id).toBe(3)
+    expect(lotDeSortieParDefaut(lots.slice(0, 2))).toBeNull()
+    expect(lotDeSortieParDefaut([])).toBeNull()
+  })
+  it("demande une confirmation pour consommer ou donner des œufs hors date, pas pour les détruire", () => {
+    expect(["autoconsommation", "don", "casse", "destruction", "ajustement"].map((type) => sortieHorsDateAConfirmer(lots[0], type))).toEqual([true, true, false, false, false])
+    expect(sortieHorsDateAConfirmer(lots[2], "autoconsommation")).toBe(false)
+    expect(sortieHorsDateAConfirmer(undefined, "don")).toBe(false)
+  })
+})
+

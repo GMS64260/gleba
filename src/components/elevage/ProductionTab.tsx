@@ -72,6 +72,7 @@ import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/ho
 import { libellePondeuses, oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
 import { garderSousPortee } from "@/lib/creation-cliente"
+import { lotDeSortieParDefaut, sortieHorsDateAConfirmer } from "@/lib/elevage/stock-oeufs"
 import { confirmDialog } from "@/lib/global-dialog"
 import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { CODE_RETOUR_A_CONFIRMER } from "@/lib/elevage/erreurs"
@@ -464,7 +465,9 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
 
   React.useEffect(() => {
     if (!isSortieOpen || sortieForm.productionId || !stockTrace?.data.length) return
-    setSortieForm((form) => ({ ...form, productionId: stockTrace.data[0].id.toString() }))
+    // Le premier lot encore consommable, pas le plus ancien : une ponte hors date ne se propose pas d'office.
+    const propose = lotDeSortieParDefaut(stockTrace.data)
+    if (propose) setSortieForm((form) => ({ ...form, productionId: propose.id.toString() }))
   }, [isSortieOpen, sortieForm.productionId, stockTrace])
 
   // QA cmsqlacc2 — quand il n'y a qu'un seul lot de pondeuses, le sélecteur
@@ -746,6 +749,12 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       toast({ variant: "destructive", title: "Sortie incomplète", description: "Sélectionnez un lot et une quantité positive." })
       return
     }
+    // Faire consommer des œufs d'une ponte hors date se confirme, avec sa date sous les yeux.
+    const lotChoisi = stockTrace?.data.find((lot) => lot.id === productionId)
+    if (sortieHorsDateAConfirmer(lotChoisi, sortieForm.type) && !(await confirmDialog(
+      `La ponte du ${jourAffiche(lotChoisi!.datePonte)} a dépassé sa date de consommation recommandée (${jourAffiche(lotChoisi!.dcr)}). Ces œufs ne devraient plus être consommés : une casse ou une destruction les sortirait du stock sans les faire consommer.`,
+      { title: sortieForm.type === "don" ? "Donner des œufs hors date ?" : "Consommer des œufs hors date ?", confirmLabel: "Enregistrer quand même", cancelLabel: "Revoir la sortie", variant: "warning" },
+    ))) return
     setIsSubmittingSortie(true)
     try {
       const response = await fetch('/api/elevage/stock-oeufs', {
@@ -1026,7 +1035,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                   <SelectContent>
                     {stockTrace?.data.map((lot) => (
                       <SelectItem key={lot.id} value={lot.id.toString()}>
-                        {jourAffiche(lot.datePonte)} · {lot.lot?.nom || `Collecte #${lot.id}`} · {lot.restant} restant(s)
+                        {jourAffiche(lot.datePonte)} · {lot.lot?.nom || `Collecte #${lot.id}`} · {lot.restant} restant(s) · DCR {jourAffiche(lot.dcr)} · {statutStock[lot.statut].label}
                       </SelectItem>
                     ))}
                   </SelectContent>
