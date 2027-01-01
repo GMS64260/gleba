@@ -19,7 +19,9 @@ import { schemaContexteFiscal } from './schema-contexte-fiscal'
 import { repartirVentesEnLigne } from './ventes-en-ligne'
 import { ateliersDeFacture, ateliersDeVente } from './ventilation-revenus'
 import { ventilerTTC } from './ventilation-ttc'
-import { repartirMouvements, type EtatTaxe, type MouvementRecette, type NatureMouvement, type PieceReglee } from './journal-encaissements'
+import { chargerAvoirsParOrigine } from './avoirs-precedents.server'
+import { repartirAvoirSurOrigine } from './repartition-avoir'
+import { avoirsDeduits, repartirCentimes, repartirMouvements, type AvoirDePiece, type EtatTaxe, type MouvementRecette, type NatureMouvement, type PieceReglee } from './journal-encaissements'
 
 /** Argent déplacé entre deux poches de la ferme : ni recette ni dépense. */
 export interface TransfertInterne { id: string; jour: string; libelle: string; montant: number; monnaie: string; de: string; vers: string }
@@ -110,20 +112,18 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
 
   const factureDuDossier = (d: (typeof dossiers)[number]) => d.cibles.find((c) => c.type === 'Facture')
   const criteres = dossiers.flatMap((d) => (factureDuDossier(d) ? [] : d.cibles.flatMap((c) => critereVente(c.cle) ?? [])))
-  const [factures, ventesDesDossiers, corrections] = await Promise.all([
+  const [factures, ventesDesDossiers] = await Promise.all([
     chargerFacturesParId(userId, [
       ...dossiers.flatMap((d) => { const f = factureDuDossier(d); return f ? [Number(f.reference)] : [] }),
       ...facturesPayees.filter((f) => !suivies.has(cleFacture(f.id))).map((f) => f.id),
       ...avoirsPeriode.map((a) => a.factureOrigineId!),
     ]),
     criteres.length ? lireVentes(userId, { OR: criteres }) : Promise.resolve([]),
-    prisma.facture.findMany({
-      where: { userId, type: 'avoir', statut: { in: ['emise', 'payee'] }, factureOrigineId: { in: facturesPayees.map((f) => f.id) } },
-      select: { factureOrigineId: true, date: true, totalTTC: true },
-    }),
   ])
+  const avoirsEmis = await chargerAvoirsParOrigine(prisma, userId, factures.map((f) => f.id))
+  const avoirsLus = new Map((await chargerFacturesParId(userId, [...avoirsEmis.values()].flat().map((a) => a.id))).map((a) => [a.id, a]))
   const parFacture = new Map(factures.map((f) => [f.id, f]))
-  const taxesFactures = new Map((await prisma.facture.findMany({ where: { userId, id: { in: factures.map((f) => f.id) } }, select: { id: true, totalTVA: true } })).map((f) => [f.id, f.totalTVA]))
+  const taxesFactures = new Map((await prisma.facture.findMany({ where: { userId, id: { in: [...parFacture.keys(), ...avoirsLus.keys()] } }, select: { id: true, totalTVA: true } })).map((f) => [f.id, f.totalTVA]))
   // Une vente correctrice se lit sur la vente qu'elle corrige : seule celle-ci porte la clé du dossier.
   const estCorrection = (v: Vente) => v.sourceType === 'caisse_avoir' || (v.auto && venteAnnuleePar(v) !== null)
   const ventes = [...new Map([...ventesPeriode, ...ventesDesDossiers].map((v) => [v.id, v])).values()]
@@ -169,7 +169,16 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
     ateliers: enParts([{ module: 'elevage', montant: v.prixTotal }]), piece: '', jourPiece: jourCivilStocke(v.date), origine: 'Vente d’élevage annulée',
     libelle: v.description || 'Vente ' + v.type, client: v.client, acompte: false,
   })
+  /** Ce que chaque avoir retire à la facture, atelier par atelier : mêmes parts que les revenus et le FEC. */
+  const avoirsDe = (f: Facture): AvoirDePiece[] => (avoirsEmis.get(f.id) ?? []).map((a, rang, tous) => {
+    const taxe = enCentimes(taxesFactures.get(a.id) ?? 0), parts = ateliersDeFacture(avoirsLus.get(a.id)!)
+    const rendus = repartirAvoirSurOrigine(a, f.lignesRangees, tous.slice(0, rang))
+    // La taxe suit les lignes que l'avoir rend : du 20 % crédité seul n'enlève rien à l'atelier au 5,5 %.
+    const taxes = repartirCentimes(taxe, parts.map((p) => f.lignesRangees.reduce((n, l, i) => n + (l.atelier === p.module && l.montantTTC ? (rendus[i] * l.montantTVA) / l.montantTTC : 0), 0)))
+    return { jour: jourCivilStocke(a.date)!, ttc: enCentimes(a.totalTTC), taxe, ateliers: parts.map((p, i) => ({ module: p.module, montant: -enCentimes(p.montant), taxe: taxes[i] })) }
+  })
   const ficheFacture = (f: Facture): Fiche => ({
+    avoirs: avoirsDe(f),
     ttc: enCentimes(f.totalTTC), taxe: enCentimes(taxesFactures.get(f.id) ?? 0), etatTaxe: 'connue', ateliers: enParts(ateliersDeFacture(f), f.lignesRangees), unite: uniteDe(monnaieFacture(f.emetteurSnapshot, f.date)),
     piece: f.numero, jourPiece: jourCivilStocke(f.date), origine: 'Facture', libelle: f.objet || 'Facture ' + f.numero, client: f.clientNom, acompte: f.type === 'acompte',
   })
@@ -203,13 +212,16 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
       if (!r.annuleLe) return [{ r, date: r.date, montant, rejet: false }]
       return r.natureAnnulation === 'rejet' ? [{ r, date: r.date, montant, rejet: false }, { r, date: r.annuleLe, montant: -montant, rejet: true }] : []
     }).sort((a, b) => a.date.getTime() - b.date.getTime())
-    repartirMouvements(fiche, faits.map((f) => f.montant)).forEach((part, i) => {
+    const deduits = avoirsDeduits(fiche.avoirs ?? [], faits.map((f) => ({ jour: jourCivilStocke(f.date)!, montant: f.montant, rejet: f.rejet })))
+    repartirMouvements(fiche, faits.map((f) => f.montant), deduits).forEach((part, i) => {
       const { r, date, montant, rejet } = faits[i]
       if (!dedans(date)) return
       const jour = jourCivilStocke(date)!
       const nature: NatureMouvement = rejet ? 'rejet' : montant < 0 ? 'remboursement' : fiche.acompte || (fiche.jourPiece !== null && jour < fiche.jourPiece) ? 'acompte' : 'encaissement'
+      // 20 € reçus, puis un avoir : le versement suivant rend à chaque atelier sa juste part, parfois à rebours.
+      const rattrape = part.ateliers.some((a) => a.ttc * montant < 0 || (a.taxe ?? 0) * montant < 0)
       mouvements.push(mouvement({
-        ...decrire(fiche), id: `reglement:${r.id}${rejet ? ':rejet' : ''}`, jour, nature, certitude: 'detaille', mode: r.modeReglement,
+        ...decrire(fiche), motif: rattrape ? 'Un avoir a été émis depuis le versement précédent : la taxe et les ateliers en tiennent compte ici.' : null, id: `reglement:${r.id}${rejet ? ':rejet' : ''}`, jour, nature, certitude: 'detaille', mode: r.modeReglement,
         monnaie: deviseDossier(d.devise), ttc: montant, taxe: part.taxe, ateliers: part.ateliers,
         rapprochement: r.operationBancaire ? 'rapproche' : r.modeReglement === 'Espèces' ? 'caisse' : 'a_rapprocher',
         banque: r.operationBancaire ? `${r.operationBancaire.compte.nom} · ${formatJourPiece(r.operationBancaire.date)} · ${r.operationBancaire.libelle}` : null,
@@ -235,12 +247,12 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
     const f = parFacture.get(p.id)
     if (suivies.has(cleFacture(p.id)) || !f) continue
     const fiche = ficheFacture(f), jour = p.datePaiement ?? p.date
-    const credite = corrections.filter((a) => a.factureOrigineId === p.id && a.date <= jour).reduce((n, a) => n + enCentimes(a.totalTTC), 0)
-    const recu = fiche.ttc - credite
+    const deja = (avoirsEmis.get(p.id) ?? []).filter((a) => a.date <= jour)
+    const recu = fiche.ttc - deja.reduce((n, a) => n + enCentimes(a.totalTTC), 0)
     if (recu <= 0) continue
     const mode = reglementDepuisModePaiement(p.modePaiement)
     const manque = [!p.datePaiement && 'le jour du paiement', !mode && 'le mode de règlement'].filter(Boolean)
-    const [part] = repartirMouvements(fiche, [recu])
+    const [part] = repartirMouvements(fiche, [recu], [deja.length])
     mouvements.push(mouvement({
       ...decrire(fiche), id: `facture:${p.id}`, jour: jourCivilStocke(jour)!, nature: fiche.acompte ? 'acompte' : 'encaissement',
       certitude: manque.length ? 'a_qualifier' : 'declare', motif: manque.length ? `Facture pointée payée : il manque ${manque.join(' et ')}.` : null,
@@ -251,7 +263,9 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
     const f = parFacture.get(a.factureOrigineId!), paiement = a.factureOrigineRef!.datePaiement ?? a.factureOrigineRef!.date
     if (!f || suivies.has(cleFacture(f.id)) || a.date <= paiement) continue
     const fiche = ficheFacture(f), rendu = -enCentimes(a.totalTTC)
-    const [, part] = repartirMouvements(fiche, [fiche.ttc, rendu])
+    const tous = avoirsEmis.get(f.id) ?? [], rang = tous.findIndex((x) => x.id === a.id)
+    const garde = tous.slice(0, rang).reduce((n, x) => n - enCentimes(x.totalTTC), fiche.ttc)
+    const [, part] = repartirMouvements(fiche, [garde, rendu], [rang, rang + 1])
     mouvements.push(mouvement({
       ...decrire(fiche), piece: a.numero, jourPiece: jourCivilStocke(a.date), origine: 'Avoir', libelle: `Avoir sur la facture ${f.numero}`,
       id: `avoir:${a.id}`, jour: jourCivilStocke(a.date)!, nature: 'remboursement', certitude: 'a_qualifier',

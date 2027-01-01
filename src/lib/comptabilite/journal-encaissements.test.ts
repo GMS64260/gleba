@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { partAtelier, repartirCentimes, repartirMouvements, totaliser, type MouvementRecette, type PieceReglee } from './journal-encaissements'
+import { avoirsDeduits, partAtelier, repartirCentimes, repartirMouvements, totaliser, type AvoirDePiece, type MouvementRecette, type PieceReglee } from './journal-encaissements'
 import { lignesDetail, lignesSousTotaux } from './journal-encaissements-export'
 import { periodesJournal } from './periodes-journal'
 
@@ -44,6 +44,65 @@ describe('répartition au centime', () => {
   it('ne coupe pas un franc CFP', () => {
     const francs = piece({ ttc: 10000, taxe: 500, unite: 100, ateliers: [{ module: 'potager', montant: 5000 }, { module: 'verger', montant: 5000 }] })
     for (const p of repartirMouvements(francs, [3300, 6700]).flatMap((m) => [m.taxe!, ...m.ateliers.flatMap((a) => [a.ttc, a.taxe!])])) expect(p % 100).toBe(0)
+  })
+})
+
+describe('avoirs remboursés', () => {
+  const avoir = (ttc: number, taxe: number, parts: Array<[string, number, number?]>, jour = '2027-01-01'): AvoirDePiece => ({ jour, ttc, taxe, ateliers: parts.map(([module, montant, t]) => ({ module: module as 'potager', montant, taxe: t })) })
+  const par = (parts: ReturnType<typeof repartirMouvements>, module: string) => somme(parts.map((p) => p.ateliers.find((a) => a.module === module)?.ttc ?? 0))
+
+  it('rendre les 24 € d’un avoir à 20 % enlève ses 4 € de taxe, pas le prorata de la facture (QA-158)', () => {
+    const facture = piece({ ttc: 4510, taxe: 510, ateliers: [{ module: 'autre', montant: 4510 }], avoirs: [avoir(2400, 400, [['autre', 2400]])] })
+    expect(repartirMouvements(facture, [4510, -2400], [1, 1]).map((p) => p.taxe)).toEqual([510, -400])
+    expect(repartirMouvements(facture, [4510, -2400], [0, 1]).map((p) => p.taxe)).toEqual([510, -400])
+    // Payée après l'avoir : seuls les légumes restaient dus.
+    expect(repartirMouvements(facture, [2110], [1]).map((p) => p.taxe)).toEqual([110])
+  })
+
+  it('deux avoirs remboursés rendent à chaque atelier les centimes de leurs pièces (QA-157)', () => {
+    const facture = piece({ ttc: 3285, taxe: 0, ateliers: [{ module: 'potager', montant: 360 }, { module: 'verger', montant: 2925 }], avoirs: [avoir(150, 0, [['potager', 16], ['verger', 134]]), avoir(150, 0, [['potager', 16], ['verger', 134]])] })
+    const parts = repartirMouvements(facture, [822, 825, 825, 813, -150, -150], [2, 2, 2, 2, 2, 2])
+    expect(parts.slice(4).map((p) => p.ateliers.map((a) => a.ttc))).toEqual([[-16, -134], [-16, -134]])
+    expect([par(parts, 'potager'), par(parts, 'verger')]).toEqual([328, 2657])
+  })
+
+  it('un versement reçu avant l’avoir ne change pas ; le suivant rattrape l’écart', () => {
+    const facture = piece({ ttc: 4510, taxe: 510, ateliers: [{ module: 'potager', montant: 2110, taxe: 110 }, { module: 'elevage', montant: 2400, taxe: 400 }], avoirs: [avoir(2400, 400, [['elevage', 2400, 400]])] })
+    const [premier, second] = repartirMouvements(facture, [2000, 110], [0, 1])
+    expect(premier).toEqual(repartirMouvements({ ...facture, avoirs: [] }, [2000])[0])
+    expect([par([premier, second], 'potager'), par([premier, second], 'elevage'), somme([premier.taxe, second.taxe])]).toEqual([2110, 0, 110])
+  })
+
+  it('chaque avoir est rendu à son tour : 20 % d’abord, 5,5 % ensuite', () => {
+    const facture = piece({ ttc: 4510, taxe: 510, ateliers: [{ module: 'autre', montant: 4510 }], avoirs: [avoir(2400, 400, [['autre', 2400]]), avoir(1055, 55, [['autre', 1055]])] })
+    expect(repartirMouvements(facture, [4510, -2400, -1055], [2, 2, 2]).map((p) => p.taxe)).toEqual([510, -400, -55])
+  })
+
+  it('compte les avoirs émis au jour du mouvement ; un remboursement noté avant le sien le prend, dans l’année', () => {
+    const avoirs = [avoir(2400, 400, [], '2026-12-20'), avoir(1055, 55, [], '2027-01-05')]
+    expect(avoirsDeduits(avoirs, [{ jour: '2026-12-01', montant: 4510 }, { jour: '2026-12-10', montant: -2400 }, { jour: '2026-12-30', montant: -1055 }, { jour: '2027-02-01', montant: 10 }])).toEqual([0, 1, 1, 2])
+    // Un chèque rejeté n'est pas un remboursement.
+    expect(avoirsDeduits(avoirs, [{ jour: '2026-12-01', montant: 4510 }, { jour: '2026-12-10', montant: -4510, rejet: true }])).toEqual([0, 0])
+  })
+
+  it('quel que soit le nombre de versements et d’avoirs, une pièce soldée retrouve ses pièces au centime', () => {
+    let graine = 157
+    const hasard = (max: number) => { graine = (graine * 48271) % 2147483647; return graine % max }
+    for (let essai = 0; essai < 300; essai++) {
+      const ttcs = [1 + hasard(5000), 1 + hasard(5000), 1 + hasard(5000)], modules = ['potager', 'verger', 'elevage'], restes = [...ttcs]
+      const total = somme(ttcs), taxes = ttcs.map((t) => Math.round(t / 11)), taxe = somme(taxes)
+      const avoirs = [1, 2, 3].slice(0, 1 + hasard(3)).map(() => {
+        const rendus = restes.map((r, i) => { const v = hasard(r + 1); restes[i] -= v; return v })
+        return avoir(somme(rendus), Math.round(somme(rendus) / 11), modules.map((m, i) => [m, rendus[i], Math.round(rendus[i] / 11)]))
+      })
+      const credite = somme(avoirs.map((a) => a.ttc)), premier = hasard(total + 1)
+      const montants = [premier, total - premier, ...avoirs.map((a) => -a.ttc)]
+      const deduits = montants.map((_, i) => (i < 2 ? hasard(2) * i : avoirs.length))
+      const parts = repartirMouvements(piece({ ttc: total, taxe, ateliers: modules.map((m, i) => ({ module: m as 'potager', montant: ttcs[i], taxe: taxes[i] })), avoirs }), montants, deduits)
+      parts.forEach((p, i) => { expect(somme(p.ateliers.map((a) => a.ttc))).toBe(montants[i]); expect(somme(p.ateliers.map((a) => a.taxe))).toBe(p.taxe) })
+      expect(modules.map((m) => par(parts, m))).toEqual(restes)
+      if (total > credite) expect(somme(parts.map((p) => p.taxe))).toBe(taxe - somme(avoirs.map((a) => a.taxe)))
+    }
   })
 })
 

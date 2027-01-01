@@ -134,6 +134,55 @@ describe.skipIf(!active)('journal des encaissements', () => {
     expect(t.parAtelier.map((a) => [a.cle, a.ht, a.taxe])).toEqual([['potager', 10000, 550], ['elevage', 10000, 2000]])
   })
 
+  const ligneDe = (description: string, atelier: string, montantHT: number, tauxTVA: number, montantTVA: number, ordre: number) =>
+    ({ ordre, description, quantite: 1, unite: 'lot', prixUnitaire: montantHT, tauxTVA, montantHT, montantTVA, montantTTC: Math.round((montantHT + montantTVA) * 100) / 100, atelier, categorieComptable: 'legumes' })
+  const crediter = (f: { id: number }, date: string, lignes: ReturnType<typeof ligneDe>[], numero = `A-${randomUUID().slice(0, 8)}`) => {
+    const s = (cle: 'montantHT' | 'montantTVA' | 'montantTTC') => Math.round(lignes.reduce((n, l) => n + l[cle], 0) * 100) / 100
+    return facturer({ type: 'avoir', numero, date: jour(date), factureOrigineId: f.id, totalHT: s('montantHT'), totalTVA: s('montantTVA'), totalTTC: s('montantTTC'), lignes: { create: lignes } })
+  }
+
+  it.each([['le même atelier', 'autre'], ['deux ateliers', 'elevage']])('un avoir de 24 € à 20 % remboursé enlève ses 4 € de taxe, sur %s (QA-158)', async (_, materiel) => {
+    const potager = materiel === 'autre' ? 'autre' : 'potager'
+    const f = await facturer({ date: jour('2026-06-01'), totalHT: 40, totalTVA: 5.1, totalTTC: 45.1, lignes: { create: [ligneDe('Légumes', potager, 20, 5.5, 1.1, 0), ligneDe('Matériel', materiel, 20, 20, 4, 1)] } })
+    await regler(f.id, 45.1, '2026-06-01', {}, 'Facture')
+    await crediter(f, '2026-06-01', [ligneDe('Retour', 'autre', 20, 20, 4, 0)])
+    await regler(f.id, 24, '2026-06-01', { remboursement: true }, 'Facture')
+    const j = await annee(2026)
+    expect(j.mouvements.map((m) => [m.ttc, m.taxe]).sort((a, b) => b[0]! - a[0]!)).toEqual([[4510, 510], [-2400, -400]])
+    expect(total(j)).toEqual({ ttc: 2110, taxe: 110, ht: 2000 })
+    expect(totaliser(j.mouvements)[0].parAtelier.find((a) => a.cle === potager)).toMatchObject({ ttc: 2110, taxe: 110 })
+    expect(j.mouvements.every((m) => m.motif === null)).toBe(true)
+  })
+
+  it('deux avoirs remboursés laissent à chaque atelier les centimes des pièces (QA-157)', async () => {
+    await prisma.exploitation.update({ where: { userId }, data: { regimeTva: 'franchise' } })
+    const f = await facturer({ date: jour('2026-06-01'), totalHT: 32.85, totalTVA: 0, totalTTC: 32.85, lignes: { create: [ligneDe('Jus', 'verger', 19.5, 0, 0, 0), ligneDe('Jus', 'verger', 9.75, 0, 0, 1), ligneDe('Carottes', 'potager', 3.6, 0, 0, 2)] } })
+    for (const montant of [8.22, 8.25, 8.25, 8.13]) await regler(f.id, montant, '2026-06-01', {}, 'Facture')
+    for (const n of [1, 2]) { await crediter(f, '2026-06-01', [ligneDe('Remise', 'autre', 1.5, 0, 0, 0)], `A-${n}-${f.id}`); await regler(f.id, 1.5, '2026-06-01', { remboursement: true }, 'Facture') }
+    const [t] = totaliser((await annee(2026)).mouvements)
+    expect(t.parAtelier.map((a) => [a.cle, a.ttc])).toEqual([['potager', 328], ['verger', 2657]])
+  })
+
+  it('pointée payée après un avoir, la facture ne compte que ce qu’elle valait encore', async () => {
+    const f = await facturer({ statut: 'payee', date: jour('2026-01-05'), datePaiement: jour('2026-02-10'), modePaiement: 'virement', totalHT: 40, totalTVA: 5.1, totalTTC: 45.1, lignes: { create: [ligneDe('Légumes', 'potager', 20, 5.5, 1.1, 0), ligneDe('Matériel', 'elevage', 20, 20, 4, 1)] } })
+    await crediter(f, '2026-01-20', [ligneDe('Retour', 'autre', 20, 20, 4, 0)])
+    await crediter(f, '2026-03-01', [ligneDe('Remise', 'autre', 10, 5.5, 0.55, 0)])
+    const j = await annee(2026)
+    expect(j.mouvements.map((m) => [m.jour, m.ttc, m.taxe, m.ateliers.map((a) => a.module)])).toEqual([['2026-02-10', 2110, 110, ['potager']], ['2026-03-01', -1055, -55, ['potager']]])
+  })
+
+  it('un versement qui suit un avoir rattrape le précédent, et le dit', async () => {
+    const f = await facturer({ date: jour('2026-01-05'), totalHT: 40, totalTVA: 5.1, totalTTC: 45.1, lignes: { create: [ligneDe('Légumes', 'potager', 20, 5.5, 1.1, 0), ligneDe('Matériel', 'elevage', 20, 20, 4, 1)] } })
+    await regler(f.id, 20, '2026-01-10', {}, 'Facture')
+    const avant = (await annee(2026)).mouvements[0]
+    await crediter(f, '2026-02-01', [ligneDe('Retour', 'autre', 20, 20, 4, 0)])
+    await regler(f.id, 1.1, '2026-02-10', {}, 'Facture')
+    const j = await annee(2026)
+    expect(j.mouvements[0]).toEqual(avant)
+    expect(j.mouvements[1].motif).toContain('Un avoir a été émis')
+    expect(total(j)).toEqual({ ttc: 2110, taxe: 110, ht: 2000 })
+  })
+
   it('ce qui est pointé payé sans détail est compté à part de ce qui reste à qualifier', async () => {
     await vendre({ paye: true, modeReglement: 'CB', date: jour('2026-03-01') })
     await vendre({ paye: true, date: jour('2026-03-02') })

@@ -33,7 +33,7 @@ export interface MouvementRecette {
   jour: string
   nature: NatureMouvement
   certitude: Certitude
-  /** Ce qui manque, quand `certitude` vaut `a_qualifier`. */
+  /** Ce qui manque, quand `certitude` vaut `a_qualifier` ; sinon, ce qui surprendrait à la lecture. */
   motif: string | null
   piece: string
   jourPiece: string | null
@@ -61,7 +61,12 @@ export interface PieceReglee {
   ateliers: ReadonlyArray<{ module: ModuleCompta; montant: number; taxe?: number }>
   /** Plus petite somme de la monnaie, en centimes : 100 pour le franc CFP. */
   unite?: number
+  /** Avoirs émis sur la pièce, du plus ancien au plus récent. */
+  avoirs?: readonly AvoirDePiece[]
 }
+
+/** Ce qu'un avoir retire à sa pièce, en montants positifs. */
+export interface AvoirDePiece { jour: string; ttc: number; taxe: number; ateliers: PieceReglee['ateliers'] }
 
 /** Répartit `total` au prorata de `poids`, au centime ou à l'unité donnée : le reste va aux plus grands restes. */
 export function repartirCentimes(total: number, poids: readonly number[], unite = 1): number[] {
@@ -82,6 +87,20 @@ export function repartirCentimes(total: number, poids: readonly number[], unite 
 const cumul = (montant: number, recu: number, ttc: number, unite: number) => (ttc === 0 ? 0 : Math.round((montant * recu) / ttc / unite) * unite)
 
 /**
+ * Combien d'avoirs déduire à chaque mouvement d'une pièce : ceux émis ce jour-là ou avant. Un remboursement noté avant
+ * son avoir prend les suivants, de la même année : au-delà, l'avoir d'une année changerait le relevé de la précédente.
+ */
+export function avoirsDeduits(avoirs: readonly AvoirDePiece[], faits: ReadonlyArray<{ jour: string; montant: number; rejet?: boolean }>): number[] {
+  let rendu = 0
+  return faits.map(({ jour, montant, rejet }) => {
+    if (montant < 0 && !rejet) rendu -= montant
+    let n = avoirs.filter((a) => a.jour <= jour).length, credite = avoirs.slice(0, n).reduce((s, a) => s + a.ttc, 0)
+    if (montant < 0 && !rejet) while (n < avoirs.length && credite < rendu && avoirs[n].jour.slice(0, 4) === jour.slice(0, 4)) credite += avoirs[n++].ttc
+    return n
+  })
+}
+
+/**
  * Taxe et part de chaque atelier dans les mouvements successifs d'une pièce.
  *
  * Chaque mouvement vaut l'écart entre deux cumuls : une vente de 105,50 €
@@ -89,20 +108,48 @@ const cumul = (montant: number, recu: number, ttc: number, unite: number) => (tt
  * atelier, quel que soit le nombre de versements. Un remboursement reprend sa
  * part de la même façon. La taxe d'un atelier est celle de ses lignes : du 5,5 %
  * et du 20 % sur la même facture ne se mélangent pas.
+ *
+ * `deduits` : nombre d'avoirs à déduire à chaque mouvement (`avoirsDeduits`). L'argent gardé paie d'abord ce que la
+ * pièce vaut encore, puis les avoirs pas encore rendus, le plus ancien rendu le premier. Au prorata de toute la facture,
+ * rendre les 24 € d'un avoir à 20 % n'enlevait que 2,71 € de taxe au lieu de 4 €, et deux avoirs décalaient un centime
+ * d'un atelier à l'autre (fiches du 2027-01-01). Un versement reçu avant l'avoir ne change pas : le suivant rattrape l'écart.
  */
-export function repartirMouvements(piece: PieceReglee, montants: readonly number[]): Array<{ taxe: number | null; ateliers: PartMouvement[] }> {
+export function repartirMouvements(piece: PieceReglee, montants: readonly number[], deduits: readonly number[] = []): Array<{ taxe: number | null; ateliers: PartMouvement[] }> {
   const parts = piece.ateliers.length ? piece.ateliers : [{ module: 'autre' as ModuleCompta, montant: piece.ttc }]
-  const poids = parts.map((p) => p.montant), unite = piece.unite ?? 1
-  const poidsTaxe = parts.every((p) => p.taxe !== undefined) && parts.some((p) => p.taxe !== 0) ? parts.map((p) => p.taxe!) : poids
-  let recu = 0
-  return montants.map((ttc) => {
-    const avant = recu
+  const unite = piece.unite ?? 1, sansTaxe = piece.taxe === null || (piece.ttc === 0 && piece.taxe !== 0)
+  type Bloc = { ttc: number; taxe: number; ttcs: number[]; taxes: number[] }
+  const detaillee = parts.every((p) => p.taxe !== undefined)
+  const avoirs = (piece.avoirs ?? []).map((a): Bloc => {
+    const part = (m: ModuleCompta) => a.ateliers.find((x) => x.module === m)
+    return { ttc: a.ttc, taxe: a.taxe, ttcs: parts.length === 1 ? [a.ttc] : parts.map((p) => part(p.module)?.montant ?? 0), taxes: parts.map((p) => part(p.module)?.taxe ?? 0) }
+  })
+  /** Ce que la pièce vaut encore après 0, 1, 2… avoirs. */
+  const nets: Bloc[] = [{ ttc: piece.ttc, taxe: piece.taxe ?? 0, ttcs: parts.map((p) => p.montant), taxes: parts.map((p) => p.taxe ?? 0) }]
+  for (const a of avoirs) {
+    const n = nets[nets.length - 1]
+    nets.push({ ttc: n.ttc - a.ttc, taxe: n.taxe - a.taxe, ttcs: n.ttcs.map((v, i) => v - a.ttcs[i]), taxes: n.taxes.map((v, i) => v - a.taxes[i]) })
+  }
+  const lire = (recu: number, b: Bloc) => {
+    const taxe = sansTaxe ? 0 : cumul(b.taxe, recu, b.ttc, unite), parTaxe = detaillee && b.taxes.reduce((n, t) => n + t, 0) !== 0
+    return { taxe, ttcs: repartirCentimes(recu, b.ttcs, unite), taxes: repartirCentimes(taxe, parTaxe ? b.taxes : b.ttcs, unite) }
+  }
+  /** Ce que valent `recu` centimes gardés sur la pièce, `n` avoirs déduits. */
+  const etat = (recu: number, n: number) => {
+    let k = n
+    while (k > 0 && recu >= nets[k - 1].ttc) k--
+    if (k === 0 || (recu < 0 && nets[k].ttc <= 0)) return lire(recu, nets[0])
+    if (recu <= nets[k].ttc) return lire(recu, nets[k])
+    const net = lire(nets[k].ttc, nets[k]), surplus = lire(recu - nets[k].ttc, avoirs[k - 1])
+    return { taxe: net.taxe + surplus.taxe, ttcs: net.ttcs.map((v, i) => v + surplus.ttcs[i]), taxes: net.taxes.map((v, i) => v + surplus.taxes[i]) }
+  }
+  let recu = 0, avant = etat(0, 0)
+  return montants.map((ttc, rang) => {
     recu += ttc
-    const ecarts = (debut: number, fin: number, selon: readonly number[]) => { const a = repartirCentimes(debut, selon, unite); return repartirCentimes(fin, selon, unite).map((v, i) => v - a[i]) }
-    const taxeAvant = piece.taxe === null || (piece.ttc === 0 && piece.taxe !== 0) ? null : cumul(piece.taxe, avant, piece.ttc, unite)
-    const taxeApres = taxeAvant === null ? null : cumul(piece.taxe!, recu, piece.ttc, unite), taxe = taxeAvant === null ? null : taxeApres! - taxeAvant
-    const ttcs = ecarts(avant, recu, poids), taxes = taxeAvant === null ? null : ecarts(taxeAvant, taxeApres!, poidsTaxe)
-    return { taxe, ateliers: parts.map((p, i) => ({ module: p.module, ttc: ttcs[i], taxe: taxes ? taxes[i] : null })).filter((p) => p.ttc !== 0 || !!p.taxe || parts.length === 1) }
+    const debut = avant, fin = (avant = etat(recu, Math.min(deduits[rang] ?? 0, avoirs.length)))
+    return {
+      taxe: sansTaxe ? null : fin.taxe - debut.taxe,
+      ateliers: parts.map((p, i) => ({ module: p.module, ttc: fin.ttcs[i] - debut.ttcs[i], taxe: sansTaxe ? null : fin.taxes[i] - debut.taxes[i] })).filter((p) => p.ttc !== 0 || !!p.taxe || parts.length === 1),
+    }
   })
 }
 
