@@ -38,7 +38,7 @@ vi.mock("@/lib/prisma", () => {
     blocageLot: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn(), updateMany: vi.fn() },
     // Aucune commande de client n'attend ces lots.
     affectationCommande: { updateMany: vi.fn() },
-    commandeClient: { findFirst: vi.fn() },
+    commandeClient: { findFirst: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     // Fiche du client choisi pour une vente (fiche du 2026-12-31).
     client: { findFirst: mocks.clientFindFirst },
     caisseLot: { findMany: async () => [] },

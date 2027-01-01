@@ -359,7 +359,9 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           { id: recolteId, quantite: data.quantite ?? undefined, ...(dateChange ? { date: data.date } : {}), ...(peremptionChange ? { datePeremption: data.datePeremption } : {}) },
           ...(dateChange ? autresParts.filter((p) => p.statut === 'en_stock').map((p) => ({ id: p.id, date: data.date })) : []),
         ]
-        const garde = await correctionDeLotsGardes(tx, userId, corriges)
+        // Une note ou un poids revu à la hausse ne retire rien à personne : les commandes ne se lisent pas.
+        const peutRetirer = dateChange || peremptionChange || (data.quantite != null && data.quantite < lot.quantite)
+        const garde = peutRetirer ? await correctionDeLotsGardes(tx, userId, corriges) : null
         if (garde && (corps as { confirmerMisDeCote?: unknown } | null)?.confirmerMisDeCote !== true) {
           return { ok: false as const, response: NextResponse.json({ error: garde.question, code: CODE_STOCK_MIS_DE_COTE }, { status: 422 }) }
         }
