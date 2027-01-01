@@ -653,6 +653,13 @@ export async function PATCH(
         )
       }
 
+      // L'écran qui coche une étape dit la version de la ligne qu'il montrait. Le semis de radis coché au
+      // téléphone validait les navets qui les avaient remplacés au bureau entre-temps (fiche du 2026-12-31).
+      // Sans version envoyée (anciens écrans, assistant), rien ne change.
+      const lecturePatch = lireVersionLue(body)
+      if (!lecturePatch.ok) return NextResponse.json({ error: lecturePatch.erreur }, { status: 400 })
+      if (versionFichePerimee(lecturePatch.version, existing)) return reponseFicheModifiee('Culture', existing.version)
+
       // Champs autorises pour PATCH rapide
       const allowedFields = [
         'semisFait',

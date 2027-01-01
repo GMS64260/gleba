@@ -24,6 +24,8 @@ import { finDeCycle } from '@/lib/cultures/fenetre-recolte'
 
 const CULTURE_SELECT = {
   id: true,
+  // Version de la fiche : l'écran la renvoie quand il coche une étape.
+  version: true,
   especeId: true,
   varieteId: true,
   plancheId: true,
@@ -218,6 +220,7 @@ export async function getTachesPotager(
   function formatSemis(c: typeof semisSemaine[number], retard: number) {
     return {
       id: c.id,
+      version: c.version,
       type: 'semis' as const,
       especeId: c.especeId,
       especeNom: c.espece?.nom ?? c.especeId,
@@ -238,6 +241,7 @@ export async function getTachesPotager(
   function formatPlantation(c: typeof plantationsSemaine[number], retard: number) {
     return {
       id: c.id,
+      version: c.version,
       type: 'plantation' as const,
       especeId: c.especeId,
       especeNom: c.espece?.nom ?? c.especeId,
@@ -256,6 +260,7 @@ export async function getTachesPotager(
   function formatRecolte(c: typeof recoltesSemaine[number], retard: number) {
     return {
       id: c.id,
+      version: c.version,
       type: 'recolte' as const,
       especeId: c.especeId,
       especeNom: c.espece?.nom ?? c.especeId,

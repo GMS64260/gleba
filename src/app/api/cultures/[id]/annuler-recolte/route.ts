@@ -16,6 +16,8 @@
  */
 
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueCulture } from '@/lib/api/etat-vu'
+import { formatNombre } from '@/lib/format-utils'
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -34,15 +36,37 @@ import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 type RouteParams = { params: Promise<{ id: string }> }
 
 class Refus extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message)
   }
+}
+
+const SELECT_PESEE = { id: true, statut: true, quantite: true, unite: true, date: true } as const
+const texteLots = (lots: ReadonlyArray<{ quantite: number | null; unite: string | null }>) =>
+  lots.map((l) => `${formatNombre(l.quantite ?? 0, 3)} ${l.unite || 'kg'}`).join(', ')
+
+/**
+ * GET : les pesées que l'annulation retirerait, avec ce qu'elles valent pour réponse (`vu`). La question de
+ * Tâches ne montrait aucun lot et ne disait rien de ce qu'elle avait vu : restée ouverte, elle supprimait
+ * aussi la pesée qui avait remplacé, entre-temps, celle déjà retirée au bureau (fiche du 2026-12-31).
+ */
+export async function GET(_request: NextRequest, { params }: RouteParams) {
+  const { error, session } = await requireAuthApi()
+  if (error) return error
+  const cultureId = Number((await params).id)
+  if (!Number.isInteger(cultureId) || cultureId <= 0) return NextResponse.json({ error: 'ID de culture invalide' }, { status: 400 })
+  const culture = await prisma.culture.findFirst({
+    where: { id: cultureId, userId: session!.user.id },
+    select: { version: true, recoltes: { select: SELECT_PESEE, orderBy: { id: 'asc' } } },
+  })
+  if (!culture) return NextResponse.json({ error: `Culture #${cultureId} non trouvée` }, { status: 404 })
+  return NextResponse.json({ lots: culture.recoltes, vu: vueCulture(culture) })
 }
 
 
 /** Statuts de lot qu'une annulation de récolte efface avec la culture. */
 const LIBRES_A_L_ANNULATION: readonly string[] = ['en_stock', 'ecart']
-export async function POST(_request: NextRequest, { params }: RouteParams) {
+export async function POST(request: NextRequest, { params }: RouteParams) {
   const { error, session } = await requireAuthApi()
   if (error) return error
   const refus = refusSiLectureSeule(session)
@@ -65,14 +89,23 @@ export async function POST(_request: NextRequest, { params }: RouteParams) {
       await verrouillerCultures(tx, userId, [cultureId], 'sansCle')
       const culture = await tx.culture.findFirst({
         where: { id: cultureId, userId },
-        select: { id: true, finRecolte: true, ...SELECT_ETAPES },
+        select: { id: true, finRecolte: true, version: true, ...SELECT_ETAPES },
       })
       if (!culture) throw new Refus(`Culture #${cultureId} non trouvée`, 404)
 
       const recoltes = await tx.recolte.findMany({
         where: { cultureId, userId },
-        select: { id: true, statut: true },
+        select: SELECT_PESEE,
+        orderBy: { id: 'asc' },
       })
+      // La réponse vaut pour les pesées que la question montrait : retirée au bureau puis repesée au champ,
+      // la récolte n'est plus celle-là, et rien n'est annulé.
+      if (etatVuPerime(request, vueCulture({ version: culture.version, recoltes }))) {
+        throw new Refus(
+          `${messageFicheChangee('Cette récolte', 'annulé')} ${recoltes.length ? `La culture porte maintenant ${recoltes.length > 1 ? `${recoltes.length} pesées` : 'une pesée'} : ${texteLots(recoltes)}.` : 'La culture ne porte plus de pesée.'}`,
+          409, CODE_FICHE_CHANGEE,
+        )
+      }
       // Un écart d'inventaire (journal d'un comptage) part avec les lots de la culture.
       const retenues = recoltes.filter((r) => r.statut != null && !LIBRES_A_L_ANNULATION.includes(r.statut))
       if (retenues.length > 0) throw new Refus(messageRecoltesRetenues(retenues.map((r) => r.statut!)), 409)
@@ -115,7 +148,7 @@ export async function POST(_request: NextRequest, { params }: RouteParams) {
   } catch (err) {
     const clos = refusExerciceClos(err)
     if (clos) return clos
-    if (err instanceof Refus) return NextResponse.json({ error: err.message }, { status: err.status })
+    if (err instanceof Refus) return NextResponse.json({ error: err.message, ...(err.code ? { code: err.code } : {}) }, { status: err.status })
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error('POST /api/cultures/[id]/annuler-recolte error:', err)

@@ -18,7 +18,8 @@ import { GET as LIRE, POST as PESER } from '@/app/api/recoltes/route'
 import { DELETE as SUPPRIMER, PATCH as CHANGER, PUT as CORRIGER } from '@/app/api/recoltes/[id]/route'
 import { avecEtatVu, vueCultureAffichee, vueRecolte, vueVente } from '@/lib/api/etat-vu'
 import { GET as LISTER_CULTURES } from '@/app/api/cultures/route'
-import { DELETE as SUPPRIMER_CULTURE } from '@/app/api/cultures/[id]/route'
+import { DELETE as SUPPRIMER_CULTURE, PATCH as COCHER_ETAPE } from '@/app/api/cultures/[id]/route'
+import { GET as LIRE_PESEES, POST as ANNULER_RECOLTE } from '@/app/api/cultures/[id]/annuler-recolte/route'
 import { bloquerLot } from '@/lib/blocage/blocage.server'
 import { nomDuLot } from '@/lib/blocage/nom-lot.server'
 import { POST as SORTIR_DU_STOCK } from '@/app/api/consommations/route'
@@ -307,6 +308,40 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     const autre = await culture()
     await lire(await SUPPRIMER_CULTURE(req(`cultures/${autre.id}`, 'DELETE'), params(autre.id)))
     expect(await db.culture.count({ where: { id: autre.id } })).toBe(0)
+  })
+
+  // Fiche du 2026-12-31 (Tâches) : la question d'annulation restée ouverte supprimait aussi la pesée qui avait
+  // remplacé, entre-temps, celle déjà retirée au bureau.
+  it('annuler une récolte : la réponse vaut pour les pesées montrées ; retirée puis repesée, rien n’est annulé', async () => {
+    const c = await culture()
+    const premiere = await peser(c.id, 2.5, -2)
+    const montrees = await lire(await LIRE_PESEES(req(`cultures/${c.id}/annuler-recolte`), params(c.id)))
+    expect(montrees.lots.map((l: { quantite: number }) => l.quantite)).toEqual([2.5])
+    // Au bureau, la pesée est retirée ; au champ, une autre est notée.
+    await lire(await SUPPRIMER(req(`recoltes/${premiere.id}`, 'DELETE'), params(premiere.id)))
+    await peser(c.id, 3.75, -1)
+    const refus = await lire(await ANNULER_RECOLTE(req(avecEtatVu(`cultures/${c.id}/annuler-recolte`, montrees.vu), 'POST'), params(c.id)), 409)
+    expect(refus.code).toBe('FICHE_CHANGEE')
+    expect(refus.error).toMatch(/rien n’a été annulé.*une pesée : 3,75 kg\./)
+    expect(await db.recolte.count({ where: { cultureId: c.id } })).toBe(1)
+    // Sur les pesées relues, l'annulation passe.
+    const relues = await lire(await LIRE_PESEES(req(`cultures/${c.id}/annuler-recolte`), params(c.id)))
+    await lire(await ANNULER_RECOLTE(req(avecEtatVu(`cultures/${c.id}/annuler-recolte`, relues.vu), 'POST'), params(c.id)))
+    expect([await db.recolte.count({ where: { cultureId: c.id } }), (await etat(c.id)).faite]).toEqual([0, false])
+  })
+
+  // Fiche du 2026-12-31 (Tâches) : le semis de radis coché au téléphone validait les navets qui les avaient remplacés.
+  it('cocher une étape : la version de la ligne affichée est contrôlée ; culture remplacée depuis, rien n’est coché', async () => {
+    const c = await db.culture.create({ data: { userId: auth.id, especeId, annee: Number(jour().slice(0, 4)), dateSemis: midi(0), semisFait: false } })
+    // Au bureau, la culture est remplacée : sa version avance.
+    await db.culture.update({ where: { id: c.id }, data: { notes: 'Remplacée par une autre espèce', version: { increment: 1 } } })
+    const refus = await lire(await COCHER_ETAPE(req(`cultures/${c.id}`, 'PATCH', { semisFait: true, versionLue: c.version }), params(c.id)), 409)
+    expect(refus.code).toBe('MODIFIE_AILLEURS')
+    expect((await db.culture.findUniqueOrThrow({ where: { id: c.id } })).semisFait).toBe(false)
+    // Sur la ligne relue, l'étape se coche ; sans version (ancien écran), aussi.
+    const cochee = await lire(await COCHER_ETAPE(req(`cultures/${c.id}`, 'PATCH', { semisFait: true, versionLue: c.version + 1 }), params(c.id)))
+    expect([cochee.semisFait, cochee.version]).toEqual([true, c.version + 2])
+    await lire(await COCHER_ETAPE(req(`cultures/${c.id}`, 'PATCH', { semisFait: false }), params(c.id)))
   })
 
   // Fiche du 2026-12-31 : la péremption d'un lot vendu, ramenée avant sa vente, était acceptée sans un mot.

@@ -51,7 +51,8 @@ import { ChampNombre } from "@/components/ui/champ-decimal"
 import { formatNombre, todayLocalISO } from "@/lib/format-utils"
 import { jourLocalISO } from "@/lib/jour-civil"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
-import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
+import { avecEtatVu, CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
 
 interface TacheItem {
   id: number
@@ -67,7 +68,12 @@ interface TacheItem {
   /** Unité de saisie d'une récolte (kg par défaut) — cf. taches-potager. */
   unite?: UniteQuantite
   retardJours?: number
+  /** Version de la fiche de la culture, renvoyée quand une étape est cochée. */
+  version?: number
 }
+
+/** Pesées qu'une annulation de récolte retirerait, telles que lues à l'ouverture de la question. */
+type PeseesAnnulees = { lots: Array<{ id: number; quantite: number | null; unite: string | null }>; vu: string }
 
 interface TachesData {
   semis: TacheItem[]
@@ -94,7 +100,8 @@ function TachesContent() {
   const [weekOffset, setWeekOffset] = React.useState(0)
   const [pendingAction, setPendingAction] = React.useState<
     | { kind: "recolte"; cultureId: number; especeId: string; label: string; unite?: UniteQuantite }
-    | { kind: "annulation-recolte"; cultureId: number; especeId: string; label: string; unite?: UniteQuantite }
+    // `pesees` : absent pendant la lecture, "echec" si elle n'a pas abouti ; la réponse ne vaut que pour elles.
+    | { kind: "annulation-recolte"; cultureId: number; especeId: string; label: string; unite?: UniteQuantite; pesees?: PeseesAnnulees | "echec" }
     | { kind: "irrigation"; arrosage: ArrosageDuJour; label: string; unite?: undefined }
     | { kind: "report"; cultureId: number; type: "semis" | "plantation" | "recolte"; label: string; unite?: undefined; dateVue: string | null }
     | null
@@ -193,6 +200,25 @@ function TachesContent() {
     fetchData()
   }, [fetchData])
 
+  /**
+   * Pesées que l'annulation retirerait : lues à l'ouverture de la question, montrées, et renvoyées avec la
+   * réponse. La question ne montrait aucun lot : restée ouverte, elle supprimait aussi la pesée qui avait
+   * remplacé, entre-temps, celle déjà retirée au bureau (fiche du 2026-12-31).
+   */
+  const lirePeseesAnnulees = async (cultureId: number) => {
+    const poser = (pesees: PeseesAnnulees | "echec" | undefined) =>
+      setPendingAction((a) => (a?.kind === "annulation-recolte" && a.cultureId === cultureId ? { ...a, pesees } : a))
+    poser(undefined)
+    try {
+      const res = await fetch(`/api/cultures/${cultureId}/annuler-recolte`)
+      if (!res.ok) throw new Error("Pesées illisibles")
+      const lu = await res.json()
+      poser(Array.isArray(lu?.lots) && typeof lu?.vu === "string" ? { lots: lu.lots, vu: lu.vu } : "echec")
+    } catch {
+      poser("echec")
+    }
+  }
+
   // Marquer une tache comme faite
   const toggleTache = async (cultureId: number, type: "semis" | "plantation" | "recolte", currentValue: boolean, especeId: string, label: string, unite?: UniteQuantite) => {
     if (type === "recolte" && !currentValue) {
@@ -206,6 +232,7 @@ function TachesContent() {
     if (type === "recolte" && currentValue) {
       setActionValue("")
       ouvrirAction({ kind: "annulation-recolte", cultureId, especeId, label, unite })
+      void lirePeseesAnnulees(cultureId)
       return
     }
 
@@ -307,14 +334,17 @@ function TachesContent() {
     // d'un bloc (revue du 2026-11-04) : avant, l'écran supprimait les lots un
     // par un PUIS se voyait refuser l'annulation (récolte vendue), et les lots
     // en stock étaient perdus sous un message « Annulation refusée ».
-  const annulerRecolte = async (cultureId: number) => {
+  const annulerRecolte = async (cultureId: number, vu: string) => {
       if (dejaAboutie() || !commencerEcriture()) return
       try {
-        const res = await fetch(`/api/cultures/${cultureId}/annuler-recolte`, { method: "POST" })
+        const res = await fetch(avecEtatVu(`/api/cultures/${cultureId}/annuler-recolte`, vu), { method: "POST" })
         if (!res.ok) {
           // QA cmsio8o54 — le refus nomme les récoltes qui retiennent
           // l'annulation : le taire laissait l'utilisateur sans issue.
           const detail = await res.json().catch(() => null)
+          // Les pesées ont changé depuis la question : rien n'est annulé, elles se relisent dans la fenêtre,
+          // qui reste ouverte pour une nouvelle réponse.
+          if (detail?.code === CODE_FICHE_CHANGEE) void lirePeseesAnnulees(cultureId)
           throw new Error(detail?.error || "Erreur")
         }
         toast({ title: "Récolte annulée" })
@@ -339,14 +369,25 @@ function TachesContent() {
         recolte: "recolteFaite",
       }
       const field = fieldMap[type]
+      const cle = type === "semis" ? "semis" : type === "plantation" ? "plantations" : "recoltes"
+      // La version de la ligne affichée : la culture remplacée entre-temps sur un autre poste n'est pas
+      // validée sous son ancien nom. Le semis de radis coché au téléphone validait les navets qui les
+      // avaient remplacés au bureau (fiche du 2026-12-31).
+      const version = data?.[cle].find((t) => t.id === cultureId)?.version
 
       const response = await fetch(`/api/cultures/${cultureId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [field]: !currentValue }),
+        body: JSON.stringify({ [field]: !currentValue, ...(typeof version === "number" ? { versionLue: version } : {}) }),
       })
       if (!response.ok) {
         const detail = await response.json().catch(() => null)
+        if (response.status === 409 && detail?.code === CODE_FICHE_MODIFIEE) {
+          // Rien n'est imposé ici : la ligne à jour se relit, la décision se reprend sur elle.
+          toast({ variant: "destructive", title: "Culture modifiée ailleurs", description: "Elle a été corrigée ou remplacée sur un autre poste depuis l'affichage. Rien n'est changé : la liste vient d'être relue, vérifiez la ligne avant de la cocher.", duration: 15000 })
+          fetchData({ silencieux: true })
+          return
+        }
         throw new Error(detail?.error || "Erreur")
       }
       const reponse = await response.json().catch(() => null)
@@ -356,13 +397,16 @@ function TachesContent() {
       const champDate = type === "semis" ? "dateSemis" : type === "plantation" ? "datePlantation" : "dateRecolte"
       const dateServeur = typeof reponse?.[champDate] === "string" ? (reponse[champDate] as string) : null
 
-      // Mettre a jour localement
+      // Mettre a jour localement. La version rendue vaut pour toutes les lignes de cette culture (semis,
+      // plantation, récolte) : restée à l'ancienne, la ligne suivante serait refusée à tort.
+      const versionServeur = typeof reponse?.version === "number" ? (reponse.version as number) : null
       setData(prev => {
         if (!prev) return prev
-        const key = type === "semis" ? "semis" : type === "plantation" ? "plantations" : "recoltes"
+        const adopter = (liste: TacheItem[]) => (versionServeur === null ? liste : liste.map(t => (t.id === cultureId ? { ...t, version: versionServeur } : t)))
+        const suivant = { ...prev, semis: adopter(prev.semis), plantations: adopter(prev.plantations), recoltes: adopter(prev.recoltes) }
         return {
-          ...prev,
-          [key]: prev[key].map(t =>
+          ...suivant,
+          [cle]: suivant[cle].map(t =>
             t.id === cultureId ? { ...t, fait: !currentValue, ...(dateServeur ? { date: dateServeur } : {}) } : t
           ),
         }
@@ -909,9 +953,24 @@ function TachesContent() {
                   La récolte de {pendingAction.label} sera marquée à faire et les quantités encore en stock seront retirées.
                 </DialogDescription>
               </DialogHeader>
+              {/* Ce que l'annulation retire, lu à l'ouverture : la réponse ne vaut que pour ces pesées-là. */}
+              {pendingAction.pesees === undefined ? (
+                <p className="text-sm text-muted-foreground" role="status">Lecture des pesées…</p>
+              ) : pendingAction.pesees === "echec" ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                  Les pesées de cette récolte n&apos;ont pas pu être lues : rien ne peut être annulé sans les voir.
+                  <Button variant="outline" size="sm" onClick={() => void lirePeseesAnnulees(pendingAction.cultureId)}>Relire</Button>
+                </div>
+              ) : (
+                <p className="text-sm" data-testid="pesees-annulees">
+                  {pendingAction.pesees.lots.length === 0
+                    ? "Aucune pesée n'est enregistrée pour cette culture : seule l'étape repassera à faire."
+                    : `${pendingAction.pesees.lots.length > 1 ? `${pendingAction.pesees.lots.length} pesées seront retirées` : "Une pesée sera retirée"} : ${pendingAction.pesees.lots.map((l) => `${formatNombre(l.quantite ?? 0, 3)} ${l.unite || "kg"}`).join(", ")}.`}
+                </p>
+              )}
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <Button variant="outline" onClick={() => setPendingAction(null)} disabled={actionLoading}>Conserver</Button>
-                <Button variant="destructive" onClick={() => annulerRecolte(pendingAction.cultureId)} disabled={actionLoading}>
+                <Button variant="destructive" onClick={() => { const p = pendingAction.pesees; if (p && p !== "echec") void annulerRecolte(pendingAction.cultureId, p.vu) }} disabled={actionLoading || !pendingAction.pesees || pendingAction.pesees === "echec"}>
                   {actionLoading && <RefreshCw className="mr-2 h-4 w-4 animate-spin" />}
                   Annuler la récolte
                 </Button>

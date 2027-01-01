@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   commandeQuiAttend: vi.fn(async (): Promise<{ clientNom: string } | null> => null),
   requireAuthApi: vi.fn(),
   cultureFindFirst: vi.fn(),
+  cultureLue: vi.fn(),
   cultureUpdate: vi.fn(),
   recolteFindMany: vi.fn(),
   recolteDelete: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('@/lib/auto-compta', () => ({ deleteAutoEntry: mocks.deleteAutoEntry }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: mocks.invalidateKpi }))
 vi.mock('@/lib/prisma', () => ({
   default: {
+    culture: { findFirst: mocks.cultureLue },
     $transaction: (callback: (tx: unknown) => unknown) => callback({
       culture: { findFirst: mocks.cultureFindFirst, update: mocks.cultureUpdate },
       recolte: { findMany: mocks.recolteFindMany, delete: mocks.recolteDelete },
@@ -38,7 +40,8 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
-import { POST } from './route'
+import { GET, POST } from './route'
+import { vueCulture } from '@/lib/api/etat-vu'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 
 const annuler = () => POST(
@@ -144,4 +147,42 @@ describe('POST /api/cultures/[id]/annuler-recolte', () => {
       expect(mocks.cultureUpdate).not.toHaveBeenCalled()
     })
   }
+
+  // Fiche du 2026-12-31 : la question restée ouverte supprimait aussi la pesée qui avait remplacé, entre-temps,
+  // celle déjà retirée au bureau.
+  describe('la réponse vaut pour les pesées montrées', () => {
+    const lot = (id: number, quantite: number) => ({ id, statut: 'en_stock', quantite, unite: 'kg', date: new Date('2026-12-30T00:00:00Z') })
+    const avec = (vu: string) => POST(
+      new NextRequest(`http://localhost/api/cultures/42/annuler-recolte?vu=${encodeURIComponent(vu)}`, { method: 'POST' }),
+      { params: Promise.resolve({ id: '42' }) },
+    )
+
+    it('la lecture rend les pesées et ce qu’elles valent pour réponse', async () => {
+      mocks.cultureLue.mockResolvedValue({ version: 3, recoltes: [lot(7, 2.5)] })
+      const lu = await (await GET(new NextRequest('http://localhost/api/cultures/42/annuler-recolte'), { params: Promise.resolve({ id: '42' }) })).json()
+      expect(lu.lots).toHaveLength(1)
+      expect(lu.vu).toBe(vueCulture({ version: 3, recoltes: [lot(7, 2.5)] }))
+    })
+
+    it('pesée retirée puis remplacée depuis la question : rien n’est annulé, et le refus nomme la pesée du moment', async () => {
+      const vu = vueCulture({ version: 3, recoltes: [lot(7, 2.5)] })
+      mocks.cultureFindFirst.mockResolvedValue({ ...(await mocks.cultureFindFirst()), version: 3 })
+      mocks.recolteFindMany.mockResolvedValue([lot(9, 3.75)])
+      const res = await avec(vu)
+      const corps = await res.json()
+      expect([res.status, corps.code]).toEqual([409, 'FICHE_CHANGEE'])
+      expect(corps.error).toMatch(/rien n’a été annulé.*La culture porte maintenant une pesée : 3,75 kg\./)
+      expect(mocks.verrou).not.toHaveBeenCalled()
+      expect(mocks.recolteDelete).not.toHaveBeenCalled()
+      expect(mocks.cultureUpdate).not.toHaveBeenCalled()
+    })
+
+    it('pesées inchangées : l’annulation passe', async () => {
+      mocks.cultureFindFirst.mockResolvedValue({ ...(await mocks.cultureFindFirst()), version: 3 })
+      mocks.recolteFindMany.mockResolvedValue([lot(7, 2.5)])
+      const res = await avec(vueCulture({ version: 3, recoltes: [lot(7, 2.5)] }))
+      expect(res.status).toBe(200)
+      expect(mocks.recolteDelete).toHaveBeenCalledTimes(1)
+    })
+  })
 })
