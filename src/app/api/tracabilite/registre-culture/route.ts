@@ -9,6 +9,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { periodeDesChronologies } from '@/lib/tracabilite/periode-registre'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import type { UniteQuantite } from '@/lib/recolte/projection'
@@ -606,6 +607,7 @@ export async function GET(request: NextRequest) {
       0
     )
 
+    const periode = periodeDesChronologies(registre)
     return NextResponse.json({
       registre,
       parEspece,
@@ -616,14 +618,9 @@ export async function GET(request: NextRequest) {
         totalRecoltesParUnite,
         totalRecoltesTexte: formatQuantiteParUnite(totalRecoltesParUnite),
         totalInterventions,
-        periodeDebut: registre.length > 0 && registre[0].chronologie.length > 0
-          ? registre[0].chronologie[0].date
-          : null,
-        periodeFin: registre.length > 0
-          ? registre[registre.length - 1].chronologie.length > 0
-            ? registre[registre.length - 1].chronologie[registre[registre.length - 1].chronologie.length - 1].date
-            : null
-          : null,
+        // Sur toutes les dates de toutes les fiches : celles-ci sont rangées par espèce, pas par date.
+        periodeDebut: periode.debut,
+        periodeFin: periode.fin,
       },
       meta: {
         annee,

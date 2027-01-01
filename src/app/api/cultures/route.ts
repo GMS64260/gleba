@@ -34,7 +34,7 @@ import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { appliquerDecalageItp, decalageItpPourLecteur } from '@/lib/calendrier-climat'
 import { zoneEffectiveUser } from '@/lib/terroir'
 import { type UniteQuantite } from '@/lib/recolte/projection'
-import { ajouterQuantite, arrondirQuantites, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { ajouterQuantite, arrondirQuantitesPesees, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { quantiteCultureACreer } from '@/lib/cultures/quantite-plants'
 import { lireAnneeFiltre, lireParametresListe } from '@/lib/cultures/pagination-liste'
@@ -210,8 +210,9 @@ export async function GET(request: NextRequest) {
       // Calcul de l'état
       etat: etatCulture(culture),
       // Total récolté : part en kilos (nom et sens historiques) + ventilation.
-      totalRecolte: partKg(arrondirQuantites(recolteParUnite)),
-      totalRecolteParUnite: arrondirQuantites(recolteParUnite),
+      // Au gramme : c'est un cumul de pesées, pas une estimation.
+      totalRecolte: partKg(arrondirQuantitesPesees(recolteParUnite)),
+      totalRecolteParUnite: arrondirQuantitesPesees(recolteParUnite),
       // Calcul du type
       type: culture.espece?.vivace
         ? 'Vivace'

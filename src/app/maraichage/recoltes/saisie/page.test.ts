@@ -294,6 +294,20 @@ describe("Reprise d’une pesée sur l’écran", () => {
     expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 18 kg/)
   })
 
+  // Fiche du 2026-12-31 : 3,125 kg pesés s'affichaient « Déjà récolté : 3,13 kg » et le reste 11,88 kg.
+  it("le cumul pesé et le reste estimé gardent le gramme", async () => {
+    post.mockResolvedValueOnce(Response.json({ id: 900, unite: "kg" }, { status: 201 }))
+    ouvrir(false)
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    fireEvent.change(screen.getByLabelText("Date récolte"), { target: { value: "2026-11-18" } })
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "3,125" } })
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
+    await screen.findByText("Total session (1 saisie)")
+    expect(screen.getByText(/Déjà récolté/).textContent).toMatch(/: 3,125 kg/)
+    expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 16,875 kg/)
+  })
+
   it("compte aussi la première cagette après la perte de sa réponse puis le choix d’en ajouter une seconde", async () => {
     post.mockRejectedValueOnce(new TypeError("Pas de connexion au serveur. Réessayez."))
       .mockResolvedValueOnce(Response.json({ id: 900, unite: "kg" }, {

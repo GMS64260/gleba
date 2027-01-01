@@ -76,6 +76,22 @@ export function arrondirQuantites(acc: QuantiteParUnite): QuantiteParUnite {
   return arrondi
 }
 
+/**
+ * Cumul de ce qui a été réellement pesé : au gramme pour les kilos, comme les lots eux-mêmes. Arrondi au
+ * centième, une pesée de 3,125 kg devenait « Déjà récolté : 3,13 kg », et le reste estimé d'une culture de
+ * 15 kg tombait à 11,88 kg, soit 15,01 kg en tout (fiche du 2026-12-31). Les autres unités gardent leur arrondi.
+ */
+export function arrondirQuantitesPesees(acc: QuantiteParUnite): QuantiteParUnite {
+  const arrondi: QuantiteParUnite = {}
+  for (const unite of ORDRE_UNITES) {
+    const valeur = acc[unite]
+    if (valeur == null) continue
+    const facteur = 10 ** (unite === 'kg' ? 3 : decimales(unite))
+    arrondi[unite] = Math.round(valeur * facteur) / facteur
+  }
+  return arrondi
+}
+
 /** Entrées non nulles, dans l'ordre d'affichage. */
 export function quantitesNonNulles(
   acc: QuantiteParUnite,

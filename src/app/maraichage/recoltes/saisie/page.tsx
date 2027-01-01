@@ -246,16 +246,17 @@ export default function SaisieRecoltePage() {
     const dejaRecolteDB =
       selectedCultureData.totalRecolteParUnite?.[uniteCulture] ??
       (uniteCulture === 'kg' ? selectedCultureData.totalRecolte || 0 : 0)
-    const restant = Math.max(0, rendementTotal - dejaRecolteDB)
-
-    const decimales = uniteCulture === 'kg' ? 2 : 0
-    const arrondi = (valeur: number) =>
-      Math.round(valeur * 10 ** decimales) / 10 ** decimales
+    // L'estimation s'arrondit au centième de kilo ; ce qui est pesé, et le reste qui s'en déduit, au gramme.
+    // Les deux au centième, 3,125 kg pesés devenaient 3,13 kg et le reste 11,88 kg : 15,01 kg pour 15 prévus
+    // (fiche du 2026-12-31).
+    const arrondi = (valeur: number, decimales: number) => Math.round(valeur * 10 ** decimales) / 10 ** decimales
+    const estime = arrondi(rendementTotal, uniteCulture === 'kg' ? 2 : 0)
+    const pese = arrondi(dejaRecolteDB, uniteCulture === 'kg' ? 3 : 0)
 
     return {
-      rendementTotal: arrondi(rendementTotal),
-      dejaRecolte: arrondi(dejaRecolteDB),
-      restant: arrondi(restant),
+      rendementTotal: estime,
+      dejaRecolte: pese,
+      restant: arrondi(Math.max(0, estime - pese), uniteCulture === 'kg' ? 3 : 0),
       surface: Math.round(surface * 100) / 100,
       rendementM2: Math.round(parM2 * 1000) / 1000,
     }

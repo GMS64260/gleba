@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ajouterQuantite,
   arrondirQuantites,
+  arrondirQuantitesPesees,
   contientHorsKg,
   formatQuantite,
   formatQuantiteParUnite,
@@ -128,3 +129,14 @@ describe('poids lu et saisi au gramme (FB-SG53WS)', () => {
     expect(saisieQuantite('botte')).toEqual({ min: '0', entier: true })
   })
 })
+
+// Fiche du 2026-12-31 : 3,125 kg pesés affichés « 3,13 kg » dans le cumul de la culture.
+describe('cumul de pesées', () => {
+  it('garde le gramme pour les kilos et l’arrondi habituel pour les autres unités', () => {
+    expect(arrondirQuantitesPesees({ kg: 3.125 })).toEqual({ kg: 3.125 })
+    expect(arrondirQuantites({ kg: 3.125 })).toEqual({ kg: 3.13 })
+    expect(arrondirQuantitesPesees({ kg: 3.125 + 2.375 })).toEqual({ kg: 5.5 })
+    expect(arrondirQuantitesPesees({ kg: 0.1 + 0.2, botte: 4.4 })).toEqual({ kg: 0.3, botte: 4 })
+  })
+})
+

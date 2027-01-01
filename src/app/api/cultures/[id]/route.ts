@@ -26,7 +26,7 @@ import { irrigationCache } from '@/lib/irrigation-cache'
 import { invalidateKpi } from '@/lib/kpi'
 import { etatCulture } from '@/lib/cultures/etat'
 import { type UniteQuantite } from '@/lib/recolte/projection'
-import { ajouterQuantite, arrondirQuantites, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { ajouterQuantite, arrondirQuantitesPesees, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import {
   CHAMP_DATE_ETAPE,
@@ -171,8 +171,9 @@ export async function GET(
           }
         : culture.espece,
       etat: etatCulture(culture),
-      totalRecolte: partKg(arrondirQuantites(recolteParUnite)),
-      totalRecolteParUnite: arrondirQuantites(recolteParUnite),
+      // Au gramme : c'est un cumul de pesées, pas une estimation.
+      totalRecolte: partKg(arrondirQuantitesPesees(recolteParUnite)),
+      totalRecolteParUnite: arrondirQuantitesPesees(recolteParUnite),
     }
 
     // Espèce, variété et ITP embarqués : jamais l'id de l'auteur d'une entrée
