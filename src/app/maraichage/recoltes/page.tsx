@@ -398,6 +398,8 @@ export default function RecoltesPage() {
       {},
     )
   const stockParUnite = ventiler(stockRecoltes)
+  // La boutique tient le reste des mêmes récoltes : dit à part, le chiffre de la ferme ne change pas de sens.
+  const boutiqueParUnite = ventiler(enBoutiqueRecoltes.flatMap((r) => ((r.stockBoutique ?? 0) > 0 ? [{ ...r, quantite: r.stockBoutique! }] : [])))
   const venduParUnite = ventiler(venduRecoltes)
   // Chiffre d'affaires par devise, net des avoirs. Une vente à la devise inconnue
   // se signale à part : elle ne masque plus le total des autres.
@@ -898,6 +900,7 @@ export default function RecoltesPage() {
               <p className="text-2xl font-bold text-green-800">
                 {formatQuantiteParUnite(stockParUnite)}
               </p>
+              {Object.keys(boutiqueParUnite).length > 0 && <p className="text-xs text-green-700">et {formatQuantiteParUnite(boutiqueParUnite)} en boutique</p>}
               <p className="text-xs text-green-600">Valeur : {formatMontant(stockValeur)}</p>
               {stockMethode && (
                 <p className="text-[11px] text-green-700/80">{stockMethode}</p>

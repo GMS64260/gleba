@@ -87,6 +87,7 @@ it("une part confiée à la boutique reste en stock : le lot compte une fois, av
   expect(await screen.findByRole("tab", { name: "Stock (1)" })).toBeTruthy()
   expect(screen.getByRole("tab", { name: "Sorties (0)" })).toBeTruthy()
   expect(within(await screen.findByTestId("recoltes-en-boutique")).getByText("dont 4,375 kg en boutique")).toBeTruthy()
+  expect(screen.getByText("et 4,375 kg en boutique")).toBeTruthy()
 })
 
 it("confié en entier à la boutique, rien de vendu : le lot se voit en boutique, pas dans Sorties", async () => {
