@@ -120,6 +120,25 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
     } finally { vi.useRealTimers() }
   })
 
+  // Fiche du 2026-12-31 : la conciliation des récoltes gardait « en stock » le kilo déjà vendu en boutique,
+  // qui ne ressortait dans aucune sortie.
+  it('un lot dont le stock vit en boutique compte le reliquat de la boutique, et sa vente sort une seule fois', async () => {
+    const userId = await creerFerme()
+    const annee = new Date().getFullYear()
+    const espece = await prisma.espece.create({ data: { id: `Radis-${userId}`, nom: 'Radis', type: 'legume', rendement: 2, uniteRendement: 'kg_m2', userId } })
+    const culture = await prisma.culture.create({ data: { userId, especeId: espece.id, annee, longueur: 1 } })
+    const lot = (quantite: number) => prisma.recolte.create({ data: { userId, especeId: espece.id, cultureId: culture.id, date: new Date(annee, 0, 1, 12), quantite, unite: 'kg', statut: 'en_stock' } })
+    const enBoutique = await lot(10), aLaFerme = await lot(5), enBottes = await lot(4)
+    const boutique = await prisma.boutique.create({ data: { userId, slug: `ferme-${userId}`, nom: 'Ferme fictive', active: true } })
+    // 10 kg confiés à la boutique, 1 kg déjà vendu : il lui en reste 9.
+    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Radis', prix: 3, unite: 'kg', stockDispo: 9, recolteId: enBoutique.id } })
+    // Vendu à la botte : le stock du produit ne dit rien des kilos du lot, qui reste compté comme avant.
+    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Botte de radis', prix: 2, unite: 'botte', stockDispo: 3, recolteId: enBottes.id } })
+    const { reconciliationPotager } = await computeStocksUnifies(userId)
+    expect(reconciliationPotager?.parStatut).toMatchObject({ en_stock: 9 + 5 + 4, 'livré': 1 })
+    expect(aLaFerme.id).toBeGreaterThan(0)
+  })
+
   it('C19 : un achat payé au-delà de son montant se voit au bilan, et ne se crée plus par annulation', async () => {
     const userId = await creerFerme()
     const d = await prisma.depenseManuelle.create({ data: { userId, date: jour('2026-12-01'), categorie: 'semences', description: 'Semences', montant: 100, montantHT: 100, montantTVA: 0, tauxTVA: 0, paye: false, comptable: true } })

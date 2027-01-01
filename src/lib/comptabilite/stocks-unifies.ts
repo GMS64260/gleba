@@ -879,8 +879,26 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       sortiesParLot.set(m.recolteId, sorties)
     }
   }
+  // Part confiée à la boutique : son stock vit sur le produit lié, dans l'unité du lot. Un produit sans
+  // stock suivi (illimité) ou vendu dans une autre unité ne dit rien du lot : il n'est pas compté.
+  const sansAccent = (unite: string) => unite.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const enStockAnnee = recoltesAnnee.filter((r) => r.statut === 'en_stock').map((r) => r.id)
+  const stockBoutique = new Map<number, number>()
+  const horsStock = new Set<number>()
+  if (enStockAnnee.length) {
+    const unites = new Map(recoltesAnnee.map((r) => [r.id, sansAccent(r.unite ?? 'kg')]))
+    const produits = await prisma.produitBoutique.findMany({ where: { userId, recolteId: { in: enStockAnnee } }, select: { recolteId: true, stockDispo: true, unite: true } })
+    const inconnus = new Set<number>()
+    for (const produit of produits) {
+      if (produit.recolteId == null) continue
+      if (produit.stockDispo == null || sansAccent(produit.unite) !== unites.get(produit.recolteId)) { inconnus.add(produit.recolteId); continue }
+      stockBoutique.set(produit.recolteId, (stockBoutique.get(produit.recolteId) ?? 0) + produit.stockDispo)
+    }
+    for (const id of inconnus) stockBoutique.delete(id)
+    if (stockBoutique.size) for (const id of await chargerIdsRecoltesHorsStock(userId)) horsStock.add(id)
+  }
   const { parStatut: parStatutVentile, total: totalVentile } = concilierRecoltes(
-    recoltesAnnee.map((r) => ({ ...r, sorties: sortiesParLot.get(r.id) })),
+    recoltesAnnee.map((r) => ({ ...r, sorties: sortiesParLot.get(r.id), stockBoutique: stockBoutique.get(r.id) ?? null, horsStock: horsStock.has(r.id) })),
   )
   const parStatut: Record<string, number> = {}
   const parStatutTexte: Record<string, string> = {}
