@@ -52,4 +52,51 @@ describe.skipIf(!active)('rapprochement bancaire', () => {
     expect(apres.notes).toMatch(/^Marché\nRapprochement défait le .*« Ligne A » du 21\/10\/2026\.$/)
     await lier(b.id)
   })
+
+  // Fiche du 2026-12-31 : un remboursement importé à part remplaçait l'achat du même jour, malgré deux références de la banque.
+  describe('import d’un relevé : achat et remboursement du même jour', () => {
+    const ENTETE = 'Date;Libellé;Montant;Référence'
+    const ACHAT = '15/03/2026;SEMENCES FICTIVES;-17,50;REF-ACHAT'
+    const REMBOURSEMENT = '15/03/2026;SEMENCES FICTIVES;17,50;REF-REMBOURSEMENT'
+    const semences = async (compte: string) => (await prisma.operationBancaire.findMany({ where: { userId, compteId: compte, libelle: 'SEMENCES FICTIVES' }, orderBy: { montantCentimes: 'asc' } }))
+      .map((o) => [Number(o.montantCentimes), o.referenceExterne])
+
+    it('importés l’un après l’autre, les deux mouvements restent, chacun sous sa référence', async () => {
+      expect(await importerReleve(userId, compteId, `${ENTETE}\n${ACHAT}`)).toMatchObject({ importees: 1, corrigees: 0 })
+      expect(await importerReleve(userId, compteId, `${ENTETE}\n${REMBOURSEMENT}`)).toMatchObject({ importees: 1, corrigees: 0 })
+      expect(await semences(compteId)).toEqual([[-1750, 'REF-ACHAT'], [1750, 'REF-REMBOURSEMENT']])
+      // Le même résultat qu'en un seul fichier, et un fichier rejoué ne change rien.
+      const temoin = (await prisma.compteBancaire.create({ data: { userId, nom: 'Témoin', devise: 'EUR' } })).id
+      await importerReleve(userId, temoin, `${ENTETE}\n${ACHAT}\n${REMBOURSEMENT}`)
+      expect(await semences(temoin)).toEqual(await semences(compteId))
+      expect(await importerReleve(userId, compteId, `${ENTETE}\n${REMBOURSEMENT}\n${ACHAT}`)).toMatchObject({ importees: 0, corrigees: 0, dejaPresentes: 2 })
+    })
+
+    // Contre-relecture du 2026-12-31 : sans colonne Référence, l'achat était encore remplacé par le remboursement.
+    it('sans colonne Référence non plus, l’achat et son remboursement restent deux mouvements', async () => {
+      await importerReleve(userId, compteId, 'Date;Libellé;Montant\n15/03/2026;SEMENCES FICTIVES;-17,50')
+      expect(await importerReleve(userId, compteId, 'Date;Libellé;Montant\n15/03/2026;SEMENCES FICTIVES;17,50')).toMatchObject({ importees: 1, corrigees: 0 })
+      expect((await semences(compteId)).map(([montant]) => montant)).toEqual([-1750, 1750])
+    })
+
+    // L'héritage que le redressement répare : avant le 28 décembre, un fichier « Montant ; Sens » entrait ses achats en recettes.
+    const vieillir = () => prisma.operationBancaire.updateMany({ where: { userId, compteId, libelle: 'SEMENCES FICTIVES' }, data: { createdAt: new Date('2026-12-20T10:00:00Z') } })
+
+    it('une ligne d’avant la correction, relue depuis un fichier qui dit le sens, est redressée', async () => {
+      await importerReleve(userId, compteId, 'Date;Libellé;Montant\n15/03/2026;SEMENCES FICTIVES;17,50')
+      await vieillir()
+      expect(await importerReleve(userId, compteId, 'Date;Libellé;Montant;Sens\n15/03/2026;SEMENCES FICTIVES;17,50;Débit')).toMatchObject({ importees: 0, corrigees: 1 })
+      expect((await semences(compteId)).map(([montant]) => montant)).toEqual([-1750])
+    })
+
+    it('la même référence de la banque, d’avant la correction : redressée par un fichier qui dit le sens, pas autrement', async () => {
+      await importerReleve(userId, compteId, `${ENTETE}\n15/03/2026;SEMENCES FICTIVES;17,50;REF-ACHAT`)
+      // Importée aujourd'hui, elle n'est pas un héritage : la même référence à un autre montant est refusée, rien n'est remplacé.
+      await expect(importerReleve(userId, compteId, `${ENTETE}\n${ACHAT}`)).rejects.toThrow(/Aucun remplacement automatique/)
+      await vieillir()
+      await expect(importerReleve(userId, compteId, `${ENTETE}\n${ACHAT}`)).rejects.toThrow(/Aucun remplacement automatique/)
+      expect(await importerReleve(userId, compteId, 'Date;Libellé;Montant;Sens;Référence\n15/03/2026;SEMENCES FICTIVES;17,50;Débit;REF-ACHAT')).toMatchObject({ importees: 0, corrigees: 1 })
+      expect(await semences(compteId)).toEqual([[-1750, 'REF-ACHAT']])
+    })
+  })
 })

@@ -41,6 +41,7 @@ import { useToast } from "@/hooks/use-toast"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
+import { garderSousPortee } from "@/lib/creation-cliente"
 import { CODE_DAR_A_CONFIRMER } from "@/lib/recolte/sortie-sous-dar"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
@@ -132,8 +133,9 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
   const uniteSaisie = formData.especeId ? uniteEspece(formData.especeId) : "kg"
 
   // Charger données
-  const fetchData = React.useCallback(async () => {
-    setIsLoading(true)
+  // `silencieux` : relecture derrière une saisie ouverte, sans remplacer l'écran par son squelette.
+  const fetchData = React.useCallback(async (silencieux: boolean | unknown = false) => {
+    if (silencieux !== true) setIsLoading(true)
     try {
       const [consosRes, especesRes, destsRes] = await Promise.all([
         fetch('/api/consommations'),
@@ -147,6 +149,8 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
         const data = await consosRes.json()
         setConsommations(data.consommations || [])
         setStocksNet(data.stocksNet || {})
+        // La clé d'une sortie envoyée survit à un rechargement, sous cette portée opaque.
+        garderSousPortee('/api/consommations', data.porteeSortie)
       }
 
       if (especesRes.ok) {
@@ -245,11 +249,18 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
       fetchData()
       onStockModifie?.()
     } catch (error) {
+      // Réponse non reçue : la sortie est peut-être enregistrée. « Réessayez » seul poussait à la
+      // ressaisir ; le journal est relu derrière la saisie, et un nouvel essai identique est reconnu.
+      const sansReponse = error instanceof TypeError
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: error instanceof Error ? error.message : "Impossible d'enregistrer",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "La sortie est peut-être enregistrée : le journal se relit, vérifiez-le avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : error instanceof Error ? error.message : "Impossible d'enregistrer",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void fetchData(true)
     } finally {
       setIsSubmitting(false)
     }

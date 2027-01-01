@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { NextRequest } from 'next/server'
 const auth = vi.hoisted(() => ({ id: '' }))
@@ -51,7 +51,10 @@ beforeAll(() => {
   const url = process.env.DATABASE_URL || ''
   if (url !== process.env.GLEBA_VERGER_QA_DATABASE_URL || !/^\/gleba_verger_qa_corrige_20261028_[0-9a-f]{8}$/.test(new URL(url).pathname)) throw new Error('Base QA verger dédiée obligatoire')
 })
+afterEach(() => { vi.useRealTimers() })
 beforeEach(async () => {
+  // Les campagnes 2026 et 2027 sont calculées depuis la date des fixtures.
+  vi.useFakeTimers({ toFake: ['Date'], now })
   const u = await db.user.create({ data: { email: 'verger-' + randomUUID() + '@example.com', emailVerified: true } })
   auth.id = u.id
   autre = await db.user.create({ data: { email: 'verger-autre-' + randomUUID() + '@example.com', emailVerified: true } })
@@ -305,7 +308,8 @@ it('facturer une ancienne vente déclarée payée conserve son mode sans verseme
   expect(fec.reglements.map(x => [x.id, x.montant, x.modeReglement])).toEqual([['facture-declaree:' + f.id, 20, 'Chèque']])
   // L'arbre effacé emporte sa récolte, pas la facture : l'exercice exporté de
   // nouveau garde son encaissement.
-  await db.arbre.delete({ where: { id: r.arbreId } })
+  expect(r.arbreId).toBe(a.id)
+  await db.arbre.delete({ where: { id: a.id } })
   expect(await db.recolteArbre.count({ where: { factureId: f.id } })).toBe(0)
   expect((await chargerFecReglements(auth.id, new Date('2020-01-01'), new Date('2100-01-01'))).reglements).toEqual(fec.reglements)
 })

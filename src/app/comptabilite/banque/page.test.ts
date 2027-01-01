@@ -77,3 +77,69 @@ it('un refus s’affiche dans la fenêtre ouverte, et s’efface dès qu’on co
   fireEvent.change(motif, { target: { value: 'Virement personnel, compte joint' } })
   await waitFor(() => expect(screen.queryByText('Refus fictif du serveur')).toBeNull())
 })
+
+/**
+ * Fiche du 2026-12-31 : la réponse d'un rapprochement perdue, la relecture montrait le mouvement
+ * soldé, mais le dialogue gardait « Solde disponible : 10,25 € », le même montant et le bouton actif.
+ */
+const rapprocherSansReponse = async (resteAvant: number, resteApres: number, absentApres = false) => {
+  const habituel = vi.mocked(fetch).getMockImplementation()!
+  const envois: Array<{ montant: string; cleIdempotence: string }> = []
+  let enregistre = false
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (init?.method === 'POST') {
+      envois.push(JSON.parse(String(init.body)).rapprochement)
+      // Le serveur enregistre le premier envoi ; sa réponse se perd.
+      if (!enregistre) { enregistre = true; throw new TypeError('Pas de connexion au serveur. Réessayez.') }
+      return Response.json({ data: {} })
+    }
+    const reponse = await habituel(url, init)
+    if (/candidats|cibles/.test(String(url))) return reponse
+    const corps = await reponse.json()
+    const reste = enregistre ? resteApres : resteAvant
+    // `absentApres` : le mouvement venait de « Afficher la suite », la relecture ne rend que la première page.
+    return Response.json({ ...corps, operations: enregistre && absentApres ? [] : [{ ...operation, brut: -17.5, montant: -17.5, restePrincipal: reste, reglements: enregistre ? [{ id: 'r1', libelle: 'Semences', montant: resteAvant - resteApres }] : [] }] })
+  })
+  render(createElement(BanquePage))
+  fireEvent.click(await screen.findByRole('button', { name: /^Rapprocher\s/ }))
+  const fenetre = await screen.findByRole('dialog')
+  await waitFor(() => expect(screen.getByRole('option', { name: /Semences/ })).toBeTruthy())
+  fireEvent.change(screen.getByLabelText('Pièce à régler ou règlement existant'), { target: { value: 'DepenseManuelle:3' } })
+  fireEvent.change(await screen.findByLabelText('Mode réellement utilisé'), { target: { value: 'Virement' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmer le rapprochement' }))
+  await waitFor(() => expect(envois).toHaveLength(1))
+  return { fenetre, envois }
+}
+
+it('réponse perdue, mouvement soldé à la relecture : le dialogue se ferme et dit le rapprochement enregistré', async () => {
+  await rapprocherSansReponse(10.25, 0)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByText('Rapprochement enregistré : ce mouvement est soldé, il ne reste rien à rapprocher.')).toBeTruthy()
+  expect(screen.queryByText(/Pas de connexion au serveur/)).toBeNull()
+})
+
+// Contre-relecture du 2026-12-31 : le dialogue gardait son ancien solde et son bouton actif.
+it('réponse perdue, mouvement absent de la relecture : le dialogue se ferme et dit où le retrouver', async () => {
+  await rapprocherSansReponse(10.25, 0, true)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByText(/ce mouvement n’est plus dans les lignes affichées\. Retrouvez-le avec « Afficher la suite »/)).toBeTruthy()
+})
+
+it('réponse perdue, mouvement entamé à la relecture : le dialogue montre ce qui reste, et la part suivante a sa clé', async () => {
+  const { fenetre, envois } = await rapprocherSansReponse(17.5, 10.25)
+  await waitFor(() => expect(fenetre.textContent).toContain('Solde disponible : 10,25'))
+  expect(fenetre.querySelector('[role="status"]')!.textContent!.replace(/\s/g, ' ')).toBe('Un rapprochement de 7,25 € est déjà enregistré sur ce mouvement. Il reste 10,25 € à rapprocher.')
+  expect(screen.queryByText(/Pas de connexion au serveur/)).toBeNull()
+  // La pièce se choisit de nouveau : rien ne part sur l'ancien choix.
+  expect((screen.getByRole('button', { name: 'Confirmer le rapprochement' }) as HTMLButtonElement).disabled).toBe(true)
+  // Les pièces sont relues elles aussi : leur reste a changé.
+  await waitFor(() => expect(screen.getByRole('option', { name: /Semences/ })).toBeTruthy())
+  await waitFor(() => expect((screen.getByLabelText('Pièce à régler ou règlement existant') as HTMLSelectElement).disabled).toBe(false))
+  fireEvent.change(screen.getByLabelText('Pièce à régler ou règlement existant'), { target: { value: 'DepenseManuelle:3' } })
+  await waitFor(() => expect((screen.getByLabelText('Pièce à régler ou règlement existant') as HTMLSelectElement).value).toBe('DepenseManuelle:3'))
+  fireEvent.change(await screen.findByLabelText('Mode réellement utilisé'), { target: { value: 'Virement' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmer le rapprochement' }))
+  await waitFor(() => expect(envois).toHaveLength(2))
+  expect(envois[1].montant).toBe('10.25')
+  expect(envois[1].cleIdempotence).not.toBe(envois[0].cleIdempotence)
+})

@@ -112,19 +112,25 @@ beforeEach(() => {
 
 describe('Fiabilité des ventes élevage', () => {
   // Une ferme saisit le soir les ventes du lendemain ; au-delà, le stock baisserait des jours trop tôt.
-  it('une vente se date de demain au plus tard, à la saisie comme à la correction', async () => {
-    const jour = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+  it('une vente se date de demain au plus tard, à la saisie comme à la correction', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 0, 1, 0, 30) })
+    onTestFinished(() => { vi.useRealTimers() })
+    // Demain, plus un jour de marge pour l'Outre-mer.
+    const limite = '2027-01-03'
+    const tropTot = '2027-01-04'
     const vente = (date: string) => POST(request('POST', { date, type: 'oeufs', quantite: 1, unite: 'douzaine', prixUnitaire: 4 }))
-    const refus = await vente(jour(4))
+    const refus = await vente(tropTot)
     expect(refus.status).toBe(422)
     expect(await refus.json()).toMatchObject({ champ: 'date', error: expect.stringContaining('de demain au plus tard') })
-    expect((await PATCH(request('PATCH', { id: 11, date: jour(4) }))).status).toBe(422)
+    expect((await PATCH(request('PATCH', { id: 11, date: tropTot }))).status).toBe(422)
     expect(m.transaction).not.toHaveBeenCalled()
-    expect((await vente(jour(1))).status).toBe(201)
+    expect((await vente('2027-01-02')).status).toBe(201)
+    expect((await vente(limite)).status).toBe(201)
+    expect((await PATCH(request('PATCH', { id: 11, date: limite }))).status).toBe(200)
 
     // Déjà enregistrée plus loin : ses autres champs restent modifiables.
-    courante.date = new Date(`${jour(9)}T00:00:00.000Z`)
-    expect((await PATCH(request('PATCH', { id: 11, date: jour(9), client: 'Autre client' }))).status).toBe(200)
+    courante.date = new Date('2027-01-10T00:00:00.000Z')
+    expect((await PATCH(request('PATCH', { id: 11, date: '2027-01-10', client: 'Autre client' }))).status).toBe(200)
   })
 
   it('P1 : refuse de convertir une vente d’œufs en fromage sans modifier le stock', async () => {

@@ -124,7 +124,16 @@ function Bien({ b, annee, peutEcrire, ouvrir, onChange }: { b: FicheBien; annee:
       ? await confirmDialog(`Supprimer la fiche de « ${b.libelle} » ? ${b.achat ? "Son achat reste noté : il compte de nouveau au bilan pour son prix entier, sans usure." : "Le bien ne comptera plus dans vos comptes."}`, { title: "Supprimer la fiche", confirmLabel: "Supprimer", variant: "destructive" })
       : await confirmDialog(`Remettre « ${b.libelle} » en service ? Sa vente, s’il y en a une, reste notée.`, { title: "Annuler la sortie", confirmLabel: "Annuler la sortie" })
     if (ok) await envoyer(async () => {
-      await envoyerSaisie(`/api/comptabilite/immobilisations/${b.id}${quoi === "sortie" ? "/sortie" : ""}`, "DELETE")
+      // La version de la fiche affichée : corrigée ou sortie de nouveau depuis sur un autre poste, rien n'est
+      // défait. Une ancienne question remettait en service un bien déclaré sinistré, ou supprimait la
+      // fiche corrigée et sa dotation (fiches du 2026-12-31).
+      try {
+        await envoyerSaisie(`/api/comptabilite/immobilisations/${b.id}${quoi === "sortie" ? "/sortie" : ""}`, "DELETE", { versionLue: b.version })
+      } catch (x) {
+        if ((x as { code?: string } | null)?.code !== "MODIFIE_AILLEURS") throw x
+        toast({ variant: "destructive", title: quoi === "fiche" ? "Suppression refusée" : "Annulation refusée", description: `« ${b.libelle} » a été modifié depuis sur un autre poste. Rien n’est changé : la liste vient d’être relue, vérifiez la fiche avant de recommencer.` })
+        return onChange()
+      }
       toast({ title: quoi === "fiche" ? "Fiche supprimée" : "Sortie annulée", description: b.libelle })
       onChange()
     })

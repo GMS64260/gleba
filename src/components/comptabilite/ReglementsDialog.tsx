@@ -87,7 +87,7 @@ export function ReglementsDialog({
   const [remboursement, setRemboursement] = React.useState(false),
     [historique, setHistorique] = React.useState(false),
     [cle, setCle] = React.useState('')
-  const [erreur, setErreur] = React.useState<string | null>(null),
+  const [erreur, setErreur] = React.useState<{ confirmation: string; detail: string } | null>(null),
     [charge, setCharge] = React.useState(false),
     [enCours, setEnCours] = React.useState(false)
   const [annuler, setAnnuler] = React.useState<string | null>(null),
@@ -101,7 +101,7 @@ export function ReglementsDialog({
   const [refus, setRefus] = React.useState<string | null>(null)
   const message = React.useRef<HTMLParagraphElement>(null)
   // Les boutons sont sous le formulaire et l'historique : le refus vient à l'écran.
-  React.useEffect(() => { if (refus) message.current?.focus() }, [refus])
+  React.useEffect(() => { if (refus || erreur) message.current?.focus() }, [refus, erreur])
   // La session du navigateur ne porte pas le droit d'écrire : la garde ne servait à rien.
   const lectureSeule = !usePeutEcrire()
   const argent = (v: number) =>
@@ -109,46 +109,75 @@ export function ReglementsDialog({
       v,
     )
   const derniereDemande = useDerniereDemande()
-  const charger = React.useCallback(async () => {
+  // Pièce que la fenêtre montre. Une écriture partie plus tôt la relit à son
+  // retour : le numéro de demande change aussi quand la MÊME pièce est fermée
+  // puis rouverte, et un 201 arrivé ensuite laissait l'ancien solde et un
+  // formulaire prêt à compter le virement une seconde fois (contre-revue du
+  // 2026-12-31).
+  const pieceVue = React.useRef('')
+  React.useEffect(() => { pieceVue.current = ouvert ? `${type}:${id}` : '' }, [ouvert, type, id])
+  // Nombre d'ouvertures : une réouverture remet le formulaire à neuf.
+  const ouvertures = React.useRef(0)
+  // Envoi dont l'issue n'est pas connue (parti, ou confirmation perdue) : sa
+  // clé reste celle de la pièce tant que le serveur n'a pas répondu, même si la
+  // fenêtre est rouverte, pour qu'une ressaisie identique ne compte qu'une fois.
+  const envoiIncertain = React.useRef<{ piece: string; cle: string } | null>(null)
+  const charger = React.useCallback(async (confirmation = '') => {
     const actuelle = derniereDemande()
+    // Une lecture en échec ne doit jamais rouvrir le formulaire avec le
+    // montant précédent et une nouvelle clé après un versement confirmé.
     setCharge(true)
+    setSuivi(null)
     setErreur(null)
     setRefus(null)
     try {
       const r = await fetch(
         '/api/comptabilite/reglements?' + new URLSearchParams({ type, id: String(id) }),
+        { cache: 'no-store' },
       )
       const d = await r.json()
       if (!actuelle()) return
-      if (!r.ok) throw new Error(d.error || 'Chargement impossible.')
+      if (!r.ok || !d?.cible || !Array.isArray(d.reglements) || !Number.isFinite(d.resteAPayer)) {
+        const detail = r.status < 500 && typeof d?.error === 'string' ? d.error : 'Le solde est indisponible.'
+        setErreur({ confirmation, detail })
+        return
+      }
       setSuivi(d)
       setMontant(
         String(d.resteAPayer || (d.historiquePaye && !d.detaille ? d.montantPieceAvantAvoirs : '')),
       )
       setHistorique(!d.detaille && d.historiquePaye)
-    } catch (e) {
+    } catch {
       if (!actuelle()) return
-      setErreur(e instanceof Error ? e.message : 'Chargement impossible.')
+      setErreur({ confirmation, detail: 'Le solde est indisponible. Vérifiez la connexion.' })
     } finally {
       if (actuelle()) setCharge(false)
     }
   }, [id, type, derniereDemande])
   React.useEffect(() => {
     if (ouvert) {
+      ouvertures.current += 1
       void charger()
-      setCle(crypto.randomUUID())
+      setCle(envoiIncertain.current?.piece === `${type}:${id}` ? envoiIncertain.current.cle : crypto.randomUUID())
       setRemboursement(false)
       setAnnuler(null)
+      setACorriger(null)
       setMotif('')
       setMode('')
       setReference('')
       setNotes('')
       setDate(todayLocalISO())
     }
-  }, [ouvert, charger])
+  }, [ouvert, charger, type, id])
+  /** La fenêtre montre-t-elle encore la pièce de cette écriture, même rouverte entre-temps ? */
+  const surLaPiece = () => { const piece = `${type}:${id}`; return () => pieceVue.current === piece }
   const enregistrer = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!suivi) return
+    if (!suivi || charge || enCours || !cle || lectureSeule) return
+    const memePiece = surLaPiece()
+    const ouverture = ouvertures.current
+    const dejaIncertain = envoiIncertain.current?.cle === cle
+    envoiIncertain.current = { piece: `${type}:${id}`, cle }
     setEnCours(true)
     setRefus(null)
     try {
@@ -168,22 +197,63 @@ export function ReglementsDialog({
           cleIdempotence: cle,
         }),
       })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'Enregistrement impossible.')
-      setCle(crypto.randomUUID())
-      setReference('')
-      setNotes('')
-      setRemboursement(false)
-      await charger()
-      onChange?.()
-    } catch (e) {
-      setRefus(e instanceof Error ? e.message : 'Enregistrement impossible.')
+      // Le serveur renvoie 201 après la transaction. Aucune valeur du corps
+      // n'est nécessaire pour relire la pièce, même si ce corps est tronqué.
+      if (r.status !== 201) {
+        if (r.status >= 400 && r.status < 500 && r.status !== 408) {
+          envoiIncertain.current = null
+          const d = await r.json().catch(() => null)
+          if (!memePiece()) return
+          if (dejaIncertain && r.status === 409) {
+            // Le premier envoi, resté sans confirmation, avait abouti avec
+            // d'autres valeurs : le serveur refuse sa clé pour celles-ci, et la
+            // même clé reviendrait au même refus. On relit, puis on repart.
+            setCle(crypto.randomUUID())
+            await charger()
+            if (memePiece()) setRefus('Un règlement avait bien été enregistré lors du premier envoi : l’historique vient d’être relu. Vérifiez-le avant d’en saisir un autre.')
+            return
+          }
+          setRefus(d?.error || 'Enregistrement refusé.')
+          return
+        }
+        throw new Error('Confirmation manquante')
+      }
+      envoiIncertain.current = null
+      // Le règlement existe, quoi que la fenêtre soit devenue : elle le relit
+      // si elle montre encore cette pièce, et la liste du parent se relit toujours.
+      try {
+        if (memePiece()) {
+          setCle(crypto.randomUUID())
+          setReference('')
+          setNotes('')
+          setRemboursement(false)
+          // Le mode se choisit à chaque règlement : le solde prérempli ne part pas d'un second appui.
+          setMode('')
+          await charger('Règlement enregistré.')
+        }
+      } finally {
+        onChange?.()
+      }
+    } catch {
+      if (!memePiece()) return
+      if (ouvertures.current !== ouverture) {
+        // Fenêtre rouverte pendant l'envoi : le formulaire est neuf, on relit avant toute ressaisie.
+        await charger()
+        if (memePiece()) setRefus('Confirmation du règlement non reçue. L’historique vient d’être relu : vérifiez-le avant de saisir à nouveau ce règlement.')
+        return
+      }
+      // La reprise dans cette fenêtre conserve la clé du premier envoi.
+      setRefus(
+        'Confirmation du règlement non reçue. Réessayez ici avec les mêmes valeurs. ' +
+        'Si vous fermez cette fenêtre, vérifiez l’historique avant de saisir à nouveau le règlement.',
+      )
     } finally {
       setEnCours(false)
     }
   }
   const confirmerCorrection = async () => {
-    if (!aCorriger) return
+    if (!aCorriger || charge || enCours || lectureSeule) return
+    const memePiece = surLaPiece()
     setEnCours(true)
     setRefus(null)
     try {
@@ -200,16 +270,23 @@ export function ReglementsDialog({
       })
       const d = await r.json().catch(() => null)
       if (!r.ok) throw new Error(d?.error || 'Correction impossible.')
-      setACorriger(null)
-      await charger()
-      onChange?.()
+      try {
+        if (memePiece()) {
+          setACorriger(null)
+          await charger('Correction enregistrée.')
+        }
+      } finally {
+        onChange?.()
+      }
     } catch (e) {
-      setRefus(e instanceof Error ? e.message : 'Correction impossible.')
+      if (memePiece()) setRefus(e instanceof Error ? e.message : 'Correction impossible.')
     } finally {
       setEnCours(false)
     }
   }
   const confirmerAnnulation = async () => {
+    if (!annuler || charge || enCours || lectureSeule) return
+    const memePiece = surLaPiece()
     setEnCours(true)
     setRefus(null)
     try {
@@ -220,12 +297,17 @@ export function ReglementsDialog({
       })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Annulation impossible.')
-      setAnnuler(null)
-      setMotif('')
-      await charger()
-      onChange?.()
+      try {
+        if (memePiece()) {
+          setAnnuler(null)
+          setMotif('')
+          await charger('Annulation enregistrée.')
+        }
+      } finally {
+        onChange?.()
+      }
     } catch (e) {
-      setRefus(e instanceof Error ? e.message : 'Annulation impossible.')
+      if (memePiece()) setRefus(e instanceof Error ? e.message : 'Annulation impossible.')
     } finally {
       setEnCours(false)
     }
@@ -248,8 +330,13 @@ export function ReglementsDialog({
         </DialogHeader>
         {(refus || erreur) && (
           <p ref={message} tabIndex={-1} role="alert" className="rounded bg-red-50 p-3 text-sm text-red-800">
-            {refus || erreur}
+            {refus || (erreur && [erreur.confirmation, erreur.detail].filter(Boolean).join(' '))}
           </p>
+        )}
+        {erreur && (
+          <Button type="button" variant="outline" disabled={charge || enCours} onClick={() => void charger(erreur.confirmation)}>
+            Actualiser le solde
+          </Button>
         )}
         {charge && <p className="text-sm">Chargement…</p>}
         {suivi && (

@@ -54,6 +54,8 @@ export interface CultureConseil {
 export interface ArrosageDuJour {
   /** Clé stable : `planche:<id>`, ou `culture:<id>` sans planche. */
   cle: string
+  /** Portée opaque sous laquelle l'écran garde la clé d'un arrosage envoyé (`portee-arrosage.ts`), posée par la route qui sert la ligne. */
+  porteeArrosage?: string
   plancheRefId: string | null
   plancheNom: string | null
   ilot: string | null

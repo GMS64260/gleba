@@ -28,7 +28,7 @@ type Route = (r: NextRequest, contexte: { params: Promise<{ id: string }> }) => 
 /** Appelle une route comme l'écran et rend son JSON ; `id` : celui du chemin `[id]`. */
 export async function appeler(route: unknown, chemin: string, methode = 'GET', corps?: object, id = '') {
   const r = await (route as Route)(new NextRequest(`http://localhost/api/${chemin}`, corps
-    ? { method: methode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) } : {}), { params: Promise.resolve({ id }) })
+    ? { method: methode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) } : { method: methode }), { params: Promise.resolve({ id }) })
   const json = await r.json()
   expect(r.status, JSON.stringify(json)).toBeLessThan(300)
   return json

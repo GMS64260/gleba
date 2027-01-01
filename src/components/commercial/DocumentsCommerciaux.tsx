@@ -112,7 +112,10 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
   React.useEffect(() => {
     if (!pret) return
     const controller = new AbortController()
-    setCharge(true); setErreur('')
+    setCharge(true)
+    // Un refus « modifié ailleurs » relance cette lecture : son message doit rester sous les yeux.
+    if (garderErreur.current) garderErreur.current = false
+    else setErreur('')
     const timer = setTimeout(() => {
       const q = new URLSearchParams({ type, annee, page: String(page), q: recherche, statut: filtre, ...(documentCible ? { id: documentCible } : {}) })
       fetch(`/api/comptabilite/documents?${q}`, { signal: controller.signal })
@@ -130,10 +133,14 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     updateDashboardSearchParams(q, 'replace')
   }
   function fermerEditeur() {
-    setEditeur(null); setPreselection('')
+    // La liste se relit à la fermeture : après un envoi refusé parce que le brouillon existait déjà
+    // (réponse perdue), il doit s'y trouver, sinon la personne le recrée.
+    setEditeur(null); setPreselection(''); setVersion((v) => v + 1)
     const q = new URLSearchParams(window.location.search); q.delete('stock'); q.delete('commande'); updateDashboardSearchParams(q, 'replace')
   }
   const actualiser = () => setVersion((v) => v + 1)
+  /** Vrai le temps d'une relecture provoquée par un refus : elle n'efface pas le message qui l'explique. */
+  const garderErreur = React.useRef(false)
   const argent = (d: DocumentVue) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: (d.emetteurSnapshot as unknown as EmetteurSnapshot).devise || 'EUR' }).format(d.totalTTC)
   const date = (s: string) => dateIsoFacture(s).split('-').reverse().join('/')
 
@@ -141,7 +148,11 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     if (verrou.current) return
     verrou.current = true; setActionEnCours(true); setErreur('')
     try { await action(); actualiser() }
-    catch (e) { setErreur(e instanceof Error ? e.message : 'Action impossible') }
+    catch (e) {
+      setErreur(e instanceof Error ? e.message : 'Action impossible')
+      // Modifié sur un autre poste depuis l'affichage : la liste se relit, la décision se reprend sur le document à jour.
+      if ((e as { code?: string } | null)?.code === 'MODIFIE_AILLEURS') { garderErreur.current = true; actualiser() }
+    }
     finally { verrou.current = false; setActionEnCours(false) }
   }
 
@@ -156,7 +167,9 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
     }
     const [titre, description] = descriptions[action]
     if (!await confirmDialog(description, { title: titre, variant: action === 'annuler' ? 'destructive' : 'default' })) return
-    await mutation(async () => { await requete(`/api/comptabilite/documents/${d.id}`, 'PATCH', { action }) })
+    // La réponse vaut pour le document affiché : sa version part avec l'action.
+    const versionLue = (d as { version?: unknown }).version
+    await mutation(async () => { await requete(`/api/comptabilite/documents/${d.id}`, 'PATCH', typeof versionLue === 'number' ? { action, versionLue } : { action }) })
   }
 
   function fermerFacturation() { setFacturation(null); setTauxDemandes([]); setErreur('') }
@@ -229,7 +242,7 @@ export function DocumentsCommerciaux({ type, onFacture }: { type: 'devis' | 'liv
           {d.bonLivraison && <a className="inline-flex items-center text-sm text-primary underline" href={`/comptabilite/factures?tab=livraisons&document=${d.bonLivraison.id}`}>Bon {d.bonLivraison.numero}</a>}
           {peutEcrire && <>
             {['emis', 'accepte', 'livre'].includes(d.statut) && <EnvoyerDocument type="document" id={d.id} numero={d.numero} />}
-            {d.statut === 'brouillon' && <><Button size="sm" variant="outline" disabled={actionEnCours} onClick={() => setEditeur({ cle: crypto.randomUUID(), document: d })}>Modifier</Button><Button size="sm" disabled={actionEnCours} onClick={() => agir(d, 'emettre')}>Émettre</Button><Button size="sm" variant="ghost" disabled={actionEnCours} onClick={async () => { if (await confirmDialog('Aucun numéro définitif n’a été attribué.', { title: 'Supprimer ce brouillon ?' })) await mutation(async () => { await requete(`/api/comptabilite/documents/${d.id}`, 'DELETE') }) }}>Supprimer</Button></>}
+            {d.statut === 'brouillon' && <><Button size="sm" variant="outline" disabled={actionEnCours} onClick={() => setEditeur({ cle: crypto.randomUUID(), document: d })}>Modifier</Button><Button size="sm" disabled={actionEnCours} onClick={() => agir(d, 'emettre')}>Émettre</Button><Button size="sm" variant="ghost" disabled={actionEnCours} onClick={async () => { if (await confirmDialog('Aucun numéro définitif n’a été attribué.', { title: 'Supprimer ce brouillon ?' })) await mutation(async () => { await requete(`/api/comptabilite/documents/${d.id}`, 'DELETE', { versionLue: d.version }) }) }}>Supprimer</Button></>}
             {type === 'devis' && d.statut === 'emis' && !converti && <><Button size="sm" disabled={actionEnCours || !!expire} onClick={() => agir(d, 'accepter')}>Enregistrer l’accord</Button><Button size="sm" variant="outline" disabled={actionEnCours} onClick={() => agir(d, 'refuser')}>Refusé par le client</Button></>}
             {type === 'devis' && d.statut === 'accepte' && !converti && <>{d.categorieOperation === 'biens' && <Button size="sm" disabled={actionEnCours} onClick={() => mutation(async () => { await requete(`/api/comptabilite/documents/${d.id}/livraison`, 'POST'); window.location.assign('/comptabilite/factures?tab=livraisons&anneeDocuments=all') })}>Créer le bon de livraison</Button>}<Button size="sm" variant="outline" disabled={actionEnCours} onClick={() => setFacturation([d.id])}>Facturer le devis</Button></>}
             {type === 'livraison' && d.statut === 'emis' && !converti && <Button size="sm" disabled={actionEnCours} onClick={() => setLivraison(d)}>Marquer livré</Button>}

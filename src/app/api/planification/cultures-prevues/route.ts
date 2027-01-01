@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, getUserId } from '@/lib/auth-utils'
 import { lireAnnee } from '@/lib/api/annee'
 import { getCulturesPrevuesEtEtapesNonSuivies } from '@/lib/planification'
+import { vueProposition } from '@/lib/rotation/vue-proposition'
 import { chargerChevauchementsSaison } from '@/lib/cultures/chevauchements-planche'
 import { nomAffichableItp } from '@/lib/itp-label'
 import prisma from '@/lib/prisma'
@@ -109,6 +110,8 @@ export async function GET(request: NextRequest) {
 
     const dataAvecNoms = data.map(c => ({
       ...c,
+      // Ce que cette ligne montre, à rendre avec sa création (`vueProposition`).
+      vue: vueProposition(c),
       especeNom: c.especeId ? (especeNomMap.get(c.especeId) ?? c.especeId) : null,
       itpNom: c.itpId ? (itpNomMap.get(c.itpId) ?? c.itpId) : null,
       ...(chevauchements && {
@@ -120,6 +123,7 @@ export async function GET(request: NextRequest) {
 
     const etapesNonSuiviesAvecNoms = etapesNonSuivies.map(e => ({
       ...e,
+      vue: vueProposition(e),
       especeNom: e.especeId ? (especeNomMap.get(e.especeId) ?? e.especeId) : null,
       itpNom: e.itpId ? (itpNomMap.get(e.itpId) ?? e.itpId) : null,
     }))

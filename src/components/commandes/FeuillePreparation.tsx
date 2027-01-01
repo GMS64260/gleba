@@ -181,6 +181,9 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
                 )
               })}
               {siens.length > 0 && aCueillir > 0 && <p className="text-sm tabular-nums">Reste à cueillir : {q(aCueillir)}</p>}
+              {/* Plus mis de côté que la commande ne demande (réduite depuis, ou saisie en trop) : dit ici, avant qu'un
+                  autre départ ne se voie refuser ce lot. L'enregistrement le refuserait de toute façon. */}
+              {mis > p.reste + 1e-6 && <p role="alert" className="text-sm font-medium text-amber-800">{q(Math.round((mis - p.reste) * 1000) / 1000)} de trop : la commande ne demande plus que {q(p.reste)}. Réduisez ses caisses, puis enregistrez.</p>}
               {peutEcrire && p.especeId && aCueillir > 0 && (reste
                 ? <Button type="button" variant="outline" size="sm" className="print:hidden" onClick={() => ajouter(p)}>Prendre dans un lot</Button>
                 : siens.length === 0 && <p className="text-sm text-muted-foreground print:hidden">Aucun lot libre à cette date. Une fois cueilli et noté en récolte, le lot se choisit ici.</p>)}

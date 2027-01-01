@@ -16,7 +16,8 @@ vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('@/hooks/use-devise', () => ({ useDevise: () => 'XPF' }))
 vi.mock('@/hooks/use-exploitation', () => ({ useExploitation: () => ({ peutEcrire: true }) }))
 vi.mock('@/lib/apercu-document', () => ({ ouvrirApercu }))
-vi.mock('@/lib/global-dialog', () => ({ confirmDialog: async () => true }))
+const dialogue = vi.hoisted(() => ({ confirmer: vi.fn<(question: string) => Promise<boolean>>(async () => true) }))
+vi.mock('@/lib/global-dialog', () => ({ confirmDialog: dialogue.confirmer }))
 vi.mock('next/navigation', () => ({ usePathname: () => '/comptabilite/factures' }))
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { id: 'test-fictif' } }, status: 'authenticated' }) }))
 vi.mock('@/components/commercial/ChoisirStock', () => ({ ChoisirStock: () => null, prixHTDuStock: vi.fn() }))
@@ -105,13 +106,25 @@ beforeEach(() => {
     if (chemin === '/api/comptabilite/reglements' && init?.method === 'POST') {
       if (refus) return Response.json({ error: refus }, { status: 409 })
       const corps = JSON.parse(init.body as string)
-      factures = factures.map(f => ({ ...f, montantRegle: f.montantRegle + Number(corps.montant) }))
-      return Response.json({})
+      if (corps.type !== 'Facture' || !factures.some(f => f.id === corps.id)) {
+        return Response.json({ error: 'Cette facture fictive est absente.' }, { status: 404 })
+      }
+      const montant = Number(String(corps.montant).replace(',', '.'))
+      factures = factures.map(f => f.id === corps.id ? { ...f, montantRegle: f.montantRegle + montant } : f)
+      // Le POST confirme la transaction en 201, puis le dialogue relit le solde.
+      return Response.json({ data: { id: 'versement-' + corps.cleIdempotence, montant } }, { status: 201 })
     }
     if (chemin.startsWith('/api/comptabilite/reglements?')) {
-      const f = factures[0]
+      const filtre = new URLSearchParams(chemin.split('?')[1])
+      const id = Number(filtre.get('id'))
+      const type = filtre.get('type')
+      const vente = type === 'VenteProduit' ? ventes.find(v => v.id === id) : undefined
+      const f = vente
+        ? { numero: vente.description, totalTTC: vente.prixTotal, montantRegle: 0 }
+        : type === 'Facture' && factures.find(f => f.id === id)
+      if (!f) return Response.json({ error: 'Pièce fictive absente.' }, { status: 404 })
       return Response.json({
-        cible: { type: 'Facture', id: f.id }, devise: 'EUR', libelle: f.numero,
+        cible: { type, id }, devise: 'EUR', libelle: f.numero,
         montantTotal: f.totalTTC, montantPieceAvantAvoirs: f.totalTTC, montantRegle: f.montantRegle,
         resteAPayer: f.totalTTC - f.montantRegle, tropPercu: 0,
         detaille: true, historiquePaye: false, historiqueDeclarePaye: false, reglements: [],
@@ -355,6 +368,16 @@ describe('Factures : actualisation des créances après mutation', () => {
     expect((await montantDu('0')).getByText('Toutes les factures sont payées !')).toBeTruthy()
   })
 
+  // Contre-revue du 2026-12-31 : le PDF nommait l'avoir, l'écran disait encore « facture ».
+  it('annuler un avoir le nomme, dans la question comme dans l’avis', async () => {
+    factures = [{ ...facture(), id: 2, numero: 'TEST-AV-001', type: 'avoir', totalHT: -25, totalTTC: -25, factureOrigineId: 1 }]
+    dialogue.confirmer.mockClear()
+    await ouvrir()
+    fireEvent.click(onglet('Factures émises').getByTitle('Annuler l’avoir'))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: 'Avoir annulé' }))
+    expect(dialogue.confirmer).toHaveBeenCalledWith('Annuler définitivement l’avoir TEST-AV-001 ?')
+  })
+
   it('conserve la créance et l’erreur existante si l’annulation est refusée en HTTP', async () => {
     factures = [facture()]
     refus = 'Annulation fictive refusée'
@@ -385,6 +408,22 @@ describe('Factures : actualisation des créances après mutation', () => {
     }
     expect(screen.getByText('Toutes les factures sont payées !')).toBeTruthy()
     expect(lecturesEmises()).toBe(3)
+  })
+
+  it('affecte un règlement uniquement à la seconde facture du même client', async () => {
+    factures = [facture(), { ...facture(), id: 2, numero: 'TEST-F-002', totalHT: 12, totalTTC: 12 }]
+    await ouvrir()
+    const ligne = onglet('Factures émises').getByText('TEST-F-002').closest('tr')!
+    fireEvent.click(within(ligne).getByRole('button', { name: 'Règlements' }))
+    const dialogue = within(await screen.findByRole('dialog'))
+    const champ = await dialogue.findByLabelText<HTMLInputElement>('Montant reçu ou versé')
+    expect(champ.value).toBe('12')
+    fireEvent.change(champ, { target: { value: '5' } })
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer ce règlement' }))
+    await waitFor(() => expect(lecturesImpayees()).toBe(2))
+    expect(factures.map(f => f.montantRegle)).toEqual([0, 5])
+    expect(dialogue.getByLabelText<HTMLInputElement>('Montant reçu ou versé').value).toBe('7')
   })
 
   it('garde la fenêtre des règlements ouverte après un versement partiel depuis Impayées (D374)', async () => {
@@ -634,6 +673,7 @@ describe('Factures : listes des créances et des factures émises', () => {
     fireEvent.click(within(screen.getByText('Tommes fictives').closest('tr')!).getByRole('button', { name: 'Règlements' }))
     await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => String(url)))
       .toContain('/api/comptabilite/reglements?type=VenteProduit&id=7'))
+    expect((await screen.findByLabelText<HTMLInputElement>('Montant reçu ou versé')).value).toBe('240')
   })
 
   it('ne dit pas « aucune facture » quand la liste de l’année n’a pas pu être lue', async () => {

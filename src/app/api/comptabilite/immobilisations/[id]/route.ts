@@ -25,8 +25,11 @@ export async function DELETE(request: NextRequest, contexte: ContexteId) {
   if (error) return error
   const id = await lireId(contexte)
   if (!id) return INTROUVABLE('Bien')
+  // La version de la fiche affichée, si l'écran l'envoie : sans corps (ancien écran), rien n'est comparé.
+  const version = versionDemandee(lireVersionLue(await request.json().catch(() => null)))
+  if (version instanceof NextResponse) return version
   try {
-    await supprimerImmobilisation(session.user.id, id)
+    await supprimerImmobilisation(session.user.id, id, version)
     return NextResponse.json({ data: { id } })
   } catch (e) { return refus(e, 'DELETE /api/comptabilite/immobilisations/[id]') }
 }

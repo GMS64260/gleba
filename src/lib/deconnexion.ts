@@ -20,7 +20,16 @@ export async function seDeconnecter(options?: Parameters<typeof signOut>[0]) {
  * Faux : rester connecté.
  */
 export async function avantDeconnexionTournee(): Promise<boolean> {
-  const { restantes, cause } = await envoyerFileAvantDeconnexion()
+  const { restantes, cause, refus } = await envoyerFileAvantDeconnexion()
+  if (refus?.length) {
+    // Refusée, la tâche est déjà sortie de la file : la personne l'apprend avant de partir.
+    const seule = refus.length === 1
+    const motifs = [...new Set(refus.flatMap((r) => (r.message ? [r.message] : [])))].slice(0, 3)
+    await alertDialog(
+      `${seule ? 'Une tâche de tournée cochée sans réseau n’a pas été enregistrée' : `${refus.length} tâches de tournée cochées sans réseau n’ont pas été enregistrées`} : Gleba ${seule ? 'l’a refusée' : 'les a refusées'}${motifs.length ? ` (${motifs.join(' ; ')})` : ''}. Rien n’est noté pour ${seule ? 'elle' : 'elles'} : à votre retour, rouvrez la tournée et cochez-${seule ? 'la' : 'les'} de nouveau si le travail a bien été fait.`,
+      { title: seule ? 'Tâche de tournée non enregistrée' : 'Tâches de tournée non enregistrées' },
+    )
+  }
   if (restantes === 0) return true
   const une = restantes === 1
   const quoi = une ? 'Une tâche de tournée cochée sans réseau n’a pas encore été envoyée' : `${restantes} tâches de tournée cochées sans réseau n’ont pas encore été envoyées`

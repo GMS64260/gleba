@@ -44,7 +44,10 @@ interface Stats {
   totalPlants: number
   totalCultures: number
   totalACommander: number
+  /** Espèces à commander dont aucun plant n'est en stock. */
   especesSansStock: number
+  /** Espèces à commander dont le stock couvre une partie du besoin. */
+  especesACompleter?: number
   parSemaine: Record<number, number>
 }
 
@@ -133,6 +136,10 @@ const columns: ColumnDef<BesoinPlant>[] = [
   {
     id: "cultures",
     header: "Planches",
+    // Valeur texte : sans elle, la recherche ne lit pas la colonne. « Serre-B », affichée, rendait zéro
+    // résultat et l'export ne pouvait pas se limiter à une planche (fiche du 2026-12-31).
+    accessorFn: (b) => b.cultures.map((c) => c.plancheId || "sans planche").join(", "),
+    enableSorting: false,
     cell: ({ row }) => {
       const cultures = row.original.cultures
       return (
@@ -249,14 +256,18 @@ function PlantsContent() {
                 <p className="text-2xl font-bold">{stats.totalCultures}</p>
               </CardContent>
             </Card>
-            <Card className={stats.especesSansStock > 0 ? "border-red-200 bg-red-50" : ""}>
+            <Card className={stats.especesSansStock + (stats.especesACompleter ?? 0) > 0 ? "border-red-200 bg-red-50" : ""}>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm text-muted-foreground">À commander</CardTitle>
               </CardHeader>
               <CardContent>
                 <p className="text-2xl font-bold">{stats.totalACommander.toLocaleString()}</p>
                 {stats.especesSansStock > 0 && (
-                  <p className="text-sm text-red-600">{stats.especesSansStock} espèce(s) sans stock</p>
+                  <p className="text-sm text-red-600">{stats.especesSansStock} espèce{stats.especesSansStock > 1 ? "s" : ""} sans stock</p>
+                )}
+                {/* 90 plants en stock pour 145 à produire : « sans stock » était faux (fiche du 2026-12-31). */}
+                {(stats.especesACompleter ?? 0) > 0 && (
+                  <p className="text-sm text-red-600">{stats.especesACompleter} espèce{stats.especesACompleter! > 1 ? "s" : ""} en stock insuffisant</p>
                 )}
               </CardContent>
             </Card>

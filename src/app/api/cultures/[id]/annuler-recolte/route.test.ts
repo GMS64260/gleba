@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
+  commandeQuiAttend: vi.fn(async (): Promise<{ clientNom: string } | null> => null),
   requireAuthApi: vi.fn(),
   cultureFindFirst: vi.fn(),
   cultureUpdate: vi.fn(),
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/exploitation/garde-session', () => ({ refusSiLectureSeule: () => null }))
 vi.mock('@/lib/commercial/verrou-lot', () => ({ verrouillerRecolteLibre: mocks.verrou }))
+vi.mock('@/lib/commandes/lot-reserve', async (original) => ({ ...(await original<typeof import('@/lib/commandes/lot-reserve')>()), commandeQuiAttend: mocks.commandeQuiAttend }))
 vi.mock('@/lib/auto-compta', () => ({ deleteAutoEntry: mocks.deleteAutoEntry }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: mocks.invalidateKpi }))
 vi.mock('@/lib/prisma', () => ({
@@ -103,6 +105,19 @@ describe('POST /api/cultures/[id]/annuler-recolte', () => {
     const res = await annuler()
     expect(res.status).toBe(200)
     expect(mocks.recolteDelete).toHaveBeenCalledTimes(2)
+  })
+
+  // Fiche du 2026-12-31 : l'annulation depuis Tâches supprimait le lot réservé et laissait la commande « Prête ».
+  it('une pesée mise de côté pour une commande refuse toute l’annulation, et dit où la retirer', async () => {
+    mocks.recolteFindMany.mockResolvedValue([{ id: 1, statut: 'en_stock' }, { id: 2, statut: 'en_stock' }])
+    mocks.verrou.mockImplementation(async (_tx: unknown, _userId: string, id: number) => ({ id, statut: 'en_stock' }))
+    mocks.commandeQuiAttend.mockResolvedValueOnce({ clientNom: 'Client fictif' })
+    const res = await annuler()
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('Une pesée de cette récolte est mise de côté pour la commande de Client fictif. Retirez-la d’abord de la feuille « Préparer les livraisons ».')
+    expect(mocks.commandeQuiAttend).toHaveBeenCalledWith(expect.anything(), expect.any(String), [1, 2])
+    expect(mocks.recolteDelete).not.toHaveBeenCalled()
+    expect(mocks.cultureUpdate).not.toHaveBeenCalled()
   })
 
   it('un lot suivi par un bon de livraison refuse toute l’annulation (409 du verrou commercial)', async () => {

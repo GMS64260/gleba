@@ -68,6 +68,8 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 
 interface CultureIrriguer {
   id: number
+  /** Portée opaque sous laquelle la clé d'un arrosage envoyé est gardée jusqu'à sa réponse. */
+  porteeArrosage?: string
   especeId: string
   varieteId: string | null
   plancheId: string | null
@@ -280,7 +282,7 @@ function CulturesIrriguerContent() {
   ) => {
     setArrosageEnCours(true)
     try {
-      const resultat = await noterArrosage([culture.id], notes, litres, "irriguer")
+      const resultat = await noterArrosage([culture.id], notes, litres, "irriguer", culture.porteeArrosage)
       if (!resultat.ok) {
         // Plus en place : le refus dit que la liste a changé, elle se relit (FB-BM5XD9).
         if (resultat.perimee) { setArrosageANoter(null); void relire.current(true) }
@@ -296,7 +298,8 @@ function CulturesIrriguerContent() {
         detail: detailArrosageNote(culture.planche?.nom || culture.espece?.nom || culture.especeId, litres),
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
-          if (!annule.ok) throw new Error(annule.erreur)
+          // Refusée (arrosage corrigé ailleurs depuis) : la liste se relit aussi, elle montre ce qu'il porte.
+          if (!annule.ok) { void relire.current(true); throw new Error(annule.erreur) }
           await relire.current(true)
         },
       })
@@ -345,7 +348,8 @@ function CulturesIrriguerContent() {
         detail: `${ilot} · arrosage complet de ${nbPlanches} planche${nbPlanches > 1 ? "s" : ""}, consigné dans les interventions.`,
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
-          if (!annule.ok) throw new Error(annule.erreur)
+          // Refusée (arrosage corrigé ailleurs depuis) : la liste se relit aussi, elle montre ce qu'il porte.
+          if (!annule.ok) { void relire.current(true); throw new Error(annule.erreur) }
           await relire.current(true)
         },
       })
@@ -871,16 +875,19 @@ function CulturesIrriguerContent() {
                                 </Link>
                               )}
 
-                              {culture.urgence !== 'aucune' && (
+                              {/* Même si le conseil indique « Tout OK », on peut
+                                  consigner une quantité réellement versée. */}
+                              {peutEcrire && (
                                 <Button
                                   size="sm"
                                   variant="ghost"
                                   onClick={() => setArrosageANoter(culture)}
-                                  className="h-8 w-8 p-0 text-cyan-600 hover:text-cyan-700 hover:bg-cyan-50"
+                                  className="h-11 gap-1 px-2 text-cyan-800 hover:text-cyan-900 hover:bg-cyan-50 sm:h-9"
                                   title={libelleNoter}
                                   aria-label={libelleNoter}
                                 >
                                   <Droplet className="h-4 w-4" />
+                                  Noter l&apos;arrosage
                                 </Button>
                               )}
                             </div>

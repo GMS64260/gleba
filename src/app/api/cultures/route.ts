@@ -4,6 +4,7 @@
  * POST /api/cultures - Créer une culture
  */
 
+import { createHash } from 'node:crypto'
 import { contientLitteral } from '@/lib/recherche/like'
 import { idsSansAccent } from '@/lib/recherche/sans-accent.server'
 import { normalizeReferentielKey } from '@/lib/normalize'
@@ -14,6 +15,7 @@ import { createCultureSchema, normaliserDatesCreationCulture, validateCultureDat
 import { dateJourSeul } from '@/lib/jour-civil'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { getActeurId } from '@/lib/exploitation/garde-session'
 import { avertissementsChevauchementPlanche, evaluerOccupationPlanche } from '@/lib/planche-validation'
 import { selectCulturesOccupation, vivaceACreer } from '@/lib/planches/occupation'
 import { ensurePlaceholderVariete } from '@/lib/varietes'
@@ -187,6 +189,12 @@ export async function GET(request: NextRequest) {
       const effectif = rendementEffectif(culture.espece, surcharges.get(culture.especeId))
       return {
       ...culture,
+      // Identifiant local stable pour reprendre une pesée, y compris si deux
+      // personnes utilisent la même tablette sur la même exploitation.
+      ...(triRecolte && {
+        porteePesee: createHash('sha256')
+          .update(JSON.stringify([getActeurId(session), session!.user.id, culture.id])).digest('hex'),
+      }),
       // Récoltes saisies, pas lignes : une sortie partielle scinde un lot.
       _count: { recoltes: compterLignees(culture.recoltes) },
       espece: culture.espece

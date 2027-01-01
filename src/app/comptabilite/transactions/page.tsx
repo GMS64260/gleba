@@ -55,6 +55,7 @@ import { getAvailableYears } from "@/components/year-selector"
 import { libellesTotauxParDevise, type SousTotalDevise } from "@/lib/comptabilite/totaux-devise"
 import type { Devise } from "@/lib/territoires"
 import { lignesDe } from "@/hooks/use-listes-de-choix"
+import { avecEtatVu, CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 
 // DEV1 #3 — Modes de règlement (lus par compteTresorerie pour générer
 // la contrepartie 512 banque / 530 caisse / 411 client / 401 fournisseur).
@@ -144,6 +145,8 @@ interface Transaction {
    * réservation) et porter malgré tout le nom de source `VenteManuelle`.
    */
   corrigeable?: boolean
+  /** Empreinte d'une écriture manuelle servie par la liste, rendue telle quelle à sa suppression. */
+  vu?: string
   /** Écriture générée qu'aucune ligne de l'exercice ne représente (source supprimée ou datée d'un autre exercice). */
   sourceAbsente?: boolean
   /**
@@ -595,10 +598,17 @@ function TransactionsPageInner() {
 
   const confirmDelete = async () => {
     if (!deleting) return
-    const res = await fetch(`${endpointFor(deleting)}?id=${deleting.sourceId}`, { method: "DELETE" })
+    // L'empreinte servie avec la ligne part avec la suppression : la réponse vaut pour l'écriture affichée.
+    const adresse = `${endpointFor(deleting)}?id=${deleting.sourceId}`
+    const res = await fetch(deleting.vu ? avecEtatVu(adresse, deleting.vu) : adresse, { method: "DELETE" })
     if (!res.ok) {
       const data = await res.json().catch(() => ({}))
       toast({ variant: "destructive", title: "Suppression refusée", description: data.error || "Erreur" })
+      // Corrigée ailleurs depuis : la question se referme sur l'ancienne écriture et la liste se relit.
+      if (data.code === CODE_FICHE_CHANGEE) {
+        setDeleting(null)
+        fetchData()
+      }
       return
     }
     toast({ title: "Écriture supprimée", description: formatTransaction(deleting.montant, deleting) })

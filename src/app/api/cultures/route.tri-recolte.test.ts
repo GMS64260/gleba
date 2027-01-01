@@ -53,6 +53,21 @@ beforeEach(() => {
 })
 
 describe("GET /api/cultures?tri=recolte", () => {
+  it("isole la reprise de pesée par personne, exploitation et culture", async () => {
+    async function lire(acteurId: string | undefined, id: string) {
+      mocks.requireAuthApi.mockResolvedValueOnce({ error: null, session: { user: { id, acteurId } } })
+      const res = await GET(new NextRequest("http://localhost/api/cultures?tri=recolte&pageSize=2"))
+      return (await res.json()).data.map((c: { porteePesee: string }) => c.porteePesee)
+    }
+    const [premiere, autre] = await lire("personne-1", "ferme-1")
+    expect(premiere).toMatch(/^[a-f0-9]{64}$/)
+    expect(autre).not.toBe(premiere)
+    expect((await lire("personne-1", "ferme-1"))[0]).toBe(premiere)
+    expect((await lire("personne-2", "ferme-1"))[0]).not.toBe(premiere)
+    expect((await lire("personne-1", "ferme-2"))[0]).not.toBe(premiere)
+    expect(await lire(undefined, "ferme-1")).toEqual(await lire("ferme-1", "ferme-1"))
+  })
+
   it("rend toutes les cultures prêtes en première page, avant les autres", async () => {
     const res = await GET(
       new NextRequest("http://localhost/api/cultures?enCours=1&tri=recolte&jour=2026-11-19&page=1&pageSize=50"),

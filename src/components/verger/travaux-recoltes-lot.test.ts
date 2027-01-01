@@ -29,6 +29,8 @@ beforeAll(() => {
   Element.prototype.scrollIntoView ??= () => {}
 })
 beforeEach(() => {
+  // Les échéances passées et à J+30 doivent appartenir au même exercice que la liste.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 9, 15, 12) })
   envois.length = 0
   operations = [operationLot]
   window.localStorage.clear()
@@ -39,13 +41,13 @@ beforeEach(() => {
     if (init?.method) { envois.push({ url, methode: init.method, corps: JSON.parse(String(init.body)) }); return Response.json({ id: 99 }, { status: 201 }) }
     if (url === "/api/arbres/lots") return Response.json([lot])
     if (url === "/api/arbres") return Response.json([arbre])
-    if (url.startsWith("/api/arbres/operations")) return Response.json(operations)
+    if (url === "/api/arbres/operations?annee=2026") return Response.json(operations)
     if (url === "/api/arbres/recoltes") return Response.json([recolteLot])
     if (url === "/api/carte") return Response.json([{ id: "p-nord", nom: "Verger nord" }, { id: "p-sud", nom: "Verger sud" }])
     return Response.json({ data: [] })
   }))
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 const saisir = (champ: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(champ), { target: { value } })
 const envoyer = () => fireEvent.submit(document.querySelector("[role=dialog] form")!)

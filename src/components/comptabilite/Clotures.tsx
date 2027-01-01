@@ -23,7 +23,7 @@ import { Champ, Chiffre, envoyerSaisie, montantEn, Refus, useEnvoi } from "./pat
 
 const API = "/api/comptabilite/clotures"
 interface Liste { clotures: ResumeCloture[]; aClore: number[]; proprietaire: boolean; gestion: boolean }
-interface Bilan { annee: number; controles: Controle[]; resultat: number; totalBilan: number }
+interface Bilan { annee: number; controles: Controle[]; resultat: number; totalBilan: number; /** Ce que cette préparation montre, rendu tel quel avec la confirmation. */ empreinte?: string }
 
 export const jourDe = (instant: string) => jourAffiche(jourLocalISO(new Date(instant)))
 export const signature = (c: Pick<ResumeCloture, "closLe" | "auteur">) => `Clos le ${jourDe(c.closLe)}${c.auteur ? ` par ${c.auteur}` : ""}`
@@ -98,12 +98,12 @@ function Preparation({ annee, premiere, peutEcrire, devise, onClos }: { annee: n
       {donnees.controles.length ? <Controles controles={donnees.controles} /> : <p className="text-sm">Rien à signaler sur cette année.</p>}
       {premiere && <p className="max-w-prose text-sm text-muted-foreground">Première clôture : elle fige aussi tout ce qui précède {annee}. Les soldes d’avant Gleba n’y figurent pas ; votre comptable les ajoute à l’ouverture.</p>}
       {peutEcrire && <Button disabled={bloque} onClick={() => setOuvrir(true)}>Clore {annee}</Button>}
-      <Dialog open={ouvrir} onOpenChange={setOuvrir}>{ouvrir && <Confirmation annee={annee} controles={donnees.controles} onRelire={() => { setOuvrir(false); void recharger() }} onClos={() => { setOuvrir(false); onClos() }} />}</Dialog>
+      <Dialog open={ouvrir} onOpenChange={setOuvrir}>{ouvrir && <Confirmation annee={annee} controles={donnees.controles} empreinte={donnees.empreinte} onRelire={() => { setOuvrir(false); void recharger() }} onClos={() => { setOuvrir(false); onClos() }} />}</Dialog>
     </div>
   )
 }
 
-function Confirmation({ annee, controles, onRelire, onClos }: { annee: number; controles: Controle[]; onRelire: () => void; onClos: () => void }) {
+function Confirmation({ annee, controles, empreinte, onRelire, onClos }: { annee: number; controles: Controle[]; empreinte?: string; onRelire: () => void; onClos: () => void }) {
   const { toast } = useToast()
   const { erreur, setErreur, envoi, envoyer } = useEnvoi()
   const [vu, setVu] = React.useState(false)
@@ -112,7 +112,15 @@ function Confirmation({ annee, controles, onRelire, onClos }: { annee: number; c
   const clore = () => {
     if (aVoir.length && !vu) return setErreur("Cochez la case : ces points restent dans les comptes tels quels.")
     void envoyer(async () => {
-      await envoyerSaisie(API, "POST", { annee, vus: aVoir.map((c) => c.cle), note: note.trim() || null })
+      try {
+        await envoyerSaisie(API, "POST", { annee, vus: aVoir.map((c) => c.cle), note: note.trim() || null, ...(empreinte ? { empreinte } : {}) })
+      } catch (e) {
+        if ((e as { code?: string } | null)?.code !== "CLOTURE_CHANGEE") throw e
+        // Une écriture saisie entre-temps a changé le résultat ou un point à vérifier : la fenêtre se
+        // referme sur l'ancienne préparation, la nouvelle se lit avant de confirmer de nouveau.
+        toast({ variant: "destructive", title: "Clôture non faite", description: e instanceof Error ? e.message : undefined })
+        return onRelire()
+      }
       toast({ title: `Exercice ${annee} clos` })
       onClos()
     })

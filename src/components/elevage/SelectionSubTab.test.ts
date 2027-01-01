@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from "react"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SelectionSubTab } from "./SelectionSubTab"
 
@@ -88,8 +88,7 @@ describe("Sélection : un animal sorti de la liste n'est plus choisi", () => {
     fireEvent.click(screen.getByRole("button", { name: "Vérifier la compatibilité" }))
     await waitFor(() => expect(repondreCoi).not.toBeNull())
     choisir("Choisir la femelle…", "3")
-    repondreCoi!(Response.json({ consanguinite: false, ancetres: [] }))
-    await new Promise((r) => setTimeout(r, 20))
+    await act(async () => { repondreCoi!(Response.json({ consanguinite: false, ancetres: [] })) })
     expect(screen.queryByText(/Aucun ancêtre commun/)).toBeNull()
   })
 })

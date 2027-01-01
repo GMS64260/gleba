@@ -4,7 +4,9 @@
  * POST /api/consommations - Créer une sortie
  */
 
+import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
+import { getActeurId } from '@/lib/exploitation/garde-session'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -82,6 +84,9 @@ export async function GET(request: NextRequest) {
 
     // Les anciennes lignes sans unité sont des kg, même si le stock a changé.
     return NextResponse.json({
+      // Portée opaque (personne, ferme) sous laquelle l'écran garde la clé d'une sortie envoyée, le
+      // temps d'en recevoir la réponse : ni identifiant ni quantité ne restent dans le navigateur.
+      porteeSortie: createHash('sha256').update(JSON.stringify(['sortie', getActeurId(session), session!.user.id])).digest('hex'),
       consommations: consommations.map((c) => ({
         ...c,
         unite: uniteConsommation(c),
@@ -101,7 +106,15 @@ export async function GET(request: NextRequest) {
 // POST /api/consommations
 // Une sortie prend les lots libres de l'espèce, du plus ancien au plus récent
 // (`enregistrerSortieConsommation`, même règle que l'assistant et le MCP).
-export const POST = creationRejouable(creer)
+// La sortie gardée sous sa clé peut avoir été annulée depuis (ici ou sur un autre poste, pendant que sa
+// réponse se perdait) : ressaisie, elle était annoncée « déjà enregistrée » alors que rien n'existait
+// plus, et le stock restait surévalué (contre-revue du 2026-12-31). Elle est alors créée de nouveau.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.consommation.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()

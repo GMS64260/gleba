@@ -87,6 +87,36 @@ async function dessiner(f: FacturePourExport): Promise<Evenement[]> {
 const textes = (ev: Evenement[]) => ev.flatMap((e) => ("texte" in e ? [e.texte] : []))
 const pagesAjoutees = (ev: Evenement[]) => ev.filter((e) => "page" in e).length
 
+describe("PDF remis au client après un retour de marchandise", () => {
+  it("affiche le total de l’avoir sans demander au client de le payer", async () => {
+    const ev = await dessiner(facture({
+      type: "avoir", numero: "AV-2026-0012", factureOrigineId: 11,
+      objet: "Avoir sur facture F-2026-0011", dateEcheance: null,
+    }))
+    const texte = textes(ev).join("\n")
+    expect(texte).toMatch(/Total avoir TTC\n165,50 €/)
+    expect(texte).toContain("Émis le ")
+    expect(texte).toContain("BÉNÉFICIAIRE")
+    expect(texte).not.toMatch(/à payer|Règlement par virement|IBAN |FACTURÉ À/i)
+    expect(pagesAjoutees(ev)).toBe(0)
+  })
+
+  it("l’annulation d’un avoir ne présente pas la facture comme annulée", async () => {
+    const texte = textes(await dessiner(facture({ type: "avoir", statut: "annulee" }))).join("\n")
+    expect(texte).toContain("AVOIR ANNULÉ")
+    expect(texte).not.toContain("FACTURE ANNULÉE")
+  })
+
+  it("garde le total à payer et les instructions de virement de la facture d’origine", async () => {
+    const texte = textes(await dessiner(facture())).join("\n")
+    expect(texte).toMatch(/Net à payer TTC\n165,50 €/)
+    expect(texte).toContain("Émise le ")
+    expect(texte).toContain("FACTURÉ À")
+    expect(texte).toContain("Règlement par virement")
+    expect(texte).toContain("IBAN ")
+  })
+})
+
 describe("PDF de facture : conditions et notes saisies", () => {
   it("imprime le texte de « Notes / Conditions » avec ses retours à la ligne, sur une seule page", async () => {
     const notes = "Paiement à 30 jours par virement.\nRéférence à rappeler : F-2026-0050."

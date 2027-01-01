@@ -23,6 +23,10 @@ const nextConfig = {
     ignoreBuildErrors: process.env.GLEBA_TYPECHECK_PREALABLE === '1',
   },
 
+  // Sur téléphone, le bouton flottant de Next recouvre la première entrée
+  // du menu pendant les parcours locaux et leur recette par USB.
+  ...(process.env.GLEBA_PARCOURS_ID ? { devIndicators: false } : {}),
+
   // Bancs en worktree : autoriser explicitement les dépendances liées hors
   // du répertoire du projet. Sans cette variable, garder la racine Next usuelle.
   ...(process.env.GLEBA_TURBOPACK_ROOT ? { turbopack: { root: process.env.GLEBA_TURBOPACK_ROOT } } : {}),

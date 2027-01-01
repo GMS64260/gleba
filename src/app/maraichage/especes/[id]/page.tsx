@@ -664,18 +664,31 @@ export default function EditEspecePage() {
   const peutModifierEspece = peutEcrire && (estAdmin || especeAMoi)
   const peutModifierCatalogue = (v: Variete) => estAdmin || (!!v.userId && v.userId === currentUserId)
 
+  /**
+   * Les quantités de stock que la personne a changées dans le formulaire : seules celles-là partent.
+   * Renvoyées intactes avec une simple correction de texte, elles écrasaient un comptage plus récent
+   * fait au téléphone et redataient l'inventaire, dont l'alerte de stock ancien disparaissait sans
+   * recomptage (fiches du 2026-12-31).
+   */
+  const stockModifie = (): { stockGraines?: number | null; stockNbGraines?: number | null; stockPlants?: number | null } => {
+    const saisi = {
+      stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+      stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
+      stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
+    }
+    const ouvert = { stockGraines: editingVariete?.userStockGraines ?? null, stockNbGraines: editingVariete?.userStockNbGraines ?? null, stockPlants: editingVariete?.userStockPlants ?? null }
+    return Object.fromEntries((Object.keys(saisi) as (keyof typeof saisi)[]).filter((champ) => saisi[champ] !== ouvert[champ]).map((champ) => [champ, saisi[champ]]))
+  }
+
   const enregistrerStockVariete = async (varieteId: string) => {
-    // Un seul appel pour les deux quantités (écriture atomique côté serveur).
+    const stock = stockModifie()
+    // Rien de changé : aucun envoi, le comptage en base et sa date restent ce qu'ils sont.
+    if (Object.keys(stock).length === 0) return
+    // Un seul appel pour les quantités changées (écriture atomique côté serveur).
     const res = await fetch("/api/stocks", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "variete",
-        id: varieteId,
-        stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
-        stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
-        stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
-      }),
+      body: JSON.stringify({ type: "variete", id: varieteId, ...stock }),
     })
     if (!res.ok) {
       const err = await res.json().catch(() => ({}))
@@ -713,9 +726,8 @@ export default function EditEspecePage() {
             nbGrainesG: varieteForm.nbGrainesG ? parseFloat(varieteForm.nbGrainesG) : null,
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
             unitePrixGraine: varieteForm.unitePrixGraine || null,
-            stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
-            stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
-            stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
+            // Le stock ne part que s'il a été changé ici : il se compte aussi ailleurs, et sa version n'est pas celle de la variété.
+            ...stockModifie(),
             description: varieteForm.description || null,
             // Version de la variété ouverte : le serveur refuse si elle a été modifiée ailleurs.
             ...(typeof editingVariete.version === "number" ? { versionLue: editingVariete.version } : {}),

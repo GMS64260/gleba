@@ -439,7 +439,7 @@ function TachesContent() {
   const marquerIrrigation = async (arrosage: ArrosageDuJour, litres: number | null, notes: string | null) => {
     if (dejaAboutie() || !commencerEcriture()) return
     try {
-      const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "taches")
+      const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "taches", arrosage.porteeArrosage)
       if (!resultat.ok) {
         // Plus en place : le refus dit que la liste a changé, elle se relit (FB-BM5XD9).
         if (resultat.perimee) { setPendingAction(null); fetchData({ silencieux: true }) }
@@ -465,7 +465,8 @@ function TachesContent() {
         detail: detailArrosageNote(arrosage.plancheNom ?? arrosage.especes, litres),
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)
-          if (!annule.ok) throw new Error(annule.erreur)
+          // Refusée (arrosage corrigé ailleurs depuis) : la liste se relit aussi, elle montre ce qu'il porte.
+          if (!annule.ok) { fetchData({ silencieux: true }); throw new Error(annule.erreur) }
           fetchData({ silencieux: true })
         },
       })

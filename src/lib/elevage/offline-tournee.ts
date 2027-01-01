@@ -210,7 +210,8 @@ const lireRefus = async (res: Response): Promise<{ error?: unknown; code?: unkno
 
 /**
  * Envoie la file, une synchronisation à la fois. Seules les opérations closes
- * (succès, 409 : déjà enregistrée, ou refus définitif) sont retirées, et
+ * (succès, 409 d'une occurrence déjà enregistrée, ou refus définitif, dont le
+ * 409 d'une échéance reportée, qui n'est PAS un succès) sont retirées, et
  * seulement si la portée n'a pas changé entre-temps ; celles ajoutées pendant
  * l'envoi restent.
  */
@@ -233,10 +234,14 @@ function synchroniserSous(lirePortee: () => PorteeTournee | null): Promise<Bilan
       try {
         // Un envoi coupé par le délai reste en file ; rejoué, le serveur ne l'enregistre qu'une fois.
         const res = await fetch('/api/elevage/tournee', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op), signal: delai(10_000) })
-        if (res.ok || res.status === 409) { acquittees.add(op.clientOperationId); continue }
+        if (res.ok) { acquittees.add(op.clientOperationId); continue }
         const corps = await lireRefus(res)
+        // Un report ne vaut pas acquittement. Si la réponse est coupée
+        // avant le motif du conflit, garder l'opération pour la relire.
+        if (res.status === 409 && corps?.code === 'STALE_OCCURRENCE') { acquittees.add(op.clientOperationId); continue }
+        const report = res.status === 409 && corps?.code === 'ECHEANCE_DEPLACEE'
         const message = typeof corps?.error === 'string' ? corps.error : null
-        if (REFUS_DEFINITIFS.has(res.status) || corps?.code === REFUS_DE_ROLE) {
+        if (report || REFUS_DEFINITIFS.has(res.status) || corps?.code === REFUS_DE_ROLE) {
           rejetees.set(op.clientOperationId, { clientOperationId: op.clientOperationId, message })
         } else attente = { statut: res.status, message }
       } catch { /* hors connexion : l'opération reste en file */ }
@@ -258,7 +263,15 @@ function synchroniserSous(lirePortee: () => PorteeTournee | null): Promise<Bilan
  * en file et raison. `reseau` : le serveur est injoignable (la déconnexion ne
  * peut pas aboutir non plus) ; `refus` : le serveur a répondu sans les accepter.
  */
-export type FileAvantDeconnexion = { restantes: number; cause: 'reseau' | 'refus' | null }
+export type FileAvantDeconnexion = {
+  restantes: number; cause: 'reseau' | 'refus' | null
+  /**
+   * Tâches que le serveur a refusées pour de bon pendant cet envoi (échéance
+   * reportée ailleurs, tâche supprimée) : déjà sorties de la file, elles
+   * partaient sans un mot quand la déconnexion suivait (contre-revue du 2026-12-31).
+   */
+  refus?: RefusTournee[]
+}
 
 /**
  * Avant une déconnexion voulue : envoie ce qui peut l'être et rend ce qui reste.
@@ -286,12 +299,12 @@ export async function envoyerFileAvantDeconnexion(): Promise<FileAvantDeconnexio
     if (!res.ok) return { restantes: nombre, cause: 'refus' }
     const { portee } = await res.json() as { portee?: PorteeTournee }
     if (!portee || !memePortee(etat.portee, portee)) return rien
-    const restantes = await Promise.race([
-      synchroniserSous(() => portee).then((r) => r.restantes),
+    const bilan = await Promise.race([
+      synchroniserSous(() => portee),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 12_000)),
     ])
-    if (restantes === null) return { restantes: nombre, cause: 'reseau' }
-    return { restantes, cause: restantes > 0 ? 'refus' : null }
+    if (bilan === null) return { restantes: nombre, cause: 'reseau' }
+    return { restantes: bilan.restantes, cause: bilan.restantes > 0 ? 'refus' : null, ...(bilan.refus?.length ? { refus: bilan.refus } : {}) }
   } catch { return { restantes: nombre, cause: nombre > 0 ? 'reseau' : null } }
 }
 

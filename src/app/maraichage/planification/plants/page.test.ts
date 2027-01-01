@@ -45,3 +45,39 @@ describe('Plants nécessaires : une culture sans planche ni quantité', () => {
     expect(texte).not.toContain('À préciser')
   })
 })
+
+// Fiches du 2026-12-31 : « serre-b », affichée, rendait zéro résultat ; la carte disait « sans stock » avec 90 plants.
+describe('Plants nécessaires : recherche par planche et récapitulatif', () => {
+  const tomates = [
+    besoin('Tomate', { varieteId: 'v1', varieteNom: 'Cœur fictif', semainePlantation: 11, nbPlants: 50, stockActuel: 55, aCommander: 0, cultures: [{ plancheId: 'serre-a', surface: 10, nbPlants: 50 }] }),
+    besoin('Tomate', { varieteId: 'v1', varieteNom: 'Cœur fictif', semainePlantation: 14, nbPlants: 50, stockActuel: 15, aCommander: 40, cultures: [{ plancheId: 'serre-b', surface: 10, nbPlants: 50 }] }),
+  ]
+
+  it('le nom d’une planche affichée retrouve sa ligne, et l’export ne garde qu’elle', async () => {
+    afficher(tomates)
+    fireEvent.change(screen.getByPlaceholderText(/Rechercher/), { target: { value: 'serre-b' } })
+    await vi.waitFor(() => expect(screen.queryByText(/serre-a/)).toBeNull())
+    expect(screen.getByText(/serre-b/)).toBeTruthy()
+    expect(screen.queryByText(/Aucune ligne ne correspond/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+    const lignes = m.csv.mock.calls[0][1] as unknown[][]
+    expect(lignes).toHaveLength(2)
+    expect(lignes[1]).toEqual(['Tomate', 'Cœur fictif', '14', 50, 15, 40, 'serre-b'])
+  })
+
+  it('une espèce en partie couverte est dite « en stock insuffisant », pas « sans stock »', () => {
+    m.resultat = { data: tomates, stats: { nbEspeces: 1, totalPlants: 100, totalCultures: 2, totalACommander: 40, especesSansStock: 0, especesACompleter: 1, parSemaine: {} } }
+    render(createElement(PlantsPage))
+    const texte = document.body.textContent ?? ''
+    expect(texte).toContain('1 espèce en stock insuffisant')
+    expect(texte).not.toContain('sans stock')
+  })
+
+  it('sans aucun plant, l’espèce reste « sans stock »', () => {
+    m.resultat = { data: [besoin('Chou', { nbPlants: 10, aCommander: 11, cultures: [{ plancheId: 'B1', surface: 2, nbPlants: 10 }] })], stats: { nbEspeces: 1, totalPlants: 10, totalCultures: 1, totalACommander: 11, especesSansStock: 2, parSemaine: {} } }
+    render(createElement(PlantsPage))
+    expect(document.body.textContent).toContain('2 espèces sans stock')
+  })
+})
+

@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/table"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
+import { ENTETE_CLE_CREATION, ENTETE_CREATION_EN_COURS, ENTETE_DEJA_CREE } from "@/lib/creation-cliente"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { ConsommationsTab } from "@/components/stocks/ConsommationsTab"
@@ -117,8 +118,12 @@ interface Comptage {
   /** Valeur enregistrée au moment de la saisie : celle à laquelle on peut revenir. */
   confirmee: number | null
 }
-/** `relue` : la liste a été relue depuis l'échec ; `confirmee` est alors la valeur en base, pas celle d'avant l'envoi. */
-type Attente = Comptage & { valeur: number | null; etat: "envoi" | "echec"; numero: number; relue?: boolean }
+/**
+ * `relue` : la liste a été relue depuis l'échec ; `confirmee` est alors la valeur en base, pas celle d'avant l'envoi.
+ * `cleEnvoi` : tirée une fois par comptage de récolte et gardée au réessai, elle fait reconnaître au serveur un
+ * comptage déjà reçu. `dateAvant` : date du comptage en base quand celui-ci est parti.
+ */
+type Attente = Comptage & { valeur: number | null; etat: "envoi" | "echec"; numero: number; relue?: boolean; cleEnvoi?: string; dateAvant?: string | null }
 
 const cleDe = (c: Pick<Comptage, "type" | "id">) => `${c.type}:${c.id}`
 const valeurEcrite = (c: Comptage, valeur: number | null) =>
@@ -139,6 +144,10 @@ function valeurLue(data: StockData, c: Pick<Comptage, "type" | "id">): number | 
   }
 }
 
+/** Date du comptage d'une récolte dans une lecture ; `undefined` pour une autre case ou une ligne absente. */
+const dateComptageLue = (data: StockData | null, c: Pick<Comptage, "type" | "id">): string | null | undefined =>
+  c.type === "recolte" ? data?.recoltes.find((e) => e.id === c.id)?.dateInventaire : undefined
+
 /**
  * Saisies restées sans réponse, après une relecture. Celle qu'on retrouve en base
  * était enregistrée : annoncée « pas enregistrée », elle proposait de « revenir »
@@ -150,7 +159,11 @@ function apresRelecture(attentes: Record<string, Attente>, data: StockData): Rec
     const lue = valeurLue(data, a)
     if (lue === undefined) return [[cle, { ...a, relue: true }]]
     if (lue === a.valeur && a.valeur !== a.confirmee) return []
-    return [[cle, { ...a, confirmee: lue, relue: true }]]
+    // Un comptage de récolte égal au stock d'avant ne se voit pas à la valeur : c'est sa date qui
+    // dit qu'il est arrivé. Annoncé « pas enregistré », il invitait à le renvoyer (fiche du 2026-12-31).
+    const date = dateComptageLue(data, a)
+    if (lue === a.valeur && a.valeur !== null && a.dateAvant !== undefined && date !== undefined && date !== null && date !== a.dateAvant) return []
+    return [[cle, { ...a, confirmee: lue, relue: true, ...(date !== undefined ? { dateAvant: date } : {}) }]]
   }))
 }
 
@@ -484,25 +497,36 @@ function StocksPageContent() {
       return Object.fromEntries(Object.entries(avant).filter(([autre]) => autre !== cle))
     })
 
-  /** Une case à la fois : deux comptages de suite partent dans l'ordre de la saisie. */
-  const enregistrer = (c: Comptage, valeur: number | null) => {
+  /**
+   * Une case à la fois : deux comptages de suite partent dans l'ordre de la saisie.
+   * `cleEnvoi` : celle du comptage que l'on renvoie (« Réessayer ») ; une saisie nouvelle en tire une autre.
+   */
+  const enregistrer = (c: Comptage, valeur: number | null, cleEnvoi?: string) => {
     const cle = cleDe(c)
     const numero = ++dernierEnvoi.current
-    setAttentes((avant) => ({ ...avant, [cle]: { ...c, valeur, etat: "envoi", numero } }))
-    const suite = (envois.current.get(cle) ?? Promise.resolve()).then(() => envoyer(c, valeur, numero))
+    const envoi = c.type === "recolte" ? cleEnvoi ?? crypto.randomUUID() : undefined
+    setAttentes((avant) => ({ ...avant, [cle]: { ...c, valeur, etat: "envoi", numero, cleEnvoi: envoi, dateAvant: dateComptageLue(data, c) } }))
+    const suite = (envois.current.get(cle) ?? Promise.resolve()).then(() => envoyer(c, valeur, numero, envoi))
     envois.current.set(cle, suite)
     return suite
   }
 
-  const envoyer = async (c: Comptage, valeur: number | null, numero: number) => {
+  const envoyer = async (c: Comptage, valeur: number | null, numero: number, cleEnvoi?: string) => {
     const cle = cleDe(c)
     try {
       const response = await fetch("/api/stocks", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(cleEnvoi ? { [ENTETE_CLE_CREATION]: cleEnvoi } : {}) },
         body: JSON.stringify({ type: c.type, id: c.id, stock: valeur }),
       })
       const corps = await response.json().catch(() => null)
+      if (response.headers.has(ENTETE_CREATION_EN_COURS)) {
+        // Premier envoi encore en cours, ou interrompu : rien n'est refusé, et on ne sait pas encore s'il
+        // est enregistré. La saisie reste, avec sa clé et son bouton « Réessayer » : effacée, elle était
+        // ressaisie sous une clé neuve et le comptage pouvait passer deux fois (contre-revue du 2026-12-31).
+        toast({ variant: "destructive", title: "Comptage à vérifier", description: typeof corps?.error === "string" ? corps.error : "Le premier envoi n’a pas encore abouti." })
+        throw new Error("Premier envoi sans issue connue")
+      }
       if (!response.ok && response.status < 500) {
         // Refus du serveur : il nomme le champ (« Stock invalide — stock : … »),
         // et la case revient à la valeur enregistrée (revue du 2026-11-04).
@@ -516,6 +540,19 @@ function StocksPageContent() {
         return
       }
       if (!response.ok) throw new Error("Serveur indisponible")
+      // Ce comptage était déjà arrivé, sa réponse s'était perdue : le serveur ne recompte pas. Le
+      // stock a pu bouger depuis (un don, une vente) : il se relit, sans afficher la valeur renvoyée.
+      const dejaRecu = response.headers.get(ENTETE_DEJA_CREE)
+      if (dejaRecu) {
+        const heure = new Date(dejaRecu)
+        toast({
+          title: "Comptage déjà enregistré",
+          description: `${c.libelle} : ${valeurEcrite(c, valeur)}${Number.isNaN(heure.getTime()) ? "" : `, reçu à ${heure.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`}. Il n’est pas compté une seconde fois : le stock affiché tient compte de ce qui a bougé depuis.`,
+        })
+        oublier(cle, numero)
+        void relire.current()
+        return
+      }
       // Un comptage de récolte aligne aussi les lots : le serveur dit comment.
       toast({
         title: "Stock mis à jour",
@@ -673,7 +710,7 @@ function StocksPageContent() {
               {enEchec.map((a) => (
                 <li key={cleDe(a)} className="flex flex-wrap items-center gap-2">
                   <span className="min-w-0 flex-1 basis-56 break-words">{a.libelle} : {valeurEcrite(a, a.valeur)}</span>
-                  <Button size="sm" disabled={!peutEcrire} onClick={() => void enregistrer(a, a.valeur)}>Réessayer</Button>
+                  <Button size="sm" disabled={!peutEcrire} onClick={() => void enregistrer(a, a.valeur, a.cleEnvoi)}>Réessayer</Button>
                   {a.relue && <Button variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal" onClick={() => oublier(cleDe(a))}>
                     {a.confirmee === null ? "Annuler la saisie" : `Revenir à ${valeurEcrite(a, a.confirmee)}`}
                   </Button>}
@@ -886,6 +923,8 @@ function StocksPageContent() {
                           <StockInput
                             quoi={`${nomVariete(v)}, stock en grammes`}
                             value={v.stockGraines}
+                            // Recompté à quantité égale, le stock de semences se redate aussi : c'est le seul geste qui le fait (fiche du 2026-12-31).
+                            comptage
                             attente={attentes[`graines:${v.id}`]}
                             onSave={(val) => void enregistrer({ type: "graines", id: v.id, libelle: nomVariete(v), unite: () => "g", efface: "stock en grammes effacé", confirmee: v.stockGraines }, val)}
                             unit="g"
@@ -895,6 +934,7 @@ function StocksPageContent() {
                           <StockInput
                             quoi={`${nomVariete(v)}, nombre de graines`}
                             value={v.stockNbGraines}
+                            comptage
                             attente={attentes[`nbGraines:${v.id}`]}
                             onSave={(val) => void enregistrer({ type: "nbGraines", id: v.id, libelle: nomVariete(v), unite: accorderGraines, efface: "nombre de graines effacé", confirmee: v.stockNbGraines }, val)}
                             isInteger
@@ -981,6 +1021,7 @@ function StocksPageContent() {
                           <StockInput
                             quoi={`${nomVariete(v)}, nombre de plants`}
                             value={v.stockPlants}
+                            comptage
                             attente={attentes[`plants:${v.id}`]}
                             onSave={(val) => void enregistrer({ type: "plants", id: v.id, libelle: nomVariete(v), unite: accorderPlants, efface: "nombre de plants effacé", confirmee: v.stockPlants }, val)}
                             isInteger

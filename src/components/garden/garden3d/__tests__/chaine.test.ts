@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import * as THREE from "three"
 import { coderFondu } from "../fondu"
 import { chargerGlb, creerCacheGlb, creerImages, empreinte, PannePassagere, PRIORITE, reduire, type GltfInstance, type Modele } from "../GltfModels"
@@ -307,6 +307,10 @@ describe("fondu d’un modèle à l’autre", () => {
 
 /** Une scène sans carte graphique : la régie, une caméra et un seul lot. */
 function scene(plan: Partial<Plantation>, options: { budget?: number; finesse?: number; reserve?: number; avance?: number; tailles?: Record<string, Partial<Modele>> } = {}) {
+  // Définition du lot, arrivages asynchrones et images partagent la même horloge.
+  let heure = 1000
+  const horloge = vi.spyOn(performance, "now").mockImplementation(() => heure)
+  onTestFinished(() => { horloge.mockRestore() })
   const { cache, demandes, finir, echouer } = reserveTenue(options)
   const images = vi.fn()
   const regie = new Regie(cache, options.budget ?? 1e6, options.avance)
@@ -318,15 +322,12 @@ function scene(plan: Partial<Plantation>, options: { budget?: number; finesse?: 
   definir(plan)
   const retirer = regie.ajouter(lot)
   const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 1000)
-  let heure = 1000
   /** Dessine une image, la caméra à `distance` mètres devant l'origine. */
   const image = (distance: number, ms = 1000) => {
     camera.position.set(0, 0.5, distance)
     camera.lookAt(0, 0.5, 0)
     heure += ms
-    vi.spyOn(performance, "now").mockReturnValue(heure)
     regie.image(camera, 900, heure)
-    vi.restoreAllMocks()
   }
   /** Assez d'images pour que tout fondu soit fini. */
   const poser = (distance: number) => { for (let i = 0; i < 5; i++) image(distance) }

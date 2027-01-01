@@ -122,6 +122,13 @@ type Props = {
   onCreate?: (nom: string, typeSuggere?: EspeceType) => void
 }
 
+function OrigineEspece({ espece, className }: { espece: EspeceOption; className?: string }) {
+  const badge = origineBadge(espece)
+  return badge ? (
+    <span className={cn("text-[10px] px-1.5 py-0.5 rounded", badge.cls, className)}>{badge.label}</span>
+  ) : null
+}
+
 export function EspeceCombobox({
   options,
   value,
@@ -195,6 +202,7 @@ export function EspeceCombobox({
   }, [options, query])
 
   const selected = options.find((o) => o.id === value)
+  const libelle = selected ? ["Espèce", nomOf(selected), origineBadge(selected)?.label].filter(Boolean).join(" ") : placeholder
 
   const handleSelect = (id: string) => {
     onChange(id)
@@ -209,6 +217,7 @@ export function EspeceCombobox({
         <Button
           variant="outline"
           role="combobox"
+          aria-label={libelle}
           aria-expanded={open}
           disabled={disabled}
           className={cn("w-full justify-between font-normal", className)}
@@ -227,6 +236,7 @@ export function EspeceCombobox({
                 return null
               })()}
               {nomOf(selected)}
+              <OrigineEspece espece={selected} className="text-xs" />
             </span>
           ) : (
             <span className="text-muted-foreground">{placeholder}</span>
@@ -257,9 +267,12 @@ export function EspeceCombobox({
           // lib/especes/recherche). Le score sert aussi au tri de cmdk :
           // la correspondance exacte reste en tête, la suggestion faible
           // (saisie composée) en bas, et l'entrée de création toujours après.
-          filter={(value, search) => {
+          // Deux espèces homonymes et la copie dans les récents doivent
+          // rester sélectionnables séparément au clavier. Seul le nom sert
+          // à la recherche, la valeur cmdk identifie une option précise.
+          filter={(value, search, keywords) => {
             if (value.startsWith(VALEUR_CREATION)) return 0.0001
-            return scoreEspece(value, search)
+            return scoreEspece(keywords?.[0] ?? value, search)
           }}
         >
           <CommandInput placeholder={placeholder} value={query} onValueChange={setQuery} />
@@ -273,7 +286,8 @@ export function EspeceCombobox({
                   {recentOptions.map((o) => (
                     <CommandItem
                       key={`recent-${o.id}`}
-                      value={nomOf(o)}
+                      value={`recent-${o.id}`}
+                      keywords={[nomOf(o)]}
                       onSelect={() => handleSelect(o.id)}
                     >
                       <Check
@@ -294,6 +308,7 @@ export function EspeceCombobox({
                         return null
                       })()}
                       {nomOf(o)}
+                      <OrigineEspece espece={o} className="ml-auto" />
                     </CommandItem>
                   ))}
                 </CommandGroup>
@@ -302,7 +317,7 @@ export function EspeceCombobox({
             )}
             <CommandGroup heading={tab === "all" ? "Toutes les espèces" : undefined}>
               {filtered.map((o) => (
-                <CommandItem key={o.id} value={nomOf(o)} onSelect={() => handleSelect(o.id)}>
+                <CommandItem key={o.id} value={`espece-${o.id}`} keywords={[nomOf(o)]} onSelect={() => handleSelect(o.id)}>
                   <Check
                     className={cn(
                       "mr-2 h-4 w-4",
@@ -322,12 +337,7 @@ export function EspeceCombobox({
                   })()}
                   {nomOf(o)}
                   <span className="ml-auto flex items-center gap-1">
-                    {(() => {
-                      const b = origineBadge(o)
-                      return b ? (
-                        <span className={cn("text-[10px] px-1.5 py-0.5 rounded", b.cls)}>{b.label}</span>
-                      ) : null
-                    })()}
+                    <OrigineEspece espece={o} />
                     {o.type && o.type !== "legume" && (
                       <span className="text-xs text-muted-foreground">{libelleTypeEspece(o.type)}</span>
                     )}
@@ -340,7 +350,7 @@ export function EspeceCombobox({
                 <CommandSeparator />
                 <CommandGroup heading="Dans d'autres catégories">
                   {horsOnglet.map((o) => (
-                    <CommandItem key={`hors-${o.id}`} value={nomOf(o)} onSelect={() => handleSelect(o.id)}>
+                    <CommandItem key={`hors-${o.id}`} value={`hors-${o.id}`} keywords={[nomOf(o)]} onSelect={() => handleSelect(o.id)}>
                       <Check
                         className={cn(
                           "mr-2 h-4 w-4",
@@ -355,12 +365,7 @@ export function EspeceCombobox({
                       )}
                       {nomOf(o)}
                       <span className="ml-auto flex items-center gap-1">
-                        {(() => {
-                          const b = origineBadge(o)
-                          return b ? (
-                            <span className={cn("text-[10px] px-1.5 py-0.5 rounded", b.cls)}>{b.label}</span>
-                          ) : null
-                        })()}
+                        <OrigineEspece espece={o} />
                         {o.type && (
                           <span className="text-xs text-muted-foreground">{o.type.replace("_", " ")}</span>
                         )}

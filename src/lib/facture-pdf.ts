@@ -67,6 +67,7 @@ export function blocAcheteurPdf(facture: FacturePourExport): { nom: string; lign
 
 export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExport, emetteur: EmetteurSnapshot | null, encaissement: EncaissementFacture | null = null): void {
   const typeLabel = TYPE_LABELS[facture.type] || facture.type.toUpperCase()
+  const avoir = facture.type === "avoir"
   // Bas utile de la page : un texte posé plus bas ferait ouvrir une page à
   // pdfkit (cf. le pied « Document généré le… » plus bas).
   const basUtile = () => doc.page.height - doc.page.margins.bottom
@@ -127,7 +128,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
   doc.fontSize(10).fillColor("#1e293b").font("Helvetica-Bold")
   doc.text(`N° ${facture.numero}`, 350, 82, { width: 200, align: "right" })
   doc.font("Helvetica").fillColor("#475569").fontSize(9)
-  doc.text(`Émise le ${formatDate(facture.date)}`, 350, 100, { width: 200, align: "right" })
+  doc.text(`${avoir ? "Émis" : "Émise"} le ${formatDate(facture.date)}`, 350, 100, { width: 200, align: "right" })
   if (facture.dateEcheance) {
     doc.text(`Échéance ${formatDate(facture.dateEcheance)}`, 350, 113, { width: 200, align: "right" })
   }
@@ -145,7 +146,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
   // DESTINATAIRE
   // ============================================================
   y = headerEndY + 22
-  doc.font("Helvetica-Bold").fontSize(10).fillColor("#64748b").text("FACTURÉ À", 50, y)
+  doc.font("Helvetica-Bold").fontSize(10).fillColor("#64748b").text(avoir ? "BÉNÉFICIAIRE" : "FACTURÉ À", 50, y)
   y += 14
   const acheteur = blocAcheteurPdf(facture)
   doc.font("Helvetica-Bold").fontSize(11).fillColor("#1e293b")
@@ -294,11 +295,13 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     }
   }
 
-  // Le cadre vert porte toujours la somme encore attendue du client.
+  // Un avoir est imprimé en montants positifs, comme la facture d’origine.
+  // Son total ne doit jamais être présenté comme une demande de paiement.
+  const libelleTotal = avoir ? "Total avoir TTC" : encaissement ? "Reste à payer" : "Net à payer TTC"
   ly += 18
   doc.rect(350, ly - 4, 195, 26).fillColor("#0d9488").fill()
   doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(11)
-  doc.text(encaissement ? "Reste à payer" : "Net à payer TTC", 350, ly + 4, { width: 100, align: "right" })
+  doc.text(libelleTotal, 350, ly + 4, { width: 100, align: "right" })
   doc.text(`${formatMontant(encaissement ? encaissement.reste / 100 : facture.totalTTC, devise)} ${sym}`, 460, ly + 4, { width: 85, align: "right" })
 
   ly += 38
@@ -357,7 +360,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     ly += 16
   } else if (facture.statut === "annulee") {
     reserver(16)
-    doc.fontSize(11).fillColor("#dc2626").font("Helvetica-Bold").text("FACTURE ANNULÉE", 50, ly)
+    doc.fontSize(11).fillColor("#dc2626").font("Helvetica-Bold").text(avoir ? "AVOIR ANNULÉ" : "FACTURE ANNULÉE", 50, ly)
     ly += 16
   }
 
@@ -398,7 +401,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
     if (mentions.includes(cles[m.code])) lignesMentions.push(`• ${m.texte}`)
   }
   if (facture.mentionsLegales) lignesMentions.push(facture.mentionsLegales)
-  const ibanLine = emetteur?.rib
+  const ibanLine = !avoir && emetteur?.rib
     ? [emetteur.banqueNom, `IBAN ${emetteur.rib}`, emetteur.bic ? `BIC ${emetteur.bic}` : null].filter(Boolean).join(" — ")
     : null
 

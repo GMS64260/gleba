@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
@@ -21,8 +21,11 @@ const due = new Date('2026-07-20T08:00:00Z')
 const request = () => new NextRequest('http://localhost/api/elevage/tournee', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tacheId: 't1', dateEcheance: due, clientOperationId: '5d8b72e1-45eb-4f3b-a4b9-bb710ea83f3e' }) })
 
 describe('acquittement tournée', () => {
+  afterEach(() => { vi.useRealTimers() })
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-07-20T08:03:00Z'))
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'u1' } } })
     mocks.operationFindFirst.mockResolvedValue(null)
     mocks.taskFindFirst.mockResolvedValue({ id: 't1', userId: 'u1', actif: true, prochaineEcheance: due, recurrenceJours: 7 })
@@ -37,10 +40,23 @@ describe('acquittement tournée', () => {
     expect(mocks.realisationCreate).not.toHaveBeenCalled()
   })
 
-  it('refuse une occurrence déjà avancée', async () => {
+  it('ne présente pas un report comme une réalisation déjà enregistrée', async () => {
     mocks.taskFindFirst.mockResolvedValue({ id: 't1', actif: true, prochaineEcheance: new Date('2026-07-21T08:00:00Z'), recurrenceJours: 7 })
     const res = await POST(request())
     expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: 'ECHEANCE_DEPLACEE', error: expect.stringContaining('échéance a été déplacée') })
+    expect(mocks.operationFindFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { userId: 'u1', tacheId: 't1', dateEcheance: due },
+    }))
+    expect(mocks.realisationCreate).not.toHaveBeenCalled()
+  })
+
+  it('reconnaît une occurrence déjà réalisée avant le passage à la suivante', async () => {
+    mocks.operationFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'premiere' })
+    mocks.taskFindFirst.mockResolvedValue({ id: 't1', actif: true, prochaineEcheance: new Date('2026-07-21T08:00:00Z'), recurrenceJours: 7 })
+    const res = await POST(request())
+    expect(res.status).toBe(409)
+    expect((await res.json()).code).toBe('STALE_OCCURRENCE')
     expect(mocks.realisationCreate).not.toHaveBeenCalled()
   })
 
@@ -48,7 +64,33 @@ describe('acquittement tournée', () => {
     const res = await POST(request())
     expect(res.status).toBe(200)
     expect(mocks.realisationCreate).toHaveBeenCalledOnce()
-    expect(mocks.taskUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 't1' }, data: { prochaineEcheance: expect.any(Date) } }))
+    expect(mocks.taskUpdate).toHaveBeenCalledWith({
+      where: { id: 't1', userId: 'u1', actif: true, prochaineEcheance: due, recurrenceJours: 7 },
+      data: { prochaineEcheance: new Date('2026-07-27T08:00:00Z') },
+    })
+  })
+
+  it('ne désactive que l’échéance ponctuelle lue et encore active', async () => {
+    mocks.taskFindFirst.mockResolvedValue({ id: 't1', actif: true, prochaineEcheance: due, recurrenceJours: null })
+    const res = await POST(request())
+    expect(res.status).toBe(200)
+    expect(mocks.taskUpdate).toHaveBeenCalledWith({
+      where: { id: 't1', userId: 'u1', actif: true, prochaineEcheance: due, recurrenceJours: null },
+      data: { actif: false },
+    })
+  })
+
+  it('relit la tâche quand le bureau la reporte pendant l’écriture', async () => {
+    const { Prisma } = await import('@prisma/client')
+    mocks.taskFindFirst.mockResolvedValueOnce({ id: 't1', actif: true, prochaineEcheance: due, recurrenceJours: null })
+      .mockResolvedValueOnce({ id: 't1', actif: true, prochaineEcheance: new Date('2026-07-22T08:00:00Z'), recurrenceJours: null })
+    mocks.taskUpdate.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Record not found', { code: 'P2025', clientVersion: 'test' }),
+    )
+    const res = await POST(request())
+    expect(res.status).toBe(409)
+    expect((await res.json()).code).toBe('ECHEANCE_DEPLACEE')
+    expect(mocks.taskFindFirst).toHaveBeenCalledTimes(2)
   })
 
   // Équipe debug, D92 — une tâche ponctuelle déjà réalisée est inactive : la

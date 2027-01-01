@@ -34,6 +34,17 @@ describe('avantDeconnexionTournee', () => {
     expect(mocks.alerter.mock.calls[0][0]).toContain('3 tâches de tournée')
   })
 
+  // Contre-revue du 2026-12-31 : une échéance reportée ailleurs fait refuser la tâche, qui sort de
+  // la file ; la déconnexion suivait sans rien dire.
+  it('tâche refusée pendant l’envoi : la personne est prévenue avant la déconnexion, qui suit', async () => {
+    mocks.envoyer.mockResolvedValue({ restantes: 0, cause: null, refus: [{ clientOperationId: 'op-1', message: 'L’échéance de cette tâche a été reportée.' }] })
+    expect(await avantDeconnexionTournee()).toBe(true)
+    expect(mocks.alerter).toHaveBeenCalledTimes(1)
+    expect(mocks.alerter.mock.calls[0][0]).toContain('n’a pas été enregistrée')
+    expect(mocks.alerter.mock.calls[0][0]).toContain('reportée')
+    expect(mocks.confirmer).not.toHaveBeenCalled()
+  })
+
   it('refus du serveur : la personne choisit de rester ou de partir', async () => {
     mocks.envoyer.mockResolvedValue({ restantes: 1, cause: 'refus' })
     mocks.confirmer.mockResolvedValueOnce(false)

@@ -14,6 +14,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi, getUserId } from '@/lib/auth-utils'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { getTachesPotager } from '@/lib/taches-potager'
+import { porteeArrosage } from '@/lib/irrigation/portee-arrosage'
+import { getActeurId } from '@/lib/exploitation/garde-session'
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -51,7 +53,10 @@ export async function GET(request: NextRequest) {
     // Lecture pure : l'arrosage du jour se calcule, il n'y a plus de passage
     // planifié à périmer ni à auto-valider (refonte du 2026-10-10).
     const data = await getTachesPotager(userId, { start, end, annee })
-    return NextResponse.json(data)
+    // Chaque planche à arroser porte la portée opaque sous laquelle l'écran garde la clé d'un
+    // arrosage envoyé : la même que sur Irriguer, pour la même planche (`portee-arrosage.ts`).
+    const acteurId = getActeurId(session)
+    return NextResponse.json({ ...data, irrigation: data.irrigation.map((ligne) => ({ ...ligne, porteeArrosage: porteeArrosage(acteurId, userId, ligne.cle) })) })
   } catch (error) {
     console.error('GET /api/taches error:', error)
     return NextResponse.json(

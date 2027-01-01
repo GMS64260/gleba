@@ -101,6 +101,31 @@ it("un bon livré se reprend toujours : retour en stock, ou livraison annulée q
   render(createElement(DocumentsCommerciaux, { type: "livraison", onFacture: vi.fn() }))
   fireEvent.click(await screen.findByRole("button", { name: "Annuler la livraison" }))
   expect(screen.getAllByRole("button", { name: "Retour en stock" })).toHaveLength(1)
-  await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledWith("/api/comptabilite/documents/b1", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ action: "retourner" }) })))
+  await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledWith("/api/comptabilite/documents/b1", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ action: "retourner", versionLue: 1 }) })))
   expect(vi.mocked(confirmDialog)).toHaveBeenCalledWith(expect.stringContaining("Sa commande reprend ce qui reste à livrer."), expect.objectContaining({ title: "Annuler cette livraison ?" }))
 })
+
+// Fiche du 2026-12-31 : « Émettre » confirmé sur le téléphone à 6 €, pendant que le bureau passait le bon à 15 €.
+it("l'action part avec la version du document affiché ; modifié ailleurs, le refus se lit et la liste est relue", async () => {
+  documents = [bon({ statut: "brouillon", version: 0, totalTTC: 6 })]
+  const habituel = vi.mocked(fetch).getMockImplementation()!
+  const actions: unknown[] = []
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method !== "PATCH") return habituel(url, options)
+    actions.push(JSON.parse(String(options.body)))
+    // Le bureau a enregistré 5 kg entre-temps : la liste relue le montrera.
+    documents = [bon({ statut: "brouillon", version: 1, totalTTC: 15 })]
+    return Response.json({ error: "Document : cette fiche a été modifiée depuis son ouverture (autre onglet, autre appareil ou autre membre). Rien n'a été enregistré.", code: "MODIFIE_AILLEURS", versionActuelle: 1 }, { status: 409 })
+  })
+  render(createElement(DocumentsCommerciaux, { type: "livraison", onFacture: vi.fn() }))
+  expect(await screen.findByText(/6,00\s€/)).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Émettre" }))
+  expect(await screen.findByText(/cette fiche a été modifiée depuis son ouverture/)).toBeTruthy()
+  expect(actions).toEqual([{ action: "emettre", versionLue: 0 }])
+  // Le bon à jour s'affiche : la décision se reprend sur lui.
+  expect(await screen.findByText(/15,00\s€/)).toBeTruthy()
+  expect(screen.queryByText(/6,00\s€/)).toBeNull()
+  // Le motif reste affiché une fois la liste relue : sans lui, rien ne dit pourquoi le bon n'est pas émis.
+  expect(screen.getByText(/cette fiche a été modifiée depuis son ouverture/)).toBeTruthy()
+})
+

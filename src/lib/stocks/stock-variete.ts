@@ -88,6 +88,14 @@ export async function enregistrerStockVariete(
       },
     })
   }
+  // Aucune quantité ne change et aucune date n'est donnée : ce n'est pas un comptage. Une correction de
+  // texte renvoyait les mêmes 5 g et redatait l'inventaire à aujourd'hui, l'alerte de stock ancien
+  // disparaissait sans que rien n'ait été recompté (fiche du 2026-12-31). Un recomptage passe par
+  // Stocks, qui date son envoi : même à quantité égale, lui actualise la date.
+  const inchange = (graines === undefined || graines === existant.stockGraines)
+    && (nbGraines === undefined || nbGraines === existant.stockNbGraines)
+    && (plants === undefined || plants === existant.stockPlants)
+  if (inchange && saisie.dateStock === undefined) return existant
   return db.userStockVariete.update({
     where,
     data: {
