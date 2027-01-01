@@ -12,7 +12,7 @@ import { refuserSiBienLie, suivreAchatDuBien } from '@/lib/comptabilite/immobili
 import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
 import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
-import { verifierPointageDetaille, suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
+import { verifierPointageDetaille, suiviReglementActif, annulationsSurDeuxExercices, refusSuppressionApresExtourne } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { categoriesDepenseFiltrees } from '@/lib/comptabilite/plan-comptable-agricole'
 import { Prisma } from '@prisma/client'
@@ -319,6 +319,8 @@ export async function DELETE(request: NextRequest) {
       if (etatVuPerime(request, vueEcritureManuelle(actuelle, partage?.id ?? null))) throw new EcritureChangee(messageFicheChangee('Cette dépense'))
       // Un dossier dont tous les versements sont annulés ne bloque plus la suppression.
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('depense', existing))
+      // Sauf s'ils l'ont été dans un autre exercice : le journal garde le versement et son extourne.
+      if (!suivi && await annulationsSurDeuxExercices(db, session.user.id, cleMiroirReglement('depense', existing))) throw new ErreurReglement(refusSuppressionApresExtourne('Cette dépense'))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
       await refuserSiBienLie(db, session.user.id, { depenseId: existing.id })
       await db.depenseManuelle.delete({ where: { id: existing.id, userId: session.user.id } })

@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   clientCreate: vi.fn(),
   queryRaw: vi.fn(),
   venteDelete: vi.fn(),
+  // Versements annulés du dossier : aucun par défaut.
+  annules: vi.fn<(...appel: unknown[]) => Promise<Array<{ date: Date; annuleLe: Date }>>>(async () => []),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -37,6 +39,7 @@ vi.mock("@/lib/prisma", () => {
       delete: mocks.venteDelete,
     },
     venteProduit: { updateMany: mocks.sourceUpdateMany },
+    reglement: { findMany: (...args: unknown[]) => mocks.annules(...args) },
     immobilisation: { findFirst: async () => null },
     exploitation: { findUnique: async () => ({ devise: "EUR" }) },
     client: { findFirst: mocks.clientFindFirst, findMany: mocks.clientFindMany, create: mocks.clientCreate },
@@ -282,6 +285,21 @@ describe("DELETE /api/comptabilite/ventes-manuelles — dossier de règlements",
     dossier(0)
     expect((await supprimer()).status).toBe(200)
     expect(mocks.venteDelete).toHaveBeenCalledWith({ where: { id: 12, userId: "u1" } })
+  })
+  // Fiche du 2026-12-31 : le versement de 2025 annulé en 2027 laisse son écriture et son extourne au journal
+  // de deux exercices ; la pièce supprimée, plus rien ne les justifiait.
+  it("refuse une pièce dont un versement a été annulé dans un autre exercice, et le dit", async () => {
+    dossier(0)
+    mocks.annules.mockResolvedValueOnce([{ date: new Date(2025, 5, 20), annuleLe: new Date(2027, 0, 1) }])
+    const res = await supprimer()
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe("Cette vente porte un versement annulé dans un autre exercice que celui où il avait été saisi : son écriture et son extourne restent au journal de ces deux années, et cette pièce les justifie. Elle ne peut plus être supprimée. Si elle est à annuler, régularisez-la par une écriture de l’exercice en cours.")
+    expect(mocks.venteDelete).not.toHaveBeenCalled()
+  })
+  it("annulé la même année que sa saisie, le versement ne retient pas la pièce", async () => {
+    dossier(0)
+    mocks.annules.mockResolvedValueOnce([{ date: new Date(2027, 0, 1), annuleLe: new Date(2027, 0, 1, 12) }])
+    expect((await supprimer()).status).toBe(200)
   })
   it("refuse toujours une pièce qui porte un versement actif", async () => {
     dossier(1)

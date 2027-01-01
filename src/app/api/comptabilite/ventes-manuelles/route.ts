@@ -16,7 +16,7 @@ import { avecDeviseVersee } from '@/lib/comptabilite/devise-ecritures'
 import { lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { sommerParDevise, totalSiUneDevise } from '@/lib/comptabilite/totaux-devise'
 import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
-import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
+import { suiviReglementActif, annulationsSurDeuxExercices, refusSuppressionApresExtourne } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { Prisma } from '@prisma/client'
 import { schemaCreationVenteManuelle, refusTotal, updateVenteManuelleSchema } from '@/lib/validations/vente-manuelle'
@@ -390,6 +390,8 @@ export async function DELETE(request: NextRequest) {
       // Un dossier dont tous les versements sont annulés ne bloque plus la suppression.
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('vente', existing))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
+      // Sauf s'ils l'ont été dans un autre exercice : le journal garde le versement et son extourne.
+      if (await annulationsSurDeuxExercices(db, session.user.id, cleMiroirReglement('vente', existing))) throw new ErreurReglement(refusSuppressionApresExtourne('Cette vente'))
       await refuserSiBienLie(db, session.user.id, { venteId: existing.id })
       await db.venteManuelle.delete({ where: { id: existing.id, userId: session.user.id } })
     })

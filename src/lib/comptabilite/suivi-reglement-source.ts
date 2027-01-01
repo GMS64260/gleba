@@ -19,6 +19,23 @@ export async function suiviReglementParCle(db: Db, userId: string, cle: string) 
     : null
 }
 /**
+ * Versements de cette pièce annulés dans un autre exercice que celui de leur date. Le journal garde leur
+ * écriture l'année du versement et leur extourne l'année de l'annulation (`fec.ts`) : la pièce supprimée,
+ * plus rien ne justifiait ces lignes. Une vente de 2025, ses deux virements annulés en 2027 puis la vente
+ * supprimée : 105,50 € restaient au crédit du client dans un exercice au bilan vide (fiche du 2026-12-31).
+ * Même année que le journal : l'année civile de la date, lue comme lui.
+ */
+export async function annulationsSurDeuxExercices(db: Db, userId: string, cle: string): Promise<number> {
+  const suivi = await suiviReglementParCle(db, userId, cle)
+  if (!suivi) return 0
+  const annules = await db.reglement.findMany({ where: { userId, dossierId: suivi.dossierId, annuleLe: { not: null } }, select: { date: true, annuleLe: true } })
+  return annules.filter((r) => r.annuleLe!.getFullYear() !== r.date.getFullYear()).length
+}
+/** Refus de supprimer une pièce dont le journal garde un versement et son extourne dans deux exercices. */
+export const refusSuppressionApresExtourne = (piece: string) =>
+  `${piece} porte un versement annulé dans un autre exercice que celui où il avait été saisi : son écriture et son extourne restent au journal de ces deux années, et cette pièce les justifie. Elle ne peut plus être supprimée. Si elle est à annuler, régularisez-la par une écriture de l’exercice en cours.`
+
+/**
  * Revue du 2026-10-29 : un dossier dont tous les versements sont annulés ne
  * suit plus aucun paiement. Pour supprimer la pièce, la ramener à 0 ou repasser
  * sa source en planifiée, il se comporte comme une pièce non suivie ; sinon
