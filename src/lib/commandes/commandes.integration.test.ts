@@ -371,12 +371,35 @@ describe.skipIf(!active)('commandes des clients', () => {
       expect(f.commandes.flatMap((c) => c.retenus.filter((r) => r.id === lot.id).map((r) => r.quantite)).reduce((x, y) => x + y, 0)).toBe(10)
     })
 
+    // Contre-relecture du 2027-01-01 : la commande n'avait jamais été close, un autre produit restait dû.
+    it('restée ouverte, une commande dont le bon revient ne reprend pas non plus un lot réservé depuis', async () => {
+      await exploitation()
+      const carotte = `Carotte-${userId}`
+      await prisma.espece.create({ data: { id: carotte, nom: 'Carotte', userId, type: 'legume', rendement: 2, uniteRendement: 'kg_m2' } })
+      const [lot, autreLot] = [await lotDe(10), await lotDe(6)]
+      const autre = (await prisma.client.create({ data: { userId, nom: 'Épicerie fictive' } })).id
+      const a = await confirmee({ lignes: [...kg(6), { especeId: carotte, produit: '', quantite: 5, unite: 'kg' }] })
+      expect((await mettreDeCote(a, [{ recolteId: lot.id, quantite: 6, caisse: 'A1' }])).status).toBe(200)
+      // Les navets partent avec un autre lot : la commande reste ouverte (carottes dues), sa caisse de navets ne compte plus.
+      const bon = await livrer(bonDuLot(6, autreLot.id), a)
+      expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id: a } })).statut).toBe('confirmee')
+      const b = await confirmee({ clientId: autre, lignes: kg(10) })
+      expect((await mettreDeCote(b, [{ recolteId: lot.id, quantite: 10, caisse: 'B1' }])).status).toBe(200)
+
+      await agirSurDocument(userId, bon, 'retourner')
+      expect(await prisma.commandeClient.findUniqueOrThrow({ where: { id: a } })).toMatchObject({ statut: 'confirmee', preparation: 'a_preparer' })
+      // Les navets sont de nouveau dus, mais le lot est à B : jamais 16 kg sur un lot de 10.
+      expect([await caisses(a), await caisses(b)]).toEqual([[], [[10, 'B1']]])
+      const f = await preparation()
+      expect(f.commandes.flatMap((c) => c.retenus.filter((r) => r.id === lot.id).map((r) => r.quantite)).reduce((x, y) => x + y, 0)).toBe(10)
+    })
+
     it('reportée au-delà de la garde de son lot puis ramenée : ses caisses se recalent sur ce qui est resté libre', async () => {
       await exploitation()
       const lot = await lotDe(10, { datePeremption: new Date(`${jourDans(3)}T00:00:00Z`) })
       const autre = (await prisma.client.create({ data: { userId, nom: 'Épicerie fictive' } })).id
       const a = await confirmee({ dateLivraison: jourDans(2), lignes: kg(6) })
-      expect((await mettreDeCote(a, [{ recolteId: lot.id, quantite: 6, caisse: 'A1' }])).status).toBe(200)
+      expect((await mettreDeCote(a, [{ recolteId: lot.id, quantite: 6, caisse: 'A1' }], { preparation: 'prete' })).status).toBe(200)
       // Reportée après la date limite du lot, elle ne le retient plus ; une autre commande le prend en entier.
       expect((await patch(a, { dateLivraison: jourDans(8) })).status).toBe(200)
       const b = await confirmee({ clientId: autre, dateLivraison: jourDans(1), lignes: kg(10) })
@@ -386,6 +409,8 @@ describe.skipIf(!active)('commandes des clients', () => {
       expect(ramenee.status).toBe(200)
       expect((await ramenee.json()).data.aReaffecter).toEqual([{ produit: 'Navet', unite: 'kg', quantite: 6 }])
       expect([await caisses(a), await caisses(b)]).toEqual([[], [[10, 'B1']]])
+      // Sans ses caisses, elle n'est plus « Prête » (contre-relecture du 2027-01-01).
+      expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id: a } })).preparation).toBe('a_preparer')
     })
 
     it('réduite alors qu’un bon attend sur un de ses lots : c’est ce lot qu’elle garde', async () => {

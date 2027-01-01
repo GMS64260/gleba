@@ -236,7 +236,7 @@ export function CommandesClients() {
     }
     setSaisie(null)
     toast(liberes.length
-      ? { title: "Commande enregistrée, caisses à revoir", description: `${enListe(liberes)} mis de côté ${liberes.length > 1 || liberes[0].quantite > 1 ? "sont libérés" : "est libéré"} : la commande en demande moins. Vérifiez ses caisses dans « Préparer les livraisons ».`, duration: 20_000 }
+      ? { title: "Commande enregistrée, caisses à revoir", description: `${enListe(liberes)} mis de côté ${liberes.length > 1 || liberes[0].quantite > 1 ? "sont libérés" : "est libéré"} : la commande en demande moins, ou ${liberes.length > 1 || liberes[0].quantite > 1 ? "ils ne sont plus libres" : "il n’est plus libre"} à sa nouvelle date. Vérifiez ses caisses dans « Préparer les livraisons ».`, duration: 20_000 }
       : { title: "Commande enregistrée" })
     actualiser()
   }

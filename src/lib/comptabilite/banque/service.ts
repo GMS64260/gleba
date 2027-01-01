@@ -120,7 +120,10 @@ export async function importerReleve(userId: string, compteId: string, texte: st
             throw new ErreurReglement(
               // Même ligne, montant opposé : importée jadis dans l'autre sens, elle ne se redresse que depuis un fichier qui dit le sens.
               ancienne.montantCentimes === BigInt(-l.montantCentimes) && ancienne.libelle === l.libelle && ancienne.date.getTime() === l.date.getTime()
-                ? `La ligne « ${l.libelle.slice(0, 80)} » du ${formatJourPiece(l.date)} existe déjà avec le montant opposé. Si elle avait été importée dans l’autre sens, réimportez un relevé qui porte une colonne de sens (débit ou crédit) : elle sera redressée. Aucun remplacement automatique.`
+                ? `La ligne « ${l.libelle.slice(0, 80)} » du ${formatJourPiece(l.date)} existe déjà avec le montant opposé. ` + (!l.sensLu && ancienne.createdAt < CORRECTION_DU_SENS
+                  // Seule une ligne d'avant la correction du sens, relue depuis un fichier qui dit le sens, se redresse.
+                  ? 'Si elle avait été importée dans l’autre sens, réimportez un relevé qui porte une colonne de sens (débit ou crédit) : elle sera redressée. Aucun remplacement automatique.'
+                  : 'Vérifiez le sens (débit ou crédit) de cette ligne dans le fichier. Aucun remplacement automatique.')
                 : 'Une référence existe avec un autre montant, une autre date ou un autre libellé. Aucun remplacement automatique.',
             )
         } else

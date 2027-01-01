@@ -37,7 +37,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const livres = { userId: session.user.id, factureId: id, type: 'livraison', statut: 'livre' }
       const bons = await tx.documentCommercial.findMany({ where: { ...livres, commandeId: { not: null } }, select: { commandeId: true } })
       const commandes = new Map<string, boolean>()
-      // Ce retour peut rouvrir une commande et recaler ses caisses : le verrou de la feuille de préparation d'abord.
+      // Ce retour rend du reste à chaque commande et recale ses caisses, rouverte ou non : le verrou de la feuille de préparation d'abord.
       if (bons.length) await verrouillerAffectations(tx, session.user.id)
       for (const commandeId of [...new Set(bons.map((b) => b.commandeId!))].sort()) {
         const commande = await verrouillerCommande(tx, session.user.id, commandeId)
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }
       await tx.documentCommercial.updateMany({ where: livres, data: { statut: 'retourne' } })
       for (const [commandeId, complete] of commandes) {
-        if (await ajusterStatut(tx, session.user.id, commandeId, complete)) await recalerCommandeRouverte(tx, session.user.id, commandeId)
+        if (await ajusterStatut(tx, session.user.id, commandeId, complete, true)) await recalerCommandeRouverte(tx, session.user.id, commandeId)
       }
     }, { timeout: 30_000 })
     invalidateKpi(session.user.id)

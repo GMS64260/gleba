@@ -458,7 +458,17 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
  * côté, réservés depuis à une autre commande, et le lot de 10 kg en portait 16 (contre-relecture du
  * 2027-01-01). Sous le verrou des affectations, pris avant celui de la commande.
  */
-export const recalerCommandeRouverte = (tx: Prisma.TransactionClient, userId: string, id: string): Promise<LotsLiberes> => recalerLots(tx, userId, id, true)
+export const recalerCommandeRouverte = (tx: Prisma.TransactionClient, userId: string, id: string): Promise<LotsLiberes> => recalerAuLibre(tx, userId, id)
+
+/**
+ * Recalage sur ce que les lots ont de libre. S'il rend des caisses, la commande n'est plus « Prête » :
+ * reportée ou changée de jour, elle gardait cet état sans ses caisses (contre-relecture du 2027-01-01).
+ */
+async function recalerAuLibre(tx: Prisma.TransactionClient, userId: string, id: string): Promise<LotsLiberes> {
+  const liberes = await recalerLots(tx, userId, id, true)
+  if (liberes.length) await tx.commandeClient.updateMany({ where: { id, userId }, data: { preparation: 'a_preparer' } })
+  return liberes
+}
 
 export async function modifierCommande(userId: string, id: string, contenu: ContenuCommande, lue: VersionLue): Promise<{ liberes: LotsLiberes }> {
   return prisma.$transaction(async (tx) => {
@@ -473,7 +483,7 @@ export async function modifierCommande(userId: string, id: string, contenu: Cont
     const autreJour = +donnees.dateLivraison !== +commande.dateLivraison
     if (memesLignes(commande.lignes, lignes)) {
       await tx.commandeClient.update({ where: { id }, data: { ...donnees, ...INCREMENT_VERSION } })
-      return { liberes: autreJour ? await recalerLots(tx, userId, id, true) : [] }
+      return { liberes: autreJour ? await recalerAuLibre(tx, userId, id) : [] }
     }
     await tx.ligneCommandeClient.deleteMany({ where: { commandeId: id } })
     await tx.commandeClient.update({ where: { id }, data: { ...donnees, lignes: { create: lignes } } })
@@ -510,6 +520,6 @@ export async function reporterCommande(userId: string, id: string, dateLivraison
     const commande = await verrouillerVersion(tx, userId, id, lue)
     if (!estAHonorer(commande.statut)) throw new ErreurCommande('Cette commande est close. Rouvrez-la pour la reporter.', 409)
     await tx.commandeClient.update({ where: { id }, data: { dateLivraison: new Date(`${dateLivraison}T00:00:00Z`), ...INCREMENT_VERSION } })
-    return { aReaffecter: await recalerLots(tx, userId, id, true) }
+    return { aReaffecter: await recalerAuLibre(tx, userId, id) }
   })
 }

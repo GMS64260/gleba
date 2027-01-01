@@ -92,9 +92,14 @@ describe.skipIf(!active)('rapprochement bancaire', () => {
     it('la même référence de la banque, d’avant la correction : redressée par un fichier qui dit le sens, pas autrement', async () => {
       await importerReleve(userId, compteId, `${ENTETE}\n15/03/2026;SEMENCES FICTIVES;17,50;REF-ACHAT`)
       // Importée aujourd'hui, elle n'est pas un héritage : la même référence à un autre montant est refusée, rien n'est remplacé.
-      await expect(importerReleve(userId, compteId, `${ENTETE}\n${ACHAT}`)).rejects.toThrow(/Aucun remplacement automatique/)
+      // Le message ne promet pas un redressement qui n'aura pas lieu (contre-relecture du 2027-01-01).
+      const refus = await importerReleve(userId, compteId, `${ENTETE}\n${ACHAT}`).catch((e: Error) => e)
+      expect((refus as Error).message).toMatch(/montant opposé\. Vérifiez le sens .* Aucun remplacement automatique/)
+      expect((refus as Error).message).not.toMatch(/sera redressée/)
+      // Un fichier qui dit le sens n'y change rien : la ligne du jour ne se redresse pas, et le conseil ne tourne pas en rond.
+      await expect(importerReleve(userId, compteId, 'Date;Libellé;Montant;Sens;Référence\n15/03/2026;SEMENCES FICTIVES;17,50;Débit;REF-ACHAT')).rejects.toThrow(/Vérifiez le sens/)
       await vieillir()
-      await expect(importerReleve(userId, compteId, `${ENTETE}\n${ACHAT}`)).rejects.toThrow(/Aucun remplacement automatique/)
+      await expect(importerReleve(userId, compteId, `${ENTETE}\n${ACHAT}`)).rejects.toThrow(/colonne de sens .* sera redressée\. Aucun remplacement automatique/)
       expect(await importerReleve(userId, compteId, 'Date;Libellé;Montant;Sens;Référence\n15/03/2026;SEMENCES FICTIVES;17,50;Débit;REF-ACHAT')).toMatchObject({ importees: 0, corrigees: 1 })
       expect(await semences(compteId)).toEqual([[-1750, 'REF-ACHAT']])
     })

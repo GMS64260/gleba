@@ -273,7 +273,7 @@ export async function agirSurDocument(userId: string, id: string, action: string
     if (action === 'emettre' || action === 'livrer') await exigerStatutBioAJour()
     const data: Prisma.DocumentCommercialUpdateInput = { statut }
     // La commande avant le stock, comme à la création d'un bon : deux gestes ne s'attendent pas l'un l'autre.
-    // Un retour peut la rouvrir et recaler ses caisses : le verrou de la feuille de préparation se prend avant le sien.
+    // Un retour rend du reste à la commande et recale ses caisses, rouverte ou non : le verrou de la feuille de préparation se prend avant le sien.
     if (action === 'retourner' && d.commandeId) await verrouillerAffectations(tx, userId)
     const commande = (action === 'livrer' || action === 'retourner') && d.commandeId ? await verrouillerCommande(tx, userId, d.commandeId) : null
     if (action === 'emettre' && await identiteContradictoire(tx, userId, d))
@@ -317,7 +317,7 @@ export async function agirSurDocument(userId: string, id: string, action: string
     const complete = action === 'retourner' && commande !== null && toutLivre(await lireSuivi(tx, userId, commande))
     const suite = await tx.documentCommercial.update({ where: { id }, data, include: relationsDocument })
     if ((action !== 'livrer' && action !== 'retourner') || !suite.commandeId) return suite
-    if (await ajusterStatut(tx, userId, suite.commandeId, complete)) await recalerCommandeRouverte(tx, userId, suite.commandeId)
+    if (await ajusterStatut(tx, userId, suite.commandeId, complete, action === 'retourner')) await recalerCommandeRouverte(tx, userId, suite.commandeId)
     return lire(tx, userId, id)
   })
 }
