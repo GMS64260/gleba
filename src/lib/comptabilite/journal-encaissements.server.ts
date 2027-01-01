@@ -21,7 +21,7 @@ import { ateliersDeFacture, ateliersDeVente } from './ventilation-revenus'
 import { ventilerTTC } from './ventilation-ttc'
 import { chargerAvoirsParOrigine } from './avoirs-precedents.server'
 import { repartirAvoirSurOrigine } from './repartition-avoir'
-import { avoirsDeduits, repartirCentimes, repartirMouvements, type AvoirDePiece, type EtatTaxe, type MouvementRecette, type NatureMouvement, type PieceReglee } from './journal-encaissements'
+import { deroulerPiece, repartirCentimes, repartirMouvements, type AvoirDePiece, type EtatTaxe, type MouvementRecette, type NatureMouvement, type PieceReglee } from './journal-encaissements'
 
 /** Argent déplacé entre deux poches de la ferme : ni recette ni dépense. */
 export interface TransfertInterne { id: string; jour: string; libelle: string; montant: number; monnaie: string; de: string; vers: string }
@@ -49,7 +49,8 @@ const lireVentes = (userId: string, where: Prisma.VenteManuelleWhereInput) => pr
 })
 type Vente = Awaited<ReturnType<typeof lireVentes>>[number]
 type Facture = Awaited<ReturnType<typeof chargerFacturesParId>>[number]
-type Fiche = PieceReglee & { piece: string; jourPiece: string | null; origine: string; libelle: string; client: string | null; acompte: boolean }
+type AvoirLu = AvoirDePiece & { id: number; numero: string; date: Date }
+type Fiche = PieceReglee & { piece: string; jourPiece: string | null; origine: string; libelle: string; client: string | null; acompte: boolean; avoirs?: AvoirLu[] }
 
 /** Pièce à écriture automatique : son dossier la désigne par sa source, sa ligne peut être régénérée. */
 function critereVente(cle: string): Prisma.VenteManuelleWhereInput | null {
@@ -74,10 +75,10 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
       where: { userId, statut: 'payee', type: { not: 'avoir' }, OR: [{ datePaiement: periode }, { datePaiement: null, date: periode }] },
       select: { id: true, date: true, datePaiement: true, modePaiement: true },
     }),
-    // Avoir de la période sur une facture pointée payée : il est peut-être à rembourser.
+    // Avoir de la période : à rembourser si sa facture est pointée payée, à déduire de ce qu'elle a déjà reçu sinon.
     prisma.facture.findMany({
-      where: { userId, type: 'avoir', statut: { in: ['emise', 'payee'] }, date: periode, factureOrigineRef: { statut: 'payee' } },
-      select: { id: true, numero: true, date: true, totalTTC: true, factureOrigineId: true, factureOrigineRef: { select: { date: true, datePaiement: true, modePaiement: true } } },
+      where: { userId, type: 'avoir', statut: { in: ['emise', 'payee'] }, date: periode, factureOrigineId: { not: null } },
+      select: { id: true, numero: true, date: true, totalTTC: true, factureOrigineId: true, factureOrigineRef: { select: { statut: true, date: true, datePaiement: true, modePaiement: true } } },
     }),
     prisma.virementBancaire.findMany({
       where: { userId, OR: [{ operationSortie: { date: periode } }, { operationEntree: { date: periode } }] },
@@ -95,21 +96,21 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
   const regimeAu = (date: Date) => regimeTvaAu(historique, date, exploitation?.regimeTva)
 
   // ─── Pièces : leurs dossiers, puis elles ──────────────────────────────
+  const clesFactures = facturesPayees.map((f) => cleFacture(f.id))
+  const clesVentes = new Map(ventesPeriode.map((v) => [v.id, cleMiroirReglement('vente', v)]))
+  const clesAvoirs = new Set(avoirsPeriode.map((a) => cleFacture(a.factureOrigineId!)))
+  const cibles = await prisma.cibleReglement.findMany({
+    where: { userId, cle: { in: [...new Set([...clesFactures, ...clesVentes.values(), ...clesAvoirs])] } }, select: { cle: true, dossierId: true },
+  })
+  // Dès qu'un règlement est détaillé, sa cible existe et prend seule le relais du pointage.
+  const suivies = new Set(cibles.map((c) => c.cle))
   const dossiers = await prisma.dossierReglement.findMany({
-    where: { userId, id: { in: [...new Set(reglements.map((r) => r.dossierId))] } },
+    where: { userId, id: { in: [...new Set([...reglements.map((r) => r.dossierId), ...cibles.flatMap((c) => (clesAvoirs.has(c.cle) ? [c.dossierId] : []))])] } },
     include: {
       cibles: { where: { userId } },
       reglements: { where: { userId }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }], include: { operationBancaire: { select: { libelle: true, date: true, compte: { select: { nom: true } } } } } },
     },
   })
-  const clesFactures = facturesPayees.map((f) => cleFacture(f.id))
-  const clesVentes = new Map(ventesPeriode.map((v) => [v.id, cleMiroirReglement('vente', v)]))
-  const clesAvoirs = avoirsPeriode.map((a) => cleFacture(a.factureOrigineId!))
-  // Dès qu'un règlement est détaillé, sa cible existe et prend seule le relais du pointage.
-  const suivies = new Set((await prisma.cibleReglement.findMany({
-    where: { userId, cle: { in: [...new Set([...clesFactures, ...clesVentes.values(), ...clesAvoirs])] } }, select: { cle: true },
-  })).map((c) => c.cle))
-
   const factureDuDossier = (d: (typeof dossiers)[number]) => d.cibles.find((c) => c.type === 'Facture')
   const criteres = dossiers.flatMap((d) => (factureDuDossier(d) ? [] : d.cibles.flatMap((c) => critereVente(c.cle) ?? [])))
   const [factures, ventesDesDossiers] = await Promise.all([
@@ -170,12 +171,12 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
     libelle: v.description || 'Vente ' + v.type, client: v.client, acompte: false,
   })
   /** Ce que chaque avoir retire à la facture, atelier par atelier : mêmes parts que les revenus et le FEC. */
-  const avoirsDe = (f: Facture): AvoirDePiece[] => (avoirsEmis.get(f.id) ?? []).map((a, rang, tous) => {
+  const avoirsDe = (f: Facture): AvoirLu[] => (avoirsEmis.get(f.id) ?? []).map((a, rang, tous) => {
     const taxe = enCentimes(taxesFactures.get(a.id) ?? 0), parts = ateliersDeFacture(avoirsLus.get(a.id)!)
     const rendus = repartirAvoirSurOrigine(a, f.lignesRangees, tous.slice(0, rang))
     // La taxe suit les lignes que l'avoir rend : du 20 % crédité seul n'enlève rien à l'atelier au 5,5 %.
     const taxes = repartirCentimes(taxe, parts.map((p) => f.lignesRangees.reduce((n, l, i) => n + (l.atelier === p.module && l.montantTTC ? (rendus[i] * l.montantTVA) / l.montantTTC : 0), 0)))
-    return { jour: jourCivilStocke(a.date)!, ttc: enCentimes(a.totalTTC), taxe, ateliers: parts.map((p, i) => ({ module: p.module, montant: -enCentimes(p.montant), taxe: taxes[i] })) }
+    return { id: a.id, numero: avoirsLus.get(a.id)!.numero, date: a.date, jour: jourCivilStocke(a.date)!, ttc: enCentimes(a.totalTTC), taxe, ateliers: parts.map((p, i) => ({ module: p.module, montant: -enCentimes(p.montant), taxe: taxes[i] })) }
   })
   const ficheFacture = (f: Facture): Fiche => ({
     avoirs: avoirsDe(f),
@@ -212,16 +213,21 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
       if (!r.annuleLe) return [{ r, date: r.date, montant, rejet: false }]
       return r.natureAnnulation === 'rejet' ? [{ r, date: r.date, montant, rejet: false }, { r, date: r.annuleLe, montant: -montant, rejet: true }] : []
     }).sort((a, b) => a.date.getTime() - b.date.getTime())
-    const deduits = avoirsDeduits(fiche.avoirs ?? [], faits.map((f) => ({ jour: jourCivilStocke(f.date)!, montant: f.montant, rejet: f.rejet })))
-    repartirMouvements(fiche, faits.map((f) => f.montant), deduits).forEach((part, i) => {
-      const { r, date, montant, rejet } = faits[i]
+    const etapes = deroulerPiece(fiche.avoirs ?? [], faits.map((f) => ({ ...f, jour: jourCivilStocke(f.date)! })))
+    repartirMouvements(fiche, etapes.map((e) => e.montant), etapes.map((e) => e.deduits)).forEach((part, i) => {
+      const { avoir, fait } = etapes[i]
+      // Déjà payée en partie, la facture change de taxe ou d'atelier avec l'avoir, sans qu'un centime bouge.
+      if (avoir && dedans(avoir.date) && (part.taxe || part.ateliers.some((a) => a.ttc || a.taxe))) mouvements.push(mouvement({
+        ...decrire(fiche), piece: avoir.numero, jourPiece: avoir.jour, origine: 'Avoir', libelle: `Taxe et ateliers corrigés, facture ${fiche.piece}`,
+        id: `avoir:${avoir.id}`, jour: avoir.jour, nature: 'avoir', certitude: 'avoir', mode: 'Sans versement', monnaie: deviseDossier(d.devise),
+        ttc: 0, taxe: part.taxe, ateliers: part.ateliers, rapprochement: 'sans_objet',
+      }))
+      if (!fait) return
+      const { r, date, montant, rejet, jour } = fait
       if (!dedans(date)) return
-      const jour = jourCivilStocke(date)!
       const nature: NatureMouvement = rejet ? 'rejet' : montant < 0 ? 'remboursement' : fiche.acompte || (fiche.jourPiece !== null && jour < fiche.jourPiece) ? 'acompte' : 'encaissement'
-      // 20 € reçus, puis un avoir : le versement suivant rend à chaque atelier sa juste part, parfois à rebours.
-      const rattrape = part.ateliers.some((a) => a.ttc * montant < 0 || (a.taxe ?? 0) * montant < 0)
       mouvements.push(mouvement({
-        ...decrire(fiche), motif: rattrape ? 'Un avoir a été émis depuis le versement précédent : la taxe et les ateliers en tiennent compte ici.' : null, id: `reglement:${r.id}${rejet ? ':rejet' : ''}`, jour, nature, certitude: 'detaille', mode: r.modeReglement,
+        ...decrire(fiche), id: `reglement:${r.id}${rejet ? ':rejet' : ''}`, jour, nature, certitude: 'detaille', mode: r.modeReglement,
         monnaie: deviseDossier(d.devise), ttc: montant, taxe: part.taxe, ateliers: part.ateliers,
         rapprochement: r.operationBancaire ? 'rapproche' : r.modeReglement === 'Espèces' ? 'caisse' : 'a_rapprocher',
         banque: r.operationBancaire ? `${r.operationBancaire.compte.nom} · ${formatJourPiece(r.operationBancaire.date)} · ${r.operationBancaire.libelle}` : null,
@@ -247,12 +253,12 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
     const f = parFacture.get(p.id)
     if (suivies.has(cleFacture(p.id)) || !f) continue
     const fiche = ficheFacture(f), jour = p.datePaiement ?? p.date
-    const deja = (avoirsEmis.get(p.id) ?? []).filter((a) => a.date <= jour)
-    const recu = fiche.ttc - deja.reduce((n, a) => n + enCentimes(a.totalTTC), 0)
+    const deja = (fiche.avoirs ?? []).filter((a) => a.date <= jour)
+    const recu = fiche.ttc - deja.reduce((n, a) => n + a.ttc, 0)
     if (recu <= 0) continue
     const mode = reglementDepuisModePaiement(p.modePaiement)
     const manque = [!p.datePaiement && 'le jour du paiement', !mode && 'le mode de règlement'].filter(Boolean)
-    const [part] = repartirMouvements(fiche, [recu], [deja.length])
+    const [part] = repartirMouvements(fiche, [recu], [deja])
     mouvements.push(mouvement({
       ...decrire(fiche), id: `facture:${p.id}`, jour: jourCivilStocke(jour)!, nature: fiche.acompte ? 'acompte' : 'encaissement',
       certitude: manque.length ? 'a_qualifier' : 'declare', motif: manque.length ? `Facture pointée payée : il manque ${manque.join(' et ')}.` : null,
@@ -261,11 +267,10 @@ export async function chargerJournalEncaissements(userId: string, debut: Date, f
   }
   for (const a of avoirsPeriode) {
     const f = parFacture.get(a.factureOrigineId!), paiement = a.factureOrigineRef!.datePaiement ?? a.factureOrigineRef!.date
-    if (!f || suivies.has(cleFacture(f.id)) || a.date <= paiement) continue
+    if (!f || a.factureOrigineRef!.statut !== 'payee' || suivies.has(cleFacture(f.id)) || a.date <= paiement) continue
     const fiche = ficheFacture(f), rendu = -enCentimes(a.totalTTC)
-    const tous = avoirsEmis.get(f.id) ?? [], rang = tous.findIndex((x) => x.id === a.id)
-    const garde = tous.slice(0, rang).reduce((n, x) => n - enCentimes(x.totalTTC), fiche.ttc)
-    const [, part] = repartirMouvements(fiche, [garde, rendu], [rang, rang + 1])
+    const tous = fiche.avoirs ?? [], rang = tous.findIndex((x) => x.id === a.id), avant = tous.slice(0, rang)
+    const [, part] = repartirMouvements(fiche, [avant.reduce((n, x) => n - x.ttc, fiche.ttc), rendu], [avant, tous.slice(0, rang + 1)])
     mouvements.push(mouvement({
       ...decrire(fiche), piece: a.numero, jourPiece: jourCivilStocke(a.date), origine: 'Avoir', libelle: `Avoir sur la facture ${f.numero}`,
       id: `avoir:${a.id}`, jour: jourCivilStocke(a.date)!, nature: 'remboursement', certitude: 'a_qualifier',

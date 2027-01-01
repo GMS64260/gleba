@@ -171,16 +171,21 @@ describe.skipIf(!active)('journal des encaissements', () => {
     expect(j.mouvements.map((m) => [m.jour, m.ttc, m.taxe, m.ateliers.map((a) => a.module)])).toEqual([['2026-02-10', 2110, 110, ['potager']], ['2026-03-01', -1055, -55, ['potager']]])
   })
 
-  it('un versement qui suit un avoir rattrape le précédent, et le dit', async () => {
-    const f = await facturer({ date: jour('2026-01-05'), totalHT: 40, totalTVA: 5.1, totalTTC: 45.1, lignes: { create: [ligneDe('Légumes', 'potager', 20, 5.5, 1.1, 0), ligneDe('Matériel', 'elevage', 20, 20, 4, 1)] } })
-    await regler(f.id, 20, '2026-01-10', {}, 'Facture')
-    const avant = (await annee(2026)).mouvements[0]
-    await crediter(f, '2026-02-01', [ligneDe('Retour', 'autre', 20, 20, 4, 0)])
-    await regler(f.id, 1.1, '2026-02-10', {}, 'Facture')
-    const j = await annee(2026)
-    expect(j.mouvements[0]).toEqual(avant)
-    expect(j.mouvements[1].motif).toContain('Un avoir a été émis')
-    expect(total(j)).toEqual({ ttc: 2110, taxe: 110, ht: 2000 })
+  it('payée en partie puis soldée par un avoir, la facture se corrige par une ligne à zéro au jour de l’avoir', async () => {
+    const f = await facturer({ date: jour('2025-12-15'), totalHT: 40, totalTVA: 5.1, totalTTC: 45.1, lignes: { create: [ligneDe('Légumes', 'potager', 20, 5.5, 1.1, 0), ligneDe('Matériel', 'elevage', 20, 20, 4, 1)] } })
+    await regler(f.id, 21.1, '2025-12-20', {}, 'Facture')
+    const avant = await annee(2025)
+    const a = await crediter(f, '2026-02-01', [ligneDe('Retour', 'autre', 20, 20, 4, 0)])
+    // L'année du versement ne bouge pas ; celle de l'avoir n'a aucun règlement, et porte la correction.
+    expect(await annee(2025)).toEqual(avant)
+    const j = await annee(2026), [t] = totaliser(j.mouvements)
+    expect(j.mouvements).toMatchObject([{ id: `avoir:${a.id}`, jour: '2026-02-01', nature: 'avoir', piece: a.numero, libelle: `Taxe et ateliers corrigés, facture ${f.numero}`, ttc: 0, motif: null }])
+    expect([t.recu.ttc, t.aQualifier.nombre]).toEqual([0, 0])
+    const deux = [...avant.mouvements, ...j.mouvements]
+    expect(totaliser(deux)[0].recu).toMatchObject({ ttc: 2110, taxe: 110, ht: 2000 })
+    expect(totaliser(deux)[0].parAtelier.map((x) => [x.cle, x.ttc, x.taxe])).toEqual([['potager', 2110, 110], ['elevage', 0, 0]])
+    const csv = await (await get('debut=2026-01-01&fin=2026-12-31&format=csv')).text()
+    expect(csv).toContain('Avoir déduit')
   })
 
   it('ce qui est pointé payé sans détail est compté à part de ce qui reste à qualifier', async () => {

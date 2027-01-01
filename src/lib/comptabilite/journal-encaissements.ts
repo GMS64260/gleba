@@ -10,17 +10,18 @@
  * - `declare` : la pièce est pointée payée, avec son mode ; le jour retenu est
  *   le sien (celui du paiement pour une facture) ;
  * - `a_qualifier` : il manque de quoi l'affirmer (mode, jour, remboursement).
+ * S'y ajoute `avoir`, une ligne à zéro : l'avoir qui change la taxe ou l'atelier d'un argent déjà reçu.
  *
  * Module pur : montants en centimes entiers, dates en `AAAA-MM-JJ`.
  */
 import { MODULES_COMPTA, MODULE_COMPTA_LABELS, type ModuleCompta } from './modules'
 import type { Devise } from '@/lib/territoires'
 
-export const NATURES_MOUVEMENT = { encaissement: 'Encaissement', acompte: 'Acompte', remboursement: 'Remboursement', rejet: 'Paiement rejeté' } as const
+export const NATURES_MOUVEMENT = { encaissement: 'Encaissement', acompte: 'Acompte', remboursement: 'Remboursement', rejet: 'Paiement rejeté', avoir: 'Avoir déduit' } as const
 export type NatureMouvement = keyof typeof NATURES_MOUVEMENT
-export const CERTITUDES = { detaille: 'Règlement noté', declare: 'Pointé payé', a_qualifier: 'À qualifier' } as const
+export const CERTITUDES = { detaille: 'Règlement noté', declare: 'Pointé payé', a_qualifier: 'À qualifier', avoir: 'Avoir émis' } as const
 export type Certitude = keyof typeof CERTITUDES
-export const RAPPROCHEMENTS = { rapproche: 'Rapproché', a_rapprocher: 'À rapprocher', caisse: 'Espèces, en caisse', sans_detail: 'Sans règlement noté' } as const
+export const RAPPROCHEMENTS = { rapproche: 'Rapproché', a_rapprocher: 'À rapprocher', caisse: 'Espèces, en caisse', sans_detail: 'Sans règlement noté', sans_objet: 'Rien à rapprocher' } as const
 export type Rapprochement = keyof typeof RAPPROCHEMENTS
 /** `presumee` : aucun taux n'a été saisi, Gleba l'a déduit de la nature du produit. */
 export const ETATS_TAXE = { connue: 'Connue', presumee: 'Présumée', inconnue: 'À préciser' } as const
@@ -33,7 +34,7 @@ export interface MouvementRecette {
   jour: string
   nature: NatureMouvement
   certitude: Certitude
-  /** Ce qui manque, quand `certitude` vaut `a_qualifier` ; sinon, ce qui surprendrait à la lecture. */
+  /** Ce qui manque, quand `certitude` vaut `a_qualifier`. */
   motif: string | null
   piece: string
   jourPiece: string | null
@@ -61,8 +62,6 @@ export interface PieceReglee {
   ateliers: ReadonlyArray<{ module: ModuleCompta; montant: number; taxe?: number }>
   /** Plus petite somme de la monnaie, en centimes : 100 pour le franc CFP. */
   unite?: number
-  /** Avoirs émis sur la pièce, du plus ancien au plus récent. */
-  avoirs?: readonly AvoirDePiece[]
 }
 
 /** Ce qu'un avoir retire à sa pièce, en montants positifs. */
@@ -87,17 +86,22 @@ export function repartirCentimes(total: number, poids: readonly number[], unite 
 const cumul = (montant: number, recu: number, ttc: number, unite: number) => (ttc === 0 ? 0 : Math.round((montant * recu) / ttc / unite) * unite)
 
 /**
- * Combien d'avoirs déduire à chaque mouvement d'une pièce : ceux émis ce jour-là ou avant. Un remboursement noté avant
- * son avoir prend les suivants, de la même année : au-delà, l'avoir d'une année changerait le relevé de la précédente.
+ * La vie d'une pièce dans l'ordre : ses avoirs au jour de leur émission, avant l'argent du même jour, et ses règlements.
+ * `deduits` : les avoirs émis alors, dans l'ordre où le client est remboursé, celui du montant exact ou le plus ancien.
+ * Un avoir ne change rien avant sa date : le relevé d'un mois déjà remis ne bouge pas.
  */
-export function avoirsDeduits(avoirs: readonly AvoirDePiece[], faits: ReadonlyArray<{ jour: string; montant: number; rejet?: boolean }>): number[] {
-  let rendu = 0
-  return faits.map(({ jour, montant, rejet }) => {
-    if (montant < 0 && !rejet) rendu -= montant
-    let n = avoirs.filter((a) => a.jour <= jour).length, credite = avoirs.slice(0, n).reduce((s, a) => s + a.ttc, 0)
-    if (montant < 0 && !rejet) while (n < avoirs.length && credite < rendu && avoirs[n].jour.slice(0, 4) === jour.slice(0, 4)) credite += avoirs[n++].ttc
-    return n
-  })
+export function deroulerPiece<A extends AvoirDePiece, F extends { jour: string; montant: number; rejet?: boolean }>(avoirs: readonly A[], faits: readonly F[]) {
+  const etapes: Array<{ avoir?: A; fait?: F; montant: number; deduits: readonly A[] }> = [], aVenir = [...avoirs]
+  let deduits: readonly A[] = [], rendus = 0
+  const emettre = (jour?: string) => { while (aVenir.length && (!jour || aVenir[0].jour <= jour)) { const avoir = aVenir.shift()!; deduits = [...deduits, avoir]; etapes.push({ avoir, montant: 0, deduits }) } }
+  for (const fait of faits) {
+    emettre(fait.jour)
+    const exact = fait.montant < 0 && !fait.rejet ? deduits.slice(rendus).find((a) => a.ttc === -fait.montant) : undefined
+    if (exact) deduits = [...deduits.slice(0, rendus), exact, ...deduits.slice(rendus++).filter((a) => a !== exact)]
+    etapes.push({ fait, montant: fait.montant, deduits })
+  }
+  emettre()
+  return etapes
 }
 
 /**
@@ -109,46 +113,53 @@ export function avoirsDeduits(avoirs: readonly AvoirDePiece[], faits: ReadonlyAr
  * part de la même façon. La taxe d'un atelier est celle de ses lignes : du 5,5 %
  * et du 20 % sur la même facture ne se mélangent pas.
  *
- * `deduits` : nombre d'avoirs à déduire à chaque mouvement (`avoirsDeduits`). L'argent gardé paie d'abord ce que la
- * pièce vaut encore, puis les avoirs pas encore rendus, le plus ancien rendu le premier. Au prorata de toute la facture,
- * rendre les 24 € d'un avoir à 20 % n'enlevait que 2,71 € de taxe au lieu de 4 €, et deux avoirs décalaient un centime
- * d'un atelier à l'autre (fiches du 2027-01-01). Un versement reçu avant l'avoir ne change pas : le suivant rattrape l'écart.
+ * `deduits` : les avoirs émis à chaque mouvement (`deroulerPiece`). L'argent gardé paie d'abord ce que la pièce vaut
+ * encore, puis les avoirs pas encore rendus. Au prorata de toute la facture, rendre les 24 € d'un avoir à 20 % n'enlevait
+ * que 2,71 € de taxe au lieu de 4 €, et deux avoirs décalaient un centime d'un atelier à l'autre (fiches du 2027-01-01).
  */
-export function repartirMouvements(piece: PieceReglee, montants: readonly number[], deduits: readonly number[] = []): Array<{ taxe: number | null; ateliers: PartMouvement[] }> {
+export function repartirMouvements(piece: PieceReglee, montants: readonly number[], deduits: ReadonlyArray<readonly AvoirDePiece[]> = []): Array<{ taxe: number | null; ateliers: PartMouvement[] }> {
   const parts = piece.ateliers.length ? piece.ateliers : [{ module: 'autre' as ModuleCompta, montant: piece.ttc }]
-  const unite = piece.unite ?? 1, sansTaxe = piece.taxe === null || (piece.ttc === 0 && piece.taxe !== 0)
+  const unite = piece.unite ?? 1, sansTaxe = piece.taxe === null || (piece.ttc === 0 && piece.taxe !== 0), detaillee = parts.every((p) => p.taxe !== undefined)
   type Bloc = { ttc: number; taxe: number; ttcs: number[]; taxes: number[] }
-  const detaillee = parts.every((p) => p.taxe !== undefined)
-  const avoirs = (piece.avoirs ?? []).map((a): Bloc => {
-    const part = (m: ModuleCompta) => a.ateliers.find((x) => x.module === m)
-    return { ttc: a.ttc, taxe: a.taxe, ttcs: parts.length === 1 ? [a.ttc] : parts.map((p) => part(p.module)?.montant ?? 0), taxes: parts.map((p) => part(p.module)?.taxe ?? 0) }
-  })
-  /** Ce que la pièce vaut encore après 0, 1, 2… avoirs. */
-  const nets: Bloc[] = [{ ttc: piece.ttc, taxe: piece.taxe ?? 0, ttcs: parts.map((p) => p.montant), taxes: parts.map((p) => p.taxe ?? 0) }]
-  for (const a of avoirs) {
-    const n = nets[nets.length - 1]
-    nets.push({ ttc: n.ttc - a.ttc, taxe: n.taxe - a.taxe, ttcs: n.ttcs.map((v, i) => v - a.ttcs[i]), taxes: n.taxes.map((v, i) => v - a.taxes[i]) })
+  const plus = (a: Bloc, b: Bloc, signe: 1 | -1): Bloc => ({ ttc: a.ttc + signe * b.ttc, taxe: a.taxe + signe * b.taxe, ttcs: a.ttcs.map((v, i) => v + signe * b.ttcs[i]), taxes: a.taxes.map((v, i) => v + signe * b.taxes[i]) })
+  const entier: Bloc = { ttc: piece.ttc, taxe: piece.taxe ?? 0, ttcs: parts.map((p) => p.montant), taxes: parts.map((p) => p.taxe ?? 0) }
+  const blocAvoir = (a: AvoirDePiece): Bloc => {
+    const siennes = parts.map((p) => a.ateliers.find((x) => x.module === p.module))
+    return { ttc: a.ttc, taxe: a.taxe, ttcs: parts.length === 1 ? [a.ttc] : siennes.map((p) => p?.montant ?? 0), taxes: siennes.map((p) => p?.taxe ?? 0) }
   }
-  const lire = (recu: number, b: Bloc) => {
+  /** Ce que valent `recu` centimes de ce bloc. */
+  const lire = (recu: number, b: Bloc): Bloc => {
     const taxe = sansTaxe ? 0 : cumul(b.taxe, recu, b.ttc, unite), parTaxe = detaillee && b.taxes.reduce((n, t) => n + t, 0) !== 0
-    return { taxe, ttcs: repartirCentimes(recu, b.ttcs, unite), taxes: repartirCentimes(taxe, parTaxe ? b.taxes : b.ttcs, unite) }
+    return { ttc: recu, taxe, ttcs: repartirCentimes(recu, b.ttcs, unite), taxes: repartirCentimes(taxe, parTaxe ? b.taxes : b.ttcs, unite) }
   }
-  /** Ce que valent `recu` centimes gardés sur la pièce, `n` avoirs déduits. */
-  const etat = (recu: number, n: number) => {
-    let k = n
-    while (k > 0 && recu >= nets[k - 1].ttc) k--
-    if (k === 0 || (recu < 0 && nets[k].ttc <= 0)) return lire(recu, nets[0])
-    if (recu <= nets[k].ttc) return lire(recu, nets[k])
-    const net = lire(nets[k].ttc, nets[k]), surplus = lire(recu - nets[k].ttc, avoirs[k - 1])
-    return { taxe: net.taxe + surplus.taxe, ttcs: net.ttcs.map((v, i) => v + surplus.ttcs[i]), taxes: net.taxes.map((v, i) => v + surplus.taxes[i]) }
+  /** Ce que valent `recu` centimes gardés sur la pièce, ces avoirs émis. */
+  const etat = (recu: number, avoirs: readonly Bloc[]): Bloc => {
+    if (!avoirs.length || recu >= piece.ttc) return lire(recu, entier)
+    if (recu < 0) {
+      // Chèque rejeté après un remboursement : l'argent sorti est celui des avoirs rendus.
+      let reste = -recu, sorti = lire(0, entier)
+      for (const a of avoirs) { const part = Math.min(reste, a.ttc); sorti = plus(sorti, lire(part, a), -1); reste -= part }
+      return reste ? plus(sorti, lire(reste, entier), -1) : sorti
+    }
+    let net = entier
+    for (const a of avoirs) {
+      const apres = plus(net, a, -1)
+      // Avoirs anciens au-delà de la facture : elle sert encore de clé.
+      if (apres.ttc <= 0) break
+      if (recu > apres.ttc) return plus(lire(apres.ttc, apres), lire(recu - apres.ttc, a), 1)
+      net = apres
+    }
+    return lire(recu, net)
   }
-  let recu = 0, avant = etat(0, 0)
+  let recu = 0, apres = lire(0, entier)
   return montants.map((ttc, rang) => {
     recu += ttc
-    const debut = avant, fin = (avant = etat(recu, Math.min(deduits[rang] ?? 0, avoirs.length)))
+    const avant = apres
+    apres = etat(recu, (deduits[rang] ?? []).map(blocAvoir))
+    const ecart = plus(apres, avant, -1)
     return {
-      taxe: sansTaxe ? null : fin.taxe - debut.taxe,
-      ateliers: parts.map((p, i) => ({ module: p.module, ttc: fin.ttcs[i] - debut.ttcs[i], taxe: sansTaxe ? null : fin.taxes[i] - debut.taxes[i] })).filter((p) => p.ttc !== 0 || !!p.taxe || parts.length === 1),
+      taxe: sansTaxe ? null : ecart.taxe,
+      ateliers: parts.map((p, i) => ({ module: p.module, ttc: ecart.ttcs[i], taxe: sansTaxe ? null : ecart.taxes[i] })).filter((p) => p.ttc !== 0 || !!p.taxe || parts.length === 1),
     }
   })
 }
