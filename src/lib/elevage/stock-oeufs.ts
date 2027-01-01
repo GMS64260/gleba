@@ -121,7 +121,7 @@ export function refusModificationCollecteEntamee(
     if (vendus(horsLimite) > revenus) {
       const vente = horsLimite.reduce((max, s) => (s.date > max.date ? s : max), horsLimite[0])
       const jour = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('/')
-      return `Des œufs de cette collecte ont été vendus le ${jour(vente.date)} : pondus le ${jour(apres.date)}, ils ne se vendraient que jusqu'au ${jour(datesLotOeufs(apres.date).limiteVente)}. Corrigez d'abord cette vente (Élevage > Ventes), ou gardez une date de ponte qui la permet.`
+      return `Des œufs de cette collecte ont été vendus le ${jour(vente.date)} : pondus le ${jour(apres.date)}, ils ne se vendraient que jusqu'au ${jour(datesLotOeufs(apres.date).limiteVente)}. Corrigez d'abord cette vente (Élevage > Ventes, ou le bon de livraison qui a sorti ces œufs), ou gardez une date de ponte qui la permet.`
     }
   }
   if (apres.lotId !== avant.lotId || apres.animalId !== avant.animalId) {
@@ -140,8 +140,23 @@ export function lotDeSortieParDefaut<L extends { statut: string }>(lots: readonl
   return lots.find((lot) => lot.statut === "commercialisable" || lot.statut === "a_consumer") ?? null
 }
 
-/** Une sortie qui fait consommer des œufs (autoconsommation, don) d'une ponte hors date se confirme ; casse, destruction et ajustement restent libres. */
-export function sortieHorsDateAConfirmer(lot: { statut: string } | null | undefined, type: string): boolean {
-  return lot?.statut === "perime" && (type === "autoconsommation" || type === "don")
+/**
+ * Une sortie qui fait consommer des œufs (autoconsommation, don) d'une ponte hors date se confirme ; casse,
+ * destruction et ajustement restent libres. « Hors date » se juge au jour de la sortie saisie, pas au jour de
+ * la saisie : des œufs mangés le 5 et notés le 1er du mois suivant n'étaient pas hors date (contre-relecture
+ * du 2027-01-01). Même règle que le statut du lot (`statutLotOeufs`), lue à la fin du jour saisi.
+ */
+export function sortieHorsDateAConfirmer(
+  lot: { statut: string; datePonte?: string | Date } | null | undefined,
+  type: string,
+  jourSortie?: string | null,
+  aujourdhui?: string,
+): boolean {
+  if (!lot || (type !== "autoconsommation" && type !== "don")) return false
+  const ponte = lot.datePonte != null ? new Date(lot.datePonte) : null
+  if (ponte && !Number.isNaN(ponte.getTime()) && jourSortie && aujourdhui && /^\d{4}-\d{2}-\d{2}$/.test(jourSortie) && jourSortie < aujourdhui) {
+    return statutLotOeufs(ponte, new Date(`${jourSortie}T23:59:59.999Z`)) === "perime"
+  }
+  return lot.statut === "perime"
 }
 

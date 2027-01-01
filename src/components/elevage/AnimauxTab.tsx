@@ -75,6 +75,7 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, garderSousPortee } from "@/lib/creation-cliente"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { lireConflitVersion, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
@@ -498,7 +499,9 @@ function AnimauxSubTab({ year }: { year: number }) {
       setChoixNonLus([...(especesRes.ok ? [] : ["espèces"]), ...(lotsRes.ok ? [] : ["lots"]), ...(parcellesRes.ok ? [] : ["parcelles"]), ...(racesRes.ok ? [] : ["races"])])
 
       if (animauxRes.ok) {
-        const liste: Animal[] = (await animauxRes.json()).data
+        const lu = await animauxRes.json()
+        if (lu.porteeVente) garderSousPortee('/api/elevage/ventes', lu.porteeVente)
+        const liste: Animal[] = lu.data
         if (!actuelle()) return
         setAnimaux(liste)
         if (!cheptelRes) setCheptelComplet(liste)
@@ -864,7 +867,17 @@ function AnimauxSubTab({ year }: { year: number }) {
       setVenteForm(nouvelleVente())
       fetchData()
     } catch (e) {
-      toast({ variant: "destructive", title: "Vente non enregistrée", description: e instanceof Error ? e.message : "Impossible d'enregistrer la vente" })
+      // Réponse non reçue : la vente est peut-être enregistrée. La liste se relit derrière la saisie.
+      const sansReponse = envoiIncertain(e)
+      toast({
+        variant: "destructive",
+        title: sansReponse ? "Réponse non reçue" : "Vente non enregistrée",
+        description: sansReponse
+          ? "La vente est peut-être enregistrée : la liste se relit, vérifiez-la avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander."
+          : e instanceof Error ? e.message : "Impossible d'enregistrer la vente",
+        ...(sansReponse ? { duration: 30_000 } : {}),
+      })
+      if (sansReponse) fetchData()
     } finally {
       setIsSavingVente(false)
     }

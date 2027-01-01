@@ -27,12 +27,16 @@ export const lireVersementsActifs = (db: Pick<Prisma.TransactionClient, 'regleme
 export function versementQuiSolde<V extends VersementActif>(versements: readonly V[], duCentimes: number, brutCentimes: number = duCentimes): V | null {
   if (duCentimes <= 0) {
     const tries = [...versements].sort((a, b) => a.date.getTime() - b.date.getTime())
+    // Le dernier versement qui a porté le cumul à ce montant : un remboursement suivi d'un nouveau paiement
+    // reporte le jour, comme pour une pièce encore due (payée le 1er, remboursée le 5, repayée le 20 : le 20).
     let recu = 0
+    let atteint: V | null = null
     if (brutCentimes > 0) for (const v of tries) {
+      const avant = recu
       recu += entierCentimes(v.montantCentimes)
-      if (recu >= brutCentimes) return v
+      if (avant < brutCentimes && recu >= brutCentimes) atteint = v
     }
-    return tries.filter((v) => entierCentimes(v.montantCentimes) > 0).at(-1) ?? null
+    return atteint ?? tries.filter((v) => entierCentimes(v.montantCentimes) > 0).at(-1) ?? null
   }
   let cumul = 0
   let solde: V | null = null

@@ -71,7 +71,7 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { libellePondeuses, oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
-import { garderSousPortee } from "@/lib/creation-cliente"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { lotDeSortieParDefaut, sortieHorsDateAConfirmer } from "@/lib/elevage/stock-oeufs"
 import { confirmDialog } from "@/lib/global-dialog"
 import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
@@ -751,8 +751,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
     }
     // Faire consommer des œufs d'une ponte hors date se confirme, avec sa date sous les yeux.
     const lotChoisi = stockTrace?.data.find((lot) => lot.id === productionId)
-    if (sortieHorsDateAConfirmer(lotChoisi, sortieForm.type) && !(await confirmDialog(
-      `La ponte du ${jourAffiche(lotChoisi!.datePonte)} a dépassé sa date de consommation recommandée (${jourAffiche(lotChoisi!.dcr)}). Ces œufs ne devraient plus être consommés : une casse ou une destruction les sortirait du stock sans les faire consommer.`,
+    if (sortieHorsDateAConfirmer(lotChoisi, sortieForm.type, sortieForm.date, todayLocalISO()) && !(await confirmDialog(
+      `Au ${jourAffiche(sortieForm.date)}, la ponte du ${jourAffiche(lotChoisi!.datePonte)} avait dépassé sa date de consommation recommandée (${jourAffiche(lotChoisi!.dcr)}). Ces œufs ne devraient plus être consommés : une casse ou une destruction les sortirait du stock sans les faire consommer.`,
       { title: sortieForm.type === "don" ? "Donner des œufs hors date ?" : "Consommer des œufs hors date ?", confirmLabel: "Enregistrer quand même", cancelLabel: "Revoir la sortie", variant: "warning" },
     ))) return
     setIsSubmittingSortie(true)
@@ -768,6 +768,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
           notes: sortieForm.notes || null,
         }),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si la sortie est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(response.status)) throw new TypeError("Réponse de passerelle")
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(body.error || `Erreur HTTP ${response.status}`)
       toast({ title: "Sortie enregistrée", description: `${quantite} œuf${quantite > 1 ? "s" : ""} déduit${quantite > 1 ? "s" : ""} du lot.` })
@@ -783,7 +785,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
     } catch (error) {
       // Réponse non reçue : la sortie est peut-être enregistrée. « Sortie refusée » poussait à la ressaisir, et
       // trois œufs cassés étaient déduits deux fois (fiche du 2026-12-31). Le stock est relu derrière la saisie.
-      const sansReponse = error instanceof TypeError
+      const sansReponse = envoiIncertain(error)
       toast({
         variant: "destructive",
         title: sansReponse ? "Réponse non reçue" : "Sortie refusée",
@@ -1040,6 +1042,15 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                     ))}
                   </SelectContent>
                 </Select>
+                {/* Le champ fermé coupe son libellé sur téléphone : la date et l'état du lot choisi se redisent dessous. */}
+                {(() => {
+                  const choisi = stockTrace?.data.find((lot) => lot.id.toString() === sortieForm.productionId)
+                  return choisi ? (
+                    <p className="text-xs text-muted-foreground">
+                      À consommer jusqu’au {jourAffiche(choisi.dcr)} · <span className={choisi.statut === "perime" || choisi.statut.startsWith("bloque") ? "font-medium text-red-700" : undefined}>{statutStock[choisi.statut].label}</span>
+                    </p>
+                  ) : null
+                })()}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-2">
@@ -1315,6 +1326,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
 interface Vente extends PieceAvecDevise {
   /** Version de fiche, renvoyée à la modification. */
   version?: number
+  /** Ce que les avoirs ont repris de cette vente ; le chiffre d'affaires de l'onglet en est net. */
+  avoirsTTC?: number
   id: number
   date: string
   type: string
@@ -1378,7 +1391,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   const [limite, setLimite] = React.useState(PAS_LISTE)
   const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
-  const [stats, setStats] = React.useState<{ totalVentes: number; nbVentes: number } | null>(null)
+  const [stats, setStats] = React.useState<{ totalVentes: number; nbVentes: number; avoirsTTC?: number } | null>(null)
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
   // QA 2026-05-15 — édition par ligne
   const [editingId, setEditingId] = React.useState<number | null>(null)
@@ -1593,6 +1606,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         toast({ variant: "destructive", title: "Modifiée ailleurs", description: messageConflitDialogue(conflit) })
         return
       }
+      // Une passerelle qui répond à la place du serveur ne dit pas si la vente est enregistrée.
+      if (!isEdit && STATUTS_SANS_VERDICT.includes(response.status)) throw new TypeError("Réponse de passerelle")
       if (!response.ok) {
         // Ticket cms1vqsqu — afficher le message précis de l'API (garde-fous).
         toast({ variant: "destructive", title: "Erreur", description: json?.error || "Impossible d'enregistrer" })
@@ -1619,13 +1634,13 @@ function VentesSubTab({ year }: { year?: number } = {}) {
     } catch (error) {
       // Réponse non reçue : la vente est peut-être enregistrée. Annoncée impossible puis ressaisie après
       // rechargement, elle sortait deux fois le stock et comptait deux recettes (fiche du 2026-12-31).
-      const sansReponse = error instanceof TypeError
+      const sansReponse = editingId === null && envoiIncertain(error)
       toast({
         variant: "destructive",
         title: sansReponse ? "Réponse non reçue" : "Erreur",
         description: sansReponse
           ? "La vente est peut-être enregistrée : la liste se relit, vérifiez-la avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
-          : error instanceof Error && error.message.startsWith("Confirmation") ? error.message : "Impossible d'enregistrer",
+          : "Impossible d'enregistrer",
         ...(sansReponse ? { duration: 30_000 } : {}),
       })
       if (sansReponse) fetchData()
@@ -1682,6 +1697,9 @@ function VentesSubTab({ year }: { year?: number } = {}) {
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-emerald-100 text-xs">Chiffre d&apos;affaires</CardDescription>
               <CardTitle className="text-2xl">{totalDansDeviseCourante(ventes, devise) ? formatMontant(stats.totalVentes) : "—"}</CardTitle>
+              {!!stats.avoirsTTC && totalDansDeviseCourante(ventes, devise) && (
+                <p className="pb-2 text-xs text-emerald-100">Avoirs déduits : {formatMontant(stats.avoirsTTC)}</p>
+              )}
             </CardHeader>
           </Card>
           <Card>
@@ -1902,7 +1920,10 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                     {/* Prix unitaire avec ses décimales utiles (jusqu'à quatre en euros) : au centime, 1 500 g de miel
                         à 0,0146 € s'affichaient « à 0,01 € » pour un total de 21,90 € (fiche du 2026-12-31). */}
                     <TableCell className="text-right">{(() => { const d = devisePieceAffichage(vente, devise); return d === null ? "—" : `${formatPrixUnitaire(vente.prixUnitaire, d)} ${symboleDevise(d)}` })()}</TableCell>
-                    <TableCell className="text-right font-bold text-green-600">{formatMontantPiece(vente.prixTotal, vente, devise)}</TableCell>
+                    <TableCell className="text-right font-bold text-green-600">
+                      {formatMontantPiece(vente.prixTotal, vente, devise)}
+                      {!!vente.avoirsTTC && <span className="block text-xs font-normal text-muted-foreground">dont {formatMontantPiece(vente.avoirsTTC, vente, devise)} d’avoir</span>}
+                    </TableCell>
                     <TableCell>{vente.client || '-'}</TableCell>
                     <TableCell>
                       <Badge className={vente.paye ? "bg-green-100 text-green-800" : "bg-orange-100 text-orange-800"}>

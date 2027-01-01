@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   oeufsAggregate: vi.fn().mockResolvedValue({ _sum: {}, _count: 0 }),
   queryRaw: vi.fn().mockResolvedValue([]),
   ventesAggregate: vi.fn().mockResolvedValue({ _sum: {}, _count: 0 }),
+  ventesFindMany: vi.fn().mockResolvedValue([]),
+  avoirs: vi.fn().mockResolvedValue([]),
   aggregatVide: () => vi.fn().mockResolvedValue({ _sum: {}, _count: 0 }),
 }))
 
@@ -48,7 +50,8 @@ vi.mock("@/lib/prisma", () => ({
     lotAnimaux: { findMany: mocks.lotFindMany, count: vi.fn().mockResolvedValue(0) },
     mouvementEffectifLot: { findMany: async () => [] },
     productionOeuf: { aggregate: mocks.oeufsAggregate },
-    venteProduit: { aggregate: mocks.ventesAggregate, findMany: vi.fn().mockResolvedValue([]) },
+    venteProduit: { aggregate: mocks.ventesAggregate, findMany: mocks.ventesFindMany },
+    facture: { findMany: mocks.avoirs },
     livraisonLait: { findMany: vi.fn().mockResolvedValue([]) },
     ligneCommandeBoutique: { findMany: vi.fn().mockResolvedValue([]) },
     mouvementStockCommercial: { findMany: vi.fn().mockResolvedValue([]) },
@@ -198,5 +201,46 @@ describe("GET /api/elevage/stats — comparaison avec l'année précédente", ()
 
   it("prend l'année précédente entière pour une année passée", async () => {
     for (const { lte } of await bornesN1(2026)) expect(lte).toEqual(new Date(2025, 11, 31, 23, 59, 59, 999))
+  })
+})
+
+// Fiche du 2026-12-31 : 24,09 € et 5,48 € de miel facturés, la seconde vente créditée en entier par deux
+// avoirs ; le tableau de bord gardait 29,57 €.
+describe("GET /api/elevage/stats — chiffre d'affaires net des avoirs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.lotFindMany.mockResolvedValue([])
+    mocks.animalGroupBy.mockResolvedValue([])
+    mocks.animalCount.mockResolvedValue(0)
+    mocks.especeFindMany.mockResolvedValue([])
+    mocks.reconstituerEffectifsLots.mockResolvedValue(new Map())
+  })
+  afterEach(() => {
+    mocks.ventesAggregate.mockResolvedValue({ _sum: {}, _count: 0 })
+    mocks.ventesFindMany.mockResolvedValue([])
+    mocks.avoirs.mockResolvedValue([])
+  })
+
+  const lire = async () => (await GET(new NextRequest("http://localhost/api/elevage/stats?annee=2026"))).json()
+  const miel = (id: number, prixTotal: number) => ({ id, factureId: 100 + id, type: "miel", date: new Date(2026, 0, 10 + id), prixTotal })
+
+  it("déduit les avoirs du total de l'année et du graphique, et le dit", async () => {
+    mocks.ventesAggregate.mockImplementation(async ({ where }: { where: { date: { gte: Date } } }) =>
+      where.date.gte.getFullYear() === 2026 ? { _sum: { prixTotal: 29.57 }, _count: 2 } : { _sum: {}, _count: 0 })
+    mocks.ventesFindMany.mockImplementation(async ({ where }: { where: { date: { gte: Date } } }) =>
+      where.date.gte.getFullYear() === 2026 ? [miel(1, 24.09), miel(2, 5.48)] : [])
+    mocks.avoirs.mockResolvedValue([{ factureOrigineId: 102, totalTTC: 1.83 }, { factureOrigineId: 102, totalTTC: 3.65 }])
+    const json = await lire()
+    expect([json.stats.ventesAnnee, json.stats.avoirsVentesAnnee, json.stats.nbVentes]).toEqual([24.09, 5.48, 2])
+    expect(JSON.stringify(json.ventesParCategorie.mois[0])).toContain("24.09")
+    expect(JSON.stringify(json.ventesParCategorie)).not.toContain("29.57")
+  })
+
+  it("sans avoir, le total reste celui des ventes", async () => {
+    mocks.ventesAggregate.mockResolvedValue({ _sum: { prixTotal: 29.57 }, _count: 2 })
+    mocks.ventesFindMany.mockResolvedValue([miel(1, 24.09), miel(2, 5.48)])
+    const json = await lire()
+    expect([json.stats.ventesAnnee, json.stats.avoirsVentesAnnee]).toEqual([29.57, 0])
   })
 })

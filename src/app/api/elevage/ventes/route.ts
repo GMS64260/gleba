@@ -13,6 +13,7 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { porteeDeCreation } from '@/lib/api/portee-creation'
+import { avoirsParVenteElevage } from '@/lib/elevage/avoirs-ventes'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
@@ -157,6 +158,21 @@ export async function GET(request: NextRequest) {
       ligne.quantiteParUnite[s.unite] = (ligne.quantiteParUnite[s.unite] ?? 0) + (s._sum.quantite ?? 0)
       parType.set(s.type, ligne)
     }
+    // Chiffre d'affaires net des avoirs, comme le tableau de bord et les revenus de la comptabilité : une vente
+    // créditée en entier comptait encore ici pour son prix (contre-relecture du 2027-01-01). Les avoirs se
+    // cherchent sur tout le filtre, pas sur la seule page chargée, puisque le total porte sur tout le filtre.
+    const facturees = await prisma.venteProduit.findMany({ where: { AND: [where, { factureId: { not: null } }] }, select: { id: true, factureId: true, prixTotal: true, type: true } })
+    const avoirs = await avoirsParVenteElevage(prisma, session.user.id, facturees)
+    const arrondir2 = (n: number) => Math.round(n * 100) / 100
+    let avoirsTTC = 0
+    for (const v of facturees) {
+      const part = avoirs.get(v.id) ?? 0
+      if (!part) continue
+      avoirsTTC += part
+      const ligne = parType.get(v.type)
+      if (ligne) ligne.total = arrondir2(ligne.total - part)
+    }
+    avoirsTTC = arrondir2(avoirsTTC)
     return NextResponse.json({
       // Sous cette portée, l'écran garde la clé d'une vente envoyée jusqu'à sa réponse : réponse perdue, page
       // rechargée, la même vente ressaisie sortait deux fois le stock et comptait deux recettes (fiche du 2026-12-31).
@@ -165,9 +181,12 @@ export async function GET(request: NextRequest) {
         ...v,
         modeReglement: suivi.parSource.get(cleSource('vente_produit', v.id))?.suivi.modeReglement ?? null,
         monnaie: monnaieVenteBrute(monnaies, { sourceType: 'vente_produit', id: v.id }, deviseCourante),
+        // Ce que les avoirs ont repris de cette vente : l'écran le dit sous son total.
+        avoirsTTC: avoirs.get(v.id) ?? 0,
       })),
       stats: {
-        totalVentes: stats._sum.prixTotal || 0,
+        totalVentes: arrondir2((stats._sum.prixTotal || 0) - avoirsTTC),
+        avoirsTTC,
         nbVentes: stats._count,
         parType: [...parType.values()].map((s) => {
           const unites = Object.keys(s.quantiteParUnite)

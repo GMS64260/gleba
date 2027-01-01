@@ -26,6 +26,16 @@ export const ENTETE_DEJA_CREE = 'x-creation-deja-faite'
 /** Le premier envoi est enregistré, et celui-ci dit autre chose. */
 export const DEJA_ENREGISTRE = 'DEJA_ENREGISTRE'
 
+/** Statuts d'une passerelle : la demande a pu aboutir sans que sa réponse revienne. */
+export const STATUTS_SANS_VERDICT: readonly number[] = [502, 503, 504]
+/**
+ * Vrai quand on ne sait pas si l'envoi a enregistré : coupure (`TypeError` du navigateur), ou réponse reçue
+ * sans la fiche créée (« Confirmation … incomplète », levée plus bas). L'écran dit alors « Réponse non
+ * reçue » et relit sa liste, au lieu d'annoncer un refus (contre-relecture du 2027-01-01).
+ */
+export const envoiIncertain = (erreur: unknown): boolean =>
+  erreur instanceof TypeError || (erreur instanceof Error && /^Confirmation .* incomplète/.test(erreur.message))
+
 /** `portee` : celle sous laquelle la clé est gardée dans le navigateur, si elle l'est. */
 type Envoi = { cle: string; corps: unknown; enVol: boolean; expiration?: number; portee?: string }
 

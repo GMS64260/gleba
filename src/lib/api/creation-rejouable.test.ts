@@ -77,6 +77,18 @@ describe('une création dont la réponse se perd (fiche du 2026-12-27)', () => {
     expect(empreinteSaisie('{"cleIdempotence":"a","q":1}')).toBe(empreinteSaisie('{"cleIdempotence":"b","q":1}'))
   })
 
+  // Contre-relecture du 2027-01-01 : une vente confirmée après une question du serveur, réponse perdue, puis
+  // ressaisie sans la confirmation, était jugée « différente » : refus, clé libérée, puis doublon.
+  it('la réponse à une question du serveur ne fait pas une autre saisie', () => {
+    const vente = '{"date":"2026-12-23","type":"oeufs","quantite":6}'
+    expect(empreinteSaisie('{"date":"2026-12-23","type":"oeufs","quantite":6,"confirmerStockPromis":true}')).toBe(empreinteSaisie(vente))
+    expect(empreinteSaisie('{"confirmerLaitEcarte":true,"date":"2026-12-23","type":"oeufs","quantite":6}')).toBe(empreinteSaisie(vente))
+    expect(empreinteSaisie('{"date":"2026-12-23","confirmerLaitIndisponible":true,"type":"oeufs","confirmerStockPromis":true,"quantite":6}')).toBe(empreinteSaisie(vente))
+    // Une autre quantité reste une autre saisie, et un texte qui cite le drapeau n'est pas retouché.
+    expect(empreinteSaisie('{"date":"2026-12-23","type":"oeufs","quantite":7,"confirmerStockPromis":true}')).not.toBe(empreinteSaisie(vente))
+    expect(empreinteSaisie('{"notes":"\\"confirmerStockPromis\\":true"}')).not.toBe(empreinteSaisie('{"notes":""}'))
+  })
+
   it('un fichier renvoyé est reconnu malgré son nouveau séparateur', async () => {
     const envoyer = (separateur: string) => POST(new NextRequest('http://localhost/api/x', {
       method: 'POST', body: `--${separateur}\r\nligne\r\n--${separateur}--`,

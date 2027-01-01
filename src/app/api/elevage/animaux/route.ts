@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import type { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
@@ -136,7 +137,8 @@ export async function GET(request: NextRequest) {
     const lotsQuittes = new Map<number, number[]>()
     for (const d of departs) lotsQuittes.set(d.animalId, [...(lotsQuittes.get(d.animalId) ?? []), d.lotId])
 
-    return NextResponse.json({ data: animaux.map((a) => ({ ...a, lotsQuittes: lotsQuittes.get(a.id) ?? [] })) })
+    // `porteeVente` : un animal se vend depuis sa fiche (`POST /api/elevage/ventes`) ; sous elle, la clé d'une vente envoyée est gardée jusqu'à sa réponse.
+    return NextResponse.json({ data: animaux.map((a) => ({ ...a, lotsQuittes: lotsQuittes.get(a.id) ?? [] })), porteeVente: porteeDeCreation('vente-elevage', session) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('GET /api/elevage/animaux error:', error)

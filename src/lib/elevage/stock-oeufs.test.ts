@@ -54,8 +54,11 @@ describe("refusModificationCollecteEntamee", () => {
     expect(refusModificationCollecteEntamee(du21, au1er, [{ ...vente, type: "don" }])).toBeNull()
     expect(refusModificationCollecteEntamee(du21, au1er, [vente, { quantite: -6, date: new Date("2026-12-24T00:00:00Z"), type: "retour" }])).toBeNull()
     // Le retour entier d'une autre vente, restée dans la limite, ne couvre pas celle qui en sort.
-    const enRegle = { quantite: 5, date: new Date("2026-12-10T00:00:00Z"), type: "vente" }
-    expect(refusModificationCollecteEntamee(du21, au1er, [enRegle, vente, { quantite: -5, date: new Date("2026-12-24T00:00:00Z"), type: "retour_commercial" }])).toContain("vendus le 23/12/2026")
+    // (Six rendus pour six hors limite : sans cette règle, le retour couvrait la vente hors limite et la date passait.)
+    const enRegle = { quantite: 6, date: new Date("2026-12-10T00:00:00Z"), type: "vente" }
+    expect(refusModificationCollecteEntamee({ ...du21, quantite: 20 }, { ...au1er, quantite: 20 }, [enRegle, vente, { quantite: -6, date: new Date("2026-12-24T00:00:00Z"), type: "retour_commercial" }])).toContain("vendus le 23/12/2026")
+    // Et au-delà des ventes en règle, le retour compte bien : douze rendus, dont six pour la vente en règle, couvrent les six hors limite.
+    expect(refusModificationCollecteEntamee({ ...du21, quantite: 20 }, { ...au1er, quantite: 20 }, [enRegle, vente, { quantite: -12, date: new Date("2026-12-24T00:00:00Z"), type: "retour_commercial" }])).toBeNull()
     // Rendue en partie seulement : il reste des œufs vendus hors limite.
     expect(refusModificationCollecteEntamee(du21, au1er, [vente, { quantite: -2, date: new Date("2026-12-24T00:00:00Z"), type: "retour" }])).toContain("vendus le 23/12/2026")
   })
@@ -80,6 +83,16 @@ describe("sortie de stock d'œufs : lot proposé et confirmation", () => {
     expect(["autoconsommation", "don", "casse", "destruction", "ajustement"].map((type) => sortieHorsDateAConfirmer(lots[0], type))).toEqual([true, true, false, false, false])
     expect(sortieHorsDateAConfirmer(lots[2], "autoconsommation")).toBe(false)
     expect(sortieHorsDateAConfirmer(undefined, "don")).toBe(false)
+  })
+  // Contre-relecture du 2027-01-01 : ponte du 12 novembre (DCR au 10 décembre), mangée le 5 décembre et notée le 1er janvier.
+  it("juge « hors date » au jour de la sortie saisie, pas au jour de la saisie", () => {
+    const ponte = { statut: "perime", datePonte: "2026-11-12T00:00:00.000Z" }
+    expect(sortieHorsDateAConfirmer(ponte, "autoconsommation", "2026-12-05", "2027-01-01")).toBe(false)
+    expect(sortieHorsDateAConfirmer(ponte, "autoconsommation", "2026-12-09", "2027-01-01")).toBe(false)
+    expect(sortieHorsDateAConfirmer(ponte, "don", "2026-12-11", "2027-01-01")).toBe(true)
+    // Datée d'aujourd'hui, la sortie suit le statut affiché.
+    expect(sortieHorsDateAConfirmer(ponte, "autoconsommation", "2027-01-01", "2027-01-01")).toBe(true)
+    expect(sortieHorsDateAConfirmer({ ...ponte, statut: "a_consumer" }, "autoconsommation", "2027-01-01", "2027-01-01")).toBe(false)
   })
 })
 

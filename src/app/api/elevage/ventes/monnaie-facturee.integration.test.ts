@@ -34,5 +34,13 @@ describe.skipIf(!BASE_JETABLE)('ventes d’élevage : monnaie d’une vente fact
     // Ce que l'écran en fait : toutes en euros, le chiffre d'affaires s'additionne (29,57 €).
     expect(totalDansDeviseCourante(liste, 'EUR')).toBe(true)
     expect(Math.round(liste.reduce((s, v) => s + v.prixTotal, 0) * 100) / 100).toBe(29.57)
+
+    // Contre-relecture du 2027-01-01 : la vente facturée créditée en entier, l'onglet affichait encore 29,57 €.
+    const factureId = (await prisma.venteProduit.findUniqueOrThrow({ where: { id: premiere.id } })).factureId!
+    await prisma.facture.create({ data: { userId, numero: `AV-FICTIF-${factureId}`, clientNom: 'Client fictif', type: 'avoir', statut: 'emise', factureOrigineId: factureId, date: new Date('2026-11-12T00:00:00Z'), totalHT: 24.09, totalTTC: 24.09 } })
+    const apres = await appeler(GET, `${V}?annee=2026`) as unknown as { data: Array<{ id: number; avoirsTTC: number }>; stats: { totalVentes: number; avoirsTTC: number; nbVentes: number; parType: Array<{ type: string; total: number }> } }
+    expect([apres.stats.totalVentes, apres.stats.avoirsTTC, apres.stats.nbVentes]).toEqual([5.48, 24.09, 2])
+    expect(apres.stats.parType.map((t) => [t.type, t.total])).toEqual([['autre', 5.48]])
+    expect(apres.data.map((v) => [v.id, v.avoirsTTC]).sort()).toEqual([[premiere.id, 24.09], [seconde.id, 0]].sort())
   })
 })

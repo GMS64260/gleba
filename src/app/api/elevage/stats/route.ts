@@ -432,6 +432,8 @@ export async function GET(request: NextRequest) {
         ventesAnnee: ventesTotal,
         ventesAnneePrecedente: ventesTotalPrecedente,
         nbVentes: ventesAnnee._count,
+        // Ce que les avoirs ont repris des ventes de l'année : un total nul n'est alors pas un prix manquant.
+        avoirsVentesAnnee: ventesParCategorie.avoirsTTC,
         abattagesAnnee: abattagesAnnee._sum.quantite || 0,
         poidsCarcasseAnnee: poidsCarcasseTotal,
         alimentsStockBas,

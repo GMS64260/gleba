@@ -36,9 +36,16 @@ const pause = (ms: number) => new Promise((suite) => setTimeout(suite, ms))
 /**
  * Deux essais d'une même saisie se valent même si l'écran date chacun de
  * l'instant du clic, ou tire une nouvelle clé métier.
+ *
+ * La réponse à une question du serveur (`confirmer…: true`) ne fait pas non plus une autre saisie : une
+ * vente passée après confirmation, réponse perdue, page rechargée, repartait sans ce drapeau. Jugée
+ * « différente », elle recevait un refus qui libérait la clé, et l'essai suivant la créait une seconde
+ * fois (contre-relecture du 2027-01-01). Elle est reconnue, et l'écran demande si c'est la même.
  */
 export function empreinteSaisie(corps: string): string {
   const stable = corps
+    .replace(/,"confirmer[A-Za-z]+":true(?=[,}])/g, '')
+    .replace(/"confirmer[A-Za-z]+":true,?/g, '')
     .replace(/"(cleIdempotence|cleCreationStock)":"[^"]*",?/g, '')
     .replace(/(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '$1')
   return createHash('sha256').update(stable).digest('hex')

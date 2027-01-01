@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const m = vi.hoisted(() => ({
   toast: vi.fn(),
   confirmer: vi.fn<(...question: unknown[]) => Promise<boolean>>(async () => true),
+  garder: vi.fn(),
   router: { replace: vi.fn(), push: vi.fn() },
   recherche: new URLSearchParams('sub=ventes'),
   session: { data: { user: { id: 'eleveur-fictif' } }, status: 'authenticated' },
@@ -20,11 +21,14 @@ vi.mock('next-auth/react', () => ({ useSession: () => m.session }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: m.toast }) }))
 vi.mock('@/hooks/use-devise', () => ({ useDevise: () => 'EUR' }))
 vi.mock('@/lib/global-dialog', async (original) => ({ ...(await original<object>()), confirmDialog: m.confirmer }))
+vi.mock('@/lib/creation-cliente', async (original) => ({ ...(await original<object>()), garderSousPortee: m.garder }))
 
 import { ProductionTab } from './ProductionTab'
 import { vueVersion } from '@/lib/api/etat-vu'
 
 let version: number
+/** Ce que les avoirs ont repris de la vente affichée. */
+let avoir = 0
 const vente = () => ({
   id: 7, version, date: '2026-12-20T00:00:00.000Z', type: 'miel', description: 'Miel fictif',
   quantite: version === 4 ? 1500 : 1800, unite: 'g', prixUnitaire: 0.0146, prixTotal: version === 4 ? 21.9 : 26.28, client: 'Client fictif',
@@ -39,6 +43,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   m.confirmer.mockResolvedValue(true)
   version = 4
+  avoir = 0
   window.localStorage.clear()
   window.history.replaceState(null, '', '/elevage?sub=ventes')
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -51,7 +56,7 @@ beforeEach(() => {
         ? Response.json({ success: true })
         : Response.json({ error: 'Cette vente a changé depuis l’affichage : elle n’a pas été supprimée. Relisez-la.', code: 'FICHE_CHANGEE' }, { status: 409 })
     }
-    if (chemin.startsWith('/api/elevage/ventes?')) return Response.json({ data: [vente()], stats: { totalVentes: vente().prixTotal, nbVentes: 1 } })
+    if (chemin.startsWith('/api/elevage/ventes?')) return Response.json({ porteeVente: 'portee-vente-fictive', data: [{ ...vente(), avoirsTTC: avoir }], stats: { totalVentes: Math.round((vente().prixTotal - avoir) * 100) / 100, avoirsTTC: avoir, nbVentes: 1 } })
     throw new Error(`Requête inattendue : ${chemin}`)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -91,4 +96,14 @@ it('question refusée : aucune demande ne part', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /^Supprimer / }))
   await waitFor(() => expect(m.confirmer).toHaveBeenCalled())
   expect(suppressions()).toHaveLength(0)
+})
+
+// Contre-relecture du 2027-01-01 : l'onglet affichait en « chiffre d'affaires » une vente créditée par avoir.
+it('le chiffre d’affaires est net des avoirs, la ligne dit ce qui a été repris, et la portée reçue est gardée', async () => {
+  avoir = 5.48
+  render(createElement(ProductionTab))
+  expect(await screen.findByText(/Avoirs déduits : 5,48\s€/)).toBeTruthy()
+  expect(screen.getByText(/dont 5,48\s€ d’avoir/)).toBeTruthy()
+  expect(screen.getAllByText(/^16,42\s€$/).length).toBeGreaterThan(0)
+  expect(m.garder).toHaveBeenCalledWith('/api/elevage/ventes', 'portee-vente-fictive')
 })

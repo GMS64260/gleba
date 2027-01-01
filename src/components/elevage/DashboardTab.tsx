@@ -121,6 +121,8 @@ interface DashboardData {
     ventesAnnee: number
     ventesAnneePrecedente: number
     nbVentes: number
+    /** Ce que les avoirs ont repris des ventes de l'année. */
+    avoirsVentesAnnee?: number
     abattagesAnnee: number
     poidsCarcasseAnnee: number
     alimentsStockBas: number
@@ -946,7 +948,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                 <p className={`text-xs ${kpiSubtleClass("revenu")}`}>
                   {data.stats.ventesAnneePrecedente > 0
                     ? `${data.stats.ventesAnnee >= data.stats.ventesAnneePrecedente ? '+' : ''}${Math.round(((data.stats.ventesAnnee - data.stats.ventesAnneePrecedente) / data.stats.ventesAnneePrecedente) * 100)}% vs ${year - 1}${year === new Date().getFullYear() ? ' à la même date' : ''}`
-                    : `${data.stats.nbVentes} vente${data.stats.nbVentes > 1 ? 's' : ''}${data.stats.nbVentes > 0 && data.stats.ventesAnnee === 0 ? ' (prix manquants)' : ''}`
+                    : `${data.stats.nbVentes} vente${data.stats.nbVentes > 1 ? 's' : ''}${data.stats.nbVentes > 0 && data.stats.ventesAnnee === 0 ? ((data.stats.avoirsVentesAnnee ?? 0) > 0 ? ' (créditées par avoir)' : ' (prix manquants)') : ''}`
                   }
                 </p>
                 {/* Ce total ne porte que les ventes saisies dans Production > Ventes :
