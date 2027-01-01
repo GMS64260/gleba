@@ -261,3 +261,25 @@ export function acheteurDeFacture(facture: FactureAcheteur): AcheteurDeFacture {
     fige,
   }
 }
+
+/**
+ * Manques d'une pièce émise, tels qu'il faut les dire. L'export lit l'acheteur figé à l'émission : conseiller
+ * de « renseigner le courriel du client » ou de « compléter la fiche » envoyait corriger une fiche que la
+ * pièce ne relit plus, et l'export échouait de nouveau (fiche du 2026-12-31). Les conseils qui visent la
+ * fiche sont retirés, et une phrase dit ce qui reste possible pour cette pièce. Un acheteur non figé (pièce
+ * ancienne) garde les messages d'origine.
+ */
+export function manquesDUnePieceEmise(facture: { type: string; acheteurFigeLe?: Date | null }, issues: readonly string[]): string[] {
+  if (facture.acheteurFigeLe == null) return [...issues]
+  const VERS_LA_FICHE = / : (?:renseignez le courriel du client|complétez le SIRET ou le SIREN de la fiche client)$/
+  const acheteur = issues.some((i) => VERS_LA_FICHE.test(i) || /client|acheteur/i.test(i))
+  const dites = issues.map((i) => i.replace(VERS_LA_FICHE, ""))
+  if (!acheteur) return dites
+  const avoir = facture.type === "avoir"
+  return [
+    ...dites,
+    `${avoir ? "Cet avoir garde" : "Cette facture garde"} l’identité de l’acheteur figée à son émission : ce qui manquait ce jour-là lui manque encore, et modifier la fiche du client ne la change pas. ${avoir
+      ? "Transmettez son PDF."
+      : "Transmettez son PDF, ou émettez un avoir total puis une nouvelle facture une fois la fiche complétée."}`,
+  ]
+}

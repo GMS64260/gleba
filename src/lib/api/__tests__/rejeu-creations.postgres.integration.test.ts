@@ -14,6 +14,7 @@ import prisma from '@/lib/prisma'
 import { ENTETE_CLE_CREATION, ENTETE_DEJA_CREE, ENTETE_PORTEES_CREATION } from '@/lib/creation-cliente'
 import { BASE_JETABLE, creerFerme } from '@/lib/comptabilite/__tests__/fixtures/ferme-comptable'
 import { GET as lireDepenses } from '@/app/api/comptabilite/depenses/route'
+import { GET as lireFactures, POST as creerPiece } from '@/app/api/comptabilite/factures/route'
 import { POST as creerDepense } from '@/app/api/comptabilite/depenses-manuelles/route'
 import { POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
 import { GET as lireConsommations } from '@/app/api/consommations/route'
@@ -89,6 +90,27 @@ describe.skipIf(!BASE_JETABLE)('créations rejouées : une seule fois, et la por
     }
     const portees = (await lire(lireDepenses, '/api/comptabilite/depenses?year=2026&limit=50')).headers.get(ENTETE_PORTEES_CREATION)
     expect(portees).toMatch(/^\/api\/comptabilite\/depenses-manuelles=[0-9a-f]{64};\/api\/comptabilite\/ventes-manuelles=[0-9a-f]{64}$/)
+  })
+
+  it('avoir partiel : même clé, un seul avoir ; annulé depuis, il se réémet ; la liste sert la portée des avoirs', async () => {
+    const userId = await creerFerme('franchise-293b')
+    const client = await prisma.client.create({ data: { userId, nom: 'Client fictif', type: 'particulier', adresse: '2 rue fictive', codePostal: '64000', ville: 'Essai' } })
+    const ligne = (montant: number) => ({ description: 'Radis', quantite: 1, unite: 'kg', prixUnitaire: montant, tauxTVA: 0, montantHT: montant, montantTVA: 0, montantTTC: montant })
+    const aujourdhui = new Date().toISOString().slice(0, 10)
+    const emise = await envoyer(creerPiece, '/api/comptabilite/factures', { type: 'facture', statut: 'emise', clientId: client.id, clientNom: 'Client fictif', date: aujourdhui, totalHT: 3.47, totalTVA: 0, totalTTC: 3.47, lignes: [ligne(3.47)] }, randomUUID())
+    expect(emise.status, JSON.stringify(await emise.clone().json())).toBe(201)
+    const facture = (await emise.json()).data as { id: number; numero: string }
+    const avoir = { type: 'avoir', factureOrigineId: facture.id, date: aujourdhui, clientId: client.id, clientNom: 'Client fictif', clientAdresse: null, objet: `Avoir sur facture ${facture.numero} — remise fictive`, notes: 'remise fictive', totalHT: 1.1, totalTVA: 0, totalTTC: 1.1, lignes: [ligne(1.1)] }
+    const cle = randomUUID()
+    const premier = await envoyer(creerPiece, '/api/comptabilite/factures', avoir, cle)
+    expect(premier.status, JSON.stringify(await premier.clone().json())).toBe(201)
+    expect(rejouee(await envoyer(creerPiece, '/api/comptabilite/factures', avoir, cle))).toEqual([201, true])
+    const avoirs = () => prisma.facture.count({ where: { userId, type: 'avoir', statut: { not: 'annulee' } } })
+    expect(await avoirs()).toBe(1)
+    await prisma.facture.updateMany({ where: { userId, type: 'avoir' }, data: { statut: 'annulee' } })
+    expect(rejouee(await envoyer(creerPiece, '/api/comptabilite/factures', avoir, cle))).toEqual([201, false])
+    expect(await avoirs()).toBe(1)
+    expect((await (await lire(lireFactures, `/api/comptabilite/factures?year=${aujourdhui.slice(0, 4)}`)).json()).porteeAvoirs).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it('perte d’un lot livré : Récoltes sert la portée des sorties, la même que Stocks > Consommations', async () => {

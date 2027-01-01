@@ -92,6 +92,22 @@ describe.skipIf(!active)('fiabilité des factures', () => {
     expect(seconde).toMatchObject({ statut: 'emise', totalTTC: 105.5 })
   })
 
+  // Fiche du 2026-12-31 : l'export d'une facture émise à un client sans courriel conseillait de compléter la fiche,
+  // que la pièce ne relit plus.
+  it('l’export d’une facture émise sans courriel dit que l’identité est figée, même après correction de la fiche', async () => {
+    await ferme()
+    const { id } = await emettre({ quantite: 1, prixUnitaire: 4, tauxTVA: 0 })
+    await prisma.client.update({ where: { id: clientId }, data: { email: 'client@example.invalid' } })
+    for (const exporter of [exporterUbl, exporterFacturx]) {
+      const r = await exporter(new NextRequest('http://localhost/api'), { params: Promise.resolve({ id: String(id) }) })
+      const corps = await r.json()
+      expect(r.status, JSON.stringify(corps)).toBe(422)
+      expect(corps.details.join(' · ')).toMatch(/Adresse électronique de l'acheteur manquante \(BT-49\)/)
+      expect(corps.details.join(' · ')).toMatch(/garde l’identité de l’acheteur figée à son émission/)
+      expect(corps.details.join(' · ')).not.toContain('renseignez le courriel du client')
+    }
+  })
+
   // Fiche du 2026-12-31 : client déménagé entre la livraison et la facture, le PDF disait l'ancienne ville et les
   // fichiers structurés mêlaient l'ancienne rue au nouveau code postal.
   it('la facture d’un bon garde ensemble la rue, le code postal et la ville du bon, même si la fiche a changé depuis', async () => {

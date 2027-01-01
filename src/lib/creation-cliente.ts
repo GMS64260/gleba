@@ -48,6 +48,12 @@ export type OptionsCreation = RequestInit & {
    * comptait 100 et le conseil baissait d'un cran (fiche du 2026-12-31).
    */
   porteeArrosage?: string
+  /**
+   * Portée donnée par l'écran pour cet envoi, quand l'adresse sert à plusieurs gestes et que la clé ne vaut
+   * que pour l'un d'eux : l'avoir d'une facture part à l'adresse des factures, et sa clé ne doit pas être
+   * reprise par la création d'une autre pièce (fiche du 2026-12-31 : deux avoirs pour une seule remise).
+   */
+  porteeEnvoi?: string
   avantSecondePesee?: (premiere: { id: number; unite?: string }) => void
 }
 
@@ -119,8 +125,8 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       return lue
     }
     const chemin = entree.split('?')[0]
-    const { porteePesee, porteeArrosage, avantSecondePesee, ...options } = init as OptionsCreation
-    const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : porteesParAdresse.get(chemin)
+    const { porteePesee, porteeArrosage, porteeEnvoi, avantSecondePesee, ...options } = init as OptionsCreation
+    const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : porteeEnvoi ?? porteesParAdresse.get(chemin)
     // Un arrosage se note depuis plusieurs écrans (Tâches, Irriguer, calendrier,
     // conseiller, plan) et, sur Irriguer, depuis chaque culture d'une planche :
     // en mémoire ses envois sans réponse restent rangés sous la seule adresse,
@@ -181,7 +187,7 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       const arrosage = chemin === '/api/cultures/irriguer'
       const confirmee = arrosage ? Number.isSafeInteger(lot?.interventionId)
         : chemin === '/api/elevage/stock-oeufs' ? typeof lot?.data?.id === 'string' && lot.data.id !== ''
-        : chemin === '/api/elevage/ventes' ? Number.isSafeInteger(lot?.data?.id)
+        : chemin === '/api/elevage/ventes' || chemin === '/api/comptabilite/factures' ? Number.isSafeInteger(lot?.data?.id)
         // La sortie de la ruche rend l'opération qui regroupe ses mouvements.
         : chemin === '/api/elevage/stock-ruche' ? typeof lot?.operationId === 'string' && lot.operationId !== ''
         : Number.isSafeInteger(lot?.id)

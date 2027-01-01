@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { buildUblInvoice, UblValidationError } from '@/lib/facture-ubl'
 import { entetesRapportExport, preparerExportFacture } from '@/lib/facture-structuree'
+import { manquesDUnePieceEmise } from '@/lib/comptabilite/rattachement-client'
 
 /**
  * GET /api/comptabilite/factures/[id]/ubl — la facture en UBL 2.1 (EN 16931,
@@ -31,7 +32,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     xml = buildUblInvoice(preparation.donnees)
   } catch (err) {
     if (err instanceof UblValidationError) {
-      return NextResponse.json({ error: "Facture incomplète pour l’export UBL", details: err.issues }, { status: 422 })
+      return NextResponse.json({ error: "Facture incomplète pour l’export UBL", details: manquesDUnePieceEmise(facture, err.issues) }, { status: 422 })
     }
     throw err
   }

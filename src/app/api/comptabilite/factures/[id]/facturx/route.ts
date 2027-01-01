@@ -4,7 +4,8 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { UblValidationError } from "@/lib/facture-ubl"
 import { genererPdfFacture } from "@/lib/facture-pdf"
-import { entetesRapportExport, preparerExportFacture } from "@/lib/facture-structuree"
+import { entetesRapportExport, preparerExportFacture } from '@/lib/facture-structuree'
+import { manquesDUnePieceEmise } from '@/lib/comptabilite/rattachement-client'
 import { PROFIL_CII, buildCiiInvoice } from "@/lib/facturx/cii"
 
 /**
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     xml = buildCiiInvoice(preparation.donnees)
   } catch (err) {
     if (err instanceof UblValidationError) {
-      return NextResponse.json({ error: "Facture incomplète pour l’export Factur-X", details: err.issues }, { status: 422 })
+      return NextResponse.json({ error: "Facture incomplète pour l’export Factur-X", details: manquesDUnePieceEmise(facture, err.issues) }, { status: 422 })
     }
     throw err
   }

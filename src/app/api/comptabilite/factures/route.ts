@@ -15,6 +15,7 @@ import { controlerMisDeCote, ErreurStockMisDeCote } from '@/lib/commandes/mis-de
 
 import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { enrichirFacturesReglements } from '@/lib/comptabilite/projection-reglements'
@@ -222,7 +223,10 @@ export async function GET(request: NextRequest) {
       },
     }
 
-    return NextResponse.json({ data, stats })
+    // `porteeAvoirs` : base sous laquelle l'écran garde, facture par facture, la clé d'un avoir envoyé jusqu'à
+    // sa réponse. Réponse perdue, page rechargée, la même remise ressaisie émettait un second avoir (fiche du
+    // 2026-12-31).
+    return NextResponse.json({ data, stats, porteeAvoirs: porteeDeCreation('avoir', session) })
   } catch (error) {
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('GET /api/comptabilite/factures error:', error)
@@ -233,7 +237,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export const POST = creationRejouable(creer)
+// La pièce gardée sous sa clé peut avoir été supprimée ou annulée depuis : ressaisie, elle est alors créée de nouveau.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? (corps.data as { id?: unknown } | null)?.id : null
+    return typeof id !== 'number' || (await prisma.facture.count({ where: { id, userId, statut: { not: 'annulee' } } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()

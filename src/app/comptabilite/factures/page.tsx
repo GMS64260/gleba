@@ -6,7 +6,7 @@
  */
 
 import * as React from "react"
-import { DEJA_ENREGISTRE } from '@/lib/creation-cliente'
+import { DEJA_ENREGISTRE, envoiIncertain, STATUTS_SANS_VERDICT, type OptionsCreation } from '@/lib/creation-cliente'
 import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { useDevise } from "@/hooks/use-devise"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
@@ -434,6 +434,9 @@ export default function FacturesPage() {
   // Numéro de la dernière demande : la réponse d'un exercice quitté entre-temps
   // ne remplace pas la liste de l'exercice affiché (équipe debug, D165).
   const demandeEmises = React.useRef(0)
+  // Base de la portée sous laquelle la clé d'un avoir envoyé est gardée, facture par facture (une référence,
+  // pas un état : rien ne se redessine quand elle arrive).
+  const porteeAvoirs = React.useRef<string | null>(null)
   const fetchFacturesEmises = React.useCallback(async () => {
     const numero = ++demandeEmises.current
     try {
@@ -441,6 +444,7 @@ export default function FacturesPage() {
       if (!res.ok) throw new Error('Factures illisibles')
       const data = await res.json()
       if (numero !== demandeEmises.current) return
+      if (typeof data?.porteeAvoirs === "string") porteeAvoirs.current = data.porteeAvoirs
       setFacturesEmises(Array.isArray(data) ? data : (data.data || data.factures || []))
       setEmisesIllisibles(false)
     } catch {
@@ -776,7 +780,12 @@ export default function FacturesPage() {
           totalTTC: totalAvoir("montantTTC"),
           lignes: lignesAvoir,
         }),
-      })
+        // La clé de cet avoir est gardée sous la portée de sa facture jusqu'à la réponse, rechargement
+        // compris : réponse perdue puis même remise ressaisie, un second avoir était émis (fiche du 2026-12-31).
+        ...(porteeAvoirs.current ? { porteeEnvoi: `${porteeAvoirs.current}:${avoirData.factureOrigineId}` } : {}),
+      } as OptionsCreation)
+      // Une passerelle qui répond à la place du serveur ne dit pas si l'avoir est créé.
+      if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         throw new Error(err.error || "Échec de la création")
@@ -800,11 +809,17 @@ export default function FacturesPage() {
       // Ouvre le PDF généré côté serveur (mentions légales + snapshot émetteur).
       ouvrirApercu(`/api/comptabilite/factures/${created.id}/pdf`, `Avoir ${created.numero ?? ""}`.trim())
     } catch (err) {
+      // Réponse non reçue : l'avoir est peut-être émis. La liste se relit derrière la saisie, qui reste.
+      const sansReponse = envoiIncertain(err)
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: err instanceof Error ? err.message : "Inconnue",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "L’avoir est peut-être émis : la liste se relit, vérifiez les avoirs de cette facture avant de recommencer. Un nouvel essai avec les mêmes valeurs rendra l’avoir déjà émis, ou vous demandera avant d’en émettre un second, même après avoir rechargé la page."
+          : err instanceof Error ? err.message : "Inconnue",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void rafraichirFactures()
     } finally {
       setSavingAvoir(false)
     }
@@ -1295,6 +1310,12 @@ export default function FacturesPage() {
                     {ficheRattachee.type === "professionnel" && !ficheRattachee.siret && !ficheRattachee.siren && (
                       <p className="text-xs mt-1 text-amber-800">
                         Fiche professionnelle sans SIRET ni SIREN : complétez-la avant l&apos;émission, sinon l&apos;export Factur-X sera refusé.
+                      </p>
+                    )}
+                    {/* L'export lit l'identité figée à l'émission : ce qui manque alors ne se rattrape plus sur la fiche. */}
+                    {!ficheRattachee.email?.trim() && !ficheRattachee.siret && !ficheRattachee.siren && (
+                      <p className="text-xs mt-1 text-amber-800" data-testid="facture-fiche-sans-courriel">
+                        Fiche sans courriel : complétez-la avant l&apos;émission si cette facture doit s&apos;exporter en UBL ou en Factur-X. Une fois émise, elle garde l&apos;identité figée ce jour-là.
                       </p>
                     )}
                     <div className="mt-2 flex flex-wrap gap-2">
