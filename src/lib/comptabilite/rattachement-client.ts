@@ -106,6 +106,11 @@ export function adresseDeFiche(client: { adresse?: string | null; codePostal?: s
   return [client.adresse, client.codePostal, client.ville].filter((p) => p && p.trim()).join(', ')
 }
 
+/** Code postal reconnu : 4 ou 5 chiffres (France, ses territoires, pays voisins), préfixe de pays, Pays-Bas, Royaume-Uni. */
+const CODE_POSTAL = /^(?:\d{4,5}|[A-Z]{1,3}-\d{4,5}|\d{4} [A-Z]{2}|[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2})$/
+/** Début d'une voie, pas d'une commune : « 12 rue… », « route de Pau ». « Rue » ou « Cours » seuls restent des communes. */
+const DEBUT_DE_VOIE = /^(?:\d+\s|(?:rue|avenue|av\.?|boulevard|bd\.?|route|chemin|allée|allee|impasse|place|quai|cours|lieu-dit|lieudit|lotissement|lot\.?|résidence|residence|bât\.?|bat\.?|bâtiment|batiment|zone|hameau|quartier|square|passage|voie|sentier|montée|montee|traverse|esplanade|faubourg|chaussée|chaussee)\s+\S)/i
+
 /**
  * Code postal et ville à figer avec l'adresse d'un document (bon, devis) : ceux qui vont avec elle.
  *
@@ -114,24 +119,26 @@ export function adresseDeFiche(client: { adresse?: string | null; codePostal?: s
  * Factur-X mêlaient la rue de Pau à « 29200 Brest » (fiche du 2026-12-31).
  *
  * Rend `null` quand les colonnes de la fiche, figées par `creerFacture`, vont encore avec cette adresse :
- * la fiche la porte toujours, ou elle n'a fait que se compléter (même rue, code postal et ville ajoutés
- * depuis). Sinon, ce que l'adresse du document contient (`…, 64000, Pau`, forme de `adresseDeFiche`) ;
+ * la fiche la porte toujours, ou elle n'a fait que se compléter depuis (même rue, code postal ou ville
+ * ajoutés). Ce cas se juge d'abord : « 125, avenue de la Gare », seule adresse du bon, n'est pas un code
+ * postal suivi d'une ville (contre-relecture du 2027-01-01). Sinon, ce que l'adresse du document contient
+ * (`…, 64000, Pau`, forme de `adresseDeFiche`), à condition d'y lire un code postal et une commune ;
  * illisible, rien : les éditions structurées signalent alors une adresse incomplète plutôt que d'en donner
- * une fausse. Le pays n'est pas dans le document : celui de la fiche reste, une rue corrigée ne change pas
- * de pays (contre-relecture du 2027-01-01).
+ * une fausse. Le pays n'est pas dans le document : celui de la fiche reste.
  */
 export function lieuDeLAdresseFigee(
   adresseDocument: string | null | undefined,
   client: { adresse?: string | null; codePostal?: string | null; ville?: string | null } | null | undefined,
 ): { clientCodePostal: string | null; clientVille: string | null } | null {
   const adresse = adresseDocument?.trim()
-  if (!adresse || !client || adresse === adresseDeFiche(client).trim()) return null
+  if (!adresse || !client) return null
+  const rue = client.adresse?.trim() || null, cp = client.codePostal?.trim() || null, ville = client.ville?.trim() || null
+  // La fiche du jour, entière ou telle qu'elle était avant d'être complétée.
+  const formesDeLaFiche = [[rue, cp, ville], [rue], [rue, ville], [rue, cp]].map((f) => f.filter(Boolean).join(', ')).filter(Boolean)
+  if (adresse === adresseDeFiche(client).trim() || formesDeLaFiche.includes(adresse)) return null
   const morceaux = adresse.split(', ').map((m) => m.trim())
-  // Un code postal : des chiffres et des capitales, sans mot en minuscules (64000, 1000, L-1234, SW1A 1AA).
-  const codePostal = morceaux.length >= 2 && /^(?=.*\d)[A-Z0-9-]{3,10}(?: [A-Z0-9]{2,4})?$/.test(morceaux.at(-2)!) ? morceaux.at(-2)! : null
-  if (codePostal) return { clientCodePostal: codePostal, clientVille: morceaux.at(-1)! }
-  // Le document ne portait que la rue, et la fiche a gardé cette rue : elle s'est complétée, rien à reprendre.
-  if (adresse === (client.adresse ?? '').trim()) return null
+  const code = morceaux.length >= 2 ? morceaux.at(-2)! : '', commune = morceaux.at(-1)!
+  if (CODE_POSTAL.test(code) && !DEBUT_DE_VOIE.test(commune)) return { clientCodePostal: code, clientVille: commune }
   return { clientCodePostal: null, clientVille: null }
 }
 

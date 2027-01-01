@@ -275,7 +275,7 @@ describe("Tâches : annuler une récolte", () => {
 
   it("montre les pesées qui partiront, et la réponse ne vaut que pour elles", async () => {
     await ouvrir()
-    expect((await screen.findByTestId("pesees-annulees")).textContent).toBe("Une pesée sera retirée : 2,5 kg.")
+    expect((await screen.findByTestId("pesees-annulees")).textContent).toBe("Un lot en stock sera retiré : 2,5 kg.")
     await cliquer("Annuler la récolte")
     await waitFor(() => expect(envois).toHaveLength(1))
     expect(envois[0]).toMatchObject({ methode: "POST", url: "/api/cultures/9/annuler-recolte?vu=vu-fictif-1" })
@@ -288,12 +288,18 @@ describe("Tâches : annuler une récolte", () => {
     pesees = () => Response.json({ lots: [{ id: 9, quantite: 3.75, unite: "kg" }], vu: "vu-fictif-2" })
     await cliquer("Annuler la récolte")
     await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Annulation refusée" })))
-    await waitFor(() => expect(screen.getByTestId("pesees-annulees").textContent).toBe("Une pesée sera retirée : 3,75 kg."))
+    await waitFor(() => expect(screen.getByTestId("pesees-annulees").textContent).toBe("Un lot en stock sera retiré : 3,75 kg."))
     // La nouvelle réponse part avec ce que la fenêtre montre maintenant.
     annuler = () => Response.json({ success: true, recoltesSupprimees: 1 })
     await cliquer("Annuler la récolte")
     await waitFor(() => expect(envois).toHaveLength(2))
     expect(envois[1].url).toBe("/api/cultures/9/annuler-recolte?vu=vu-fictif-2")
+  })
+
+  it("un lot déjà vendu est dit : l'annulation n'annonce pas qu'elle le retirera", async () => {
+    pesees = () => Response.json({ lots: [{ id: 7, quantite: 2.5, unite: "kg", statut: "en_stock" }, { id: 8, quantite: 1, unite: "kg", statut: "vendu" }], vu: "vu-fictif-3" })
+    await ouvrir()
+    expect((await screen.findByTestId("pesees-annulees")).textContent).toBe("Un lot déjà vendu, consommé ou perdu empêche cette annulation : 1 kg. Elle sera refusée tant qu'il existe, et rien ne sera retiré.")
   })
 
   it("pesées illisibles : rien ne peut être annulé sans les voir", async () => {
@@ -320,6 +326,29 @@ describe("Tâches : cocher une étape", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: /Fait|Marquer/ }))[0])
     await waitFor(() => expect(envois).toHaveLength(2))
     expect(envois[1].corps).toMatchObject({ versionLue: 2 })
+  })
+
+  // Contre-relecture du 2027-01-01 : le second appui partait avec l'ancienne version et se voyait répondre
+  // « modifiée sur un autre poste », alors que c'était le geste de la même personne.
+  it("double appui, ou semis puis plantation sans attendre : le second geste attend le premier et part avec sa version", async () => {
+    lecture = () => Response.json(taches({ semis: [{ ...tache(5, "semis", "Radis"), version: 1 }], plantations: [{ ...tache(5, "plantation", "Radis"), version: 1 }] }))
+    let repondre!: (r: Response) => void
+    const premiere = new Promise<Response>((fin) => { repondre = fin })
+    let appels = 0
+    marquer = (() => { appels += 1; return appels === 1 ? premiere : Response.json({ id: 5, version: 3 }) }) as unknown as () => Response
+    render(React.createElement(TachesPage))
+    await screen.findAllByText("Radis")
+    const boutons = await screen.findAllByRole("button", { name: /Fait|Marquer/ })
+    fireEvent.click(boutons[0])
+    fireEvent.click(boutons[1])
+    await waitFor(() => expect(envois).toHaveLength(1))
+    // Le second n'est pas parti : il attend la version que le premier rendra.
+    await new Promise((fin) => setTimeout(fin, 30))
+    expect(envois).toHaveLength(1)
+    repondre(Response.json({ id: 5, version: 2 }))
+    await waitFor(() => expect(envois).toHaveLength(2))
+    expect(envois.map((e) => (e.corps as { versionLue?: number }).versionLue)).toEqual([1, 2])
+    expect(m.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Culture modifiée ailleurs" }))
   })
 
   it("culture remplacée ailleurs : rien n'est coché, la liste se relit et le dit", async () => {

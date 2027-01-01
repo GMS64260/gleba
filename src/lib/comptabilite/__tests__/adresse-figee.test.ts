@@ -34,4 +34,27 @@ describe('code postal et ville figés avec l’adresse d’un document', () => {
       expect(lieuDeLAdresseFigee(adresse, brest), adresse).toEqual({ clientCodePostal: null, clientVille: null })
     }
   })
+
+  // Contre-relecture du 2027-01-01 : « 125, avenue de la Gare » était lu comme le code postal 125 et la ville « avenue de la Gare ».
+  it('un numéro de rue suivi d’une virgule n’est pas un code postal', () => {
+    const completee = { adresse: '125, avenue de la Gare', codePostal: '64000', ville: 'Essai' }
+    // Le bon ne portait que la rue ; la fiche s'est complétée depuis : ses colonnes restent.
+    expect(lieuDeLAdresseFigee('125, avenue de la Gare', completee)).toBeNull()
+    // Rue changée depuis : rien n'est prêté, ni à la fiche du jour ni au numéro de rue.
+    for (const adresse of ['125, avenue de la Gare', '1200, route de Pau', 'LOT 12, Essai', 'BAT 12, Essai', '12, Essai']) {
+      expect(lieuDeLAdresseFigee(adresse, brest), adresse).toEqual({ clientCodePostal: null, clientVille: null })
+    }
+    // Une commune qui porte un nom de voie reste une commune.
+    expect(lieuDeLAdresseFigee('3 place fictive, 80120, Rue', brest)).toEqual({ clientCodePostal: '80120', clientVille: 'Rue' })
+    expect(lieuDeLAdresseFigee('3 place fictive, 42470, Cours', brest)).toEqual({ clientCodePostal: '42470', clientVille: 'Cours' })
+  })
+
+  it('la fiche s’est complétée d’un code postal ou d’une ville seulement : ses colonnes restent', () => {
+    const fiche = { adresse: '2 rue fictive', codePostal: '64000', ville: 'Essai' }
+    for (const avant of ['2 rue fictive', '2 rue fictive, Essai', '2 rue fictive, 64000', '2 rue fictive, 64000, Essai']) {
+      expect(lieuDeLAdresseFigee(avant, fiche), avant).toBeNull()
+    }
+    // Fiche sans rue, complétée depuis : le code postal et la ville du bon sont ceux de la fiche.
+    expect(lieuDeLAdresseFigee('64000, Essai', fiche)).toEqual({ clientCodePostal: '64000', clientVille: 'Essai' })
+  })
 })

@@ -139,6 +139,24 @@ describe("CulturesTab : dates des actions rapides", () => {
     expect(mocks.push).not.toHaveBeenCalled()
   })
 
+  // Fiche du 2026-12-31 : l'étape cochée dit la version de la ligne affichée, puis celle que le serveur a rendue.
+  it("envoie la version de la ligne, adopte celle du serveur, et relit la liste quand la culture a changé ailleurs", async () => {
+    enBase = [{ ...cultureListe, version: 4 } as typeof cultureListe]
+    const ligne = await afficherCulture()
+    const semee = { ...cultureServeur, semisFait: true, dateSemis: jourReel, version: 5 }
+    mocks.patch
+      .mockResolvedValueOnce(Response.json(semee))
+      .mockResolvedValueOnce(Response.json({ error: "Culture : cette fiche a été modifiée depuis son ouverture.", code: "MODIFIE_AILLEURS", versionActuelle: 7 }, { status: 409 }))
+    fireEvent.click(within(ligne).getByRole("button", { name: "Marquer le semis fait" }))
+    await waitFor(() => expect(cellule(ligne, "État")).toBe("Semée"))
+    fireEvent.click(within(ligne).getByRole("button", { name: "Marquer la plantation faite" }))
+    expect(await screen.findByText(/corrigée ou remplacée sur un autre poste depuis l’affichage\. Rien n’est changé : la liste vient d’être relue/)).toBeTruthy()
+    expect(mocks.patch.mock.calls.map(([options]) => JSON.parse(options.body))).toEqual([
+      { semisFait: true, versionLue: 4 }, { plantationFaite: true, versionLue: 5 },
+    ])
+    expect(cellule(ligne, "État")).toBe("Semée")
+  })
+
   it("sérialise les clics rapprochés même avant le rendu React et empêche les réponses inversées", async () => {
     const ligne = await afficherCulture()
     const semis = reponseDifferee()

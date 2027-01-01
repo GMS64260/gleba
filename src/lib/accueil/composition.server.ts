@@ -343,7 +343,7 @@ export async function composerAujourdhui(
         action: {
           libelle: "Fait",
           href: "/taches",
-          mutation: mutationEtapeCulture(s.id, "semis", [s.especeNom, s.plancheId].filter(Boolean).join(" · ")),
+          mutation: mutationEtapeCulture(s.id, "semis", [s.especeNom, s.plancheId].filter(Boolean).join(" · "), s.version),
         },
         retardJours: s.retardJours,
         plancheIds: s.plancheRefId ? [s.plancheRefId] : [],
@@ -360,7 +360,7 @@ export async function composerAujourdhui(
         action: {
           libelle: "Fait",
           href: "/taches",
-          mutation: mutationEtapeCulture(p.id, "plantation", [p.especeNom, p.plancheId].filter(Boolean).join(" · ")),
+          mutation: mutationEtapeCulture(p.id, "plantation", [p.especeNom, p.plancheId].filter(Boolean).join(" · "), p.version),
         },
         retardJours: p.retardJours,
         plancheIds: p.plancheRefId ? [p.plancheRefId] : [],

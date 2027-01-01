@@ -32,6 +32,8 @@ import { dureeSansPluie, portionPluie, resumerPluie } from "@/lib/pluie-resume"
 import { formatNombre } from "@/lib/format-utils"
 import { lireJson } from "@/hooks/use-chargement"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
+import { useVersionsLues } from "@/hooks/use-versions-lues"
 
 const CULTURE_ETATS = [
   { value: "all", label: "Toutes", icon: Leaf },
@@ -354,6 +356,8 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
   const [data, setData] = React.useState<CultureWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const updatesInFlight = React.useRef(new Set<number>())
+  // Versions des cultures affichées : l'étape cochée dit celle de sa ligne.
+  const versionsCultures = useVersionsLues()
   const [updatingIds, setUpdatingIds] = React.useState<ReadonlySet<number>>(new Set())
   const [pageIndex, setPageIndex] = React.useState(0)
   const [pageCount, setPageCount] = React.useState(0)
@@ -389,15 +393,21 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
         const response = await fetch(`/api/cultures/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ [field]: value }),
+          body: JSON.stringify({ [field]: value, ...versionsCultures.joindre(id) }),
         })
         if (!response.ok) {
           // Le serveur refuse les régressions qui contrediraient les récoltes
           // enregistrées (409) : son message est la seule explication utile.
           const detail = await response.json().catch(() => null)
+          // Corrigée ou remplacée sur un autre poste depuis l'affichage : rien n'est changé, la liste se relit.
+          if (detail?.code === CODE_FICHE_MODIFIEE) {
+            void relire.current(true)
+            throw new Error("Cette culture a été corrigée ou remplacée sur un autre poste depuis l’affichage. Rien n’est changé : la liste vient d’être relue, vérifiez la ligne avant de recommencer.")
+          }
           throw new Error(detail?.error || "Erreur")
         }
         const { warnings, ...culture }: Partial<CultureWithRelations> & { warnings?: string[] } = await response.json()
+        versionsCultures.adopter(id, culture.version)
         const avertissements = avertissementsReponse({ warnings })
         setData((prev) =>
           prev.map((c) => {
@@ -428,7 +438,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
         setUpdatingIds(new Set(updatesInFlight.current))
       }
     },
-    [toast]
+    [toast, versionsCultures]
   )
 
   // QA cmsio768u / cmsio8o54 (2026-08-07) — annuler une étape est destructif et
@@ -493,6 +503,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
       if (requestId !== latestRequestRef.current) return
       const cultures: CultureWithRelations[] = result.data
       setData(cultures)
+      versionsCultures.retenir(cultures)
       setPageCount(result.totalPages)
 
       // Fetch pluviométrie pour les planches uniques (en arrière-plan)
@@ -521,7 +532,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
         setIsLoading(false)
       }
     }
-  }, [pageIndex, selectedEtat, year, toast, acces?.meteo])
+  }, [pageIndex, selectedEtat, year, toast, acces?.meteo, versionsCultures])
 
   React.useEffect(() => {
     fetchData()
@@ -658,7 +669,7 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
               fetchData()
             } else {
               const p = await res.json().catch(() => null)
-              toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de supprimer la culture" })
+              toast({ variant: "destructive", title: p?.code === CODE_FICHE_CHANGEE ? "Culture non supprimée" : "Erreur", description: p?.code === CODE_FICHE_CHANGEE ? `${p.error} La liste vient d’être relue : vérifiez la culture, puis recommencez si c’est toujours voulu.` : p?.error || "Impossible de supprimer la culture", ...(p?.code === CODE_FICHE_CHANGEE ? { duration: 20_000 } : {}) })
               // Pesée ou correction faite depuis : rien n'est supprimé, la liste se relit.
               if (p?.code === CODE_FICHE_CHANGEE) fetchData()
             }

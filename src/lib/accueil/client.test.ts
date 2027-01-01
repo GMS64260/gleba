@@ -80,3 +80,26 @@ describe("executerMutation", () => {
     expect(await executerMutation(mutation)).toEqual({ ok: false, error: "Pas de connexion au serveur. Réessayez." })
   })
 })
+
+// Fiche du 2026-12-31 et contre-relecture du 2027-01-01 : la ligne dit la version lue à la composition de
+// l'accueil ; semis puis plantation de la même culture, la seconde part avec la version que la première a rendue.
+describe("étapes d'une culture cochées à la suite depuis l'accueil", () => {
+  it("la seconde ligne part avec la version rendue par la première, pas avec celle de la composition", async () => {
+    const corps: unknown[] = []
+    vi.stubGlobal("fetch", vi.fn(async (...appel: [string, RequestInit?]) => {
+      corps.push(JSON.parse(String(appel[1]?.body)))
+      return reponse({ id: 77, version: corps.length === 1 ? 5 : 6 }, 200)
+    }))
+    const ligne = (champ: string) => ({ url: "/api/cultures/77", corps: { [champ]: true, versionLue: 4 }, inverse: { [champ]: false }, titre: "", detail: "" })
+    expect(await executerMutation(ligne("semisFait"))).toEqual({ ok: true })
+    expect(await executerMutation(ligne("plantationFaite"))).toEqual({ ok: true })
+    expect(corps).toEqual([{ semisFait: true, versionLue: 4 }, { plantationFaite: true, versionLue: 5 }])
+  })
+
+  it("culture modifiée ailleurs : le refus dit de recharger, la ligne ne pouvant pas aboutir telle quelle", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reponse({ error: "Culture : cette fiche a été modifiée depuis son ouverture.", code: "MODIFIE_AILLEURS", versionActuelle: 9 }, 409)))
+    const resultat = await executerMutation({ url: "/api/cultures/78", corps: { semisFait: true, versionLue: 1 }, inverse: { semisFait: false }, titre: "", detail: "" })
+    expect(resultat).toEqual({ ok: false, error: "Culture : cette fiche a été modifiée depuis son ouverture. Rechargez la page pour voir la culture à jour avant de la cocher." })
+  })
+})
+

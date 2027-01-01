@@ -171,7 +171,7 @@ describe('POST /api/cultures/[id]/annuler-recolte', () => {
       const res = await avec(vu)
       const corps = await res.json()
       expect([res.status, corps.code]).toEqual([409, 'FICHE_CHANGEE'])
-      expect(corps.error).toMatch(/rien n’a été annulé.*La culture porte maintenant une pesée : 3,75 kg\./)
+      expect(corps.error).toBe('Cette récolte a changé depuis que la question s’est affichée : rien n’a été annulé. La culture porte maintenant un lot : 3,75 kg. Ils sont relus dans la fenêtre.')
       expect(mocks.verrou).not.toHaveBeenCalled()
       expect(mocks.recolteDelete).not.toHaveBeenCalled()
       expect(mocks.cultureUpdate).not.toHaveBeenCalled()

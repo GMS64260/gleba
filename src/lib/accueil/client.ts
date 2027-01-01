@@ -18,14 +18,31 @@ export function messageLecture(e: unknown): string {
   return e instanceof Error && !(e instanceof TypeError) ? e.message : PAS_DE_CONNEXION
 }
 
+/**
+ * Version rendue par le dernier geste sur chaque adresse. Une ligne composée avant ce geste porte l'ancienne :
+ * semis puis plantation de la même culture, cochés à la suite, la seconde serait refusée comme « modifiée
+ * ailleurs » alors que c'est le geste de la même personne. Une version n'avance jamais à reculons.
+ */
+const versionsRendues = new Map<string, number>()
+
 async function patch(url: string, corps: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
   try {
+    const connue = versionsRendues.get(url)
+    const envoi = typeof corps.versionLue === "number" && connue !== undefined ? { ...corps, versionLue: Math.max(corps.versionLue, connue) } : corps
     const res = await fetch(url, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(corps),
+      body: JSON.stringify(envoi),
     })
-    if (!res.ok) return { ok: false, error: await messageErreurReponse(res) }
+    if (!res.ok) {
+      // La ligne porte la version lue à la composition de l'accueil : refusée, elle le restera tant que la
+      // page n'est pas relue. Le message le dit, plutôt que de laisser recommencer en vain.
+      const refus = typeof res.clone === "function" ? await res.clone().json().catch(() => null) : null
+      const error = await messageErreurReponse(res)
+      return { ok: false, error: refus?.code === "MODIFIE_AILLEURS" ? `${error} Rechargez la page pour voir la culture à jour avant de la cocher.` : error }
+    }
+    const rendu = typeof res.json === "function" ? await res.json().catch(() => null) : null
+    if (typeof rendu?.version === "number") versionsRendues.set(url, Math.max(rendu.version, connue ?? 0))
     return { ok: true }
   } catch {
     return { ok: false, error: PAS_DE_CONNEXION }

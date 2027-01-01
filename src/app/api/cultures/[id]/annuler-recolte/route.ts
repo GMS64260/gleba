@@ -16,7 +16,7 @@
  */
 
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
-import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueCulture } from '@/lib/api/etat-vu'
+import { CODE_FICHE_CHANGEE, constatFicheChangee, etatVuPerime, vueCulture } from '@/lib/api/etat-vu'
 import { formatNombre } from '@/lib/format-utils'
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
@@ -102,7 +102,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       // la récolte n'est plus celle-là, et rien n'est annulé.
       if (etatVuPerime(request, vueCulture({ version: culture.version, recoltes }))) {
         throw new Refus(
-          `${messageFicheChangee('Cette récolte', 'annulé')} ${recoltes.length ? `La culture porte maintenant ${recoltes.length > 1 ? `${recoltes.length} pesées` : 'une pesée'} : ${texteLots(recoltes)}.` : 'La culture ne porte plus de pesée.'}`,
+          `${constatFicheChangee('Cette récolte', 'annulé')} ${recoltes.length ? `La culture porte maintenant ${recoltes.length > 1 ? `${recoltes.length} lots` : 'un lot'} : ${texteLots(recoltes)}.` : 'La culture ne porte plus de lot.'} Ils sont relus dans la fenêtre.`,
           409, CODE_FICHE_CHANGEE,
         )
       }

@@ -793,6 +793,8 @@ export default function FacturesPage() {
         if (err.code === DEJA_ENREGISTRE) {
           toast({ variant: "destructive", title: "Avoir déjà émis", description: `${err.error || "Votre avoir précédent était bien émis."} La liste vient d’être relue : vérifiez les avoirs de cette facture avant d’en émettre un autre.`, duration: 30_000 })
           void rafraichirFactures()
+          // La saisie ne reste pas prête : un second clic émettait le second avoir sans question.
+          setAvoirData({ factureOrigineId: "", date: todayLocalISO(), motif: "", montant: "", tauxTVA: "5.5", ventilation: {} })
           return
         }
         throw new Error(err.error || "Échec de la création")

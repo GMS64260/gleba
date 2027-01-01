@@ -53,6 +53,7 @@ import { jourLocalISO } from "@/lib/jour-civil"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { avecEtatVu, CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
+import { useVersionsLues } from "@/hooks/use-versions-lues"
 
 interface TacheItem {
   id: number
@@ -73,7 +74,9 @@ interface TacheItem {
 }
 
 /** Pesées qu'une annulation de récolte retirerait, telles que lues à l'ouverture de la question. */
-type PeseesAnnulees = { lots: Array<{ id: number; quantite: number | null; unite: string | null }>; vu: string }
+type PeseesAnnulees = { lots: Array<{ id: number; quantite: number | null; unite: string | null; statut?: string | null }>; vu: string }
+/** Lot qu'une annulation ne peut pas retirer : déjà vendu, consommé ou perdu. */
+const lotRetenu = (l: { statut?: string | null }) => l.statut != null && l.statut !== "en_stock" && l.statut !== "ecart"
 
 interface TachesData {
   semis: TacheItem[]
@@ -108,6 +111,8 @@ function TachesContent() {
   >(null)
   // Commande qui a ouvert la fenêtre d'action : le focus lui est rendu à la fermeture (D426).
   const declencheurActionRef = React.useRef<HTMLElement | null>(null)
+  // Versions des cultures affichées et file des gestes par culture (étape cochée).
+  const versionsCultures = useVersionsLues()
   const ouvrirAction = (action: NonNullable<typeof pendingAction>) => {
     declencheurActionRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setPendingAction(action)
@@ -182,6 +187,7 @@ function TachesContent() {
       const result = await response.json()
       if (!actuelle()) return
       setData(result)
+      versionsCultures.retenir([...(result?.semis ?? []), ...(result?.plantations ?? []), ...(result?.recoltes ?? [])])
     } catch {
       if (!actuelle()) return
       toast({
@@ -192,7 +198,7 @@ function TachesContent() {
     } finally {
       if (actuelle()) setIsLoading(false)
     }
-  }, [startIso, endIso, anneeChoisie, toast, derniereDemande])
+  }, [startIso, endIso, anneeChoisie, toast, derniereDemande, versionsCultures])
 
   // Autre semaine : l'ancienne liste ne reste pas sous le nouveau titre si la lecture échoue.
   React.useEffect(() => {
@@ -272,12 +278,15 @@ function TachesContent() {
         if (recolteRes.status >= 500) {
           const verdict = await verdictPeseeSansReponse(cultureId, todayLocalISO(), quantite, "erreur")
           toast({ variant: "destructive", title: verdict.titre, description: verdict.error, duration: 30_000 })
+          // La pesée a pu faire avancer la version de la culture : l'étape cochée ensuite ne dit rien d'elle.
+          versionsCultures.oublier(cultureId)
           return
         }
         // Premier envoi encore en cours, interrompu, ou déjà enregistré avec un autre poids : pas un refus.
         const sansVerdict = await refusPeseeSansVerdict(recolteRes)
         if (sansVerdict) {
           toast({ variant: "destructive", title: sansVerdict.titre, description: sansVerdict.error, duration: 30_000 })
+          versionsCultures.oublier(cultureId)
           return
         }
         if (!recolteRes.ok) {
@@ -309,6 +318,8 @@ function TachesContent() {
         fermerActionAboutie()
         fetchData() // Recharger
       } catch {
+        // Réponse perdue : la version de la culture n'est plus sûre tant que la liste n'est pas relue.
+        versionsCultures.oublier(cultureId)
         if (recolteCreee) {
           toast({ variant: "destructive", title: "Récolte enregistrée mais statut non mis à jour", description: "La quantité est bien notée : ne la saisissez pas une seconde fois." })
           fermerActionAboutie()
@@ -361,7 +372,12 @@ function TachesContent() {
       }
   }
 
-  const updateSimpleTache = async (cultureId: number, type: "semis" | "plantation" | "recolte", currentValue: boolean) => {
+  // Un geste à la fois par culture : double appui, ou semis puis plantation sans attendre la réponse, le
+  // second part avec la version que le premier vient de faire avancer, pas avec l'ancienne (il était refusé
+  // comme « modifié ailleurs » alors que c'était le geste de la même personne).
+  const updateSimpleTache = (cultureId: number, type: "semis" | "plantation" | "recolte", currentValue: boolean) =>
+    versionsCultures.enFile(cultureId, () => envoyerEtape(cultureId, type, currentValue))
+  const envoyerEtape = async (cultureId: number, type: "semis" | "plantation" | "recolte", currentValue: boolean) => {
     try {
       const fieldMap = {
         semis: "semisFait",
@@ -373,12 +389,10 @@ function TachesContent() {
       // La version de la ligne affichée : la culture remplacée entre-temps sur un autre poste n'est pas
       // validée sous son ancien nom. Le semis de radis coché au téléphone validait les navets qui les
       // avaient remplacés au bureau (fiche du 2026-12-31).
-      const version = data?.[cle].find((t) => t.id === cultureId)?.version
-
       const response = await fetch(`/api/cultures/${cultureId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [field]: !currentValue, ...(typeof version === "number" ? { versionLue: version } : {}) }),
+        body: JSON.stringify({ [field]: !currentValue, ...versionsCultures.joindre(cultureId) }),
       })
       if (!response.ok) {
         const detail = await response.json().catch(() => null)
@@ -397,16 +411,15 @@ function TachesContent() {
       const champDate = type === "semis" ? "dateSemis" : type === "plantation" ? "datePlantation" : "dateRecolte"
       const dateServeur = typeof reponse?.[champDate] === "string" ? (reponse[champDate] as string) : null
 
-      // Mettre a jour localement. La version rendue vaut pour toutes les lignes de cette culture (semis,
-      // plantation, récolte) : restée à l'ancienne, la ligne suivante serait refusée à tort.
-      const versionServeur = typeof reponse?.version === "number" ? (reponse.version as number) : null
+      // La version rendue vaut pour toutes les lignes de cette culture (semis, plantation, récolte).
+      versionsCultures.adopter(cultureId, reponse?.version)
+
+      // Mettre a jour localement
       setData(prev => {
         if (!prev) return prev
-        const adopter = (liste: TacheItem[]) => (versionServeur === null ? liste : liste.map(t => (t.id === cultureId ? { ...t, version: versionServeur } : t)))
-        const suivant = { ...prev, semis: adopter(prev.semis), plantations: adopter(prev.plantations), recoltes: adopter(prev.recoltes) }
         return {
-          ...suivant,
-          [cle]: suivant[cle].map(t =>
+          ...prev,
+          [cle]: prev[cle].map(t =>
             t.id === cultureId ? { ...t, fait: !currentValue, ...(dateServeur ? { date: dateServeur } : {}) } : t
           ),
         }
@@ -964,8 +977,10 @@ function TachesContent() {
               ) : (
                 <p className="text-sm" data-testid="pesees-annulees">
                   {pendingAction.pesees.lots.length === 0
-                    ? "Aucune pesée n'est enregistrée pour cette culture : seule l'étape repassera à faire."
-                    : `${pendingAction.pesees.lots.length > 1 ? `${pendingAction.pesees.lots.length} pesées seront retirées` : "Une pesée sera retirée"} : ${pendingAction.pesees.lots.map((l) => `${formatNombre(l.quantite ?? 0, 3)} ${l.unite || "kg"}`).join(", ")}.`}
+                    ? "Aucun lot n'est enregistré pour cette culture : seule l'étape repassera à faire."
+                    : pendingAction.pesees.lots.some(lotRetenu)
+                      ? `Un lot déjà vendu, consommé ou perdu empêche cette annulation : ${pendingAction.pesees.lots.filter(lotRetenu).map((l) => `${formatNombre(l.quantite ?? 0, 3)} ${l.unite || "kg"}`).join(", ")}. Elle sera refusée tant qu'il existe, et rien ne sera retiré.`
+                      : `${pendingAction.pesees.lots.length > 1 ? `${pendingAction.pesees.lots.length} lots en stock seront retirés` : "Un lot en stock sera retiré"} : ${pendingAction.pesees.lots.map((l) => `${formatNombre(l.quantite ?? 0, 3)} ${l.unite || "kg"}`).join(", ")}.`}
                 </p>
               )}
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

@@ -6,6 +6,8 @@
  */
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
+import { useVersionsLues } from "@/hooks/use-versions-lues"
 import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import { noterRecolte } from "@/lib/accueil/client"
@@ -182,6 +184,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // (sinon les tâches restent figées sur l'année courante).
   // La dernière demande gagne, et un rechargement après une action relit avec
   // les filtres affichés (jamais ceux de la fermeture qui l'a lancé).
+  // Versions des cultures affichées et file des gestes par culture (étape cochée).
+  const versionsCultures = useVersionsLues()
   const chargerTaches = React.useCallback(async (estActuelle: () => boolean) => {
     setLoadingTaches(true)
     try {
@@ -192,6 +196,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         const result = await res.json()
         if (!estActuelle()) return
         setTaches(result)
+        versionsCultures.retenir([...(result?.semis ?? []), ...(result?.plantations ?? []), ...(result?.recoltes ?? [])])
       } else if (estActuelle()) {
         // Lecture refusée : les tâches d'une autre semaine ne restent pas actionnables.
         setTaches(null)
@@ -201,7 +206,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     } finally {
       if (estActuelle()) setLoadingTaches(false)
     }
-  }, [year, weekStart, weekEnd])
+  }, [year, weekStart, weekEnd, versionsCultures])
   const fetchTaches = useDernierChargeur(chargerTaches)
 
   React.useEffect(() => {
@@ -266,20 +271,27 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       return
     }
 
+    // Un geste à la fois par culture, avec la version de la ligne affichée : la culture remplacée sur un autre
+    // poste depuis l'affichage n'est pas validée sous son ancien nom (fiche du 2026-12-31).
+    await versionsCultures.enFile(cultureId, async () => {
     try {
       const fieldMap = { semis: "semisFait", plantation: "plantationFaite", recolte: "recolteFaite" }
       const res = await fetch(`/api/cultures/${cultureId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [fieldMap[type]]: !currentValue }),
+        body: JSON.stringify({ [fieldMap[type]]: !currentValue, ...versionsCultures.joindre(cultureId) }),
       })
       if (!res.ok) {
         const p = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de mettre à jour la tâche" })
+        toast(p?.code === CODE_FICHE_MODIFIEE
+          ? { variant: "destructive", title: "Culture modifiée ailleurs", description: "Elle a été corrigée ou remplacée sur un autre poste depuis l'affichage. Rien n'est changé : la liste vient d'être relue, vérifiez la ligne avant de la cocher.", duration: 15000 }
+          : { variant: "destructive", title: "Erreur", description: p?.error || "Impossible de mettre à jour la tâche" })
         fetchTaches()
         return
       }
-      const avertissements = avertissementsReponse(await res.json().catch(() => null))
+      const reponse = await res.json().catch(() => null)
+      versionsCultures.adopter(cultureId, reponse?.version)
+      const avertissements = avertissementsReponse(reponse)
       setTaches((prev) => {
         if (!prev) return prev
         const key = type === "semis" ? "semis" : type === "plantation" ? "plantations" : "recoltes"
@@ -297,6 +309,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
     }
+    })
   }
 
   // PROMPT 20a — Bulk "Tout fait" pour semis ou plantation (récolte exclu : qty manuelle)

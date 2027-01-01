@@ -13,3 +13,15 @@ describe("mutations des lignes du jour", () => {
     expect(mutationEtapeCulture(7, "plantation").corps).toEqual({ plantationFaite: true })
   })
 })
+
+// Fiche du 2026-12-31 : le semis coché sur l'accueil du téléphone validait la culture qui l'avait remplacé au bureau.
+describe("étape d'une culture cochée depuis l'accueil", () => {
+  it("dit la version lue à la composition ; l'inverse défait le geste sans elle", async () => {
+    const { mutationEtapeCulture } = await import("./mutations")
+    expect(mutationEtapeCulture(5, "semis", "Radis · B1", 4)).toMatchObject({ url: "/api/cultures/5", corps: { semisFait: true, versionLue: 4 }, inverse: { semisFait: false } })
+    expect(mutationEtapeCulture(5, "plantation", undefined, 0).corps).toEqual({ plantationFaite: true, versionLue: 0 })
+    expect(mutationEtapeCulture(5, "semis").corps).toEqual({ semisFait: true })
+    expect(mutationEtapeCulture(5, "semis", undefined, null).corps).toEqual({ semisFait: true })
+  })
+})
+

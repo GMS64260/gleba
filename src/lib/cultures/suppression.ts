@@ -21,7 +21,7 @@
  * l'assistant (zone privée, `delete_culture`).
  */
 
-import { CODE_FICHE_CHANGEE, messageFicheChangee, vueCulture } from '@/lib/api/etat-vu'
+import { CODE_FICHE_CHANGEE, constatFicheChangee, vueCulture } from '@/lib/api/etat-vu'
 import { formatNombre } from '@/lib/format-utils'
 import { commandeQuiAttend, messageLotReserve } from '@/lib/commandes/lot-reserve'
 import type { Prisma, PrismaClient } from '@prisma/client'
@@ -203,7 +203,7 @@ export async function supprimerCulture(
       const lots = culture.recoltes.map((r) => `${formatNombre(r.quantite ?? 0, 3)} ${r.unite || 'kg'}`)
       return {
         ok: false, status: 409, code: CODE_FICHE_CHANGEE,
-        error: `${messageFicheChangee(`La culture #${cultureId}`)} ${lots.length ? `Elle porte maintenant ${pluriel(lots.length, 'récolte', 'récoltes')} : ${lots.join(', ')}.` : 'Elle ne porte plus de récolte.'}`,
+        error: `${constatFicheChangee(`La culture #${cultureId}`)} ${lots.length ? `Elle porte maintenant ${pluriel(lots.length, 'récolte', 'récoltes')} : ${lots.join(', ')}.` : 'Elle ne porte plus de récolte.'}`,
       }
     }
 

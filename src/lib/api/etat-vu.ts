@@ -54,7 +54,10 @@ export function etatVuPerime(request: { url: string }, actuel: string): boolean 
 
 /** « Cette récolte a changé depuis… » : rien n'est supprimé, on relit puis on recommence. */
 export const messageFicheChangee = (sujet: string, fait: 'supprimé' | 'annulé' = 'supprimé') =>
-  `${sujet} a changé depuis que la question s’est affichée : rien n’a été ${fait}. La liste vient d’être relue, vérifiez-la puis recommencez.`
+  `${constatFicheChangee(sujet, fait)} La liste vient d’être relue, vérifiez-la puis recommencez.`
+/** Le constat seul, pour un refus lu par plusieurs écrans : chacun dit ensuite ce qu'il a relu, ou non. */
+export const constatFicheChangee = (sujet: string, fait: 'supprimé' | 'annulé' = 'supprimé') =>
+  `${sujet} a changé depuis que la question s’est affichée : rien n’a été ${fait}.`
 
 /**
  * Récolte de fruits ou lot de bois : statut, reste en stock, sorties notées, et

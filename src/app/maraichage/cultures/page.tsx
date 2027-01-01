@@ -22,6 +22,8 @@ import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
+import { useVersionsLues } from "@/hooks/use-versions-lues"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { masquerActionPlantation } from "@/components/potager/CulturesTab"
 import { etatCulture } from "@/lib/cultures/etat"
@@ -333,6 +335,8 @@ function CulturesPageInner() {
   const [data, setData] = React.useState<CultureWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const updatesInFlight = React.useRef(new Set<number>())
+  // Versions des cultures affichées : l'étape cochée dit celle de sa ligne.
+  const versionsCultures = useVersionsLues()
   const [updatingIds, setUpdatingIds] = React.useState<ReadonlySet<number>>(new Set())
   const [pageIndex, setPageIndex] = React.useState(0)
   const [pageCount, setPageCount] = React.useState(0)
@@ -411,6 +415,7 @@ function CulturesPageInner() {
         return
       }
       setData(Array.isArray(result.data) ? result.data : [])
+      versionsCultures.retenir(Array.isArray(result.data) ? result.data : [])
       setPageCount(pages)
       setErreurChargement(false)
     } catch {
@@ -433,7 +438,7 @@ function CulturesPageInner() {
     } finally {
       if (demande === demandeRef.current) setIsLoading(false)
     }
-  }, [pageIndex, selectedEtat, toast, varieteId, plancheFiltre, anneeFiltre, debouncedSearch, tri])
+  }, [pageIndex, selectedEtat, toast, varieteId, plancheFiltre, anneeFiltre, debouncedSearch, tri, versionsCultures])
 
   // Toujours la lecture du filtre affiché : une réponse tardive relançait celle
   // de l'onglet quitté entre-temps.
@@ -448,17 +453,23 @@ function CulturesPageInner() {
       const response = await fetch(`/api/cultures/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [field]: value }),
+        body: JSON.stringify({ [field]: value, ...versionsCultures.joindre(id) }),
       })
       if (!response.ok) {
         // QA cmsio768u — le serveur refuse (409) une régression qui
         // contredirait les récoltes enregistrées : son message est la seule
         // explication actionnable, « Impossible de mettre à jour » ne dit rien.
         const detail = await response.json().catch(() => null)
+        // Corrigée ou remplacée sur un autre poste depuis l'affichage : rien n'est changé, la liste se relit.
+        if (detail?.code === CODE_FICHE_MODIFIEE) {
+          void relire.current(true)
+          throw new Error('Cette culture a été corrigée ou remplacée sur un autre poste depuis l’affichage. Rien n’est changé : la liste vient d’être relue, vérifiez la ligne avant de recommencer.')
+        }
         throw new Error(detail?.error || 'Erreur')
       }
 
       const { warnings, ...culture }: Partial<CultureWithRelations> & { warnings?: string[] } = await response.json()
+      versionsCultures.adopter(id, culture.version)
       const avertissements = avertissementsReponse({ warnings })
       // Garder les relations du GET et reprendre les dates confirmées par le PATCH.
       setData(prev => prev.map(c => {
@@ -491,7 +502,7 @@ function CulturesPageInner() {
       updatesInFlight.current.delete(id)
       setUpdatingIds(new Set(updatesInFlight.current))
     }
-  }, [toast])
+  }, [toast, versionsCultures])
 
   // Anti-rebond de la recherche (300 ms), comme la liste des espèces.
   React.useEffect(() => {
@@ -548,7 +559,10 @@ function CulturesPageInner() {
       if (!response.ok) {
         const payload = await response.json().catch(() => null)
         // Pesée ou correction faite depuis : rien n'est supprimé, la liste se relit.
-        if (payload?.code === CODE_FICHE_CHANGEE) fetchData()
+        if (payload?.code === CODE_FICHE_CHANGEE) {
+          fetchData()
+          throw new Error(`${payload.error} La liste vient d’être relue : vérifiez la culture, puis recommencez si c’est toujours voulu.`)
+        }
         throw new Error(payload?.error || "Impossible de supprimer la culture")
       }
       toast({
