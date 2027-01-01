@@ -350,6 +350,59 @@ describe.skipIf(!active)('commandes des clients', () => {
       expect(await vue(b)).toMatchObject({ preparation: 'a_preparer', suivi: [{ reste: 6 }] })
     })
 
+    // Contre-relecture du 2027-01-01 : trois chemins rendaient actives d'anciennes caisses sans recalage.
+    it('rouverte par le retour de son bon, une commande ne reprend que ce que le lot a encore de libre', async () => {
+      await exploitation()
+      const [lot, autreLot] = [await lotDe(10), await lotDe(6)]
+      const autre = (await prisma.client.create({ data: { userId, nom: 'Épicerie fictive' } })).id
+      const a = await confirmee({ lignes: kg(6) })
+      expect((await mettreDeCote(a, [{ recolteId: lot.id, quantite: 6, caisse: 'A1' }])).status).toBe(200)
+      // Livrée avec un autre lot : la commande est close, ses 6 kg mis de côté restent en base, inactifs.
+      const bon = await livrer(bonDuLot(6, autreLot.id), a)
+      expect((await prisma.commandeClient.findUniqueOrThrow({ where: { id: a } })).statut).toBe('livree')
+      const b = await confirmee({ clientId: autre, lignes: kg(10) })
+      expect((await mettreDeCote(b, [{ recolteId: lot.id, quantite: 10, caisse: 'B1' }])).status).toBe(200)
+
+      await agirSurDocument(userId, bon, 'retourner')
+      expect(await prisma.commandeClient.findUniqueOrThrow({ where: { id: a } })).toMatchObject({ statut: 'confirmee', preparation: 'a_preparer' })
+      // B garde ses 10 kg ; A, rouverte, n'en reprend aucun : jamais 16 kg sur un lot de 10.
+      expect([await caisses(a), await caisses(b)]).toEqual([[], [[10, 'B1']]])
+      const f = await preparation()
+      expect(f.commandes.flatMap((c) => c.retenus.filter((r) => r.id === lot.id).map((r) => r.quantite)).reduce((x, y) => x + y, 0)).toBe(10)
+    })
+
+    it('reportée au-delà de la garde de son lot puis ramenée : ses caisses se recalent sur ce qui est resté libre', async () => {
+      await exploitation()
+      const lot = await lotDe(10, { datePeremption: new Date(`${jourDans(3)}T00:00:00Z`) })
+      const autre = (await prisma.client.create({ data: { userId, nom: 'Épicerie fictive' } })).id
+      const a = await confirmee({ dateLivraison: jourDans(2), lignes: kg(6) })
+      expect((await mettreDeCote(a, [{ recolteId: lot.id, quantite: 6, caisse: 'A1' }])).status).toBe(200)
+      // Reportée après la date limite du lot, elle ne le retient plus ; une autre commande le prend en entier.
+      expect((await patch(a, { dateLivraison: jourDans(8) })).status).toBe(200)
+      const b = await confirmee({ clientId: autre, dateLivraison: jourDans(1), lignes: kg(10) })
+      expect((await mettreDeCote(b, [{ recolteId: lot.id, quantite: 10, caisse: 'B1' }])).status).toBe(200)
+
+      const ramenee = await changer(appel('PATCH', { dateLivraison: jourDans(2) }), de(a))
+      expect(ramenee.status).toBe(200)
+      expect((await ramenee.json()).data.aReaffecter).toEqual([{ produit: 'Navet', unite: 'kg', quantite: 6 }])
+      expect([await caisses(a), await caisses(b)]).toEqual([[], [[10, 'B1']]])
+    })
+
+    it('réduite alors qu’un bon attend sur un de ses lots : c’est ce lot qu’elle garde', async () => {
+      await exploitation()
+      const [lotA, lotB] = [await lotDe(10), await lotDe(10)]
+      const id = await confirmee({ lignes: kg(8) })
+      expect((await mettreDeCote(id, [{ recolteId: lotA.id, quantite: 5, caisse: 'A1' }, { recolteId: lotB.id, quantite: 3, caisse: 'B1' }])).status).toBe(200)
+      await creerDocument(userId, randomUUID(), bonDuLot(3, lotB.id), { id })
+      const avant = await vue(id)
+      const reponse = await modifier(appel('PUT', { ...contenu({ dateLivraison: jourDans(0), lignes: kg(3) }), versionLue: avant.version }), de(id))
+      expect(reponse.status).toBe(200)
+      expect((await reponse.json()).data.liberes).toEqual([{ produit: 'Navet', unite: 'kg', quantite: 5 }])
+      // Le lot du bon en attente reste, l'autre caisse est rendue : 3 kg retenus pour 3 kg demandés.
+      expect(await caisses(id)).toEqual([[3, 'B1']])
+      expect((await vue(id)).retenus.map((r) => [r.id, r.quantite])).toEqual([[lotB.id, 3]])
+    })
+
     it('une pesée mise de côté ne s’annule ni depuis Tâches ni avec sa culture ; libérée, elle s’annule', async () => {
       await exploitation()
       const cultureId = await culturePassee()

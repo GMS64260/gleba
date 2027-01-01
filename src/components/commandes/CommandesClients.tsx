@@ -261,14 +261,18 @@ export function CommandesClients() {
 
   /** Suite donnée au reste ; l'erreur s'affiche dans la fenêtre, qui reste ouverte. */
   async function suiteDuReste(c: CommandeVue, corps: object, titre: string) {
+    let aReaffecter: LotsRendus = []
     try {
-      await requete(`${API}/${c.id}`, "PATCH", { ...corps, versionLue: c.version })
+      aReaffecter = (await requete<{ aReaffecter?: LotsRendus } | undefined>(`${API}/${c.id}`, "PATCH", { ...corps, versionLue: c.version }))?.aReaffecter ?? []
     } catch (e) {
       actualiser()
       throw e
     }
     setReste(null)
-    toast({ title: titre })
+    // Reportée à un jour où ses caisses ne sont plus libres (lot réservé depuis, ou qui ne se garde pas jusque-là) : dit ici.
+    toast(aReaffecter.length
+      ? { title: `${titre}, lots à réaffecter`, description: `${enListe(aReaffecter)} de ses caisses ${aReaffecter.length > 1 || aReaffecter[0].quantite > 1 ? "ne sont plus libres" : "n’est plus libre"} à cette date. Choisissez d’autres lots dans « Préparer les livraisons ».`, duration: 20_000 }
+      : { title: titre })
     actualiser()
   }
 

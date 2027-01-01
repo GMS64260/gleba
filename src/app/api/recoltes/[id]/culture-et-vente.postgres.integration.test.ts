@@ -258,9 +258,12 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     const apres = await lot(reliquat.id)
     expect([jourDe((await lot(pesee.id)).date), jourDe(apres.date)]).toEqual([jour(-14), jour(-14)])
     expect(apres.version).toBeGreaterThan(avant.version)
-    // Le titre du suivi part de la récolte d'origine, quelle que soit la part consultée.
+    // Le titre du suivi part de la récolte d'origine, quelle que soit la part consultée : même sur des
+    // parts laissées à deux jours différents par l'ancien défaut, le reliquat porte le jour de l'origine.
+    await db.recolte.update({ where: { id: reliquat.id }, data: { date: midi(-15) } })
     const [depuisPart, depuisReliquat] = await Promise.all([pesee.id, reliquat.id].map((id) => db.$transaction((tx) => nomDuLot(tx, auth.id, { type: 'recolte', id: String(id) }))))
     expect(depuisReliquat).toBe(depuisPart)
+    await db.recolte.update({ where: { id: reliquat.id }, data: { date: midi(-14) } })
     // La fiche du reliquat, restée ouverte sur l'ancienne version, ne ramène pas l'ancien jour.
     const perime = await CORRIGER(req(`recoltes/${reliquat.id}`, 'PUT', { date: jour(-16), quantite: 7, notes: null, versionLue: avant.version }), params(reliquat.id))
     expect(perime.status).toBe(409)
@@ -293,6 +296,27 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     const notes = (await lot(r.id)).notes
     await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { date: jour(-3), quantite: 2 }), params(r.id)))
     expect((await lot(r.id)).notes).toBe(notes)
+  })
+
+  // Contre-relecture du 2027-01-01 : la part donnée suivait la date corrigée sur le reste, sans un mot.
+  it('une part donnée hors délai, redatée sous un délai par la correction du reste, en garde la trace', async () => {
+    const c = await culture()
+    await traiter(c.id)
+    const pesee = await peser(c.id, 10, -3)
+    await lire(await CHANGER(req(`recoltes/${pesee.id}`, 'PATCH', { statut: 'don', quantiteSortie: 3 }), params(pesee.id)))
+    const parts = await db.recolte.findMany({ where: { userId: auth.id, OR: [{ id: pesee.id }, { recolteOrigineId: pesee.id }] }, orderBy: { id: 'asc' } })
+    const donnee = parts.find((p) => p.statut === 'don')!
+    const reste = parts.find((p) => p.statut === 'en_stock')!
+    expect([donnee.quantite, reste.quantite]).toEqual([3, 7])
+    expect(donnee.notes ?? '').not.toMatch(/délai avant récolte/)
+
+    await lire(await CORRIGER(req(`recoltes/${reste.id}`, 'PUT', { date: jour(-4), quantite: 7 }), params(reste.id)))
+    const [apresDon, apresReste] = [await lot(donnee.id), await lot(reste.id)]
+    expect([jourDe(apresDon.date), jourDe(apresReste.date)]).toEqual([jour(-4), jour(-4)])
+    expect(apresDon.notes).toMatch(/Date de récolte corrigée le \d{2}\/\d{2}\/\d{4} : elle tombe dans un délai avant récolte \(Produit fictif du /)
+    expect(apresDon.version).toBeGreaterThan(donnee.version)
+    // Le reste, encore en stock, n'a rien à tracer : sa vente sera jugée au jour corrigé.
+    expect(apresReste.notes ?? '').not.toMatch(/délai avant récolte/)
   })
 
   // Contre-relecture : le même don saisi depuis Stocks > Consommations prenait le lot sous délai sans un mot.

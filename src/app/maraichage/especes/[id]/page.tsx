@@ -680,10 +680,11 @@ export default function EditEspecePage() {
     return Object.fromEntries((Object.keys(saisi) as (keyof typeof saisi)[]).filter((champ) => saisi[champ] !== ouvert[champ]).map((champ) => [champ, saisi[champ]]))
   }
 
-  const enregistrerStockVariete = async (varieteId: string) => {
+  /** Rend faux quand rien n'était à envoyer. */
+  const enregistrerStockVariete = async (varieteId: string): Promise<boolean> => {
     const stock = stockModifie()
     // Rien de changé : aucun envoi, le comptage en base et sa date restent ce qu'ils sont.
-    if (Object.keys(stock).length === 0) return
+    if (Object.keys(stock).length === 0) return false
     // Un seul appel pour les quantités changées (écriture atomique côté serveur).
     const res = await fetch("/api/stocks", {
       method: "PATCH",
@@ -694,6 +695,7 @@ export default function EditEspecePage() {
       const err = await res.json().catch(() => ({}))
       throw new Error(err.error || "Enregistrement du stock impossible")
     }
+    return true
   }
   const catalogueVerrouille = !!editingVariete && !peutModifierCatalogue(editingVariete)
 
@@ -705,9 +707,12 @@ export default function EditEspecePage() {
       if (editingVariete && !peutModifierCatalogue(editingVariete)) {
         // Variété du catalogue : seul MON stock est enregistré (PATCH /api/stocks,
         // la route des stocks par utilisateur), le catalogue reste intact.
-        await enregistrerStockVariete(editingVariete.id)
+        const envoye = await enregistrerStockVariete(editingVariete.id)
         await reloadVarietes()
-        toast({ title: "Stock enregistré", description: "Le même que Planification > Stocks." })
+        // Rien de changé ici : ne pas annoncer un enregistrement, la liste relue montre le stock du moment.
+        toast(envoye
+          ? { title: "Stock enregistré", description: "Le même que Planification > Stocks." }
+          : { title: "Aucun changement", description: "Le stock affiché est celui de Planification > Stocks." })
       } else if (editingVariete) {
         // PUT
         const res = await fetch(`/api/varietes/${encodeURIComponent(editingVariete.id)}`, {

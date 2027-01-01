@@ -7,6 +7,7 @@ import { dateIsoFacture, formatJourPiece } from '@/lib/facture-regles'
 import { erreurCommerciale } from '@/lib/commercial/http'
 import { invalidateKpi } from '@/lib/kpi'
 import { ajusterStatut, lireSuivi, verrouillerCommande } from '@/lib/commandes/livraisons'
+import { recalerCommandeRouverte, verrouillerAffectations } from '@/lib/commandes/service'
 import { toutLivre } from '@/lib/commandes/regles'
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -36,6 +37,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const livres = { userId: session.user.id, factureId: id, type: 'livraison', statut: 'livre' }
       const bons = await tx.documentCommercial.findMany({ where: { ...livres, commandeId: { not: null } }, select: { commandeId: true } })
       const commandes = new Map<string, boolean>()
+      // Ce retour peut rouvrir une commande et recaler ses caisses : le verrou de la feuille de préparation d'abord.
+      if (bons.length) await verrouillerAffectations(tx, session.user.id)
       for (const commandeId of [...new Set(bons.map((b) => b.commandeId!))].sort()) {
         const commande = await verrouillerCommande(tx, session.user.id, commandeId)
         if (commande) commandes.set(commandeId, toutLivre(await lireSuivi(tx, session.user.id, commande)))
@@ -48,7 +51,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         await tx.mouvementStockCommercial.updateMany({ where: { userId: session.user.id, factureId: id, origineRetourId: { not: null }, createdAt: { gte: avantRetour } }, data: { date: dateCivile(jourRetour) } })
       }
       await tx.documentCommercial.updateMany({ where: livres, data: { statut: 'retourne' } })
-      for (const [commandeId, complete] of commandes) await ajusterStatut(tx, session.user.id, commandeId, complete)
+      for (const [commandeId, complete] of commandes) {
+        if (await ajusterStatut(tx, session.user.id, commandeId, complete)) await recalerCommandeRouverte(tx, session.user.id, commandeId)
+      }
     }, { timeout: 30_000 })
     invalidateKpi(session.user.id)
     return NextResponse.json({ success: true })

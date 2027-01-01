@@ -118,16 +118,20 @@ export default function EditRecoltePage() {
 
   // Charger les données
   React.useEffect(() => {
+    // Une réponse arrivée après qu'on a quitté cette fiche, ou relancé sa lecture, ne s'affiche pas.
+    let actif = true
     fetch(`/api/recoltes/${recolteId}`)
       .then((res) => {
         if (!res.ok) throw new Error("Récolte non trouvée")
         return res.json()
       })
       .then((data) => {
+        if (!actif) return
         montrer(data)
         setIsLoading(false)
       })
       .catch((error) => {
+        if (!actif) return
         toast({
           variant: "destructive",
           title: "Erreur",
@@ -135,6 +139,7 @@ export default function EditRecoltePage() {
         })
         router.push("/maraichage/recoltes")
       })
+    return () => { actif = false }
   }, [recolteId, montrer, router, toast])
 
   const onSubmit = async (data: RecolteFormData, event?: React.BaseSyntheticEvent) => {

@@ -68,6 +68,19 @@ function actionDe(corps: unknown): string | null {
   } catch { return null }
 }
 
+/**
+ * Cultures visées par un envoi d'arrosage. Deux envois qui en partagent une notent la même planche,
+ * quels que soient l'écran, les litres ou le nombre de cultures cochées.
+ */
+function culturesDe(corps: unknown): number[] | null {
+  if (typeof corps !== 'string') return null
+  try {
+    const c = JSON.parse(corps) as { cultureIds?: unknown; cultureId?: unknown } | null
+    const ids = Array.isArray(c?.cultureIds) ? c.cultureIds : typeof c?.cultureId === 'number' ? [c.cultureId] : null
+    return ids?.length && ids.every((id) => typeof id === 'number') ? ids as number[] : null
+  } catch { return null }
+}
+
 export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date) => Promise<boolean> = async () => false): typeof fetch {
   /** Envois sans réponse, par adresse. */
   const sansReponse = new Map<string, Envoi[]>()
@@ -91,11 +104,21 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
     // Sous la même adresse, deux planches ne se confondent pas : l'envoi d'une planche ne reprend que les
     // envois de sa portée, ou ceux qu'un écran sans portée a laissés. Sinon l'arrosage de la planche B
     // reprenait la clé de la planche A (faux refus), ou celui de A, après rechargement, la clé de B (100 L).
-    // Un envoi laissé sans portée (plan du jardin, conseiller) n'est repris par une planche que s'il porte
-    // le même contenu : sinon la planche A, ressaisie après rechargement, prenait la clé d'un envoi de la
-    // planche B au lieu de la sienne, gardée sous sa portée (contre-revue du 2026-12-31).
+    // Un envoi laissé sans portée (plan du jardin, conseiller) n'est repris par une planche que s'il vise
+    // une de ses cultures : sinon la planche A, ressaisie après rechargement, prenait la clé d'un envoi de
+    // la planche B au lieu de la sienne, gardée sous sa portée (contre-revue du 2026-12-31).
+    // Et c'est la planche, pas le contenu, qui fait le même arrosage : noté depuis le plan pour la planche
+    // entière puis depuis Irriguer pour une de ses cultures, ou avec d'autres litres, il garde sa clé.
+    // Sans portée non plus, la planche B ne reprend pas la clé de la planche A : elle recevait un refus,
+    // qui libérait la clé de A, et A ressaisie comptait deux fois (contre-revue du 2027-01-01).
     const action = actionDe(init.body)
-    const parents = (portee ? envois.filter((e) => e.portee === portee || (!e.portee && e.corps === init.body)) : envois)
+    const cultures = chemin === '/api/cultures/irriguer' ? culturesDe(init.body) : null
+    const memeCible = (e: Envoi) => {
+      const autres = cultures ? culturesDe(e.corps) : null
+      return cultures && autres ? autres.some((id) => cultures.includes(id)) : e.corps === init.body
+    }
+    const parents = (portee ? envois.filter((e) => e.portee === portee || (!e.portee && memeCible(e)))
+      : cultures ? envois.filter(memeCible) : envois)
       .filter((e) => actionDe(e.corps) === action)
     // Même contenu d'abord ; à défaut, le plus ancien resté sans réponse : corrigé
     // entre-temps, il ne doit pas non plus créer un second enregistrement.

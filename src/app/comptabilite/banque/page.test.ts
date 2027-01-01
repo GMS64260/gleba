@@ -78,6 +78,37 @@ it('un refus s’affiche dans la fenêtre ouverte, et s’efface dès qu’on co
   await waitFor(() => expect(screen.queryByText('Refus fictif du serveur')).toBeNull())
 })
 
+// Contre-relecture du 2027-01-01 : la relecture ne rendait que la première page, et tout refus fermait la fenêtre.
+it('un refus sur un mouvement venu de « Afficher la suite » garde la fenêtre ouverte : la relecture va jusqu’à lui', async () => {
+  const habituel = vi.mocked(fetch).getMockImplementation()!
+  const premier = { ...operation, id: 'op0', libelle: 'PRLV ASSURANCE FICTIVE', restePrincipal: 0, reglements: [{ id: 'r0', libelle: 'Assurance', montant: 240 }] }
+  const lectures: string[] = []
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (init?.method) return Response.json({ error: 'Refus fictif du serveur' }, { status: 409 })
+    const reponse = await habituel(url, init)
+    if (/candidats|cibles/.test(String(url))) return reponse
+    lectures.push(String(url))
+    const corps = await reponse.json()
+    return String(url).includes('curseur=page2')
+      ? Response.json({ ...corps, operations: [operation], curseurSuivant: null })
+      : Response.json({ ...corps, operations: [premier], curseurSuivant: 'page2' })
+  })
+  render(createElement(BanquePage))
+  fireEvent.click(await screen.findByRole('button', { name: 'Afficher la suite' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Rapprocher\s/ }))
+  const fenetre = await screen.findByRole('dialog')
+  await waitFor(() => expect(screen.getByRole('option', { name: /Semences/ })).toBeTruthy())
+  fireEvent.change(screen.getByLabelText('Pièce à régler ou règlement existant'), { target: { value: 'DepenseManuelle:3' } })
+  fireEvent.change(await screen.findByLabelText('Mode réellement utilisé'), { target: { value: 'Virement' } })
+  const avant = lectures.length
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmer le rapprochement' }))
+  expect(fenetre.contains(await screen.findByText('Refus fictif du serveur'))).toBe(true)
+  // Relu après le refus : la première page, puis la suite jusqu'au mouvement ouvert.
+  await waitFor(() => expect(lectures.slice(avant).map((u) => u.includes('curseur=page2'))).toEqual([false, true]))
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  expect(screen.queryByText(/n’est plus dans les lignes affichées/)).toBeNull()
+})
+
 /**
  * Fiche du 2026-12-31 : la réponse d'un rapprochement perdue, la relecture montrait le mouvement
  * soldé, mais le dialogue gardait « Solde disponible : 10,25 € », le même montant et le bouton actif.

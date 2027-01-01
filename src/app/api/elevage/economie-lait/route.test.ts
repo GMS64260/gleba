@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
 const mocks = vi.hoisted(() => ({
@@ -60,6 +60,12 @@ const effectifs = (surcharges: Record<number, number> = {}) =>
 
 const especeLait = { production: "lait", productions: ["Lait"] }
 const especeViande = { production: "viande", productions: ["Viande"] }
+
+// Ces essais interrogent l'exercice 2026 comme l'exercice en cours : l'horloge y reste. Au 1er janvier
+// 2027 la route lisait 2026 comme une année close, par un chemin que ces simulations ne servent pas,
+// et trente essais tombaient sans qu'aucune ligne du code ait changé.
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") }) })
+afterEach(() => { vi.useRealTimers() })
 
 describe("GET /api/elevage/economie-lait", () => {
   beforeEach(() => {

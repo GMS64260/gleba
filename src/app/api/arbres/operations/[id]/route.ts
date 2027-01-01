@@ -161,6 +161,14 @@ export async function PUT(request: NextRequest, { params }: Params) {
         include: { lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
       })
       if (!existing) return null
+      // « Marquer fait » depuis un calendrier resté ouvert : le travail, déjà noté fait un autre jour sur
+      // un autre poste, n'est pas redaté à aujourd'hui (même défaut que les interventions du maraîchage,
+      // fiche du 2026-12-31). Une date corrigée exprès passe par la fiche, qui envoie ses autres champs.
+      const jourFait = existing.fait ? jourCivilStocke(existing.date) : null
+      if (jourFait && body.fait === true && typeof body.date === 'string' && Object.keys(body).every((c) => c === 'fait' || c === 'date')
+        && body.date.slice(0, 10) !== jourFait) {
+        throw new ErreurVerger(`Ce travail est déjà noté fait le ${jourFait.split('-').reverse().join('/')} : il n’a pas été redaté. Rechargez le calendrier pour le voir à jour.`, 409)
+      }
       // Type normalisé et validé : absent = inchangé ; un ancien type hors
       // liste renvoyé tel quel reste accepté.
       const typeLu = body.type === undefined ? null : lireTypeOperation(body.type, existing.type)

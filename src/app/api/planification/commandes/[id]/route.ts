@@ -42,9 +42,10 @@ export async function PATCH(request: NextRequest, { params }: Contexte) {
   try {
     const corps = await request.json()
     const suite = suiteCommandeSchema.parse(corps), userId = getUserId(session), { id } = await params
-    // `aReaffecter` : ce qu'une commande rouverte n'a pas pu reprendre de ses anciennes caisses.
-    const aReaffecter = 'statut' in suite ? (await changerStatutCommande(userId, id, suite.statut, versionDemandee(corps), suite.motif)).aReaffecter : []
-    if (!('statut' in suite)) await reporterCommande(userId, id, suite.dateLivraison, versionDemandee(corps))
+    // `aReaffecter` : ce qu'une commande rouverte ou reportée n'a pas pu garder de ses caisses.
+    const { aReaffecter } = 'statut' in suite
+      ? await changerStatutCommande(userId, id, suite.statut, versionDemandee(corps), suite.motif)
+      : await reporterCommande(userId, id, suite.dateLivraison, versionDemandee(corps))
     return NextResponse.json({ ok: true, data: { aReaffecter } })
   } catch (error) {
     return erreurCommande(error)

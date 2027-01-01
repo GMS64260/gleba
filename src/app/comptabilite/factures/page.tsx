@@ -185,9 +185,6 @@ export default function FacturesPage() {
   const [facturesEmises, setFacturesEmises] = React.useState<FactureEmise[]>([])
 
   // État formulaire facture
-  // Retour en stock d'une facture : sa date se demande. Daté du jour de la saisie,
-  // le retour interdisait de refaire à sa vraie date une vente saisie par erreur.
-  const [retourFacture, setRetourFacture] = React.useState<{ id: number; date: string } | null>(null)
   const [factureData, setFactureData] = React.useState({
     // QA cmsqln4om — ce champ affichait un numéro TIRÉ AU HASARD, différent à
     // chaque rechargement, jamais envoyé au serveur et jamais retenu. Le numéro
@@ -595,6 +592,10 @@ export default function FacturesPage() {
   }
 
   const [stocksFacture, setStocksFacture] = React.useState<ArticleStockCommercial[]>([])
+  // Retour en stock d'une facture : sa date se demande. Daté du jour de la saisie,
+  // le retour interdisait de refaire à sa vraie date une vente saisie par erreur.
+  // Dernier état de la page, exprès : un essai de la zone privée lit les états par leur rang.
+  const [retourFacture, setRetourFacture] = React.useState<{ id: number; date: string } | null>(null)
   const ajouterStockFacture = (a: ArticleStockCommercial) => {
     const prix = prixHTDuStock(a, fermeSansTaxe) ?? 0
     const ligne = recalcLigne({ id: crypto.randomUUID(), description: a.nom, quantite: 1, unite: a.unite,

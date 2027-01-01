@@ -120,7 +120,9 @@ async function modifier(request: NextRequest) {
             ? { stockNbGraines: stock ?? null, dateStock: date }
           : type === 'plants'
             ? { stockPlants: stock ?? null, dateStock: date }
-            : { stockGraines: body.stockGraines, stockNbGraines: body.stockNbGraines, stockPlants: body.stockPlants, dateStock: date },
+            // Sans date fournie, c'est l'écriture qui date ce qui change : des quantités renvoyées à
+            // l'identique (fiche d'une variété, onglet d'avant la mise à jour) ne redatent pas l'inventaire.
+            : { stockGraines: body.stockGraines, stockNbGraines: body.stockNbGraines, stockPlants: body.stockPlants, ...(dateStock ? { dateStock: date } : {}) },
       )
       if (!saisie.success) {
         const premiere = saisie.error.issues[0]

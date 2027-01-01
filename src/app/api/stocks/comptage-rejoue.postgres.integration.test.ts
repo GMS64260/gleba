@@ -26,6 +26,8 @@ describe.skipIf(!BASE_JETABLE)('comptage d’une récolte renvoyé après une r�
   let userId: string, especeId: string
   beforeEach(async () => {
     userId = await creerFerme('franchise-293b')
+    // Les destinations citées plus bas viennent d'ordinaire du jeu de départ : l'essai ne le suppose pas.
+    for (const id of ['Don', 'Pertes']) await prisma.destination.upsert({ where: { id }, create: { id, description: id }, update: {} })
     especeId = `carotte-${userId.slice(0, 8)}`
     await prisma.espece.create({ data: { id: especeId, nom: 'Carotte fictive', userId } })
     const culture = await prisma.culture.create({ data: { userId, especeId, annee: Number(jour().slice(0, 4)), semisFait: true } })

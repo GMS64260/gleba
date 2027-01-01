@@ -123,7 +123,8 @@ interface Comptage {
  * `cleEnvoi` : tirée une fois par comptage de récolte et gardée au réessai, elle fait reconnaître au serveur un
  * comptage déjà reçu. `dateAvant` : date du comptage en base quand celui-ci est parti.
  */
-type Attente = Comptage & { valeur: number | null; etat: "envoi" | "echec"; numero: number; relue?: boolean; cleEnvoi?: string; dateAvant?: string | null }
+/** `enCours` : le serveur a dit le premier envoi encore en cours ; relue ou non, son issue n'est pas connue. */
+type Attente = Comptage & { valeur: number | null; etat: "envoi" | "echec"; numero: number; relue?: boolean; cleEnvoi?: string; dateAvant?: string | null; enCours?: boolean }
 
 const cleDe = (c: Pick<Comptage, "type" | "id">) => `${c.type}:${c.id}`
 const valeurEcrite = (c: Comptage, valeur: number | null) =>
@@ -525,6 +526,8 @@ function StocksPageContent() {
         // est enregistré. La saisie reste, avec sa clé et son bouton « Réessayer » : effacée, elle était
         // ressaisie sous une clé neuve et le comptage pouvait passer deux fois (contre-revue du 2026-12-31).
         toast({ variant: "destructive", title: "Comptage à vérifier", description: typeof corps?.error === "string" ? corps.error : "Le premier envoi n’a pas encore abouti." })
+        // La relecture qui suit ne doit pas faire dire « pas enregistré » : le premier envoi peut encore aboutir.
+        setAttentes((avant) => (avant[cle]?.numero === numero ? { ...avant, [cle]: { ...avant[cle], enCours: true } } : avant))
         throw new Error("Premier envoi sans issue connue")
       }
       if (!response.ok && response.status < 500) {
@@ -705,7 +708,7 @@ function StocksPageContent() {
         )}
         {enEchec.length > 0 && (
           <div role="alert" className="mb-4 space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-            <p className="font-semibold">{!enEchec.every((a) => a.relue) ? "Pas de réponse du serveur : on ne sait pas encore si votre comptage est enregistré" : enEchec.length > 1 ? `${enEchec.length} comptages ne sont pas enregistrés` : "Un comptage n’est pas enregistré"}</p>
+            <p className="font-semibold">{!enEchec.every((a) => a.relue && !a.enCours) ? "Pas de réponse du serveur : on ne sait pas encore si votre comptage est enregistré" : enEchec.length > 1 ? `${enEchec.length} comptages ne sont pas enregistrés` : "Un comptage n’est pas enregistré"}</p>
             <ul className="space-y-3">
               {enEchec.map((a) => (
                 <li key={cleDe(a)} className="flex flex-wrap items-center gap-2">

@@ -158,20 +158,35 @@ export default function BanquePage() {
     setOperation(null)
     setVirement(null)
   }
+  // Le mouvement du dialogue ouvert et le nombre de lignes affichées, pour la relecture qui suit un geste.
+  const ouvert = React.useRef<{ id: string | null; affichees: number }>({ id: null, affichees: 0 })
   const charger = React.useCallback(
     async (curseur?: string) => {
       setCharge(true)
       try {
-        const r = await fetch(
+        const lire = (depuis?: string) => fetch(
           '/api/comptabilite/banque?' +
             new URLSearchParams({
               ...(compteId ? { compteId } : {}),
-              ...(curseur ? { curseur } : {}),
+              ...(depuis ? { curseur: depuis } : {}),
             }),
         )
-        const d = await r.json()
+        const r = await lire(curseur)
+        let d = await r.json()
         if (compteId !== compteVoulu.current) return
         if (!r.ok) throw new Error(d.error || 'Chargement impossible.')
+        // Une relecture ne rend que la première page. Le mouvement du dialogue ouvert venait peut-être
+        // de « Afficher la suite » : les pages se relisent jusqu'à lui, sans dépasser ce qui était
+        // affiché. Sinon tout refus (montant trop élevé) fermait la fenêtre et perdait la saisie, même
+        // quand rien n'avait changé (contre-relecture du 2027-01-01).
+        const { id: voulu, affichees } = ouvert.current
+        while (!curseur && voulu && d.curseurSuivant && d.operations.length < affichees && !d.operations.some((o: Operation) => o.id === voulu)) {
+          const s = await lire(d.curseurSuivant)
+          const suite = await s.json()
+          if (compteId !== compteVoulu.current) return
+          if (!s.ok) break
+          d = { ...suite, operations: [...d.operations, ...suite.operations] }
+        }
         setDonnees((ancien) =>
           curseur && ancien
             ? { ...d, operations: [...ancien.operations, ...d.operations] }
@@ -189,6 +204,9 @@ export default function BanquePage() {
   React.useEffect(() => {
     void charger()
   }, [charger])
+  React.useEffect(() => {
+    ouvert.current = { id: operation?.id ?? null, affichees: donnees?.operations.length ?? 0 }
+  }, [operation, donnees])
   React.useEffect(() => {
     const url = new URL(window.location.href),
       resultat = url.searchParams.get('connexion')

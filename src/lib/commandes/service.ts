@@ -393,7 +393,7 @@ function refuserSousLeServi(avant: SuiviProduit[], commande: CommandeAvecBons, c
 export type LotsLiberes = { produit: string; unite: UniteQuantite; quantite: number }[]
 
 /** Le verrou de la feuille de préparation, à prendre avant celui de la commande (même ordre partout). */
-const verrouillerAffectations = (tx: Prisma.TransactionClient, userId: string) =>
+export const verrouillerAffectations = (tx: Prisma.TransactionClient, userId: string) =>
   tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:affectations`}, 0))`
 
 /**
@@ -417,6 +417,10 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
   const aujourdhui = aujourdhuiPiece(new Date())
   const { produits } = suiviDe(lue, await especesDesLots(tx, userId, [lue]))
   const sortis = prisParLot(lue.bons.filter((b) => b.statut === 'livre'))
+  // Les lots déjà portés sur un bon qui attend passent d'abord : le bon les retient de toute façon, et
+  // garder une autre caisse à leur place retenait deux fois le besoin (contre-relecture du 2027-01-01).
+  const surBon = prisParLot(lue.bons.filter((b) => bonALivrer(b)))
+  rangs.sort((a, b) => Number(surBon.has(b.recolteId)) - Number(surBon.has(a.recolteId)))
   const libres = new Map<number, number>()
   if (auLibre) {
     const { lots: ferme } = await chargerLots(userId, aujourdhui, tx)
@@ -448,6 +452,14 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
   return [...liberes.values()]
 }
 
+/**
+ * Rouverte par le retour d'un bon (`ajusterStatut`), la commande ne reprend de ses anciennes caisses
+ * que ce que les lots ont encore de libre : livrée avec un autre lot, elle gardait ses 6 kg mis de
+ * côté, réservés depuis à une autre commande, et le lot de 10 kg en portait 16 (contre-relecture du
+ * 2027-01-01). Sous le verrou des affectations, pris avant celui de la commande.
+ */
+export const recalerCommandeRouverte = (tx: Prisma.TransactionClient, userId: string, id: string): Promise<LotsLiberes> => recalerLots(tx, userId, id, true)
+
 export async function modifierCommande(userId: string, id: string, contenu: ContenuCommande, lue: VersionLue): Promise<{ liberes: LotsLiberes }> {
   return prisma.$transaction(async (tx) => {
     await verrouillerAffectations(tx, userId)
@@ -456,16 +468,19 @@ export async function modifierCommande(userId: string, id: string, contenu: Cont
     const { donnees, lignes } = await preparer(tx, userId, contenu, commande.clientId)
     const { produits } = await lireSuivi(tx, userId, commande)
     refuserSousLeServi(produits, commande, donnees.clientId, lignes)
+    // Un autre jour de livraison peut rendre actives des caisses qui ne comptaient plus (lot périmé à
+    // l'ancienne date, réservé depuis à une autre commande) : elles se recalent alors sur le libre.
+    const autreJour = +donnees.dateLivraison !== +commande.dateLivraison
     if (memesLignes(commande.lignes, lignes)) {
       await tx.commandeClient.update({ where: { id }, data: { ...donnees, ...INCREMENT_VERSION } })
-      return { liberes: [] }
+      return { liberes: autreJour ? await recalerLots(tx, userId, id, true) : [] }
     }
     await tx.ligneCommandeClient.deleteMany({ where: { commandeId: id } })
     await tx.commandeClient.update({ where: { id }, data: { ...donnees, lignes: { create: lignes } } })
     // Ramenée à ce qui est déjà parti, elle est livrée. Sinon, elle se prépare de nouveau.
     await ajusterStatut(tx, userId, id)
     // Réduite ou privée d'un produit, elle ne garde pas de côté plus qu'elle ne demande.
-    return { liberes: await recalerLots(tx, userId, id) }
+    return { liberes: await recalerLots(tx, userId, id, autreJour) }
   })
 }
 
@@ -488,11 +503,13 @@ export async function changerStatutCommande(userId: string, id: string, statut: 
   })
 }
 
-/** Le reste part un autre jour. Les bons déjà faits gardent le leur. */
-export async function reporterCommande(userId: string, id: string, dateLivraison: string, lue: VersionLue): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+/** Le reste part un autre jour. Les bons déjà faits gardent le leur ; les caisses se recalent sur ce qui est libre ce jour-là. */
+export async function reporterCommande(userId: string, id: string, dateLivraison: string, lue: VersionLue): Promise<{ aReaffecter: LotsLiberes }> {
+  return prisma.$transaction(async (tx) => {
+    await verrouillerAffectations(tx, userId)
     const commande = await verrouillerVersion(tx, userId, id, lue)
     if (!estAHonorer(commande.statut)) throw new ErreurCommande('Cette commande est close. Rouvrez-la pour la reporter.', 409)
     await tx.commandeClient.update({ where: { id }, data: { dateLivraison: new Date(`${dateLivraison}T00:00:00Z`), ...INCREMENT_VERSION } })
+    return { aReaffecter: await recalerLots(tx, userId, id, true) }
   })
 }

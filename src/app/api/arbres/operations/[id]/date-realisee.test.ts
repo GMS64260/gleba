@@ -43,6 +43,18 @@ describe("date de réalisation d'une opération du verger", () => {
     expect((await corriger({ fait: false, date: jour(30) })).status).toBe(200)
   })
 
+  // Contre-relecture du 2027-01-01 : « Marquer fait » depuis un calendrier resté ouvert redatait le travail à aujourd'hui.
+  it("déjà noté fait un autre jour : « marquer fait » ne le redate pas ; la fiche, elle, corrige sa date", async () => {
+    mocks.operation = { ...mocks.operation, fait: true, date: new Date(`${jour(-20)}T12:00:00Z`) }
+    const refus = await corriger({ fait: true, date: jour(0) })
+    expect(refus.status).toBe(409)
+    expect((await refus.json()).error).toMatch(/^Ce travail est déjà noté fait le \d{2}\/\d{2}\/\d{4} : il n’a pas été redaté/)
+    expect(mocks.update).not.toHaveBeenCalled()
+    // Le même jour renvoyé ne gêne pas, et la fiche (autres champs joints) redate librement.
+    expect((await corriger({ fait: true, date: jour(-20) })).status).toBe(200)
+    expect((await corriger({ fait: true, date: jour(-2), description: "Taille de formation" })).status).toBe(200)
+  })
+
   it("une ancienne opération réalisée datée à venir se corrige sur le reste", async () => {
     mocks.operation = { ...mocks.operation, fait: true }
     expect((await corriger({ cout: 40 })).status).toBe(200)

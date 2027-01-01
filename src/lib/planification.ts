@@ -1878,11 +1878,12 @@ const DELAI_LOT_MS = 60_000
 export async function creerCulturesBatch(userId: string, cultures: LigneLot[]): Promise<ResultatLot> {
   // Lecture seule, hors transaction : la zone ne dépend pas des cultures.
   const userZone = await zoneEffectiveUser(prisma, userId)
+  // Relues avant toute création : deux itinéraires d'une même étape ne se périment pas l'un l'autre. Et
+  // hors de la transaction : elle ne demande pas d'autres connexions pendant qu'elle tient le verrou.
+  const propositions = await vuesDesPropositionsActuelles(userId, cultures)
   return prisma.$transaction(
     async (tx) => {
       await verrouillerOccupationExploitation(tx, userId)
-      // Relues avant toute création : deux itinéraires d'une même étape ne se périment pas l'un l'autre.
-      const propositions = await vuesDesPropositionsActuelles(userId, cultures)
       return creerCulturesDuLot(tx, userId, userZone, cultures, propositions)
     },
     { timeout: DELAI_LOT_MS, maxWait: DELAI_LOT_MS }
@@ -1962,16 +1963,6 @@ async function creerCulturesDuLot(
   const varieteRepliParEspece = new Map<string, string>()
 
   for (const culture of cultures) {
-    // La proposition cochée n'est plus celle du plan : rien n'est créé pour elle, la liste relue montre la nouvelle.
-    // Une culture hors plan reste possible, volontairement, par « Nouvelle culture ».
-    if (culture.vue !== undefined && propositions && !propositions.has(culture.vue)) {
-      ignorees.push({
-        plancheId: culture.plancheId,
-        itpId: culture.itpId,
-        motif: "le plan de rotation de cette planche a changé depuis l’affichage : cette proposition n’est plus la sienne",
-      })
-      continue
-    }
     const itp = itpMap.get(culture.itpId)
     if (!itp) {
       ignorees.push({
@@ -2040,6 +2031,18 @@ async function creerCulturesDuLot(
         itpId: culture.itpId,
         // Nom affiché : l'identifiant d'une espèce personnelle est un cuid.
         motif: `déjà une culture de ${itp.espece?.nom ?? itp.especeId} sur cette planche en ${culture.annee}`,
+      })
+      continue
+    }
+
+    // Après le contrôle d'existence : créée entre-temps sur un autre poste, la culture se dit « déjà là ».
+    // La proposition cochée n'est plus celle du plan : rien n'est créé pour elle, la liste relue montre la nouvelle.
+    // Une culture hors plan reste possible, volontairement, par « Nouvelle culture ».
+    if (culture.vue !== undefined && propositions && !propositions.has(culture.vue)) {
+      ignorees.push({
+        plancheId: culture.plancheId,
+        itpId: culture.itpId,
+        motif: "le plan de rotation de cette planche a changé depuis l’affichage : cette proposition n’est plus la sienne",
       })
       continue
     }

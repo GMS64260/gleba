@@ -155,6 +155,39 @@ describe('clé d’un arrosage resté sans réponse', () => {
     expect(cles[1]).not.toBe(cles[0])
   })
 
+  // Contre-revue du 2027-01-01 : la planche fait le même arrosage, pas le contenu de l'envoi.
+  it('noté depuis le plan pour la planche entière, puis depuis Irriguer pour une de ses cultures : même clé', async () => {
+    const cles: string[] = []
+    const ecran = page(cles)
+    ecran.reseau(perdue)
+    await expect(ecran.envoyer('/api/cultures/irriguer', arrosage(50, undefined, [7, 8]))).rejects.toThrow()
+    ecran.reseau(note)
+    await ecran.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))
+    expect(cles[1]).toBe(cles[0])
+  })
+
+  it('corrigé de 50 à 60 L sur un autre écran avant de réessayer : toujours la même clé', async () => {
+    const cles: string[] = []
+    const ecran = page(cles)
+    ecran.reseau(perdue)
+    await expect(ecran.envoyer('/api/cultures/irriguer', arrosage(50, undefined, [7, 8]))).rejects.toThrow()
+    ecran.reseau(note)
+    await ecran.envoyer('/api/cultures/irriguer', arrosage(60, 'portee-planche-a', [7, 8]))
+    expect(cles[1]).toBe(cles[0])
+  })
+
+  it('deux planches depuis le plan, sans portée : B part avec sa propre clé, et A ressaisie reprend la sienne', async () => {
+    const cles: string[] = []
+    const plan = page(cles)
+    plan.reseau(perdue)
+    await expect(plan.envoyer('/api/cultures/irriguer', arrosage(50, undefined, [7, 8]))).rejects.toThrow()
+    plan.reseau(note)
+    await plan.envoyer('/api/cultures/irriguer', arrosage(20, undefined, [9]))
+    expect(cles[1]).not.toBe(cles[0])
+    await plan.envoyer('/api/cultures/irriguer', arrosage(50, undefined, [7, 8]))
+    expect(cles[2]).toBe(cles[0])
+  })
+
   it('une réponse sans l’intervention créée ne vaut pas confirmation', async () => {
     const ecran = page([])
     ecran.reseau(() => Response.json({ success: true }))

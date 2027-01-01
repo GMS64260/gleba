@@ -9,6 +9,7 @@ import { jourParisIso } from '@/lib/comptabilite/regime-tva-historique'
 import { formatMontantDevise } from '@/lib/format-utils'
 import { dateIsoFacture, formatJourPiece } from '@/lib/facture-regles'
 import { ajusterStatut, lireSuivi, verrouillerCommande } from '@/lib/commandes/livraisons'
+import { recalerCommandeRouverte, verrouillerAffectations } from '@/lib/commandes/service'
 import { controlerMisDeCote } from '@/lib/commandes/mis-de-cote'
 import { formatQuantite } from '@/lib/recolte/quantites'
 import { estAHonorer, toutLivre } from '@/lib/commandes/regles'
@@ -184,6 +185,8 @@ function memeSaisieBrute(contenu: ContenuDocument, d: DocumentComplet): boolean 
   const jour = (v: Date | null | undefined) => v?.toISOString() ?? null
   if (d.type !== contenu.type || d.clientId !== contenu.clientId) return false
   if ((d.objet ?? '') !== contenu.objet || (d.notes ?? '') !== (contenu.notes ?? '')) return false
+  // Biens ou services : corrigé entre le premier envoi et le rejeu, ce n'est plus la même saisie.
+  if (contenu.categorieOperation && d.categorieOperation && d.categorieOperation !== contenu.categorieOperation) return false
   if (contenu.dateLivraison && jour(d.dateLivraison) !== jour(dateCivile(contenu.dateLivraison))) return false
   if (contenu.type === 'devis' && contenu.dateValidite && jour(d.dateValidite) !== jour(dateCivile(contenu.dateValidite))) return false
   if (contenu.adresseLivraison && (d.adresseLivraison ?? '') !== contenu.adresseLivraison) return false
@@ -270,6 +273,8 @@ export async function agirSurDocument(userId: string, id: string, action: string
     if (action === 'emettre' || action === 'livrer') await exigerStatutBioAJour()
     const data: Prisma.DocumentCommercialUpdateInput = { statut }
     // La commande avant le stock, comme à la création d'un bon : deux gestes ne s'attendent pas l'un l'autre.
+    // Un retour peut la rouvrir et recaler ses caisses : le verrou de la feuille de préparation se prend avant le sien.
+    if (action === 'retourner' && d.commandeId) await verrouillerAffectations(tx, userId)
     const commande = (action === 'livrer' || action === 'retourner') && d.commandeId ? await verrouillerCommande(tx, userId, d.commandeId) : null
     if (action === 'emettre' && await identiteContradictoire(tx, userId, d))
       throw new ErreurCommerciale(`Ce brouillon porte une identité contradictoire pour ${d.clientNom} (SIRET, SIREN ou numéro de TVA). Vérifiez sa fiche client, puis ouvrez ce brouillon avec « Modifier » et enregistrez-le : il reprendra la fiche.`)
@@ -312,7 +317,7 @@ export async function agirSurDocument(userId: string, id: string, action: string
     const complete = action === 'retourner' && commande !== null && toutLivre(await lireSuivi(tx, userId, commande))
     const suite = await tx.documentCommercial.update({ where: { id }, data, include: relationsDocument })
     if ((action !== 'livrer' && action !== 'retourner') || !suite.commandeId) return suite
-    await ajusterStatut(tx, userId, suite.commandeId, complete)
+    if (await ajusterStatut(tx, userId, suite.commandeId, complete)) await recalerCommandeRouverte(tx, userId, suite.commandeId)
     return lire(tx, userId, id)
   })
 }
