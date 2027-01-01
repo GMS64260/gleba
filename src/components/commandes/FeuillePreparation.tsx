@@ -55,8 +55,11 @@ function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: C
   const { toast } = useToast()
   const parId = new Map(lots.map((l) => [String(l.id), l]))
   // Vendu, jeté ou plus vendable depuis : l'écran n'a plus rien à montrer de ce lot,
-  // et le renvoyer bloquait l'enregistrement sans dire quoi retirer.
-  const perdus = c.lots.filter((l) => !parId.has(String(l.recolteId)))
+  // et le renvoyer bloquait l'enregistrement sans dire quoi retirer. De même un lot daté d'après cette
+  // livraison (récolte redatée, mise de côté ancienne) : la carte restait « Prête » avec lui, et
+  // l'impression le portait sans réserve (contre-relecture du 2027-01-01).
+  const dateApres = (l: LotProposable) => l.recolteLe > (c.dateLivraison > aujourdhui ? c.dateLivraison : aujourdhui)
+  const perdus = c.lots.filter((l) => { const lot = parId.get(String(l.recolteId)); return !lot || dateApres(lot) })
   const enregistree = (): Saisie => ({
     etat: c.preparation, responsable: c.responsable ?? "",
     lots: c.lots.filter((l) => !perdus.includes(l)).map((l) => ({ cle: crypto.randomUUID(), recolteId: String(l.recolteId), quantite: enVirgule(String(l.quantite)), caisse: l.caisse ?? "" })),
@@ -209,7 +212,7 @@ function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: C
       </fieldset>
       {perdus.length + oublies.length > 0 && (
         <p role="status" className="text-sm text-amber-800">
-          {!perdus.length ? "Un des lots choisis n’est plus disponible." : `${perdus.map((l) => `${formatQuantite(l.quantite, l.unite)} de « ${c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} »`).join(", ")} mis de côté : le lot n’est plus disponible.`} <span className="print:hidden">Choisissez-en un autre, ou enregistrez pour l’oublier.</span>
+          {!perdus.length ? "Un des lots choisis n’est plus disponible." : `${perdus.map((l) => `${formatQuantite(l.quantite, l.unite)} de « ${c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} »`).join(", ")} mis de côté : le lot n’est plus utilisable pour cette livraison.`} <span className="print:hidden">Choisissez-en un autre, ou enregistrez pour l’oublier.</span>
         </p>
       )}
       {changeeAilleurs && <p role="alert" className="text-sm text-amber-800">Cette commande a changé pendant votre saisie, qui est gardée. Vérifiez les quantités, puis enregistrez.</p>}

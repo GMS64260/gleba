@@ -293,7 +293,7 @@ describe("DELETE /api/comptabilite/ventes-manuelles — dossier de règlements",
     mocks.annules.mockResolvedValueOnce([{ date: new Date(2025, 5, 20), annuleLe: new Date(2027, 0, 1) }])
     const res = await supprimer()
     expect(res.status).toBe(409)
-    expect((await res.json()).error).toBe("Cette vente porte un versement annulé dans un autre exercice que celui où il avait été saisi : son écriture et son extourne restent au journal de ces deux années, et cette pièce les justifie. Elle ne peut plus être supprimée. Si elle est à annuler, régularisez-la par une écriture de l’exercice en cours.")
+    expect((await res.json()).error).toBe("Cette vente porte un versement annulé dans un autre exercice que celui de sa date : son écriture et son extourne restent au journal de ces deux années, et cette pièce les justifie. Elle ne peut être ni supprimée ni ramenée à zéro. Gleba ne propose pas encore d’écriture de régularisation pour l’annuler : conservez-la, et voyez avec votre comptable la façon de la solder.")
     expect(mocks.venteDelete).not.toHaveBeenCalled()
   })
   it("annulé la même année que sa saisie, le versement ne retient pas la pièce", async () => {

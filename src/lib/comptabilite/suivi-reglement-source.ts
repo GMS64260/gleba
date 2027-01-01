@@ -33,7 +33,7 @@ export async function annulationsSurDeuxExercices(db: Db, userId: string, cle: s
 }
 /** Refus de supprimer une pièce dont le journal garde un versement et son extourne dans deux exercices. */
 export const refusSuppressionApresExtourne = (piece: string) =>
-  `${piece} porte un versement annulé dans un autre exercice que celui où il avait été saisi : son écriture et son extourne restent au journal de ces deux années, et cette pièce les justifie. Elle ne peut plus être supprimée. Si elle est à annuler, régularisez-la par une écriture de l’exercice en cours.`
+  `${piece} porte un versement annulé dans un autre exercice que celui de sa date : son écriture et son extourne restent au journal de ces deux années, et cette pièce les justifie. Elle ne peut être ni supprimée ni ramenée à zéro. Gleba ne propose pas encore d’écriture de régularisation pour l’annuler : conservez-la, et voyez avec votre comptable la façon de la solder.`
 
 /**
  * Revue du 2026-10-29 : un dossier dont tous les versements sont annulés ne
@@ -54,8 +54,13 @@ export async function synchroniserReglementSource(
   const suivi = await suiviReglementParCle(db, userId, cle)
   if (!suivi) return {}
   const total = enCentimes(montant)
-  // Sans versement actif, rien n'empêche d'effacer la pièce : son miroir disparaît.
-  if (total <= 0 && !suivi.actifs) return {}
+  // Sans versement actif, rien n'empêche d'effacer la pièce : son miroir disparaît. Sauf si un versement
+  // annulé dans un autre exercice reste au journal : ramenée à zéro, la pièce ne le justifierait plus, comme
+  // supprimée (contre-relecture du 2027-01-01).
+  if (total <= 0 && !suivi.actifs) {
+    if (await annulationsSurDeuxExercices(db, userId, cle)) throw new ErreurReglement(refusSuppressionApresExtourne('Cette pièce'))
+    return {}
+  }
   if (total <= 0)
     throw new ErreurReglement(
       'Cette pièce possède un historique de règlements. Conservez sa référence et son journal au lieu d’effacer son montant.',

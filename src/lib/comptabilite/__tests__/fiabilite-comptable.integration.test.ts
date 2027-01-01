@@ -107,8 +107,11 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
       // Dans l'exercice 2027, les deux virements sont annulés : écritures en 2025, extournes en 2027.
       await annulerReglement(userId, userId, juin.id, 'Erreur de saisie')
       await annulerReglement(userId, userId, juillet.id, 'Erreur de saisie')
-      await expect(supprimer(ancienne.id)).rejects.toThrow(/Cette vente porte un versement annulé dans un autre exercice.*Elle ne peut plus être supprimée/)
+      await expect(supprimer(ancienne.id)).rejects.toThrow(/Cette vente porte un versement annulé dans un autre exercice.*Elle ne peut être ni supprimée ni ramenée à zéro/)
       expect(await prisma.venteManuelle.count({ where: { id: ancienne.id } })).toBe(1)
+      // La ramener à zéro laisserait le même trou : refusé de la même façon.
+      await expect(appeler(corrigerVente, 'comptabilite/ventes-manuelles', 'PATCH', { id: ancienne.id, montant: 0 })).rejects.toThrow(/Cette pièce porte un versement annulé dans un autre exercice/)
+      expect((await prisma.venteManuelle.findUniqueOrThrow({ where: { id: ancienne.id } })).montant).toBe(105.5)
       // La pièce gardée, le journal de 2025 reste justifié : la vente et ses deux virements se soldent.
       expect((await soldesFec(2025))['411000'] ?? 0).toBe(0)
       // Versement saisi et annulé la même année : la pièce se supprime comme avant.
