@@ -40,6 +40,23 @@ describe("refusModificationCollecteEntamee", () => {
     expect(refusModificationCollecteEntamee(collecte, { ...collecte, date: new Date("2026-11-04T00:00:00Z") }, sorties)).toBeNull()
   })
 
+  // Fiche du 2026-12-31 : la collecte du 21 décembre ramenée au 1er laissait six œufs vendus le 23, après leur limite.
+  it("refuse une ponte ramenée en arrière quand une vente tombe après la limite de vente ; don et vente rendue ne bloquent pas", () => {
+    const du21 = { ...collecte, quantite: 13, date: new Date("2026-12-21T00:00:00Z") }
+    const au1er = { ...du21, date: new Date("2026-12-01T00:00:00Z") }
+    const vente = { quantite: 6, date: new Date("2026-12-23T00:00:00Z"), type: "vente" }
+    const refus = refusModificationCollecteEntamee(du21, au1er, [vente])
+    expect(refus).toContain("vendus le 23/12/2026")
+    expect(refus).toContain("jusqu'au 22/12/2026")
+    // Le 3 décembre, la vente du 23 reste dans les 21 jours.
+    expect(refusModificationCollecteEntamee(du21, { ...du21, date: new Date("2026-12-03T00:00:00Z") }, [vente])).toBeNull()
+    // Un don n'a pas de limite de vente ; une vente rendue en entier non plus.
+    expect(refusModificationCollecteEntamee(du21, au1er, [{ ...vente, type: "don" }])).toBeNull()
+    expect(refusModificationCollecteEntamee(du21, au1er, [vente, { quantite: -6, date: new Date("2026-12-24T00:00:00Z"), type: "retour" }])).toBeNull()
+    // Rendue en partie seulement : il reste des œufs vendus hors limite.
+    expect(refusModificationCollecteEntamee(du21, au1er, [vente, { quantite: -2, date: new Date("2026-12-24T00:00:00Z"), type: "retour" }])).toContain("vendus le 23/12/2026")
+  })
+
   it("refuse une quantité nette sous le total sorti, un jour après la première sortie, un autre lot", () => {
     expect(refusModificationCollecteEntamee(collecte, { ...collecte, quantite: 20 }, sorties)).toContain("24 œufs")
     expect(refusModificationCollecteEntamee(collecte, { ...collecte, quantite: 30, casses: 10 }, sorties)).toContain("sous 24")

@@ -46,6 +46,7 @@ import { suiviReglementActif, verifierPointageDetaille } from '@/lib/comptabilit
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
 import { CODE_RETOUR_A_CONFIRMER, ErreurElevage } from '@/lib/elevage/erreurs'
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueVersion } from '@/lib/api/etat-vu'
 import { jourChange } from '@/lib/elevage/chronologie'
 import { MESSAGE_VENTE_FUTURE, venteTropEnAvance } from '@/lib/interventions/date-realisee'
 import { corpsLaitIndisponible, estVenteEnLitres, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
@@ -537,6 +538,10 @@ export async function DELETE(request: NextRequest) {
       await tx.$queryRaw`SELECT id FROM ventes_produits WHERE id = ${existing.id} AND user_id = ${session.user.id} FOR UPDATE`
       const courante = await tx.venteProduit.findFirst({ where: { id: existing.id, userId: session.user.id } })
       if (!courante || courante.annule) throw new ErreurElevage('Vente déjà annulée ou introuvable. Rechargez la liste.')
+      // La suppression vaut pour la vente affichée : demandée pour 12 œufs, elle annulait la vente
+      // corrigée depuis à 18 et retirait ses 6,30 € du journal (fiche du 2026-12-31). Sans empreinte
+      // (ancien écran), comme avant.
+      if (etatVuPerime(request, vueVersion(courante))) throw new ErreurElevage(messageFicheChangee('Cette vente'), 409, CODE_FICHE_CHANGEE)
       // Symétrie annulation ↔ facture + miroir dans la même transaction.
       if (courante.factureId) {
         const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId, searchParams.get('prudent') === '1')

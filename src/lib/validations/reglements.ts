@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { MODES_REGLEMENT } from './reglement'
+import { dateReelle } from './jour-reel'
 
 export const cibleReglementSchema = z.object({
   type: z.enum(['Facture', 'VenteProduit', 'VenteManuelle', 'DepenseManuelle', 'Emprunt', 'EcheanceEmprunt']),
@@ -10,7 +11,9 @@ export const nouveauReglementSchema = cibleReglementSchema.extend({
   montant: z.union([z.number(), z.string().min(1).max(30)]),
   /** Devise dans laquelle l'écran montrait le montant ; absente, celle de la pièce. */
   devise: z.string().regex(/^[A-Z]{3}$/).optional(),
-  date: z.coerce.date({ error: 'Date invalide.' }).min(new Date('1990-01-01'), 'Date invalide : trop ancienne.'),
+  // Un jour qui n'existe pas (31 septembre) était lu 1er octobre : le virement passait dans les
+  // encaissements du trimestre suivant (fiche du 2026-12-31). Refusé, comme les autres saisies datées.
+  date: dateReelle({ obligatoire: true }).pipe(z.date({ error: 'Date invalide.' }).min(new Date('1990-01-01'), 'Date invalide : trop ancienne.')),
   modeReglement: z
     .enum(MODES_REGLEMENT)
     .refine((v) => v !== 'À crédit', 'Un règlement doit avoir un mode de paiement effectif.'),

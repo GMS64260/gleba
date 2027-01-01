@@ -4,7 +4,8 @@ import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { arrondiEuros } from "@/lib/comptabilite/arrondi"
-import { formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
+import { devisePieceAffichage, formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
+import { formatPrixUnitaire } from "@/lib/comptabilite/prix-unitaire"
 import { useDevise } from "@/hooks/use-devise"
 
 /**
@@ -71,6 +72,7 @@ import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/ho
 import { libellePondeuses, oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
 import { confirmDialog } from "@/lib/global-dialog"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { CODE_RETOUR_A_CONFIRMER } from "@/lib/elevage/erreurs"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { symboleDevise, formatMontantDevise, demainLocalISO, todayLocalISO, formatNombre } from '@/lib/format-utils'
@@ -329,7 +331,9 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
   const [isSubmittingProd, setIsSubmittingProd] = React.useState(false)
   const [productionSubmitError, setProductionSubmitError] = React.useState<string | null>(null)
   // QA Julien 2026-05-15 — Bug #6 : id en cours de suppression (null = pas de modale)
-  const [deletingId, setDeletingId] = React.useState<number | null>(null)
+  // La collecte telle qu'affichée quand la suppression est demandée : la liste peut être relue pendant la question.
+  const [aSupprimer, setASupprimer] = React.useState<Production | null>(null)
+  const deletingId = aSupprimer?.id ?? null
   // QA 2026-05-15 — édition par bouton ✏️ : id de la production en
   // cours d'édition (null = mode création).
   const [editingId, setEditingId] = React.useState<number | null>(null)
@@ -698,14 +702,21 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
   //   * rollback complet sur erreur HTTP
   //   * toast de succès/erreur explicite
   const handleDeleteConfirm = async () => {
-    if (deletingId == null) return
-    const id = deletingId
+    if (aSupprimer == null) return
+    const id = aSupprimer.id
     const previous = productions
     setProductions((prev) => prev.filter((p) => p.id !== id))
     try {
-      const res = await fetch(`/api/elevage/production-oeufs?id=${id}`, { method: 'DELETE' })
+      // La version de la collecte affichée part avec la demande : corrigée depuis sur un autre poste, elle reste.
+      const res = await fetch(avecEtatVu(`/api/elevage/production-oeufs?id=${id}`, vueVersion(aSupprimer)), { method: 'DELETE' })
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
+        if (res.status === 409 && body.code === CODE_FICHE_CHANGEE) {
+          // Rien n'est supprimé : la liste relue montre la collecte du moment, la décision se reprend dessus.
+          toast({ variant: "destructive", title: "Collecte modifiée ailleurs", description: body.error })
+          fetchData()
+          return
+        }
         throw new Error(body.error || `HTTP ${res.status}`)
       }
       toast({ title: "Collecte supprimée" })
@@ -719,7 +730,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
         description: error instanceof Error ? error.message : "Impossible de supprimer la collecte",
       })
     } finally {
-      setDeletingId(null)
+      setASupprimer(null)
     }
   }
 
@@ -1211,7 +1222,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                         <Button variant="ghost" size="sm" onClick={() => handleEdit(prod)} title="Modifier" aria-label={`Modifier la collecte du ${jourAffiche(prod.date)}`} className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setDeletingId(prod.id)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer la collecte du ${jourAffiche(prod.date)}`}>&times;</Button>
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setASupprimer(prod)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer la collecte du ${jourAffiche(prod.date)}`}>&times;</Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -1230,9 +1241,9 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
           suppression collecte œufs (remplace confirm() natif gelé). */}
       <ConfirmDialog
         open={deletingId !== null}
-        onOpenChange={(o) => !o && setDeletingId(null)}
+        onOpenChange={(o) => !o && setASupprimer(null)}
         title="Supprimer cette collecte ?"
-        description="L'enregistrement et son impact sur le stock d'œufs disparaîtront. Cette action est irréversible."
+        description={`${aSupprimer ? `Collecte du ${jourAffiche(aSupprimer.date)}, ${aSupprimer.quantite} œuf${aSupprimer.quantite > 1 ? "s" : ""}. ` : ""}L'enregistrement et son impact sur le stock d'œufs disparaîtront. Cette action est irréversible.`}
         confirmLabel="Supprimer"
         variant="destructive"
         onConfirm={handleDeleteConfirm}
@@ -1592,10 +1603,12 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   }
 
   const handleDelete = async (vente: Vente) => {
-    if (!(await confirmDialog("Supprimer cette vente ?"))) return
+    // La question nomme ce qui part, et la demande porte la version de la vente affichée.
+    const quoi = `${formatNombre(vente.quantite, 3)} ${labelUnite(vente.unite)}${vente.client ? `, ${vente.client}` : ""}, ${formatMontant(vente.prixTotal)}`
+    if (!(await confirmDialog(`Vente du ${jourAffiche(vente.date)} : ${quoi}.`, { title: "Supprimer cette vente ?", confirmLabel: "Supprimer", cancelLabel: "Garder la vente", variant: "destructive" }))) return
     const animal = vente.type === "animal_vivant"
     const supprimer = async (suite = "") => {
-      const res = await fetch(`/api/elevage/ventes?id=${vente.id}${suite}`, { method: 'DELETE' })
+      const res = await fetch(avecEtatVu(`/api/elevage/ventes?id=${vente.id}${suite}`, vueVersion(vente)), { method: 'DELETE' })
       return { res, p: await res.json().catch(() => null) }
     }
     try {
@@ -1615,6 +1628,10 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         toast({ title: retour ? "Vente annulée" : "Vente supprimée", description: p?.info ?? (retour ? "Les paiements et le remboursement sont conservés." : undefined) })
         // L'animal revenu se propose de nouveau à la vente : sa liste sera rechargée.
         if (animal) setAnimauxDemandes(false)
+        fetchData()
+      } else if (res.status === 409 && p?.code === CODE_FICHE_CHANGEE) {
+        // Corrigée sur un autre poste pendant la question : rien n'est annulé, la liste relue montre la vente du moment.
+        toast({ variant: "destructive", title: "Vente modifiée ailleurs", description: p.error })
         fetchData()
       } else {
         toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de supprimer la vente" })
@@ -1850,7 +1867,9 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                     <TableCell><Badge variant="outline">{TYPE_LABELS[vente.type] || vente.type}</Badge></TableCell>
                     <TableCell>{vente.description || '-'}</TableCell>
                     <TableCell className="text-right">{formatNombre(vente.quantite, 3)} {labelUnite(vente.unite)}</TableCell>
-                    <TableCell className="text-right">{formatMontantPiece(vente.prixUnitaire, vente, devise)}</TableCell>
+                    {/* Prix unitaire avec ses décimales utiles (jusqu'à quatre en euros) : au centime, 1 500 g de miel
+                        à 0,0146 € s'affichaient « à 0,01 € » pour un total de 21,90 € (fiche du 2026-12-31). */}
+                    <TableCell className="text-right">{(() => { const d = devisePieceAffichage(vente, devise); return d === null ? "—" : `${formatPrixUnitaire(vente.prixUnitaire, d)} ${symboleDevise(d)}` })()}</TableCell>
                     <TableCell className="text-right font-bold text-green-600">{formatMontantPiece(vente.prixTotal, vente, devise)}</TableCell>
                     <TableCell>{vente.client || '-'}</TableCell>
                     <TableCell>

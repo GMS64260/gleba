@@ -49,6 +49,24 @@ const noterDouzeKilos = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Noter la récolte" }))
 }
 
+// Fiche du 2026-12-31 : « 2,,5 » était lu 2, enregistré et la récolte terminée.
+it("une quantité illisible (« 2,,5 ») n'est pas envoyée : elle reste dans le champ, avec la raison", async () => {
+  const tuile = createElement(TuileAujourdhui, { elements: [duJour], sourcesEnErreur: [], chargement: false, erreur: null })
+  render(createElement(Fragment, null, tuile, createElement(Toaster)))
+  fireEvent.click(screen.getByRole("button", { name: "Noter" }))
+  const champ = await screen.findByLabelText("Quantité récoltée") as HTMLInputElement
+  fireEvent.change(champ, { target: { value: "2,,5" } })
+  fireEvent.click(screen.getByRole("button", { name: "Noter la récolte" }))
+  expect(await screen.findByText(/« 2,,5 » n’est pas une quantité lisible/)).toBeTruthy()
+  expect(vi.mocked(fetch)).not.toHaveBeenCalled()
+  expect(champ.value).toBe("2,,5")
+  // Corrigée, elle part : une seule pesée, de 2,5 kg.
+  fireEvent.change(champ, { target: { value: "2,5" } })
+  fireEvent.click(screen.getByRole("button", { name: "Noter la récolte" }))
+  await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/recoltes")).toHaveLength(1))
+  expect(JSON.parse(String(vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/recoltes")![1]!.body)).quantite).toBe(2.5)
+})
+
 it("prévient de ne pas ressaisir une récolte déjà enregistrée", async () => {
   await noterDouzeKilos()
   // Le message est aussi lu à voix haute : il peut figurer deux fois.

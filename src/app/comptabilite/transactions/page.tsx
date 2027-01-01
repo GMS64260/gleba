@@ -409,6 +409,15 @@ function TransactionsPageInner() {
     pjUrl: "",
     pjFilename: "",
   })
+  // La date proposée est celle du jour où l'on ouvre Saisie, pas celle du chargement de la page : ouverte la
+  // veille, la page datait du 31 décembre la première dépense du 1er janvier (fiche du 2026-12-31). Une date
+  // choisie et un brouillon commencé sont gardés.
+  const dateChoisie = React.useRef(false)
+  React.useEffect(() => {
+    if (activeTab !== "saisie" || dateChoisie.current) return
+    const aujourdhui = todayLocalISO()
+    setFormData((prev) => prev.date === aujourdhui || prev.categorie || prev.description || prev.montant || prev.quantite || prev.prixUnitaire ? prev : { ...prev, date: aujourdhui })
+  }, [activeTab])
   const [pjUploading, setPjUploading] = React.useState(false)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
 
@@ -993,6 +1002,7 @@ function TransactionsPageInner() {
           title: "Enregistré",
           description: [`${formType === "vente" ? "Vente" : "Dépense"} ajoutée.`, rangeeAilleurs(formData.date, selectedYear)].filter(Boolean).join(" "),
         })
+        dateChoisie.current = false
         setFormData({
           date: todayLocalISO(),
           categorie: "",
@@ -1487,7 +1497,7 @@ function TransactionsPageInner() {
                         min={bornesDates.min}
                         max={bornesDates.max}
                         value={formData.date}
-                        onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                        onChange={(e) => { dateChoisie.current = true; setFormData({ ...formData, date: e.target.value }) }}
                         required
                       />
                     </div>

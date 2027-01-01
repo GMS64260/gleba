@@ -40,6 +40,17 @@ it("une ligne sans rien à saisir reste repliée, et s'ouvre sur demande", async
   expect(screen.getAllByLabelText("Traitement")).toHaveLength(3)
 })
 
+// Fiche du 2026-12-31 : 500 graines à 0,0048 € s'affichaient « à 0,00 € » à côté de leurs 2,40 €.
+it("le résumé d'une ligne garde les décimales utiles du coût unitaire", async () => {
+  const radis = ligne("Semences de radis", { unite: "graines", compte: 500, cout: 0.0048 }), carotte = ligne("Carotte", { compte: 3, cout: 2 })
+  vi.mocked(fetch).mockResolvedValue(Response.json({ data: { id: 1, version: 1, statut: "brouillon", date: "2026-12-31", releveLe: "2026-12-31", edition: 1, motif: null, notes: null, devise: "EUR", valeur: 0, contenu: [radis, carotte], comparaison: null, precedent: null } }))
+  render(createElement(InventaireStock, { id: 1 }))
+  expect(await screen.findByText(/500 graines à 0,0048 €\./)).toBeTruthy()
+  // Un coût rond garde ses deux décimales, comme avant.
+  expect(screen.getByText(/3 kg à 2,00 €\./)).toBeTruthy()
+  expect(screen.queryByText(/à 0,00 €/)).toBeNull()
+})
+
 it("le refus de valider s'efface dès qu'une ligne est corrigée", async () => {
   render(createElement(InventaireStock, { id: 1 }))
   fireEvent.click(await screen.findByRole("button", { name: "Valider l’inventaire" }))

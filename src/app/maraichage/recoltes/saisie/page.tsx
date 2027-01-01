@@ -133,6 +133,9 @@ export default function SaisieRecoltePage() {
   const [datePeremption, setDatePeremption] = React.useState<string>("")
   const [notes, setNotes] = React.useState<string>("")
   const [isSubmitting, setIsSubmitting] = React.useState(false)
+  // Ce que le formulaire montre à l'instant, pour la remise à zéro qui suit un envoi lent.
+  const saisieCourante = React.useRef({ culture: selectedCulture, quantite, datePeremption, notes })
+  saisieCourante.current = { culture: selectedCulture, quantite, datePeremption, notes }
   // Un refus du serveur (récolte avant la plantation…) reste affiché sous le
   // formulaire : un toast de quelques secondes passait inaperçu (cmsp5927v).
   const [submitError, setSubmitError] = React.useState<string | null>(null)
@@ -275,6 +278,7 @@ export default function SaisieRecoltePage() {
     e.preventDefault()
     if (isSubmitting) return
     setSubmitError(null)
+    const envoyee = { ...saisieCourante.current }
 
     // QA cmv2r0qua — filet FormData (même règle que la récolte de fruits,
     // cmv2ejjvp) : la date visible dans le champ gagne sur l'état React, qu'un
@@ -399,10 +403,15 @@ export default function SaisieRecoltePage() {
       // enregistrée, l'avertissement reste affiché jusqu'à sa fermeture.
       signalerAvertissementsRecolte(creee, toast)
 
-      // Réinitialiser le formulaire (garder la culture sélectionnée)
-      setQuantite("")
-      setDatePeremption("")
-      setNotes("")
+      // Réinitialiser le formulaire (garder la culture sélectionnée), mais seulement la saisie qui est
+      // partie : sur une connexion lente, la cagette suivante (autre planche, 3,75 kg, sa note) était
+      // déjà tapée quand la réponse revenait, et elle était vidée avec la première (fiche du 2026-12-31).
+      const maintenant = saisieCourante.current
+      if (maintenant.culture === envoyee.culture) {
+        if (maintenant.quantite === envoyee.quantite) setQuantite("")
+        if (maintenant.datePeremption === envoyee.datePeremption) setDatePeremption("")
+        if (maintenant.notes === envoyee.notes) setNotes("")
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Erreur inconnue"
       // Garder le conseil près du bouton, avec la saisie intacte. La réponse

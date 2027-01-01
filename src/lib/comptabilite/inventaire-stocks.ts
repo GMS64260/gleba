@@ -6,6 +6,7 @@
  * La variation entre deux inventaires validés corrige le résultat de l'année.
  */
 import { z } from 'zod'
+import { arrondiCentimes } from './arrondi'
 import { MODULES_COMPTA, type ModuleCompta } from './modules'
 
 /** Comptes du plan comptable général 2025 : le comptable peut les reclasser. */
@@ -71,7 +72,9 @@ export const saisieInventaireSchema = z.object({
 export type SaisieInventaire = z.infer<typeof saisieInventaireSchema>
 
 export const valeurLigne = (l: Pick<LigneInventaire, 'compte' | 'cout' | 'traitement'>): number =>
-  l.traitement === 'stock' && l.compte !== null && l.cout !== null ? Math.round(l.compte * l.cout * 100) : 0
+  // `arrondiCentimes` : 0,875 × 2,44 × 100 donne 213,4999… en virgule flottante, et 2,135 € valait 2,13 € au lieu
+  // de 2,14 € dans le stock, le bilan et le FEC (fiche du 2026-12-31).
+  l.traitement === 'stock' && l.compte !== null && l.cout !== null ? arrondiCentimes(l.compte * l.cout) : 0
 export const valeurInventaire = (lignes: readonly LigneInventaire[]): number => lignes.reduce((s, l) => s + valeurLigne(l), 0)
 
 /** Ce qui empêche une ligne d'être validée, en une phrase courte ; `null` si elle est complète. */
@@ -134,7 +137,7 @@ export function comparerInventaires(ouverture: readonly LigneInventaire[], clotu
     if (variation === 0) return
     const nom = (apres ?? avant)!.nom, categorie = (apres ?? avant)!.categorie
     // L'effet des quantités se mesure au coût d'ouverture ; le reste vient du coût.
-    const auCoutOuvert = avant && apres && va !== 0 && vb !== 0 && avant.unite === apres.unite ? Math.round(((apres.compte ?? 0) - (avant.compte ?? 0)) * (avant.cout ?? 0) * 100) : variation
+    const auCoutOuvert = avant && apres && va !== 0 && vb !== 0 && avant.unite === apres.unite ? arrondiCentimes(((apres.compte ?? 0) - (avant.compte ?? 0)) * (avant.cout ?? 0)) : variation
     causes.push({ nom, categorie, variation, quantite: auCoutOuvert, cout: variation - auCoutOuvert })
   }
   // Les clés d'abord : un homonyme ne prend pas la ligne d'un autre.

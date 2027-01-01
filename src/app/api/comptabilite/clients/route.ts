@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue, lireVersionLueAdresse } from '@/lib/api/version-fiche'
 import { Prisma } from '@prisma/client'
 import { createClientSchema, refusIdentiteClient, updateClientSchema } from '@/lib/validations/client'
 import { compterVentesParClient } from '@/lib/comptabilite/ventes-client'
@@ -276,16 +276,21 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Client non trouvé' }, { status: 404 })
     }
 
+    // La question de l'écran nommait une fiche : renommée depuis sur un autre poste, elle n'est pas
+    // désactivée sous son ancien nom (fiche du 2026-12-31). La désactivation fait avancer la version.
+    const lecture = lireVersionLueAdresse(searchParams)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     // Soft delete - on désactive plutôt que supprimer
-    await prisma.client.update({
-      where: { id: parseInt(id) },
-      data: { actif: false },
-    })
+    await ecrireFicheVersionnee(prisma, 'clients', existing.id, lecture.version, 'Client', (db) => db.client.update({
+      where: { id: existing.id },
+      data: { actif: false, ...INCREMENT_VERSION },
+    }))
 
     return NextResponse.json({ success: true })
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     console.error('DELETE /api/comptabilite/clients error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

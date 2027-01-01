@@ -16,9 +16,13 @@ export const lireVersementsActifs = (db: Pick<Prisma.TransactionClient, 'regleme
  * l'ordre des dates, atteindre le montant dû. Il donne le jour et le mode du
  * paiement, quel que soit l'ordre de saisie (FB-D8GC95). Un remboursement qui
  * rouvre la créance reporte ce jour au versement qui la referme. `null` tant que
- * le montant dû n'est pas atteint.
+ * le montant dû n'est pas atteint, et quand rien n'est dû : une facture ramenée à zéro par ses avoirs
+ * est soldée, pas payée, et son premier acompte ne devient pas après coup « le paiement » (7,20 €
+ * payés en deux fois puis crédités et remboursés s'imprimaient « Payée le 31/12 — Virement », jour
+ * du seul acompte de 3,17 € ; fiche du 2026-12-31).
  */
 export function versementQuiSolde<V extends VersementActif>(versements: readonly V[], duCentimes: number): V | null {
+  if (duCentimes <= 0) return null
   let cumul = 0
   let solde: V | null = null
   for (const v of [...versements].sort((a, b) => a.date.getTime() - b.date.getTime())) {

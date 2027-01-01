@@ -40,6 +40,7 @@ vi.mock('@/lib/prisma', () => ({ default: {
 } }))
 
 import { POST, PATCH, DELETE } from '@/app/api/elevage/ventes/route'
+import { vueVersion } from '@/lib/api/etat-vu'
 
 const tx = {
   $executeRaw: m.execute, $queryRaw: m.query,
@@ -282,6 +283,18 @@ describe('Fiabilité des ventes élevage', () => {
     courante = venteInitiale()
     expect((await PATCH(request('PATCH', { id: 11, creerFacture: true }))).status).toBe(200)
     expect(m.creerFacture).toHaveBeenLastCalledWith(tx, expect.objectContaining({ statut: 'emise', datePaiement: null }))
+  })
+
+  // Fiche du 2026-12-31 : la suppression demandée pour 12 œufs annulait la vente corrigée depuis à 18.
+  it('la suppression vaut pour la vente affichée : corrigée depuis, elle reste ; sans empreinte, comme avant', async () => {
+    Object.assign(courante, { version: 3 })
+    const perimee = await DELETE(request('DELETE', undefined, `?id=11&vu=${encodeURIComponent(vueVersion({ version: 2 }))}`))
+    expect(perimee.status).toBe(409)
+    expect(await perimee.json()).toMatchObject({ code: 'FICHE_CHANGEE', error: expect.stringContaining('Cette vente a changé') })
+    expect(courante.annule).toBe(false)
+    expect(m.oeufsDelete).not.toHaveBeenCalled()
+    expect((await DELETE(request('DELETE', undefined, `?id=11&vu=${encodeURIComponent(vueVersion({ version: 3 }))}`))).status).toBe(200)
+    expect(courante.annule).toBe(true)
   })
 
   it('P1 : annulation attendant le mutex relit une facture créée entretemps', async () => {

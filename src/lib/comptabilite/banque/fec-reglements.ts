@@ -233,6 +233,7 @@ export async function chargerFecReglements(userId: string, debut: Date, fin: Dat
       piece: r.reference || pieceDuDossier(r.dossier),
       libelle: r.dossier.libelle,
       annuleLe: r.annuleLe,
+      natureAnnulation: r.natureAnnulation,
       tiers: f
         ? { num: auxiliaireClient(f.clientId, f.clientNom), lib: f.clientNom }
         : undefined,

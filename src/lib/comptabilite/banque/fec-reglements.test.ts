@@ -94,6 +94,17 @@ describe('trésorerie des règlements détaillés au FEC', () => {
     expect(solde(lignes, '511500')).toBe(-40)
     expect(lignes.every((l) => l.EcritureDate === '20260115')).toBe(true)
   })
+  // Fiche du 2026-12-31 : un chèque rejeté par la banque sortait en « Annulation de saisie ».
+  it('nomme un rejet de paiement pour ce qu’il est, et garde « Annulation de saisie » pour une erreur', () => {
+    const annule = { ...reglement, date: new Date('2026-03-10'), annuleLe: new Date('2026-03-20') }
+    const libelles = (nature: string | null) => genererFec({ ventes: [], depenses: [], factures: [], reglements: [{ ...annule, natureAnnulation: nature }], exercice: 2026 })
+      .filter((l) => l.EcritureDate === '20260320').map((l) => l.EcritureLib)
+    expect(libelles('rejet').every((l) => l.startsWith('Rejet du paiement · Règlement · '))).toBe(true)
+    expect(libelles('rejet')).toHaveLength(2)
+    expect(libelles('erreur').every((l) => l.startsWith('Annulation de saisie · Règlement · '))).toBe(true)
+    expect(libelles(null).every((l) => l.startsWith('Annulation de saisie · Règlement · '))).toBe(true)
+  })
+
   it('solde les deux côtés d’un virement par 580 sans produit ni charge', () => {
     const lignes = genererFec({
       ventes: [],

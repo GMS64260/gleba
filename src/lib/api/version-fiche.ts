@@ -49,6 +49,16 @@ export function lireVersionLue(corps: unknown): LectureVersion {
   return { ok: false, erreur: 'Version de fiche illisible.' }
 }
 
+/**
+ * Version lue portée par l'adresse (`?versionLue=3`) : une suppression n'a pas de corps. Absente, rien
+ * n'est contrôlé (ancien onglet, script) ; illisible, la demande est refusée plutôt qu'exécutée à l'aveugle.
+ */
+export function lireVersionLueAdresse(params: URLSearchParams): LectureVersion {
+  const brute = params.get('versionLue')
+  if (brute === null || brute === '') return { ok: true, version: undefined }
+  return /^\d{1,9}$/.test(brute) ? { ok: true, version: Number(brute) } : { ok: false, erreur: 'Version de fiche illisible.' }
+}
+
 /** Vrai si une version a été lue par l'écran et qu'elle n'est plus celle de la base. */
 export function versionFichePerimee(lue: VersionLue, enBase: { version: number } | null | undefined): boolean {
   if (lue === undefined) return false

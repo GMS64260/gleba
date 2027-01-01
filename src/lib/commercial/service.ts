@@ -426,7 +426,9 @@ export async function facturerDocuments(userId: string, ids: string[], echeance:
     const aJour = documentsALaTvaDuJour(docs, fiscaliteActuelle(emetteur, client), confirmations)
     docs = aJour.docs
     const lignesDesDocuments = docs.flatMap((d) => d.lignes.map((l) => ({
-      description: `${d.numero}${d.dateLivraison ? ` du ${dateIsoFacture(d.dateLivraison)}` : ''} : ${l.description}`,
+      // Un bon se cite par le jour de sa livraison, un devis par le sien : sa livraison n'est encore qu'une prévision,
+      // et « D-2026-0001 du 2027-01-03 » datait de la semaine suivante un devis du 31 décembre (fiche du 2026-12-31).
+      description: `${d.numero}${d.type === 'devis' ? ` du ${dateIsoFacture(d.date)}` : d.dateLivraison ? ` du ${dateIsoFacture(d.dateLivraison)}` : ''} : ${l.description}`,
       quantite: l.quantite, unite: l.unite, prixUnitaire: l.prixUnitaire, tauxTVA: l.tauxTVA,
       montantHT: l.montantHT, montantTVA: l.montantTVA, montantTTC: l.montantTTC, statutBio: l.statutBio, articleStockType: l.articleStockType, articleStockId: l.articleStockId,
     })))
@@ -449,7 +451,9 @@ export async function facturerDocuments(userId: string, ids: string[], echeance:
       userId, type: 'facture', statut: 'emise', clientId: premier.clientId,
       objet: docs.length === 1 ? premier.objet : `Livraisons ${docs.map((d) => d.numero).join(', ')}`,
       dateEcheance: dateCivile(echeance), notes, categorieOperation: premier.categorieOperation,
-      dateLivraison: docs.at(-1)!.dateLivraison, jourVente: jourDeLivraison(premier.type, docs.at(-1)!.dateLivraison),
+      // Facturé directement, un devis livre le jour de sa facture (le stock sort plus bas à cette date) : la pièce
+      // ne porte pas comme livraison faite le jour qui n'était que prévu.
+      dateLivraison: premier.type === 'devis' ? null : docs.at(-1)!.dateLivraison, jourVente: jourDeLivraison(premier.type, docs.at(-1)!.dateLivraison),
       totalHT: arrondir(docs.reduce((s, d) => s + d.totalHT, 0)),
       totalTVA: arrondir(docs.reduce((s, d) => s + d.totalTVA, 0)),
       totalTTC: arrondir(docs.reduce((s, d) => s + d.totalTTC, 0)), lignes,

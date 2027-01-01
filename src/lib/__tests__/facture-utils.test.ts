@@ -106,6 +106,23 @@ describe("creerFacture — identité de l'acheteur figée depuis la fiche", () =
     })
   })
 
+  // Fiche du 2026-12-31 : sans TVA, le prix imprimé devenait le quotient du total arrondi (5,2427 €/kg pour 5,24 saisi).
+  it("sans TVA, la ligne garde le prix convenu quand il redonne son montant ; sinon le quotient", async () => {
+    const exonere = { id: 9, nom: "Restaurant du Port", adresse: null, codePostal: null, ville: null, type: "professionnel", siret: "73282932000074", siren: "732829320", tvaIntra: null, exonererTVA: true }
+    const ligne = (quantite: number, prixTTC: number, montantTTC: number) => ({ description: "Radis", quantite, unite: "kg", prixUnitaire: prixTTC / 1.055, tauxTVA: 5.5, montantHT: montantTTC / 1.055, montantTVA: montantTTC - montantTTC / 1.055, montantTTC })
+    const lignesEcrites = async (l: ReturnType<typeof ligne>) => {
+      const { tx, create } = txFacture(exonere)
+      await creerFacture(tx, { ...params(9), totalHT: l.montantHT, totalTVA: l.montantTVA, totalTTC: l.montantTTC, lignes: [l] })
+      return JSON.stringify(create.mock.calls[0][0].data)
+    }
+    // 1,875 kg à 5,24 € : 9,825 €, soit 9,83 € au centime. Le prix convenu reste.
+    const convenu = await lignesEcrites(ligne(1.875, 5.24, 9.83))
+    expect(convenu).toContain('"prixUnitaire":5.24,')
+    expect(convenu).toContain('"tauxTVA":0')
+    // Un montant que le prix reçu ne redonne pas (remise au total) : le quotient, comme avant.
+    expect(await lignesEcrites(ligne(2, 5.24, 9.83))).toContain('"prixUnitaire":4.915,')
+  })
+
   it("garde l'adresse saisie quand la fiche n'en a pas", async () => {
     const { tx, create } = txFacture({
       id: 9, nom: "Restaurant du Port", adresse: null, codePostal: null, ville: null,

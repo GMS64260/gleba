@@ -143,7 +143,9 @@ const LigneAnnexe = ({ jour, montant, children }: { jour: string; montant: strin
 
 export function JournalEncaissements() {
   const params = useSearchParams()
-  const periodes = React.useMemo(() => periodesJournal(todayLocalISO()), [])
+  // Les raccourcis suivent le jour du clic : calculés une fois à l'ouverture, « Ce mois » pressé le 1er janvier
+  // sur une page ouverte la veille reprenait décembre, dans le journal comme dans le CSV (fiche du 2026-12-31).
+  const [periodes, setPeriodes] = React.useState(() => periodesJournal(todayLocalISO()))
   const annee = periodes.find((p) => p.cle === "annee")!
   const debut = params.get("debut") ?? annee.debut, fin = params.get("fin") ?? annee.fin
   const atelier = MODULES_COMPTA.find((m) => m === params.get("atelier")) ?? null
@@ -170,7 +172,13 @@ export function JournalEncaissements() {
       </div>
       <div className="space-y-3">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Période">
-          {periodes.map((p) => <Button key={p.cle} type="button" size="sm" className="min-h-11 sm:min-h-9" variant={p.debut === debut && p.fin === fin ? "default" : "outline"} aria-pressed={p.debut === debut && p.fin === fin} onClick={() => choisir({ debut: p.debut, fin: p.fin })}>{p.libelle}</Button>)}
+          {periodes.map((p) => <Button key={p.cle} type="button" size="sm" className="min-h-11 sm:min-h-9" variant={p.debut === debut && p.fin === fin ? "default" : "outline"} aria-pressed={p.debut === debut && p.fin === fin} onClick={() => {
+            // Le libellé dit ce qui est demandé : « Ce mois » se recalcule, « 2026 » reste 2026 même après minuit.
+            const fraiches = periodesJournal(todayLocalISO())
+            const voulue = fraiches.find((f) => f.libelle === p.libelle) ?? p
+            setPeriodes(fraiches)
+            choisir({ debut: voulue.debut, fin: voulue.fin })
+          }}>{p.libelle}</Button>)}
         </div>
         <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end">
           <div className="sm:w-44"><Label htmlFor="encaissements-du">Du</Label><Input id="encaissements-du" type="date" required value={debut} onChange={(e) => choisir({ debut: e.target.value })} /></div>

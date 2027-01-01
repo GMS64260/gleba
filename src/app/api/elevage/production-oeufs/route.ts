@@ -13,6 +13,7 @@ import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueVersion } from '@/lib/api/etat-vu'
 import { productionOeufsSchema } from '@/lib/validations/elevage-production-oeufs'
 import { seuilCollecteMaxJour } from '@/lib/elevage/taux-ponte'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
@@ -24,6 +25,9 @@ import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 class CollecteEntameeError extends Error {}
+/** La collecte n'est plus celle que la question de suppression montrait. */
+class CollecteChangeeError extends Error {}
+class CollecteDisparueError extends Error {}
 /** Casses et œufs souillés supérieurs à la collecte : saisie invalide, pas un conflit de stock. */
 class DeclassesSuperieursError extends Error {}
 class CollecteIntrouvableError extends Error {}
@@ -440,7 +444,7 @@ export async function PATCH(request: NextRequest) {
       }
       const sorties = await tx.mouvementStockOeuf.findMany({
         where: { productionId: courante.id, userId: session!.user.id },
-        select: { quantite: true, date: true },
+        select: { quantite: true, date: true, type: true },
       })
       const refus = refusModificationCollecteEntamee(
         courante,
@@ -514,6 +518,12 @@ export async function DELETE(request: NextRequest) {
     // refuse (clé étrangère des sorties) et la route répondait une erreur 500.
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:stock-oeufs:${session!.user.id}`}))`
+      // La suppression vaut pour la collecte affichée : corrigée de 8 à 13 œufs au bureau pendant que la
+      // question restait ouverte sur le téléphone, elle partait avec ses 13 œufs (fiche du 2026-12-31).
+      // Relue sous le verrou du stock ; sans empreinte (ancien écran), comme avant.
+      const courante = await tx.productionOeuf.findFirst({ where: { id: existing.id, userId: session!.user.id }, select: { version: true } })
+      if (!courante) throw new CollecteDisparueError()
+      if (etatVuPerime(request, vueVersion(courante))) throw new CollecteChangeeError()
       const sorties = await tx.mouvementStockOeuf.aggregate({
         where: { productionId: existing.id, userId: session!.user.id },
         _sum: { quantite: true },
@@ -545,6 +555,8 @@ export async function DELETE(request: NextRequest) {
     if (error instanceof CollecteEntameeError) {
       return NextResponse.json({ error: error.message, code: 'STOCK_OEUFS_MOUVEMENTS_EXISTANTS' }, { status: 409 })
     }
+    if (error instanceof CollecteChangeeError) return NextResponse.json({ error: messageFicheChangee('Cette collecte'), code: CODE_FICHE_CHANGEE }, { status: 409 })
+    if (error instanceof CollecteDisparueError) return NextResponse.json({ error: 'Production non trouvée' }, { status: 404 })
     console.error('DELETE /api/elevage/production-oeufs error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

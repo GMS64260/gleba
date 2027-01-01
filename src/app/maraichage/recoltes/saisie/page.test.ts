@@ -218,6 +218,50 @@ describe("Saisie de récolte : accès paginé aux cultures", () => {
   })
 })
 
+// Fiche du 2026-12-31 : la réponse lente de la première pesée vidait la cagette suivante, déjà tapée.
+describe("Saisie de récolte : réponse lente", () => {
+  const envoyerLentement = async () => {
+    let repondre!: (r: Response) => void
+    post.mockReturnValueOnce(new Promise<Response>((ok) => { repondre = ok }))
+    render(createElement(SaisieRecoltePage))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "501" } })
+    await soumettre()
+    return () => repondre(Response.json({ id: 900, unite: "kg" }, { status: 201 }))
+  }
+  const quantite = () => (screen.getByLabelText(/Quantité/) as HTMLInputElement).value
+
+  it("la saisie suivante, tapée pendant l'envoi pour une autre culture, n'est pas vidée au retour", async () => {
+    const repondre = await envoyerLentement()
+    // Pendant l'envoi : une autre culture, cherchée puis choisie, et le poids de sa cagette.
+    chercher("Ancienne témoin")
+    await screen.findByRole("option", { name: "#1 · Ancienne témoin" })
+    fireEvent.change(liste(), { target: { value: "1" } })
+    expect(liste().value).toBe("1")
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "3,75" } })
+    repondre()
+    await screen.findByText("Total session (1 saisie)")
+    expect(quantite()).toBe("3,75")
+    expect(liste().value).toBe("1")
+  })
+
+  it("la même culture, un autre poids tapé pendant l'envoi : il reste ; rien de retapé : le champ se vide", async () => {
+    const repondre = await envoyerLentement()
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "4,5" } })
+    repondre()
+    await screen.findByText("Total session (1 saisie)")
+    expect(quantite()).toBe("4,5")
+    cleanup()
+    post.mockReset().mockResolvedValue(Response.json({ id: 901, unite: "kg" }))
+    render(createElement(SaisieRecoltePage))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "501" } })
+    await soumettre()
+    await screen.findByText("Total session (1 saisie)")
+    expect(quantite()).toBe("")
+  })
+})
+
 describe("Reprise d’une pesée sur l’écran", () => {
   afterEach(() => window.localStorage.clear())
 

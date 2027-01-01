@@ -324,7 +324,7 @@ describe.skipIf(!active)('coûts de production', () => {
       const f = await ferme()
       const radis = await f.espece({ nom: 'Radis fictif', modeSemis: 'graine_directe', doseSemis: 2, uniteDose: 'g_m2', tauxGermination: 100, margeSecuritePct: 0, ...espece })
       const v = await prisma.variete.create({ data: { userId: f.userId, especeId: radis.id, nom: 'Rond fictif', nomNormalise: 'rond fictif', ...variete } })
-      await f.culture(radis.id, { varieteId: v.id, plancheId: (await f.planche()).id, datePlantation: null, dateSemis: new Date('2026-04-02') })
+      await f.culture(radis.id, { varieteId: v.id, plancheId: (await f.planche()).id, datePlantation: null, dateSemis: new Date('2026-04-02'), semisFait: true })
       const lireSemis = async () => { const c = (await f.lire()).parCulture[0]; return [c.coutSemences, c.semencesAPreciser] }
       return { ...f, lireSemis }
     }
@@ -333,6 +333,18 @@ describe.skipIf(!active)('coûts de production', () => {
       const f = await semis({ prixGraine: 100, unitePrixGraine: 'kg' })
       expect((await getBesoinsSemences(f.userId, 2026))[0].grainesNecessaires).toBe(20)
       expect(await f.lireSemis()).toEqual([2, null])
+    })
+
+    // Fiche du 2026-12-31 : un semis encore à faire retirait déjà 17,25 € à la marge réalisée.
+    it('un semis seulement prévu ne coûte rien encore ; fait, planté ou déjà récolté, il compte', async () => {
+      const f = await semis({ prixGraine: 100, unitePrixGraine: 'kg' })
+      const marquer = (data: object) => prisma.culture.updateMany({ where: { userId: f.userId }, data: { semisFait: false, plantationFaite: false, recolteFaite: false, ...data } })
+      await marquer({})
+      expect(await f.lireSemis()).toEqual([0, null])
+      for (const fait of [{ semisFait: true }, { plantationFaite: true }, { recolteFaite: true }]) {
+        await marquer(fait)
+        expect(await f.lireSemis()).toEqual([2, null])
+      }
     })
 
     it('sans unité : lu au kilo, et annoncé comme une estimation', async () => {

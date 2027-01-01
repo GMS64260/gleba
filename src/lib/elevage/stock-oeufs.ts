@@ -91,7 +91,7 @@ export interface EtatCollecteOeufs {
 export function refusModificationCollecteEntamee(
   avant: EtatCollecteOeufs,
   apres: EtatCollecteOeufs,
-  sorties: readonly { quantite: number; date: Date }[],
+  sorties: readonly { quantite: number; date: Date; type?: string | null }[],
   finJourSortie: (date: Date) => Date = (date) => date,
 ): string | null {
   if (sorties.length === 0) return null
@@ -104,6 +104,19 @@ export function refusModificationCollecteEntamee(
     const premiere = sorties.reduce((min, sortie) => (sortie.date < min ? sortie.date : min), sorties[0].date)
     if (apres.date.getTime() > finJourSortie(premiere).getTime()) {
       return 'Des œufs de cette collecte sont sortis du stock avant cette date : la collecte ne peut pas être postérieure à sa première sortie.'
+    }
+  }
+  // Ponte ramenée en arrière : une vente déjà notée peut se retrouver après la limite de vente de ces œufs
+  // (21 jours), alors que la saisie directe de cette vente serait refusée (fiche du 2026-12-31). Même
+  // contrôle que la vente (`statutLotOeufs`). Les œufs revenus d'une vente (mouvements négatifs) se
+  // déduisent d'abord : une vente rendue ne bloque pas. Don, autoconsommation et perte ne sont pas concernés.
+  if (apres.date.getTime() < avant.date.getTime()) {
+    const horsLimite = sorties.filter((s) => s.type === 'vente' && s.quantite > 0 && statutLotOeufs(apres.date, s.date) !== 'commercialisable')
+    const revenus = -sorties.reduce((total, s) => total + Math.min(0, s.quantite), 0)
+    if (horsLimite.reduce((total, s) => total + s.quantite, 0) > revenus) {
+      const vente = horsLimite.reduce((max, s) => (s.date > max.date ? s : max), horsLimite[0])
+      const jour = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('/')
+      return `Des œufs de cette collecte ont été vendus le ${jour(vente.date)} : pondus le ${jour(apres.date)}, ils ne se vendraient que jusqu'au ${jour(datesLotOeufs(apres.date).limiteVente)}. Corrigez d'abord cette vente (Élevage > Ventes), ou gardez une date de ponte qui la permet.`
     }
   }
   if (apres.lotId !== avant.lotId || apres.animalId !== avant.animalId) {

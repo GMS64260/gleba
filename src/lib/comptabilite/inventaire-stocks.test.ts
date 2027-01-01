@@ -9,6 +9,13 @@ describe('valeur d’un inventaire', () => {
     expect(valeurInventaire([ligne(), ligne({ cle: 'b', compte: 3, cout: 1.335 })])).toBe(20_401)
   })
 
+  // Fiche du 2026-12-31 : 0,875 × 2,44 × 100 = 213,4999… en virgule flottante, et la ligne valait 2,13 €.
+  it('875 g à 2,44 € le kilo valent 2,14 €, arrondis au centime le plus proche', () => {
+    expect(valeurLigne(ligne({ compte: 0.875, cout: 2.44 }))).toBe(214)
+    expect(valeurLigne(ligne({ compte: 1.005, cout: 1 }))).toBe(101)
+    expect(valeurLigne(ligne({ compte: 0.875, cout: 2.43 }))).toBe(213)
+  })
+
   it('ne compte ni un bien durable, ni ce qui est écarté, ni ce qui reste à compter', () => {
     expect(valeurInventaire([ligne({ traitement: 'durable' }), ligne({ traitement: 'exclu' }), ligne({ traitement: 'a_choisir' }), ligne({ compte: null }), ligne({ cout: null })])).toBe(0)
   })

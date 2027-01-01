@@ -3,6 +3,7 @@ import { justificatifAlimentInputSchema } from '@/lib/elevage/justificatifs-alim
 import { animalSchema } from '../elevage-animal'
 import { MESSAGE_JOUR_INEXISTANT } from '../jour-reel'
 import { normalizeCultureDateFields } from '../culture'
+import { nouveauReglementSchema } from '../reglements'
 import { saillieSchema } from '../saillie'
 
 /**
@@ -32,6 +33,15 @@ describe('jour inexistant dans un schéma dont l’objet relit la date', () => {
   it('saillie : une seule erreur sur la confirmation, pas un faux « ne peut pas précéder »', () => {
     const resultat = saillieSchema.safeParse({ date: '2026-02-10', femelleId: 3, type: 'IA', confirmationGestation: '2026-02-30' })
     expect(erreurs(resultat, 'confirmationGestation')).toEqual([MESSAGE_JOUR_INEXISTANT])
+  })
+
+  // Fiche du 2026-12-31 : un virement du 31 septembre était enregistré au 1er octobre, dans le trimestre suivant.
+  it('règlement : le 31 septembre est refusé sur le champ date ; un jour réel passe', () => {
+    const lire = (date: unknown) => nouveauReglementSchema.safeParse({ date }).error?.issues.filter((i) => i.path[0] === 'date') ?? []
+    expect(lire('2026-09-31')).toEqual([expect.objectContaining({ message: MESSAGE_JOUR_INEXISTANT })])
+    expect(lire('2026-09-30')).toEqual([])
+    expect(lire('1989-12-31').map((i) => i.message)).toEqual(['Date invalide : trop ancienne.'])
+    expect(lire(null)).toHaveLength(1)
   })
 
   it('un jour réel passe toujours le contrôle d’objet', () => {

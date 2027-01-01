@@ -256,6 +256,12 @@ export function TvaAPreciser({ onCorrection }: { onCorrection?: () => void }) {
         const reponse = await fetch(ENDPOINT, { signal: controller.signal, cache: "no-store" })
         const data = await reponse.json().catch(() => null)
         if (controller.signal.aborted) return
+        // Sans boutique (édition publique), cette adresse n'existe pas : il n'y a rien à préciser, et le
+        // rapport de TVA n'affiche pas une erreur de chargement sous des montants justes (fiche du 2026-12-31).
+        if (reponse.status === 404) {
+          setCommandes([])
+          return
+        }
         if (!reponse.ok) {
           setErreur(messageErreur(data, "Les commandes à préciser ne peuvent pas être chargées. Réessayez."))
           return

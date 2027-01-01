@@ -18,6 +18,7 @@ import { EchecChargement } from "@/components/verger/EchecChargement"
 import { useAffichageProgressif } from "@/hooks/use-affichage-progressif"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
 import { appliquerHypothese, mois, NATURES_PREVISION, projeter, RYTHMES, semaines, STATUTS_FLUX, type Flux, type NaturePrevision, type Poche, type PrevisionLue, type Rythme, type Tresorerie as Lecture } from "@/lib/comptabilite/tresorerie"
 import type { CandidatPrevision } from "@/lib/comptabilite/tresorerie.server"
@@ -205,7 +206,17 @@ function Previsions({ t, argent, peutEcrire, ouvrir, onChange }: { t: Lecture; a
   const { erreur, envoi, envoyer } = useEnvoi(), { toast } = useToast()
   const supprimer = async (p: PrevisionLue) => {
     if (await confirmDialog(`Supprimer « ${p.libelle} » et toutes ses échéances prévues ? Les pièces déjà reliées restent.`, { title: "Supprimer la prévision", confirmLabel: "Supprimer", variant: "destructive" })) await envoyer(async () => {
-      await envoyerSaisie(`/api/comptabilite/tresorerie/previsions/${p.id}`, "DELETE")
+      try {
+        // La demande porte la version de la prévision que la question nommait.
+        await envoyerSaisie(`/api/comptabilite/tresorerie/previsions/${p.id}?versionLue=${p.version}`, "DELETE")
+      } catch (e) {
+        // Corrigée sur un autre poste pendant la question : rien n'est supprimé, la trésorerie relue montre la prévision du moment.
+        if ((e as { code?: string }).code === CODE_FICHE_MODIFIEE) {
+          onChange()
+          throw new Error(`« ${p.libelle} » a été modifiée depuis l’affichage : elle n’a pas été supprimée. Relisez-la ci-dessous, puis recommencez si c’est toujours voulu.`)
+        }
+        throw e
+      }
       toast({ title: "Prévision supprimée", description: p.libelle })
       onChange()
     })

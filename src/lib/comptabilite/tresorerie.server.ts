@@ -388,9 +388,19 @@ export async function enregistrerPrevision(userId: string, auteur: string | null
   })
 }
 
-export async function supprimerPrevision(userId: string, id: string): Promise<void> {
-  const { count } = await prisma.previsionTresorerie.deleteMany({ where: { id, userId } })
-  if (!count) throw new ErreurReglement('Cette prévision n’existe plus. Rechargez la page.', 404)
+/**
+ * `versionLue` : celle de la prévision que la question de l'écran nommait. Corrigée depuis sur un autre
+ * poste (35 € devenus trois échéances de 127,50 €, fiche du 2026-12-31), elle n'est pas supprimée avec ses
+ * nouvelles échéances. Contrôle sous verrou ; sans version (ancien onglet, script), comme avant.
+ */
+export async function supprimerPrevision(userId: string, id: string, versionLue?: number): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM previsions_tresorerie WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`
+    const p = await tx.previsionTresorerie.findFirst({ where: { id, userId }, select: { libelle: true, version: true } })
+    if (!p) throw new ErreurReglement('Cette prévision n’existe plus. Rechargez la page.', 404)
+    if (versionLue !== undefined && versionLue !== p.version) throw new FicheModifieeAilleurs(p.libelle, p.version)
+    await tx.previsionTresorerie.deleteMany({ where: { id, userId } })
+  })
 }
 
 /** Déplacer, relier, abandonner ou rétablir une échéance prévue. Une pièce ne remplace qu'une seule échéance. */

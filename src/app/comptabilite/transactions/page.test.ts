@@ -393,3 +393,35 @@ describe('transactions — suppression d’une écriture corrigée entre-temps',
   })
 })
 
+// Fiche du 2026-12-31 : la page ouverte la veille datait du 31 décembre la première dépense du 1er janvier.
+describe('transactions — date proposée à l’ouverture de Saisie', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const dateDuFormulaire = () => document.querySelector<HTMLInputElement>('form input[type="date"]')
+  const aller = (rerender: (ui: ReturnType<typeof createElement>) => void, onglet: string) => {
+    m.recherche.valeur = new URLSearchParams(onglet)
+    rerender(createElement(TransactionsPage))
+  }
+
+  it('propose le jour où Saisie s’ouvre, pas celui du chargement de la page', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 31, 22, 0) })
+    const { rerender } = render(createElement(TransactionsPage))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    // La nuit passe, la page reste ouverte sur la liste.
+    vi.setSystemTime(new Date(2027, 0, 1, 8, 0))
+    aller(rerender, 'tab=saisie&type=depense')
+    await waitFor(() => expect(dateDuFormulaire()?.value).toBe('2027-01-01'))
+  })
+
+  it('garde une date choisie la veille', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 31, 22, 0) })
+    m.recherche.valeur = new URLSearchParams('tab=saisie&type=depense')
+    const { rerender } = render(createElement(TransactionsPage))
+    await waitFor(() => expect(dateDuFormulaire()?.value).toBe('2026-12-31'))
+    fireEvent.change(dateDuFormulaire()!, { target: { value: '2026-12-15' } })
+    aller(rerender, 'tab=depenses')
+    vi.setSystemTime(new Date(2027, 0, 1, 8, 0))
+    aller(rerender, 'tab=saisie&type=depense')
+    await waitFor(() => expect(dateDuFormulaire()?.value).toBe('2026-12-15'))
+  })
+})
+

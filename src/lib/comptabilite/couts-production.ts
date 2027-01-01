@@ -378,7 +378,11 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // Semences ; sans planche mesurée, un mètre carré (revue du 2026-12-27).
   const poidsSemences = cultures.map((c, i) => !semeeDansLAnnee(c) ? 0 : surfaceCultureM2(c) > 0 ? surfaces[i] : 1)
   const partsSemences = totalSemences <= 0 ? [] : partager(totalSemences, poidsSemences.some((p) => p > 0) ? poidsSemences : cultures.map((c) => (semeeDansLAnnee(c) ? 1 : 0)))
-  const coutsSemis = totalSemences > 0 ? null : await chargerCoutsSemis(userId, cultures.filter(semeeDansLExercice))
+  // Sans achat de semences, le coût calculé attend que le semis ait eu lieu : une culture seulement prévue
+  // retirait déjà 17,25 € à la marge réalisée, puis plus rien une fois l'échéance reportée au lendemain
+  // (fiche du 2026-12-31). Plantée ou déjà récoltée, une culture a bien été semée.
+  const semisRealise = (c: (typeof cultures)[number]) => c.semisFait || c.plantationFaite || c.recolteFaite
+  const coutsSemis = totalSemences > 0 ? null : await chargerCoutsSemis(userId, cultures.filter((c) => semeeDansLExercice(c) && semisRealise(c)))
 
   // Calcul coûts par culture
   const cultureCosts: CultureCost[] = []
@@ -423,7 +427,9 @@ export async function computeCoutsProduction(userId: string, year: number) {
       // Nom lisible : pour une espèce perso, especeId est un cuid opaque ;
       // le nom affiché vit dans espece.nom (= id pour l'officiel).
       especeNom: culture.espece?.nom ?? culture.especeId,
-      variete: culture.varieteId || null,
+      // Le nom affiché : l'identifiant d'une variété personnelle est une clé opaque (fiche du 2026-12-31).
+      // Une variété que la ferme ne peut plus lire se dit telle quelle, sans montrer la clé.
+      variete: culture.variete ? (culture.variete.nom ?? culture.variete.id) : culture.varieteId ? 'Variété indisponible' : null,
       plancheNom: culture.planche?.nom || null,
       surface: round2(surface),
       production: auGramme(production),

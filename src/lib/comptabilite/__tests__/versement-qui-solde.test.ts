@@ -20,6 +20,13 @@ describe('versement qui solde une pièce (FB-D8GC95)', () => {
     expect(jour([v('2026-06-01', 2952), v('2026-06-10', -1476)], 2952)).toBeNull()
     expect(jour([v('2026-06-01', 2952), v('2026-06-10', -1476), v('2026-06-20', 1476)], 2952)).toBe('2026-06-20')
   })
+  // Fiche du 2026-12-31 : 7,20 € payés en deux fois (3,17 € puis 4,03 €), puis crédités et remboursés en entier.
+  it('ramenée à zéro par ses avoirs, la pièce n’est « payée » par aucun versement, surtout pas par son premier acompte', () => {
+    const payee = [v('2026-12-31', 317), v('2027-01-01', 403, 'Espèces')]
+    expect(jour(payee, 720)).toBe('2027-01-01')
+    const remboursee = [...payee, v('2027-01-01', -360, 'Espèces'), v('2027-01-01', -360)]
+    expect([jour(remboursee, 0), jour(payee, 0), jour(remboursee, -1)]).toEqual([null, null, null])
+  })
   it('deux versements du même jour : celui saisi en dernier solde', () => {
     expect(versementQuiSolde([v('2026-06-01', 1476, 'Espèces'), v('2026-06-01', 1476, 'CB')], 2952)?.modeReglement).toBe('CB')
   })

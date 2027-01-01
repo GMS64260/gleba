@@ -140,6 +140,21 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     expect([await jours(), await prisma.occurrencePrevision.count({ where: { userId } })]).toEqual([[], 0])
   })
 
+  // Fiche du 2026-12-31 : la suppression demandée pour 35 € effaçait les trois échéances de 127,50 € saisies entre-temps.
+  it('une prévision corrigée sur un autre poste ne se supprime pas depuis l’ancienne question', async () => {
+    await solde(1000, '2027-01-05')
+    const corps = { libelle: 'Solde de semences', nature: 'plants', montant: 35, jour: '2027-01-31', rythme: 'unique', jusquAu: null, engagee: false, atelier: 'potager', notes: null }
+    const id = await prevision(corps)
+    const lue = (await tresorerie()).previsions[0].version
+    await appeler(modifierPrevision, `${T}/previsions/x`, 'PUT', { ...corps, libelle: 'Semences en trois fois', montant: 127.5, rythme: 'mois', jusquAu: '2027-03-31', engagee: true, versionLue: lue }, id)
+    await expect(appeler(supprimerPrevision, `${T}/previsions/x?versionLue=${lue}`, 'DELETE', undefined, id)).rejects.toThrow(/modifiée depuis son ouverture/)
+    expect((await tresorerie()).flux.map((f) => [f.jour, f.montant])).toEqual([['2027-01-31', -12_750], ['2027-02-28', -12_750], ['2027-03-31', -12_750]])
+    // Version illisible : refusée. Sur la prévision du moment : supprimée avec ses échéances.
+    await expect(appeler(supprimerPrevision, `${T}/previsions/x?versionLue=abc`, 'DELETE', undefined, id)).rejects.toThrow(/illisible/)
+    await appeler(supprimerPrevision, `${T}/previsions/x?versionLue=${lue + 1}`, 'DELETE', undefined, id)
+    expect((await tresorerie()).flux).toEqual([])
+  })
+
   const manque = (t: Tresorerie, cle: string) => t.manques.find((m) => m.cle === cle)
 
   it('un paiement noté juste avant le solde se signale, un plus ancien ne dit rien', async () => {
