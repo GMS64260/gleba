@@ -29,10 +29,10 @@ async function lireGardes(db: Prisma.TransactionClient, userId: string, ids: rea
   if (!commandes.length) return []
   const lots = await db.recolte.findMany({
     where: { userId, id: { in: commandes.flatMap((c) => c.retenus.map((r) => r.id)).filter((id) => ids.includes(id)) } },
-    select: { id: true, unite: true, quantite: true, stockDisponibleCommercial: true, datePeremption: true, especeId: true, espece: { select: { nom: true } } },
+    select: { id: true, unite: true, quantite: true, stockDisponibleCommercial: true, date: true, datePeremption: true, especeId: true, espece: { select: { nom: true } } },
   })
   return lots.flatMap((l) => {
-    const lot = { id: l.id, jusquAu: l.datePeremption ? dateIsoFacture(l.datePeremption) : null }
+    const lot = { id: l.id, jusquAu: l.datePeremption ? dateIsoFacture(l.datePeremption) : null, recolteLe: dateIsoFacture(l.date) }
     const gardes: Garde[] = commandes.map((c) => ({ commandeId: c.id, clientNom: c.clientNom, quantite: retenuDe(c, lot) })).filter((g) => g.quantite > 0)
     return gardes.length ? [{ id: l.id, nom: l.espece.nom || l.especeId, unite: uniteConnue(l.unite), reste: l.stockDisponibleCommercial ?? l.quantite, gardes }] : []
   })

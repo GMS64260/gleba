@@ -12,7 +12,7 @@ import { anneeIso, etalerRecolte, lundiDe, lundiDeSemaineIso, type Apport } from
 import { disponibleParJour, type BesoinJour } from './disponible'
 import { RELATIONS_LIVRAISON, ajusterStatut, especesDesLots, lireSuivi, nomDeLigne, recolteDeLigne, suiviDe, verrouillerCommande, type CommandeAvecBons } from './livraisons'
 import { bonALivrer, estAHonorer, memeProduit, type ContenuCommande, type EtatPreparation, type LigneNonComparee, type StatutCommande, type SuiviProduit } from './regles'
-import { chargerLots, uniteConnue, type AutreCanal, type LotFerme, type LotRetire } from './stock-promis'
+import { chargerLots, recolteATemps, uniteConnue, type AutreCanal, type LotFerme, type LotRetire } from './stock-promis'
 
 /** Même clé, autre contenu : le premier envoi avait bien été enregistré. */
 export const CODE_COMMANDE_DEJA_CREEE = 'COMMANDE_DEJA_CREEE'
@@ -104,11 +104,18 @@ function lotsRetenus(commande: CommandeLue, lots: CommandeVue['lots']): Commande
   return [...new Set([...surBon.keys(), ...deCote.keys()])].map((id) => ({ id, quantite: Math.max(surBon.get(id) ?? 0, deCote.get(id) ?? 0), surBon: surBon.get(id) ?? 0 }))
 }
 
-/** Ce que la commande retient vraiment de ce lot : mis de côté, il redevient libre s'il périme avant le jour promis. */
-export function retenuDe(c: Pick<CommandeVue, 'dateLivraison' | 'retenus'>, lot: Pick<LotFerme, 'id' | 'jusquAu'>): number {
+/**
+ * Ce que la commande retient vraiment de ce lot : mis de côté, il redevient libre s'il périme avant le jour
+ * promis, ou s'il est daté d'après lui. Une commande avancée à la veille, une récolte redatée, ou une mise de
+ * côté d'avant la règle laissaient la commande « Prête » et « en stock » sur un lot qui n'existait pas encore
+ * ce jour-là (contre-relecture du 2027-01-01). `recolteLe` absent : la date n'est pas jugée.
+ */
+export function retenuDe(c: Pick<CommandeVue, 'dateLivraison' | 'retenus'>, lot: Pick<LotFerme, 'id' | 'jusquAu'> & { recolteLe?: string }): number {
   const retenu = c.retenus.find((r) => r.id === lot.id)
   if (!retenu) return 0
-  return lot.jusquAu !== null && lot.jusquAu < c.dateLivraison ? retenu.surBon : retenu.quantite
+  const perime = lot.jusquAu !== null && lot.jusquAu < c.dateLivraison
+  const tropTard = lot.recolteLe !== undefined && !recolteATemps({ recolteLe: lot.recolteLe }, c.dateLivraison, aujourdhuiPiece(new Date()))
+  return perime || tropTard ? retenu.surBon : retenu.quantite
 }
 
 export function vueCommande(commande: CommandeLue, especes: Map<number, string>, aujourdhui: string): CommandeVue {
@@ -425,7 +432,9 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
   if (auLibre) {
     const { lots: ferme } = await chargerLots(userId, aujourdhui, tx)
     const autres = (await lireAHonorer(userId, aujourdhui, tx)).filter((c) => c.id !== id)
-    for (const lot of ferme) libres.set(lot.id, Math.max(0, millieme(lot.libre - autres.reduce((s, c) => s + retenuDe(c, lot), 0))))
+    // Un lot daté d'après la livraison n'a rien de libre pour elle : avancée à la veille, la commande rend sa caisse.
+    const jourPromis = dateIsoFacture(lue.dateLivraison)
+    for (const lot of ferme) libres.set(lot.id, recolteATemps(lot, jourPromis, aujourdhui) ? Math.max(0, millieme(lot.libre - autres.reduce((s, c) => s + retenuDe(c, lot), 0))) : 0)
   }
   const besoins = new Map(produits.map((p) => [p, p.reste]))
   const liberes = new Map<string, LotsLiberes[number]>()

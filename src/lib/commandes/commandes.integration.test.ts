@@ -579,6 +579,17 @@ describe.skipIf(!active)('commandes des clients', () => {
     // Pour une livraison de demain, le même lot sert.
     const pourDemain = await confirmee({ dateLivraison: jourDans(1), lignes: [{ especeId, produit: '', quantite: 6, unite: 'kg' }] })
     expect(await mettreDeCote(pourDemain, [{ recolteId: demain.id, quantite: 6 }])).toMatchObject({ status: 200 })
+    const [prete] = (await preparation(`?jour=${jourDans(1)}`)).commandes
+    expect(await mettreDeCote(pourDemain, [{ recolteId: demain.id, quantite: 6 }], { preparation: 'prete', versionLue: prete.version })).toMatchObject({ status: 200 })
+    // Avancée à aujourd'hui, elle ne reste pas « Prête » sur ce lot : la caisse est rendue, la commande à préparer.
+    const avancee = await modifier(appel('PUT', { ...contenu({ confirmee: true, dateLivraison: jourDans(0), lignes: [{ especeId, produit: '', quantite: 6, unite: 'kg' }] }) }), de(pourDemain))
+    expect(avancee.status).toBe(200)
+    expect(await prisma.commandeClient.findUniqueOrThrow({ where: { id: pourDemain } })).toMatchObject({ preparation: 'a_preparer' })
+    expect(await prisma.affectationCommande.count({ where: { commandeId: pourDemain } })).toBe(0)
+    // Une mise de côté d'avant cette règle (écrite ici en base) ne compte plus « en stock » pour aujourd'hui.
+    await prisma.affectationCommande.create({ data: { commandeId: id, recolteId: demain.id, quantite: 6 } })
+    expect((await preparation()).produits).toMatchObject([{ enStock: 0, aChoisir: 0 }])
+    expect((await tableau()).semaines.flatMap((x) => x.besoins)).toMatchObject([{ jour: jourDans(0), stock: 0, manque: 12, verdict: 'manque' }])
   })
 
   it('un bon préparé avant un autre est refusé, et la copie d’un bon rendu ne livre pas deux fois', async () => {
