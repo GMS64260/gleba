@@ -43,6 +43,7 @@ import {
   PRODUITS_RUCHE,
   PRODUITS_RUCHE_LABELS,
   type ProduitRuche,
+  recoltesADetruire,
   uniteProduitRucheParDefaut,
 } from "@/lib/elevage/produits-ruche"
 import { todayLocalISO } from "@/lib/format-utils"
@@ -59,6 +60,10 @@ interface ProductionRuche {
   produit: ProduitRuche
   quantite: number
   quantiteDisponible: number
+  /** Reste présent mais retenu par un blocage : ne sort que pour une destruction qui désigne la récolte. */
+  quantiteBloquee?: number
+  /** Le blocage en clair (date et motif), ou rien. */
+  blocage?: string | null
   unite: "kg" | "g"
   numeroLot: string | null
   notes: string | null
@@ -105,6 +110,8 @@ interface StockRuche {
   quantiteProduite: number
   sorti: number
   disponible: number
+  /** Reste des récoltes bloquées, hors du disponible. */
+  bloque?: number
 }
 
 interface MouvementStockRuche {
@@ -414,6 +421,11 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground">
                 {formatQuantite(stock.quantiteProduite)} récolté · {formatQuantite(stock.sorti)} sorti
+                {(stock.bloque ?? 0) > 0 && (
+                  <p className="mt-1 font-medium text-red-700">
+                    Bloqué : {formatQuantite(stock.bloque!)} {stock.unite}, en rayon mais hors du disponible. Ne sort que pour une destruction qui désigne la récolte.
+                  </p>
+                )}
               </CardContent>
             </Card>
           ))}
@@ -566,8 +578,8 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                   <Label htmlFor="sortie-ruche-recolte">Récolte détruite</Label>
                   <SelectNatif id="sortie-ruche-recolte" value={sortieData.recolte} onChange={(event) => setSortieData((current) => ({ ...current, recolte: event.target.value }))}>
                     <option value="">La plus ancienne d’abord</option>
-                    {productions.filter((p) => p.produit === sortieData.produit && p.quantiteDisponible > 0).map((p) => (
-                      <option key={p.id} value={p.id}>{jourAffiche(p.date)}{p.numeroLot ? `, lot ${p.numeroLot}` : ""} : {formatQuantite(p.quantiteDisponible)} {p.unite}</option>
+                    {recoltesADetruire(productions, sortieData.produit).map(({ recolte: p, reste, bloquee }) => (
+                      <option key={p.id} value={p.id}>{jourAffiche(p.date)}{p.numeroLot ? `, lot ${p.numeroLot}` : ""} : {formatQuantite(reste)} {p.unite}{bloquee ? ", bloquée" : ""}</option>
                     ))}
                   </SelectNatif>
                   <p className="text-xs text-muted-foreground">Une récolte bloquée ne se détruit qu’en la choisissant ici.</p>
@@ -768,9 +780,15 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                       <p className="mt-2 text-lg font-semibold">
                         {formatQuantite(production.quantite)} {production.unite}
                       </p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatQuantite(production.quantiteDisponible)} {production.unite} disponible
-                      </p>
+                      {(production.quantiteBloquee ?? 0) > 0 ? (
+                        <p className="text-xs font-medium text-red-700" title={production.blocage ?? undefined}>
+                          Bloqué : {formatQuantite(production.quantiteBloquee!)} {production.unite} · 0 disponible
+                        </p>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          {formatQuantite(production.quantiteDisponible)} {production.unite} disponible
+                        </p>
+                      )}
                     </div>
                     {actions(production)}
                   </div>
@@ -810,9 +828,15 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                       <TableCell>{production.numeroLot || "—"} <LienSuiviLot type="ruche" id={production.id} nom={production.numeroLot || `du ${jourAffiche(production.date)}`} /></TableCell>
                       <TableCell className="text-right font-medium">
                         <span>{formatQuantite(production.quantite)} {production.unite}</span>
-                        <span className="block text-xs font-normal text-muted-foreground">
-                          {formatQuantite(production.quantiteDisponible)} disponible
-                        </span>
+                        {(production.quantiteBloquee ?? 0) > 0 ? (
+                          <span className="block text-xs font-medium text-red-700" title={production.blocage ?? undefined}>
+                            Bloqué : {formatQuantite(production.quantiteBloquee!)} · 0 disponible
+                          </span>
+                        ) : (
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            {formatQuantite(production.quantiteDisponible)} disponible
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell>{actions(production)}</TableCell>
                     </TableRow>

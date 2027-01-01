@@ -28,7 +28,10 @@ export type StockRuche = {
   unite: UniteProduitRuche
   quantiteProduite: number
   sorti: number
+  /** Ce qui peut sortir : le reste des récoltes non bloquées. */
   disponible: number
+  /** Reste des récoltes bloquées, présent mais retenu ; absent quand rien n'est bloqué. */
+  bloque?: number
 }
 
 function facteurVersGrammes(unite: UniteProduitRuche) {
@@ -48,6 +51,8 @@ type ProductionAvecSorties = {
   unite: string
   quantite: number
   mouvementsStock: Array<{ quantite: number }>
+  /** Récolte bloquée : son reste est présent, mais ne peut sortir que pour être détruit. */
+  bloquee?: boolean
 }
 
 export function calculerStocksRuche(productions: ProductionAvecSorties[]) {
@@ -78,7 +83,13 @@ export function calculerStocksRuche(productions: ProductionAvecSorties[]) {
       uniteSource,
       uniteCible,
     )
-    courant.disponible = Math.max(0, courant.quantiteProduite - courant.sorti)
+    // Le reste d'une récolte bloquée est présent sans être utilisable : il se compte à part (fiche du
+    // 2026-12-31 : 1,75 kg de miel annoncés disponibles, alors que la sortie en refusait chaque gramme).
+    if (production.bloquee) {
+      const sortiDuLot = production.mouvementsStock.reduce((somme, mouvement) => somme + mouvement.quantite, 0)
+      courant.bloque = (courant.bloque ?? 0) + convertirQuantiteProduitRuche(Math.max(0, production.quantite - sortiDuLot), uniteSource, uniteCible)
+    }
+    courant.disponible = Math.max(0, courant.quantiteProduite - courant.sorti - (courant.bloque ?? 0))
     stocks.set(produit, courant)
   }
   return [...stocks.values()].sort((a, b) =>

@@ -8,10 +8,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   groupBy: vi.fn(),
+  blocages: vi.fn(),
 }))
 
 vi.mock("@/lib/prisma", () => ({
-  default: { productionRuche: { findMany: mocks.findMany, groupBy: mocks.groupBy } },
+  default: { productionRuche: { findMany: mocks.findMany, groupBy: mocks.groupBy }, blocageLot: { findMany: mocks.blocages } },
 }))
 
 import { computeProductionsRuche } from "../productions-ruche-lecture"
@@ -30,6 +31,7 @@ const recolte = (id: number) => ({
 describe("computeProductionsRuche", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.blocages.mockResolvedValue([])
     mocks.groupBy.mockImplementation(async ({ where }: { where: { AND: [{ date: { lte?: Date } }] } }) => where.AND[0].date.lte
       ? [
           { produit: "miel", unite: "kg", _sum: { quantite: 2500 }, _count: 250 },
@@ -62,5 +64,28 @@ describe("computeProductionsRuche", () => {
     const lecture = await computeProductionsRuche("user-1", 2025, null)
     expect(mocks.findMany.mock.calls[0][0]).not.toHaveProperty("take")
     expect(lecture.meta).toEqual({ annee: 2025, total: 262, affichees: 262 })
+  })
+
+  // Fiche du 2026-12-31 : 1,75 kg de miel annoncés « disponibles » alors que la récolte était bloquée et que
+  // la sortie en refusait chaque gramme.
+  it("une récolte bloquée n'est plus disponible : son reste est dit bloqué, sur la ligne et sur la carte", async () => {
+    const premiere = { ...recolte(1), unite: "g", quantite: 1125, mouvementsStock: [{ quantite: 1125 }] }
+    const seconde = { ...recolte(2), quantite: 2.125, mouvementsStock: [{ quantite: 0.375 }] }
+    mocks.findMany.mockResolvedValue([seconde, premiere])
+    mocks.blocages.mockResolvedValue([{ rucheId: 2, date: new Date("2026-12-31T00:00:00.000Z"), motif: "Analyse en attente." }])
+    const lecture = await computeProductionsRuche("user-1", 2025)
+    expect(lecture.data.map((p) => [p.id, p.quantiteDisponible, p.quantiteBloquee, p.blocage])).toEqual([
+      [2, 0, 1.75, expect.stringMatching(/^Lot bloqué depuis le .* : Analyse en attente$/)],
+      [1, 0, 0, null],
+    ])
+    expect(lecture.stocks).toEqual([{ produit: "miel", unite: "kg", quantiteProduite: 3.25, sorti: 1.5, disponible: 0, bloque: 1.75 }])
+    expect(mocks.blocages.mock.calls[0][0].where).toMatchObject({ userId: "user-1", leveLe: null, rucheId: { in: [2, 1] } })
+  })
+
+  it("sans blocage, rien ne change : tout le reste est disponible et rien n'est dit bloqué", async () => {
+    mocks.findMany.mockResolvedValue([{ ...recolte(2), quantite: 2.125, mouvementsStock: [{ quantite: 0.375 }] }])
+    const lecture = await computeProductionsRuche("user-1", 2025)
+    expect(lecture.data.map((p) => [p.quantiteDisponible, p.quantiteBloquee, p.blocage])).toEqual([[1.75, 0, null]])
+    expect(lecture.stocks).toEqual([{ produit: "miel", unite: "kg", quantiteProduite: 2.125, sorti: 0.375, disponible: 1.75 }])
   })
 })

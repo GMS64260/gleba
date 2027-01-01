@@ -10,6 +10,8 @@
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import prisma from '@/lib/prisma'
 import { calculerStocksRuche } from '@/lib/elevage/stock-ruche'
+import { repereBlocage } from '@/lib/blocage/blocage'
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
 
 function periodeAnnee(annee: number) {
   return {
@@ -87,6 +89,7 @@ export async function computeProductionsRuche(
       // future et comme le catalogue commercial (`finJourLivraison`).
       where: { userId, date: { lte: finDuJour } },
       select: {
+        id: true,
         produit: true,
         unite: true,
         quantite: true,
@@ -94,6 +97,9 @@ export async function computeProductionsRuche(
       },
     }),
   ])
+  // Une récolte bloquée reste en rayon sans pouvoir sortir : la lecture le dit, comme la sortie le refuse
+  // (`sortirStockRuche`). Sans cela, la carte annonçait « disponible » ce que la sortie refusait en entier.
+  const blocages = await chargerBlocages(prisma, userId, 'ruche', [...new Set([...productions, ...productionsStock].map((p) => p.id))], { le: new Date() })
 
   return {
     data: productions.map((production) => {
@@ -104,15 +110,20 @@ export async function computeProductionsRuche(
       // Une récolte datée après aujourd'hui n'est pas encore disponible, comme
       // dans les stocks agrégés et à la sortie (équipe debug, D196).
       const aVenir = production.date.getTime() > finDuJour.getTime()
+      const reste = aVenir ? 0 : Math.max(0, production.quantite - sorti)
+      const blocage = blocages.get(production.id)
       return {
         ...production,
         aVenir,
-        quantiteDisponible: aVenir ? 0 : Math.max(0, production.quantite - sorti),
+        quantiteDisponible: blocage ? 0 : reste,
+        // Présent mais retenu : ne sort que pour une destruction qui désigne cette récolte.
+        quantiteBloquee: blocage ? reste : 0,
+        blocage: blocage ? repereBlocage(blocage) : null,
       }
     }),
     stats: totaux.map(ligneTotal),
     aVenir: aVenirTotaux.map(ligneTotal),
-    stocks: calculerStocksRuche(productionsStock),
+    stocks: calculerStocksRuche(productionsStock.map((p) => ({ ...p, bloquee: blocages.has(p.id) }))),
     meta: {
       annee,
       total: [...totaux, ...aVenirTotaux].reduce((somme, total) => somme + total._count, 0),
