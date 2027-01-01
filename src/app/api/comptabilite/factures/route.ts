@@ -73,7 +73,8 @@ async function verifierAnnulationFacture(db: Prisma.TransactionClient, userId: s
   if (await db.mouvementStockCommercial.count({ where: { userId, factureId: facture.id } })) throw new ErreurCommerciale('Cette facture correspond à une livraison de stock. Conservez-la et émettez un avoir pour la régulariser. Le retour physique se déclare avec Retour en stock.')
   if (facture.type === 'avoir' && facture.factureOrigineId) await garderAvoirSansVente(db, userId, facture.factureOrigineId)
   // Annulée, la facture sort du journal : ses versements annulés une autre année n'y restent pas seuls.
-  if (!await detacherVersementsAnnules(db, userId, cleFacture(facture.id))) throw new ErreurCommerciale(refusSansJustification('cette facture'))
+  const garde = await detacherVersementsAnnules(db, userId, cleFacture(facture.id))
+  if (garde) throw new ErreurCommerciale(refusSansJustification('cette facture', garde))
 }
 
 async function verrouillerOrigineAvoir(tx: Prisma.TransactionClient, userId: string, id: number) {

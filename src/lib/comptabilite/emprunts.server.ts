@@ -116,7 +116,10 @@ async function synchroniserCharges(db: Tx, userId: string, echeances: readonly E
     const montant = montants(e)[c.champ], cle = cleCharge(c.sourceType, e.id), existante = existantes.get(cle), etat = etats.get(e.id)!
     const voulue = montant > 0 && (jourSql(e.date) <= jour || payees.has(e.id) || etat.versements.length > 0)
     if (!voulue) {
-      if (existante && !etat.versements.some((v) => v.part === c.champ)) await db.depenseManuelle.delete({ where: { id: existante.id } })
+      if (existante && !etat.versements.some((v) => v.part === c.champ)) {
+        await detacherVersementsAnnules(db, userId, cleSourceReglement('depense', c.sourceType, e.id))
+        await db.depenseManuelle.delete({ where: { id: existante.id } })
+      }
       continue
     }
     const parts = lirePartsAteliers(e.emprunt.ateliers), euros = montant / 100
@@ -254,6 +257,7 @@ export async function enregistrerEmprunt(userId: string, auteur: string | null, 
     const emprunt = ancien ? await tx.emprunt.update({ where: { id: ancien.id }, data: { ...data, ...INCREMENT_VERSION } }) : await tx.emprunt.create({ data: { ...data, userId, auteur, devise: deviseCouranteExploitation(exploitation) } })
     const retirees = [...connues.keys()].filter((x) => !gardees.has(x))
     if (retirees.length) {
+      for (const x of retirees) for (const cle of [cleEcheanceEmprunt(x), ...CHARGES_EMPRUNT.map((c) => cleSourceReglement('depense', c.sourceType, x))]) await detacherVersementsAnnules(tx, userId, cle)
       await tx.depenseManuelle.deleteMany({ where: { userId, auto: true, sourceType: { in: CHARGES_EMPRUNT.map((c) => c.sourceType) }, sourceId: { in: retirees } } })
       await tx.echeanceEmprunt.deleteMany({ where: { userId, id: { in: retirees } } })
     }
@@ -285,8 +289,10 @@ export async function supprimerEmprunt(userId: string, id: number, versionLue?: 
     if (verse !== 0 || [...etats.values()].some((x) => totalEcheance(x.regle) > 0)) throw new ErreurReglement('Cet emprunt a déjà des paiements. Annulez-les d’abord, ou gardez-le : terminé, il ne pèse plus rien.', 409)
     // Paiements tous annulés, dont un une autre année : ils ne restent pas seuls au journal (prêt et charges).
     const cles = [cleEmprunt(id), ...e.echeances.flatMap((x) => [cleEcheanceEmprunt(x.id), ...CHARGES_EMPRUNT.map((c) => cleSourceReglement('depense', c.sourceType, x.id))])]
-    for (const { cle } of await tx.cibleReglement.findMany({ where: { userId, cle: { in: cles } }, select: { cle: true } }))
-      if (!await detacherVersementsAnnules(tx, userId, cle)) throw new ErreurReglement(refusSansJustification('cet emprunt'))
+    for (const { cle } of await tx.cibleReglement.findMany({ where: { userId, cle: { in: cles } }, select: { cle: true } })) {
+      const garde = await detacherVersementsAnnules(tx, userId, cle)
+      if (garde) throw new ErreurReglement(refusSansJustification('cet emprunt', garde))
+    }
     await tx.depenseManuelle.deleteMany({ where: { userId, auto: true, sourceType: { in: CHARGES_EMPRUNT.map((c) => c.sourceType) }, sourceId: { in: e.echeances.map((x) => x.id) } } })
     await tx.emprunt.delete({ where: { id } })
   })

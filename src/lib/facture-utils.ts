@@ -19,7 +19,7 @@ import { prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
 import { factureSansTaxe, REGIMES_TVA_TOUS } from '@/lib/territoires'
 import { mentionDeRegime } from '@/lib/comptabilite/fiscalite-emission'
 import { classementsAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
-import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
+import { detacherVersementsAnnules, suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
 import { chargerHistoriqueRegimeTva, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
@@ -473,6 +473,9 @@ export async function annulerFactureLiee(
     where: { id: facture.id },
     data: { statut: 'annulee' },
   })
+  // Annulée, elle sort du journal : ses versements annulés une autre année n'y restent pas seuls. Notés sur la
+  // vente, ils suivent son écriture, retirée ensuite par l'atelier.
+  await detacherVersementsAnnules(db, userId, cleFacture(facture.id))
   return { ok: true }
 }
 

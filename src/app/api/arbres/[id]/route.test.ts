@@ -50,6 +50,7 @@ vi.mock("@/lib/prisma", () => ({
         $executeRaw: vi.fn(),
         $queryRaw: mocks.txQueryRaw,
         depenseManuelle: { deleteMany: mocks.txDepenseDeleteMany, findFirst: mocks.txDepenseFindFirst },
+        reglement: { findMany: async () => [] },
         mouvementStockCommercial: { count: mocks.stockCommercialCount },
         recolteArbre: { findMany: mocks.recolteFindMany, findFirst: mocks.recolteFindFirst, updateMany: mocks.recolteUpdateMany },
         venteManuelle: { deleteMany: mocks.txVenteDeleteMany },

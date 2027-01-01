@@ -42,7 +42,7 @@ vi.mock("@/lib/prisma", () => {
     },
     venteProduit: { updateMany: mocks.sourceUpdateMany },
     reglement: { findMany: (...args: unknown[]) => mocks.annules(...args) },
-    cibleReglement: { findFirst: async () => null, deleteMany: mocks.detacher },
+    cibleReglement: { findMany: async () => [], deleteMany: mocks.detacher },
     clotureExercice: { findFirst: (...args: unknown[]) => mocks.cloture(...args) },
     immobilisation: { findFirst: async () => null },
     exploitation: { findUnique: async () => ({ devise: "EUR" }) },
@@ -310,7 +310,7 @@ describe("DELETE /api/comptabilite/ventes-manuelles — dossier de règlements",
     mocks.annules.mockResolvedValueOnce([annule("rejet")])
     const rejet = await supprimer()
     expect(rejet.status).toBe(409)
-    expect((await rejet.json()).error).toMatch(/^Un versement de cette vente a été rejeté une autre année, ou daté d’un exercice clos/)
+    expect((await rejet.json()).error).toMatch(/^Un versement de cette vente a été rejeté par la banque/)
     dossier(0)
     mocks.annules.mockResolvedValueOnce([annule("erreur")])
     mocks.cloture.mockResolvedValueOnce({ id: 1 })

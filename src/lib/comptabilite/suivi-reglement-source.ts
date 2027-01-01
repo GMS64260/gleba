@@ -32,26 +32,47 @@ export async function suiviReglementParCle(db: Db, userId: string, cle: string) 
  * lisible dans le journal des encaissements. Annulées la même année, les deux lignes se compensent déjà :
  * rien à faire. Une facture du même dossier continue de les justifier : rien non plus.
  *
- * Rend `false` quand ce n'est pas possible : un paiement rejeté a bien eu lieu et reste au journal, et un
+ * Rend la raison quand ce n'est pas possible : un paiement rejeté a bien eu lieu et reste au journal, et un
  * exercice clos ne se réécrit pas. L'appelant refuse alors la suppression, ou la laisse passer comme avant.
  */
-export async function detacherVersementsAnnules(db: Db, userId: string, cle: string): Promise<boolean> {
+export type VersementsGardes = 'rejet' | 'clos'
+export async function detacherVersementsAnnules(db: Db, userId: string, cle: string): Promise<VersementsGardes | null> {
   const suivi = await suiviReglementParCle(db, userId, cle)
-  if (!suivi || suivi.actifs > 0) return true
+  if (!suivi || suivi.actifs > 0) return null
   const versements = await db.reglement.findMany({ where: { userId, dossierId: suivi.dossierId }, select: { date: true, annuleLe: true, natureAnnulation: true } })
   // Même lecture de l'année que le journal (`fec.ts`).
-  if (!versements.some((r) => r.annuleLe && r.annuleLe.getFullYear() !== r.date.getFullYear())) return true
-  const facture = await db.cibleReglement.findFirst({ where: { userId, dossierId: suivi.dossierId, type: 'Facture', cle: { not: cle } }, select: { id: true } })
-  if (facture) return true
-  if (versements.some((r) => r.natureAnnulation === 'rejet')) return false
+  if (!versements.some((r) => r.annuleLe && r.annuleLe.getFullYear() !== r.date.getFullYear())) return null
+  const autres = await db.cibleReglement.findMany({ where: { userId, dossierId: suivi.dossierId, cle: { not: cle } }, select: { type: true, cle: true, reference: true } })
+  for (const autre of autres) if (await pieceExiste(db, userId, autre)) return null
+  if (versements.some((r) => r.natureAnnulation === 'rejet')) return 'rejet'
   const premiere = new Date(Math.min(...versements.map((r) => r.date.getTime())))
-  if (await db.clotureExercice.findFirst({ where: { userId, statut: { in: ['close', 'en_cours'] }, fin: { gte: premiere } }, select: { id: true } })) return false
+  // Une clôture dont le calcul a été abandonné ne verrouille plus rien au bout de dix minutes (même règle en base).
+  const close = await db.clotureExercice.findFirst({
+    where: { userId, fin: { gte: premiere }, OR: [{ statut: 'close' }, { statut: 'en_cours', closLe: { gt: new Date(Date.now() - 600_000) } }] }, select: { id: true },
+  })
+  if (close) return 'clos'
   await db.cibleReglement.deleteMany({ where: { userId, dossierId: suivi.dossierId } })
-  return true
+  return null
+}
+/** L'autre pièce du même dossier justifie encore ses versements : facture non annulée, écriture toujours là. */
+async function pieceExiste(db: Db, userId: string, c: { type: string; cle: string; reference: string }): Promise<boolean> {
+  const id = Number(c.reference)
+  if (c.type === 'Facture') return (await db.facture.count({ where: { id, userId, statut: { not: 'annulee' } } })) > 0
+  if (c.type === 'Emprunt') return (await db.emprunt.count({ where: { id, userId } })) > 0
+  if (c.type === 'EcheanceEmprunt') return (await db.echeanceEmprunt.count({ where: { id, userId } })) > 0
+  if (!c.cle.startsWith('[')) {
+    return (c.type === 'DepenseManuelle' ? await db.depenseManuelle.count({ where: { id, userId } }) : await db.venteManuelle.count({ where: { id, userId } })) > 0
+  }
+  // Écriture automatique : son identifiant change à chaque régénération, sa clé métier non.
+  const [nature, sourceType, mode, ref] = JSON.parse(c.cle) as string[]
+  const where = { userId, auto: true, sourceType, ...(mode === 'ref' ? { sourceRef: ref } : { sourceId: Number(ref) }) }
+  return (nature === 'vente' ? await db.venteManuelle.count({ where }) : await db.depenseManuelle.count({ where })) > 0
 }
 /** Refus quand le détachement est impossible (`detacherVersementsAnnules`). */
-export const refusSansJustification = (piece: string) =>
-  `Un versement de ${piece} a été rejeté une autre année, ou daté d’un exercice clos : son écriture reste au journal, et cette pièce la justifie. Elle ne peut être ni supprimée ni ramenée à zéro : conservez-la, et voyez avec votre comptable la façon de la solder.`
+export const refusSansJustification = (piece: string, raison: VersementsGardes) =>
+  `${raison === 'rejet'
+    ? `Un versement de ${piece} a été rejeté par la banque : il a bien eu lieu, et le journal garde son écriture et son rejet sur deux années.`
+    : `Un versement de ${piece} est daté d’un exercice clos : son écriture y reste, même annulée depuis.`} Cette pièce la justifie. Elle ne peut être ni supprimée ni ramenée à zéro : conservez-la, et voyez avec votre comptable la façon de la solder.`
 
 /**
  * Revue du 2026-10-29 : un dossier dont tous les versements sont annulés ne
@@ -72,8 +93,9 @@ export async function synchroniserReglementSource(
   const suivi = await suiviReglementParCle(db, userId, cle)
   if (!suivi) return {}
   const total = enCentimes(montant)
-  // Sans versement actif, rien n'empêche d'effacer la pièce : son miroir disparaît.
-  if (total <= 0 && !suivi.actifs) return {}
+  // Sans versement actif, rien n'empêche d'effacer la pièce : son miroir disparaît, et ses versements annulés
+  // une autre année ne restent pas seuls au journal. Toutes les écritures automatiques passent ici.
+  if (total <= 0 && !suivi.actifs) { await detacherVersementsAnnules(db, userId, cle); return {} }
   if (total <= 0)
     throw new ErreurReglement(
       'Cette pièce possède un historique de règlements. Conservez sa référence et son journal au lieu d’effacer son montant.',

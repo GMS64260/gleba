@@ -160,6 +160,7 @@ describe("annulerFactureLiee — dossier de règlements", () => {
         aggregate: vi.fn().mockResolvedValue({ _sum: { totalTTC: null } }),
         update,
       },
+      reglement: { findMany: vi.fn().mockResolvedValue([]) },
     }
     return { tx: tx as never, update }
   }

@@ -255,7 +255,10 @@ export async function PATCH(request: NextRequest) {
       const retenu = accorderCredit(updateData, courante)
       const projection = await verifierPointageDetaille(db, session.user.id, cleMiroirReglement('depense', courante), updateData.montant ?? courante.montant, typeof retenu.paye === 'boolean' ? retenu.paye : undefined, { voulu: retenu.modeReglement as string | null | undefined, actuel: courante.modeReglement })
       // Ramenée à zéro, la pièce ne justifie plus ses versements annulés une autre année, comme supprimée.
-      if (courante.montant > 0 && (updateData.montant ?? courante.montant) <= 0 && !await detacherVersementsAnnules(db, session.user.id, cleMiroirReglement('depense', courante))) throw new ErreurReglement(refusSansJustification('cette dépense'))
+      if (courante.montant > 0 && (updateData.montant ?? courante.montant) <= 0) {
+        const garde = await detacherVersementsAnnules(db, session.user.id, cleMiroirReglement('depense', courante))
+        if (garde) throw new ErreurReglement(refusSansJustification('cette dépense', garde))
+      }
       // COM-03 (revue Codex du 2026-11-12) : HT et TVA se recalculent sur
       // l'écriture relue sous le verrou ; ventilation fournie contrôlée ici (COM-02).
       const ventilation = ventilationSousVerrou(courante, envoyes, updateData, updates, 20)
@@ -323,7 +326,8 @@ export async function DELETE(request: NextRequest) {
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('depense', existing))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
       // Annulés une autre année, ils ne restent pas seuls au journal.
-      if (!await detacherVersementsAnnules(db, session.user.id, cleMiroirReglement('depense', existing))) throw new ErreurReglement(refusSansJustification('cette dépense'))
+      const garde = await detacherVersementsAnnules(db, session.user.id, cleMiroirReglement('depense', existing))
+      if (garde) throw new ErreurReglement(refusSansJustification('cette dépense', garde))
       await refuserSiBienLie(db, session.user.id, { depenseId: existing.id })
       await db.depenseManuelle.delete({ where: { id: existing.id, userId: session.user.id } })
     })

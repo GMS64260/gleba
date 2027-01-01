@@ -7,7 +7,7 @@ import { lireObtention } from '@/lib/verger/porte-greffe-situation'
 import { normalizeReferentielKey } from '@/lib/normalize'
 import { exigerPlantationAvantRecoltes, exigerRetraitApresRecoltes } from '@/lib/verger/date-recolte-arbre'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
-import { suiviReglementActif, verifierSuppressionSourceReglee } from '@/lib/comptabilite/suivi-reglement-source'
+import { detacherVersementsAnnules, suiviReglementActif, verifierSuppressionSourceReglee } from '@/lib/comptabilite/suivi-reglement-source'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -493,6 +493,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
         nom: existing.nom,
         espece: existing.espece,
       })
+      if (miroirAchat) await detacherVersementsAnnules(tx, session!.user.id, cleSourceReglement('depense', 'achat_arbre', arbreId))
       if (miroirAchat) await tx.depenseManuelle.deleteMany({ where: { userId: session!.user.id, auto: true, sourceType: 'achat_arbre', sourceId: arbreId } })
       // La suppression de l'arbre cascade sur les récoltes (onDelete: Cascade)
       await tx.arbre.delete({ where: { id: arbreId } })
