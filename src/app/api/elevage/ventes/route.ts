@@ -12,6 +12,7 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 
 import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
@@ -157,6 +158,9 @@ export async function GET(request: NextRequest) {
       parType.set(s.type, ligne)
     }
     return NextResponse.json({
+      // Sous cette portée, l'écran garde la clé d'une vente envoyée jusqu'à sa réponse : réponse perdue, page
+      // rechargée, la même vente ressaisie sortait deux fois le stock et comptait deux recettes (fiche du 2026-12-31).
+      porteeVente: porteeDeCreation('vente-elevage', session),
       data: (await enrichirVentesElevageReglements(session.user.id, ventes)).map((v) => ({
         ...v,
         modeReglement: suivi.parSource.get(cleSource('vente_produit', v.id))?.suivi.modeReglement ?? null,
@@ -185,7 +189,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export const POST = creationRejouable(creer)
+// La vente gardée sous sa clé peut avoir été annulée depuis : ressaisie, elle est alors créée de nouveau.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? (corps.data as { id?: unknown } | null)?.id : null
+    return typeof id !== 'number' || (await prisma.venteProduit.count({ where: { id, userId, annule: { not: true } } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()

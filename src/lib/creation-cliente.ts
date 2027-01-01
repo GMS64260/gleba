@@ -145,8 +145,13 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       // Seul le lot effectivement relu confirme la pesée.
       const lot = portee && reponse.ok ? await reponse.clone().json().catch(() => null) : null
       // Ce que la réponse doit porter pour valoir confirmation : le lot pesé, ou l'intervention d'arrosage créée.
+      // Les routes d'élevage rendent leur fiche sous `data` : le mouvement de stock d'œufs (clé texte), la vente.
       const arrosage = chemin === '/api/cultures/irriguer'
-      if (portee && reponse.ok && !Number.isSafeInteger(arrosage ? lot?.interventionId : lot?.id)) {
+      const confirmee = arrosage ? Number.isSafeInteger(lot?.interventionId)
+        : chemin === '/api/elevage/stock-oeufs' ? typeof lot?.data?.id === 'string' && lot.data.id !== ''
+        : chemin === '/api/elevage/ventes' ? Number.isSafeInteger(lot?.data?.id)
+        : Number.isSafeInteger(lot?.id)
+      if (portee && reponse.ok && !confirmee) {
         throw new Error(`Confirmation ${arrosage ? 'de l’arrosage' : chemin === '/api/recoltes' ? 'de la pesée' : 'de l’enregistrement'} incomplète. Réessayez avec les mêmes valeurs.`)
       }
       const premier = reponse.headers.get(ENTETE_DEJA_CREE)

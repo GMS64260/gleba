@@ -71,6 +71,7 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { libellePondeuses, oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
+import { garderSousPortee } from "@/lib/creation-cliente"
 import { confirmDialog } from "@/lib/global-dialog"
 import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { CODE_RETOUR_A_CONFIRMER } from "@/lib/elevage/erreurs"
@@ -443,6 +444,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
         const lu = await stockRes.json()
         if (!actuelle()) return
         setStockTrace(lu)
+        // Sous cette portée, la clé d'une sortie envoyée est gardée jusqu'à sa réponse, rechargement compris.
+        garderSousPortee('/api/elevage/stock-oeufs', lu.porteeSortie)
       }
       exigerReponse(prodRes)
       setNonCharge(false)
@@ -769,11 +772,18 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       })
       await fetchData()
     } catch (error) {
+      // Réponse non reçue : la sortie est peut-être enregistrée. « Sortie refusée » poussait à la ressaisir, et
+      // trois œufs cassés étaient déduits deux fois (fiche du 2026-12-31). Le stock est relu derrière la saisie.
+      const sansReponse = error instanceof TypeError
       toast({
         variant: "destructive",
-        title: "Sortie refusée",
-        description: error instanceof Error ? error.message : "Impossible d'enregistrer la sortie",
+        title: sansReponse ? "Réponse non reçue" : "Sortie refusée",
+        description: sansReponse
+          ? "La sortie est peut-être enregistrée : le stock se relit, vérifiez-le avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : error instanceof Error ? error.message : "Impossible d'enregistrer la sortie",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void fetchData()
     } finally {
       setIsSubmittingSortie(false)
     }
@@ -1436,6 +1446,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       exigerReponse(response)
       const result = await response.json()
       if (numero !== demandeVentes.current) return
+      // Sous cette portée, la clé d'une vente envoyée est gardée jusqu'à sa réponse, rechargement compris.
+      garderSousPortee('/api/elevage/ventes', result.porteeVente)
       setVentes(result.data)
       setTotalLignes(result.meta?.total ?? result.data.length)
       setStats(result.stats)
@@ -1595,8 +1607,19 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       setIsDialogOpen(false)
       resetForm()
       fetchData()
-    } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible d'enregistrer" })
+    } catch (error) {
+      // Réponse non reçue : la vente est peut-être enregistrée. Annoncée impossible puis ressaisie après
+      // rechargement, elle sortait deux fois le stock et comptait deux recettes (fiche du 2026-12-31).
+      const sansReponse = error instanceof TypeError
+      toast({
+        variant: "destructive",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "La vente est peut-être enregistrée : la liste se relit, vérifiez-la avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : error instanceof Error && error.message.startsWith("Confirmation") ? error.message : "Impossible d'enregistrer",
+        ...(sansReponse ? { duration: 30_000 } : {}),
+      })
+      if (sansReponse) fetchData()
     } finally {
       setIsSubmittingVente(false)
     }

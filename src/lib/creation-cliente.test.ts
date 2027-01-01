@@ -250,6 +250,48 @@ describe('clé d’une sortie de stock restée sans réponse, sous la portée re
   })
 })
 
+// Fiches du 2026-12-31 (élevage) : une casse de trois œufs et une vente de six, réponse perdue puis page
+// rechargée, étaient comptées deux fois. Ces routes rendent leur fiche sous `data`.
+describe('élevage : sortie d’œufs et vente gardées sous la portée reçue avec la lecture', () => {
+  const cas = [
+    { adresse: '/api/elevage/stock-oeufs', corps: { productionId: 4, type: 'casse', quantite: 3, date: '2026-12-31', notes: null }, cree: { data: { id: 'cmmouvementfictif0001', quantite: 3 } }, autre: { data: { id: 12 } } },
+    { adresse: '/api/elevage/ventes', corps: { date: '2026-12-23', type: 'oeufs', quantite: 6, unite: 'unite', prixUnitaire: 0.35 }, cree: { data: { id: 31, prixTotal: 2.1 } }, autre: { data: { id: 'texte' } } },
+  ]
+  const page = (cles: string[]) => {
+    let repondre: () => Promise<Response> | Response = () => Response.json({})
+    const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      return repondre()
+    }) as typeof fetch)
+    return { envoyer, reseau: (suite: typeof repondre) => { repondre = suite } }
+  }
+  beforeEach(() => { window.localStorage.clear() })
+  afterEach(() => { for (const c of cas) garderSousPortee(c.adresse, null) })
+
+  it.each(cas)('$adresse : la page rechargée reprend la clé, et la réponse reçue la libère', async ({ adresse, corps, cree }) => {
+    garderSousPortee(adresse, 'portee-elevage-fictive')
+    const envoi = { method: 'POST', body: JSON.stringify(corps) } as RequestInit
+    const cles: string[] = []
+    const avant = page(cles)
+    avant.reseau(async () => { throw new TypeError('Failed to fetch') })
+    await expect(avant.envoyer(adresse, envoi)).rejects.toThrow()
+    const apres = page(cles)
+    apres.reseau(() => Response.json(cree, { status: 201 }))
+    expect((await apres.envoyer(adresse, envoi)).status).toBe(201)
+    expect(cles[1]).toBe(cles[0])
+    await apres.envoyer(adresse, envoi)
+    expect(cles[2]).not.toBe(cles[0])
+    expect(window.localStorage.length).toBe(0)
+  })
+
+  it.each(cas)('$adresse : une réponse sans la fiche créée ne vaut pas confirmation', async ({ adresse, corps, autre }) => {
+    garderSousPortee(adresse, 'portee-elevage-fictive')
+    const ecran = page([])
+    ecran.reseau(() => Response.json(autre, { status: 201 }))
+    await expect(ecran.envoyer(adresse, { method: 'POST', body: JSON.stringify(corps) })).rejects.toThrow(/Confirmation de l’enregistrement incomplète/)
+  })
+})
+
 /**
  * Contre-relecture du 2026-12-31 (banque) : une même adresse sert plusieurs actions. « Ajouter » resté
  * sans réponse, l'import suivant partait avec sa clé, sa réponse la libérait, et « Ajouter » repressé

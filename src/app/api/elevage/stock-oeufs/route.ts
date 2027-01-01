@@ -2,6 +2,7 @@ import { CODE_LOT_BLOQUE } from '@/lib/blocage/blocage'
 import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { NextRequest, NextResponse } from "next/server"
 import { creationRejouable } from "@/lib/api/creation-rejouable"
+import { porteeDeCreation } from "@/lib/api/portee-creation"
 import { z } from "zod"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
@@ -25,10 +26,18 @@ export async function GET() {
   if (error) return error
   // Le calcul vit dans src/lib/elevage/stock-oeufs-lots.ts (SSOT partagée
   // avec l'outil assistant `get_stock_oeufs`) — lot assistant 2026-08-11.
-  return NextResponse.json(await computeStockOeufsParLots(session.user.id))
+  // `porteeSortie` : sous elle, l'écran garde la clé d'une sortie envoyée jusqu'à sa réponse (fiche du 2026-12-31 :
+  // trois œufs cassés, réponse perdue, page rechargée, la même casse ressaisie était déduite deux fois).
+  return NextResponse.json({ ...(await computeStockOeufsParLots(session.user.id)), porteeSortie: porteeDeCreation('sortie-oeufs', session) })
 }
 
-export const POST = creationRejouable(creer)
+// Le mouvement gardé sous sa clé peut avoir été retiré depuis : ressaisi, il est alors créé de nouveau.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? (corps.data as { id?: unknown } | null)?.id : null
+    return typeof id !== 'string' || (await prisma.mouvementStockOeuf.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
