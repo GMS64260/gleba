@@ -216,7 +216,9 @@ export async function modifierVenteVerger(type: 'fruit' | 'bois', userId: string
         totalHT, totalTVA, totalTTC: total, statut: historique?.paye ? 'payee' : 'emise',
         datePaiement: historique?.paye ? dateVente! : null,
         modePaiement: historique ? modePaiementDepuisReglement(historique.modeReglement) : null,
-        lignes: [{ description, quantite: q.quantite, unite: q.unite, prixUnitaire: total / (1 + tauxTVA / 100) / q.quantite, tauxTVA,
+        // Le tarif au kilo convenu, quand il redonne le total (`tarifKg`), pas le quotient du total arrondi :
+        // en franchise, 1,875 kg à 5,24 € s'imprimaient à 5,2427 €/kg (fiche du 2026-12-31, même défaut que les légumes).
+        lignes: [{ description, quantite: q.quantite, unite: q.unite, prixUnitaire: (tarifKg ?? total / q.quantite) / (1 + tauxTVA / 100), tauxTVA,
           montantHT: totalHT, montantTVA: totalTVA, montantTTC: total,
           articleStockType: type, articleStockId: String(id), categorieComptable: fruit ? 'fruits' : categorieFecBois(bois!.qualiteBois), atelier: 'verger' }],
       })

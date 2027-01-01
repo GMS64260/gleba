@@ -58,6 +58,26 @@ describe.skipIf(!BASE_JETABLE)('inventaire des stocks au coût', () => {
     expect([avant.actif.stocks, avant.passif.resultatExercice, avant.stocks.premier]).toEqual([150, 0, true])
   })
 
+  // Fiche du 2026-12-31 et contre-relecture du 2027-01-01 : l'arrondi corrigé vaut pour ce qui se valide ;
+  // un inventaire validé avant garde la valeur qui a été rendue.
+  it('875 g à 2,44 € valent 2,14 € à la validation ; validé avant la correction, un inventaire garde ses 2,13 €', async () => {
+    const id = await commencer('2026-12-31', true)
+    await ecrire(id, [libre('Semences fictives', 0.875, 2.44)], true)
+    const validee = await fiche(id)
+    expect([validee.valeur, validee.contenu[0].valeurCentimes]).toEqual([2.14, 214])
+    // Tel qu'un inventaire validé avant la correction : ses lignes ne gardaient pas leur valeur.
+    const gardees = (await prisma.inventaireStock.findUniqueOrThrow({ where: { id } })).lignes as unknown as Array<Record<string, unknown>>
+    expect(gardees[0].valeurCentimes).toBe(214)
+    await prisma.inventaireStock.update({ where: { id }, data: { lignes: gardees.map((l) => { const sans = { ...l }; delete sans.valeurCentimes; return sans }) as never } })
+    const ancienne = await fiche(id)
+    expect([ancienne.valeur, ancienne.contenu[0].valeurCentimes]).toEqual([2.13, 213])
+    // Un brouillon, lui, se recalcule : aucune valeur arrêtée n'y reste.
+    const brouillon = await commencer('2026-12-30', true)
+    await ecrire(brouillon, [libre('Semences fictives', 0.875, 2.44)])
+    const lu = await fiche(brouillon)
+    expect([lu.valeur, lu.contenu[0].valeurCentimes]).toEqual([2.14, undefined])
+  })
+
   it('une sortie de janvier ne change pas l’inventaire validé', async () => {
     const { cloture } = await deuxInventaires(), avant = await fiche(cloture), b = await bilan(2026)
     au('2027-01-10')

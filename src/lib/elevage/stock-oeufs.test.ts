@@ -53,6 +53,9 @@ describe("refusModificationCollecteEntamee", () => {
     // Un don n'a pas de limite de vente ; une vente rendue en entier non plus.
     expect(refusModificationCollecteEntamee(du21, au1er, [{ ...vente, type: "don" }])).toBeNull()
     expect(refusModificationCollecteEntamee(du21, au1er, [vente, { quantite: -6, date: new Date("2026-12-24T00:00:00Z"), type: "retour" }])).toBeNull()
+    // Le retour entier d'une autre vente, restée dans la limite, ne couvre pas celle qui en sort.
+    const enRegle = { quantite: 5, date: new Date("2026-12-10T00:00:00Z"), type: "vente" }
+    expect(refusModificationCollecteEntamee(du21, au1er, [enRegle, vente, { quantite: -5, date: new Date("2026-12-24T00:00:00Z"), type: "retour_commercial" }])).toContain("vendus le 23/12/2026")
     // Rendue en partie seulement : il reste des œufs vendus hors limite.
     expect(refusModificationCollecteEntamee(du21, au1er, [vente, { quantite: -2, date: new Date("2026-12-24T00:00:00Z"), type: "retour" }])).toContain("vendus le 23/12/2026")
   })

@@ -227,7 +227,7 @@ export async function projeterEtatReglement(
 ) {
   const versements = await lireVersementsActifs(db, userId, dossierId)
   const regle = versements.reduce((n, v) => n + entierCentimes(v.montantCentimes), 0)
-  const solde = versementQuiSolde(versements, cible.total)
+  const solde = versementQuiSolde(versements, cible.total, cible.brut)
   // Réglée en partie, la pièce montre le mode de la dernière somme reçue.
   const affiche = solde ?? versements.filter((v) => v.montantCentimes > 0).at(-1)
   await ecrireEtatPaiement(db, userId, cible, {

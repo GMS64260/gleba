@@ -4,7 +4,7 @@ import { FicheModifieeAilleurs, INCREMENT_VERSION } from '@/lib/api/version-fich
 import { jourCivilStocke } from '@/lib/jour-civil'
 import prisma from '@/lib/prisma'
 import { deviseCouranteExploitation } from './devise-reglement'
-import { comparerInventaires, ligneInventaireSchema, manquesInventaire, NOTES_GLEBA, proposerCout, fusionnerReleve, valeurInventaire, variationsEntre, type ComparaisonStocks, type FamilleStock, type InventaireValide, type LigneInventaire, type SaisieInventaire } from './inventaire-stocks'
+import { comparerInventaires, ligneInventaireSchema, manquesInventaire, NOTES_GLEBA, proposerCout, fusionnerReleve, valeurAncienArrondi, valeurInventaire, valeurLigne, variationsEntre, type ComparaisonStocks, type FamilleStock, type InventaireValide, type LigneInventaire, type SaisieInventaire } from './inventaire-stocks'
 import { MODULES_COMPTA, type ModuleCompta } from './modules'
 import { ErreurReglement } from './monnaie'
 import { computeStocksUnifies, type StockUnifieItem } from './stocks-unifies'
@@ -14,7 +14,20 @@ const jourSql = (d: Date) => d.toISOString().slice(0, 10)
 const versDate = (jour: string) => new Date(`${jour}T00:00:00.000Z`)
 const aujourdhui = () => jourCivilStocke(new Date())!
 /** Les lignes ont été vérifiées à l'écriture ; une ligne illisible ne doit pas passer pour un stock nul. */
-const lireLignes = (j: Prisma.JsonValue): LigneInventaire[] => ligneInventaireSchema.array().parse(j)
+/**
+ * Lignes d'un inventaire. Validé ou remplacé, chacune porte sa valeur arrêtée : celle gardée à la validation,
+ * ou l'arrondi de l'époque pour un inventaire validé avant qu'elle le soit. Un brouillon n'en porte jamais :
+ * sa valeur se recalcule à chaque correction.
+ */
+const lireLignes = (j: Prisma.JsonValue, statut = 'brouillon'): LigneInventaire[] => {
+  const lignes: LigneInventaire[] = ligneInventaireSchema.array().parse(j)
+  if (statut === 'brouillon') return lignes
+  const gardees = Array.isArray(j) ? j : []
+  return lignes.map((l, rang) => {
+    const gardee = (gardees[rang] as { valeurCentimes?: unknown } | null)?.valeurCentimes
+    return { ...l, valeurCentimes: typeof gardee === 'number' && Number.isInteger(gardee) ? gardee : valeurAncienArrondi(l) }
+  })
+}
 
 const APPROVISIONNEMENTS = ['Graines', 'Plants', 'Fertilisants', 'Aliments'], ANIMAUX = ['Animaux individuels', 'Lots animaux']
 const famille = (categorie: string): FamilleStock => (APPROVISIONNEMENTS.includes(categorie) ? 'approvisionnement' : ANIMAUX.includes(categorie) ? 'animaux' : categorie === 'Cultures en cours' ? 'en_cours' : 'produit')
@@ -55,20 +68,20 @@ const resumer = (i: Ligne, contenu: LigneInventaire[]): ResumeInventaire => ({
   valideLe: i.valideLe?.toISOString() ?? null, validePar: i.validePar, remplaceLe: i.remplaceLe?.toISOString() ?? null, motif: i.motif,
 })
 export const lireInventaires = async (userId: string): Promise<ResumeInventaire[]> =>
-  (await prisma.inventaireStock.findMany({ where: { userId }, orderBy: [{ date: 'desc' }, { edition: 'desc' }] })).map((i) => resumer(i, lireLignes(i.lignes)))
+  (await prisma.inventaireStock.findMany({ where: { userId }, orderBy: [{ date: 'desc' }, { edition: 'desc' }] })).map((i) => resumer(i, lireLignes(i.lignes, i.statut)))
 
 export const chargerInventairesValides = async (userId: string, db: Db = prisma): Promise<(InventaireValide & { devise: string })[]> =>
-  (await db.inventaireStock.findMany({ where: { userId, statut: 'valide' }, orderBy: { date: 'asc' } })).map((i) => ({ id: i.id, date: jourSql(i.date), devise: i.devise, lignes: lireLignes(i.lignes) }))
+  (await db.inventaireStock.findMany({ where: { userId, statut: 'valide' }, orderBy: { date: 'asc' } })).map((i) => ({ id: i.id, date: jourSql(i.date), devise: i.devise, lignes: lireLignes(i.lignes, 'valide') }))
 
 export async function lireInventaire(userId: string, id: number): Promise<FicheInventaire | null> {
   const i = await prisma.inventaireStock.findFirst({ where: { id, userId } })
   if (!i) return null
-  const contenu = lireLignes(i.lignes)
+  const contenu = lireLignes(i.lignes, i.statut)
   // Deux monnaies ne se comparent pas.
   const avant = await prisma.inventaireStock.findFirst({ where: { userId, statut: 'valide', date: { lt: i.date } }, orderBy: { date: 'desc' } }), precedent = avant?.devise === i.devise ? avant : null
   return {
     ...resumer(i, contenu), contenu, notes: i.notes, version: i.version, releveLe: jourCivilStocke(i.releveLe)!,
-    precedent: precedent && { id: precedent.id, date: jourSql(precedent.date) }, comparaison: precedent && comparerInventaires(lireLignes(precedent.lignes), contenu),
+    precedent: precedent && { id: precedent.id, date: jourSql(precedent.date) }, comparaison: precedent && comparerInventaires(lireLignes(precedent.lignes, 'valide'), contenu),
   }
 }
 
@@ -107,7 +120,9 @@ export async function enregistrerInventaire(userId: string, auteur: string | nul
     if (!saisie.valider) return void await tx.inventaireStock.update({ where: { id }, data })
     // L'édition d'avant reste lisible, avec le motif de son remplacement ; elle ne compte plus.
     await tx.inventaireStock.updateMany({ where: { userId, date: i.date, statut: 'valide' }, data: { statut: 'remplace', remplaceLe: new Date() } })
-    await tx.inventaireStock.update({ where: { id }, data: { ...data, statut: 'valide', valideLe: new Date(), validePar: auteur } })
+    // Validé, l'inventaire garde la valeur de chaque ligne : elle ne dépendra plus d'une règle d'arrondi à venir.
+    const arretees = saisie.lignes.map((l) => ({ ...l, valeurCentimes: valeurLigne(l) })) as unknown as Prisma.InputJsonValue
+    await tx.inventaireStock.update({ where: { id }, data: { ...data, lignes: arretees, statut: 'valide', valideLe: new Date(), validePar: auteur } })
   })
 }
 

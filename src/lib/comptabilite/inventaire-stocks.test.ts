@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comparerInventaires, ecrituresStocks, fusionnerReleve, ligneInventaireSchema, manqueLigne, manquesInventaire, NOTES_GLEBA, proposerCout, saisieInventaireSchema, valeurInventaire, valeurLigne, variationsEntre, type LigneInventaire } from './inventaire-stocks'
+import { valeurAncienArrondi, comparerInventaires, ecrituresStocks, fusionnerReleve, ligneInventaireSchema, manqueLigne, manquesInventaire, NOTES_GLEBA, proposerCout, saisieInventaireSchema, valeurInventaire, valeurLigne, variationsEntre, type LigneInventaire } from './inventaire-stocks'
 
 const ligne = (plus: Partial<LigneInventaire> = {}): LigneInventaire => ({ cle: 'aliment-orge', categorie: 'Aliments', famille: 'approvisionnement', atelier: 'elevage', nom: 'Orge', unite: 'kg', releve: 400, compte: 400, cout: 0.5, methode: 'achat', accepte: false, traitement: 'stock', note: '', ...plus })
 
@@ -14,6 +14,13 @@ describe('valeur d’un inventaire', () => {
     expect(valeurLigne(ligne({ compte: 0.875, cout: 2.44 }))).toBe(214)
     expect(valeurLigne(ligne({ compte: 1.005, cout: 1 }))).toBe(101)
     expect(valeurLigne(ligne({ compte: 0.875, cout: 2.43 }))).toBe(213)
+  })
+
+  // Contre-relecture du 2027-01-01 : corriger l'arrondi ne doit pas faire bouger un inventaire déjà validé.
+  it('validée, une ligne vaut ce qui a été arrêté ; l’arrondi de l’époque reste celui des anciens inventaires', () => {
+    expect(valeurLigne({ ...ligne({ compte: 0.875, cout: 2.44 }), valeurCentimes: 213 })).toBe(213)
+    expect(valeurAncienArrondi(ligne({ compte: 0.875, cout: 2.44 }))).toBe(213)
+    expect(valeurAncienArrondi(ligne({ compte: 2, cout: 2.5 }))).toBe(500)
   })
 
   it('ne compte ni un bien durable, ni ce qui est écarté, ni ce qui reste à compter', () => {

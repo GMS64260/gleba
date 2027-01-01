@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 // Objets stables : un objet neuf à chaque rendu relancerait les chargements.
 const m = vi.hoisted(() => ({
   toast: vi.fn(),
-  confirmer: vi.fn(async (..._question: unknown[]) => true),
+  confirmer: vi.fn<(...question: unknown[]) => Promise<boolean>>(async () => true),
   router: { replace: vi.fn(), push: vi.fn() },
   recherche: new URLSearchParams('sub=ventes'),
   session: { data: { user: { id: 'eleveur-fictif' } }, status: 'authenticated' },

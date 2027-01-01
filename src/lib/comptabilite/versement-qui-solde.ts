@@ -16,13 +16,24 @@ export const lireVersementsActifs = (db: Pick<Prisma.TransactionClient, 'regleme
  * l'ordre des dates, atteindre le montant dû. Il donne le jour et le mode du
  * paiement, quel que soit l'ordre de saisie (FB-D8GC95). Un remboursement qui
  * rouvre la créance reporte ce jour au versement qui la referme. `null` tant que
- * le montant dû n'est pas atteint, et quand rien n'est dû : une facture ramenée à zéro par ses avoirs
- * est soldée, pas payée, et son premier acompte ne devient pas après coup « le paiement » (7,20 €
- * payés en deux fois puis crédités et remboursés s'imprimaient « Payée le 31/12 — Virement », jour
- * du seul acompte de 3,17 € ; fiche du 2026-12-31).
+ * le montant dû n'est pas atteint.
+ *
+ * Pièce ramenée à zéro par ses avoirs (`duCentimes` nul) : son premier acompte ne devient pas après coup
+ * « le paiement ». 7,20 € payés en deux fois puis crédités et remboursés s'imprimaient « Payée le 31/12,
+ * virement », jour du seul acompte de 3,17 € (fiche du 2026-12-31). Le jour retenu est celui où les
+ * versements avaient atteint son montant d'avant avoirs (`brutCentimes`) ; si elle n'a jamais été payée
+ * en entier, celui de la dernière somme reçue. La pièce reste payée : seuls le jour et le mode changent.
  */
-export function versementQuiSolde<V extends VersementActif>(versements: readonly V[], duCentimes: number): V | null {
-  if (duCentimes <= 0) return null
+export function versementQuiSolde<V extends VersementActif>(versements: readonly V[], duCentimes: number, brutCentimes: number = duCentimes): V | null {
+  if (duCentimes <= 0) {
+    const tries = [...versements].sort((a, b) => a.date.getTime() - b.date.getTime())
+    let recu = 0
+    if (brutCentimes > 0) for (const v of tries) {
+      recu += entierCentimes(v.montantCentimes)
+      if (recu >= brutCentimes) return v
+    }
+    return tries.filter((v) => entierCentimes(v.montantCentimes) > 0).at(-1) ?? null
+  }
   let cumul = 0
   let solde: V | null = null
   for (const v of [...versements].sort((a, b) => a.date.getTime() - b.date.getTime())) {

@@ -129,8 +129,8 @@ export async function rattacherReglementsFacture(
   // 1er réglée le 20 s'imprimait « Payée le 1er » et son Factur-X la déclarait
   // déjà payée à l'émission (revue du 2026-12-19). Déjà rattachée, elle garde sa
   // date, et ses avoirs comptent dans ce qui reste dû.
-  const { total } = await resoudreCibleReglement(db, userId, { type: 'Facture', id: f.id })
-  const solde = versementQuiSolde(await lireVersementsActifs(db, userId, suivi.dossierId), total)
+  const { total, brut } = await resoudreCibleReglement(db, userId, { type: 'Facture', id: f.id })
+  const solde = versementQuiSolde(await lireVersementsActifs(db, userId, suivi.dossierId), total, brut)
   await db.dossierReglement.update({
     where: { id: suivi.dossierId, userId },
     data: {

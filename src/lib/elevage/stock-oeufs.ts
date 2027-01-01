@@ -108,12 +108,17 @@ export function refusModificationCollecteEntamee(
   }
   // Ponte ramenée en arrière : une vente déjà notée peut se retrouver après la limite de vente de ces œufs
   // (21 jours), alors que la saisie directe de cette vente serait refusée (fiche du 2026-12-31). Même
-  // contrôle que la vente (`statutLotOeufs`). Les œufs revenus d'une vente (mouvements négatifs) se
-  // déduisent d'abord : une vente rendue ne bloque pas. Don, autoconsommation et perte ne sont pas concernés.
+  // contrôle que la vente (`statutLotOeufs`). Les œufs revenus d'un bon rendu (mouvements négatifs) se
+  // déduisent, mais un retour n'est pas relié à sa vente : il compte d'abord pour les ventes restées dans
+  // la limite, et ne lève le refus que pour ce qui les dépasse (le retour entier d'une vente en règle ne
+  // couvrait pas une autre vente hors limite ; contre-relecture du 2027-01-01). Don, autoconsommation et
+  // perte ne sont pas concernés.
   if (apres.date.getTime() < avant.date.getTime()) {
-    const horsLimite = sorties.filter((s) => s.type === 'vente' && s.quantite > 0 && statutLotOeufs(apres.date, s.date) !== 'commercialisable')
-    const revenus = -sorties.reduce((total, s) => total + Math.min(0, s.quantite), 0)
-    if (horsLimite.reduce((total, s) => total + s.quantite, 0) > revenus) {
+    const ventes = sorties.filter((s) => s.type === 'vente' && s.quantite > 0)
+    const horsLimite = ventes.filter((s) => statutLotOeufs(apres.date, s.date) !== 'commercialisable')
+    const vendus = (liste: typeof ventes) => liste.reduce((total, s) => total + s.quantite, 0)
+    const revenus = Math.max(0, -sorties.reduce((total, s) => total + Math.min(0, s.quantite), 0) - (vendus(ventes) - vendus(horsLimite)))
+    if (vendus(horsLimite) > revenus) {
       const vente = horsLimite.reduce((max, s) => (s.date > max.date ? s : max), horsLimite[0])
       const jour = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('/')
       return `Des œufs de cette collecte ont été vendus le ${jour(vente.date)} : pondus le ${jour(apres.date)}, ils ne se vendraient que jusqu'au ${jour(datesLotOeufs(apres.date).limiteVente)}. Corrigez d'abord cette vente (Élevage > Ventes), ou gardez une date de ponte qui la permet.`

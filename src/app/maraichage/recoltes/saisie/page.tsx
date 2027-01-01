@@ -304,6 +304,9 @@ export default function SaisieRecoltePage() {
     const peremptionSoumise = String(champsSoumis.get("datePeremption") || "").trim() || datePeremption
     if (dateSoumise !== date) setDate(dateSoumise)
     if (peremptionSoumise !== datePeremption) setDatePeremption(peremptionSoumise)
+    // La date lue dans le champ (remplie par le navigateur sans prévenir React) est celle qui part :
+    // c'est elle que la remise à zéro d'après envoi compare, sinon elle passait à la cagette suivante.
+    envoyee.datePeremption = peremptionSoumise
     // Un champ vidé partait en `new Date("")`, que le serveur lisait 01/01/1970.
     if (!dateSoumise) {
       setSubmitError("Indiquez la date de la récolte.")

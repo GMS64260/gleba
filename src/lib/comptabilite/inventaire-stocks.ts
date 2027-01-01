@@ -63,7 +63,11 @@ export const ligneInventaireSchema = z.object({
   traitement: z.enum(Object.keys(TRAITEMENTS) as [Traitement, ...Traitement[]]),
   note: z.string().trim().max(500),
 })
-export type LigneInventaire = z.infer<typeof ligneInventaireSchema>
+/**
+ * `valeurCentimes` : valeur arrêtée à la validation. Elle ne vient jamais d'une saisie (le schéma l'ignore) :
+ * le serveur la pose en validant, et la rend avec les lignes d'un inventaire validé ou remplacé.
+ */
+export type LigneInventaire = z.infer<typeof ligneInventaireSchema> & { valeurCentimes?: number }
 export const saisieInventaireSchema = z.object({
   lignes: z.array(ligneInventaireSchema).max(3000).refine((l) => new Set(l.map((x) => x.cle)).size === l.length, 'Une ligne figure deux fois.'),
   notes: z.string().trim().max(2000).nullable().default(null),
@@ -71,10 +75,18 @@ export const saisieInventaireSchema = z.object({
 })
 export type SaisieInventaire = z.infer<typeof saisieInventaireSchema>
 
-export const valeurLigne = (l: Pick<LigneInventaire, 'compte' | 'cout' | 'traitement'>): number =>
-  // `arrondiCentimes` : 0,875 × 2,44 × 100 donne 213,4999… en virgule flottante, et 2,135 € valait 2,13 € au lieu
-  // de 2,14 € dans le stock, le bilan et le FEC (fiche du 2026-12-31).
-  l.traitement === 'stock' && l.compte !== null && l.cout !== null ? arrondiCentimes(l.compte * l.cout) : 0
+export const valeurLigne = (l: Pick<LigneInventaire, 'compte' | 'cout' | 'traitement' | 'valeurCentimes'>): number =>
+  // Validée, une ligne vaut ce qui a été arrêté ce jour-là. Sinon `arrondiCentimes` : 0,875 × 2,44 × 100 donne
+  // 213,4999… en virgule flottante, et 2,135 € valait 2,13 € au lieu de 2,14 € dans le stock, le bilan et le
+  // FEC (fiche du 2026-12-31).
+  typeof l.valeurCentimes === 'number' ? l.valeurCentimes
+    : l.traitement === 'stock' && l.compte !== null && l.cout !== null ? arrondiCentimes(l.compte * l.cout) : 0
+/**
+ * Valeur d'une ligne validée avant que sa valeur soit gardée : l'arrondi de l'époque, sur le produit flottant.
+ * Un inventaire déjà rendu, exercice clos compris, ne bouge pas d'un centime quand l'arrondi est corrigé.
+ */
+export const valeurAncienArrondi = (l: Pick<LigneInventaire, 'compte' | 'cout' | 'traitement'>): number =>
+  l.traitement === 'stock' && l.compte !== null && l.cout !== null ? Math.round(l.compte * l.cout * 100) : 0
 export const valeurInventaire = (lignes: readonly LigneInventaire[]): number => lignes.reduce((s, l) => s + valeurLigne(l), 0)
 
 /** Ce qui empêche une ligne d'être validée, en une phrase courte ; `null` si elle est complète. */
