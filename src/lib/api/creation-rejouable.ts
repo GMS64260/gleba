@@ -40,12 +40,13 @@ const pause = (ms: number) => new Promise((suite) => setTimeout(suite, ms))
  * La réponse à une question du serveur (`confirmer…: true`) ne fait pas non plus une autre saisie : une
  * vente passée après confirmation, réponse perdue, page rechargée, repartait sans ce drapeau. Jugée
  * « différente », elle recevait un refus qui libérait la clé, et l'essai suivant la créait une seconde
- * fois (contre-relecture du 2027-01-01). Elle est reconnue, et l'écran demande si c'est la même.
+ * fois (contre-relecture du 2027-01-01). Elle est reconnue, et l'écran demande si c'est la même. Il en va de
+ * même de `confirmRotation` (culture) et de `darVu`, l'empreinte du délai avant récolte que l'accord cite.
  */
 export function empreinteSaisie(corps: string): string {
   const stable = corps
-    .replace(/,"confirmer[A-Za-z]+":true(?=[,}])/g, '')
-    .replace(/"confirmer[A-Za-z]+":true,?/g, '')
+    .replace(/,"(?:confirm(?:er)?[A-Z][A-Za-z]*":(?:true|false)|darVu":"[^"]*")(?=[,}])/g, '')
+    .replace(/"(?:confirm(?:er)?[A-Z][A-Za-z]*":(?:true|false)|darVu":"[^"]*"),?/g, '')
     .replace(/"(cleIdempotence|cleCreationStock)":"[^"]*",?/g, '')
     .replace(/(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '$1')
   return createHash('sha256').update(stable).digest('hex')

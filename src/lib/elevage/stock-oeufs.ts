@@ -144,7 +144,8 @@ export function lotDeSortieParDefaut<L extends { statut: string }>(lots: readonl
  * Une sortie qui fait consommer des œufs (autoconsommation, don) d'une ponte hors date se confirme ; casse,
  * destruction et ajustement restent libres. « Hors date » se juge au jour de la sortie saisie, pas au jour de
  * la saisie : des œufs mangés le 5 et notés le 1er du mois suivant n'étaient pas hors date (contre-relecture
- * du 2027-01-01). Même règle que le statut du lot (`statutLotOeufs`), lue à la fin du jour saisi.
+ * du 2027-01-01). Même règle que le statut du lot (`statutLotOeufs`), lue au jour saisi comme pour une vente
+ * datée de ce jour : le jour de la date limite lui-même n'est pas « hors date ».
  */
 export function sortieHorsDateAConfirmer(
   lot: { statut: string; datePonte?: string | Date } | null | undefined,
@@ -155,7 +156,7 @@ export function sortieHorsDateAConfirmer(
   if (!lot || (type !== "autoconsommation" && type !== "don")) return false
   const ponte = lot.datePonte != null ? new Date(lot.datePonte) : null
   if (ponte && !Number.isNaN(ponte.getTime()) && jourSortie && aujourdhui && /^\d{4}-\d{2}-\d{2}$/.test(jourSortie) && jourSortie < aujourdhui) {
-    return statutLotOeufs(ponte, new Date(`${jourSortie}T23:59:59.999Z`)) === "perime"
+    return statutLotOeufs(ponte, new Date(`${jourSortie}T00:00:00.000Z`)) === "perime"
   }
   return lot.statut === "perime"
 }

@@ -165,10 +165,13 @@ export async function GET(request: NextRequest) {
     const avoirs = await avoirsParVenteElevage(prisma, session.user.id, facturees)
     const arrondir2 = (n: number) => Math.round(n * 100) / 100
     let avoirsTTC = 0
+    // Ventes créditées en entier : elles restent dans la liste, pas dans le panier moyen.
+    let nbVentesCreditees = 0
     for (const v of facturees) {
       const part = avoirs.get(v.id) ?? 0
       if (!part) continue
       avoirsTTC += part
+      if ((v.prixTotal ?? 0) > 0 && part >= (v.prixTotal ?? 0) - 0.005) nbVentesCreditees++
       const ligne = parType.get(v.type)
       if (ligne) ligne.total = arrondir2(ligne.total - part)
     }
@@ -187,6 +190,7 @@ export async function GET(request: NextRequest) {
       stats: {
         totalVentes: arrondir2((stats._sum.prixTotal || 0) - avoirsTTC),
         avoirsTTC,
+        nbVentesCreditees,
         nbVentes: stats._count,
         parType: [...parType.values()].map((s) => {
           const unites = Object.keys(s.quantiteParUnite)

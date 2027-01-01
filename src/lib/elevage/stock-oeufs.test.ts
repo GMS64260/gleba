@@ -89,6 +89,8 @@ describe("sortie de stock d'œufs : lot proposé et confirmation", () => {
     const ponte = { statut: "perime", datePonte: "2026-11-12T00:00:00.000Z" }
     expect(sortieHorsDateAConfirmer(ponte, "autoconsommation", "2026-12-05", "2027-01-01")).toBe(false)
     expect(sortieHorsDateAConfirmer(ponte, "autoconsommation", "2026-12-09", "2027-01-01")).toBe(false)
+    // Le jour même de la date limite (10 décembre) n'est pas hors date.
+    expect(sortieHorsDateAConfirmer(ponte, "autoconsommation", "2026-12-10", "2027-01-01")).toBe(false)
     expect(sortieHorsDateAConfirmer(ponte, "don", "2026-12-11", "2027-01-01")).toBe(true)
     // Datée d'aujourd'hui, la sortie suit le statut affiché.
     expect(sortieHorsDateAConfirmer(ponte, "autoconsommation", "2027-01-01", "2027-01-01")).toBe(true)

@@ -1047,7 +1047,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                   const choisi = stockTrace?.data.find((lot) => lot.id.toString() === sortieForm.productionId)
                   return choisi ? (
                     <p className="text-xs text-muted-foreground">
-                      À consommer jusqu’au {jourAffiche(choisi.dcr)} · <span className={choisi.statut === "perime" || choisi.statut.startsWith("bloque") ? "font-medium text-red-700" : undefined}>{statutStock[choisi.statut].label}</span>
+                      Date de consommation recommandée : {jourAffiche(choisi.dcr)} · <span className={choisi.statut === "perime" || choisi.statut.startsWith("bloque") ? "font-medium text-red-700" : undefined}>{statutStock[choisi.statut].label}</span>
                     </p>
                   ) : null
                 })()}
@@ -1391,7 +1391,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   const [limite, setLimite] = React.useState(PAS_LISTE)
   const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
-  const [stats, setStats] = React.useState<{ totalVentes: number; nbVentes: number; avoirsTTC?: number } | null>(null)
+  const [stats, setStats] = React.useState<{ totalVentes: number; nbVentes: number; avoirsTTC?: number; nbVentesCreditees?: number } | null>(null)
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
   // QA 2026-05-15 — édition par ligne
   const [editingId, setEditingId] = React.useState<number | null>(null)
@@ -1711,7 +1711,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Panier moyen</CardDescription>
-              <CardTitle className="text-2xl">{totalDansDeviseCourante(ventes, devise) ? formatMontant(stats.nbVentes > 0 ? stats.totalVentes / stats.nbVentes : 0) : "—"}</CardTitle>
+              <CardTitle className="text-2xl">{totalDansDeviseCourante(ventes, devise) ? formatMontant(stats.nbVentes - (stats.nbVentesCreditees ?? 0) > 0 ? stats.totalVentes / (stats.nbVentes - (stats.nbVentesCreditees ?? 0)) : 0) : "—"}</CardTitle>
             </CardHeader>
           </Card>
         </div>

@@ -9,7 +9,7 @@
 
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import prisma from '@/lib/prisma'
-import { calculerStocksRuche } from '@/lib/elevage/stock-ruche'
+import { calculerStocksRuche, RESTE_NUL } from '@/lib/elevage/stock-ruche'
 import { repereBlocage } from '@/lib/blocage/blocage'
 import { chargerBlocages } from '@/lib/blocage/blocage.server'
 
@@ -110,7 +110,9 @@ export async function computeProductionsRuche(
       // Une récolte datée après aujourd'hui n'est pas encore disponible, comme
       // dans les stocks agrégés et à la sortie (équipe debug, D196).
       const aVenir = production.date.getTime() > finDuJour.getTime()
-      const reste = aVenir ? 0 : Math.max(0, production.quantite - sorti)
+      // Trois sorties de 0,7, 0,2 et 0,1 kg laissent 1,1e-16 kg d'une récolte de 1 kg : ce n'est pas un reste.
+      const brut = Math.max(0, production.quantite - sorti)
+      const reste = aVenir || brut < RESTE_NUL ? 0 : brut
       const blocage = blocages.get(production.id)
       return {
         ...production,

@@ -75,7 +75,7 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useToast } from "@/hooks/use-toast"
-import { envoiIncertain, garderSousPortee } from "@/lib/creation-cliente"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { lireConflitVersion, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
@@ -861,6 +861,8 @@ function AnimauxSubTab({ year }: { year: number }) {
           nExploitationDestination: venteForm.nExploitationDestination.trim() || null,
         }),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si la vente est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(venteRes.status)) throw new TypeError("Réponse de passerelle")
       if (!venteRes.ok) throw new Error(await motifRefus(venteRes, "Impossible d'enregistrer la vente"))
       toast({ title: "Vente enregistrée", description: `${venteDialog.nom || venteDialog.identifiant || ''} marque comme vendu` })
       setVenteDialog(null)

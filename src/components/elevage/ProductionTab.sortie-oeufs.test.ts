@@ -66,15 +66,15 @@ const ouvrir = async () => {
 it('propose la première ponte encore consommable, avec sa date et son état, et garde la portée reçue', async () => {
   await ouvrir()
   // Sous le choix : la date et l'état du lot proposé, celui du 8 décembre, pas la ponte hors date du 12 novembre.
-  const rappel = await screen.findByText(/À consommer jusqu’au 05\/01\/2027/)
+  const rappel = await screen.findByText(/Date de consommation recommandée : 05\/01\/2027/)
   expect(rappel.textContent).toMatch(/À consommer$/)
-  expect(screen.queryByText(/À consommer jusqu’au 10\/12\/2026/)).toBeNull()
+  expect(screen.queryByText(/Date de consommation recommandée : 10\/12\/2026/)).toBeNull()
   expect(m.garder).toHaveBeenCalledWith('/api/elevage/stock-oeufs', 'portee-sortie-fictive')
 })
 
 it('envoie la sortie du lot proposé sans question : il n’est pas hors date', async () => {
   await ouvrir()
-  await screen.findByText(/À consommer jusqu’au 05\/01\/2027/)
+  await screen.findByText(/Date de consommation recommandée : 05\/01\/2027/)
   fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: '2' } })
   fireEvent.submit(screen.getByLabelText(/Quantité/).closest('form')!)
   await waitFor(() => expect(sorties()).toHaveLength(1))

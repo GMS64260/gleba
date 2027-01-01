@@ -46,6 +46,9 @@ export function convertirQuantiteProduitRuche(
   return quantite * facteurVersGrammes(uniteSource) / facteurVersGrammes(uniteCible)
 }
 
+/** En deçà, la différence entre une récolte et ses sorties n'est qu'un résidu de calcul, pas un reste. */
+export const RESTE_NUL = 1e-6
+
 type ProductionAvecSorties = {
   produit: string
   unite: string
@@ -87,7 +90,8 @@ export function calculerStocksRuche(productions: ProductionAvecSorties[]) {
     // 2026-12-31 : 1,75 kg de miel annoncés disponibles, alors que la sortie en refusait chaque gramme).
     if (production.bloquee) {
       const sortiDuLot = production.mouvementsStock.reduce((somme, mouvement) => somme + mouvement.quantite, 0)
-      courant.bloque = (courant.bloque ?? 0) + convertirQuantiteProduitRuche(Math.max(0, production.quantite - sortiDuLot), uniteSource, uniteCible)
+      const resteDuLot = Math.max(0, production.quantite - sortiDuLot)
+      if (resteDuLot >= RESTE_NUL) courant.bloque = (courant.bloque ?? 0) + convertirQuantiteProduitRuche(resteDuLot, uniteSource, uniteCible)
     }
     courant.disponible = Math.max(0, courant.quantiteProduite - courant.sorti - (courant.bloque ?? 0))
     stocks.set(produit, courant)

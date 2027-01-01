@@ -4,11 +4,12 @@
  * restante était bloquée, et que la sortie en refusait chaque gramme.
  */
 import { createElement } from 'react'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const m = vi.hoisted(() => ({
   toast: vi.fn(),
+  garder: vi.fn(),
   router: { replace: vi.fn(), push: vi.fn() },
   recherche: new URLSearchParams(),
   session: { data: { user: { id: 'apiculteur-fictif' } }, status: 'authenticated' },
@@ -16,6 +17,7 @@ const m = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useRouter: () => m.router, useSearchParams: () => m.recherche, usePathname: () => '/elevage' }))
 vi.mock('next-auth/react', () => ({ useSession: () => m.session }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: m.toast }) }))
+vi.mock('@/lib/creation-cliente', async (original) => ({ ...(await original<object>()), garderSousPortee: m.garder }))
 
 import { ProduitsRucheSubTab } from './ProduitsRucheSubTab'
 import { recoltesADetruire } from '@/lib/elevage/produits-ruche'
@@ -32,15 +34,28 @@ const lecture = (bloque: boolean) => ({
   aVenir: [],
   stocks: [{ produit: 'miel', unite: 'kg', quantiteProduite: 3.25, sorti: 1.5, disponible: bloque ? 0 : 1.75, ...(bloque ? { bloque: 1.75 } : {}) }],
   mouvements: [], lots: [], ruches: [],
+  porteeSortie: 'portee-ruche-fictive',
   meta: { annee: 2026, total: 2, affichees: 2 },
 })
 
 // Le composant a un paramètre par défaut, que `createElement` ne sait pas typer : il est rendu par un relais.
 const Ecran = () => ProduitsRucheSubTab({ year: 2026 })
 let bloque = true
+/** La réponse de la sortie se perd en route. */
+let perdue = false
+const fetchMock = vi.fn<typeof fetch>()
+const lectures = () => fetchMock.mock.calls.filter(([, init]) => !init?.method).length
 beforeEach(() => {
   bloque = true
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json(lecture(bloque))))
+  perdue = false
+  fetchMock.mockImplementation(async (_url, init) => {
+    if (init?.method === 'POST') {
+      if (perdue) throw new TypeError('Failed to fetch')
+      return Response.json({ success: true, operationId: 'operation-fictive-0001' }, { status: 201 })
+    }
+    return Response.json(lecture(bloque))
+  })
+  vi.stubGlobal('fetch', fetchMock)
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
@@ -69,4 +84,20 @@ it('pour une destruction, la récolte bloquée se désigne avec son reste ; une 
   expect(choix.map((c) => [c.recolte.id, c.reste, c.bloquee])).toEqual([[2, 1.75, true]])
   expect(recoltesADetruire(lecture(false).data, 'miel').map((c) => [c.recolte.id, c.reste, c.bloquee])).toEqual([[2, 1.75, false]])
   expect(recoltesADetruire(lecture(true).data, 'cire')).toEqual([])
+})
+
+// Fiche du 2026-12-31 : la même destruction, réponse perdue puis ressaisie après rechargement, comptait deux fois.
+it('garde la portée reçue avec la lecture, et dit « Réponse non reçue » en relisant les sorties quand la réponse se perd', async () => {
+  perdue = true
+  render(createElement(Ecran))
+  await screen.findByText(/Stock disponible · Miel/)
+  expect(m.garder).toHaveBeenCalledWith('/api/elevage/stock-ruche', 'portee-ruche-fictive')
+  fireEvent.click(screen.getByRole('button', { name: /Nouvelle sortie/ }))
+  const quantite = await screen.findByLabelText(/Quantité/)
+  fireEvent.change(quantite, { target: { value: '0.125' } })
+  const avant = lectures()
+  fireEvent.submit(quantite.closest('form')!)
+  await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Réponse non reçue' })))
+  expect(m.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Stock de la ruche' }))
+  await waitFor(() => expect(lectures()).toBeGreaterThan(avant))
 })

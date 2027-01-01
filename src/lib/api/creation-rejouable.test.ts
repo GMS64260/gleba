@@ -87,6 +87,15 @@ describe('une création dont la réponse se perd (fiche du 2026-12-27)', () => {
     // Une autre quantité reste une autre saisie, et un texte qui cite le drapeau n'est pas retouché.
     expect(empreinteSaisie('{"date":"2026-12-23","type":"oeufs","quantite":7,"confirmerStockPromis":true}')).not.toBe(empreinteSaisie(vente))
     expect(empreinteSaisie('{"notes":"\\"confirmerStockPromis\\":true"}')).not.toBe(empreinteSaisie('{"notes":""}'))
+    // Rotation d'une culture (vrai ou faux) et délai avant récolte montré (`darVu`) : mêmes saisies.
+    const semis = '{"especeId":"radis","plancheId":"p1","nbRangs":2}'
+    expect(empreinteSaisie('{"especeId":"radis","plancheId":"p1","nbRangs":2,"confirmRotation":true}')).toBe(empreinteSaisie(semis))
+    expect(empreinteSaisie('{"especeId":"radis","plancheId":"p1","nbRangs":2,"confirmRotation":false}')).toBe(empreinteSaisie(semis))
+    const sortie = '{"especeId":"carotte","quantite":1.625,"destinationId":"Don"}'
+    expect(empreinteSaisie('{"especeId":"carotte","quantite":1.625,"destinationId":"Don","confirmerDar":true,"darVu":"empreinte-fictive"}')).toBe(empreinteSaisie(sortie))
+    expect(empreinteSaisie('{"darVu":"empreinte-fictive","especeId":"carotte","quantite":1.625,"confirmerDar":true,"destinationId":"Don"}')).toBe(empreinteSaisie(sortie))
+    // Un champ dont le nom commence autrement reste compté.
+    expect(empreinteSaisie('{"especeId":"radis","plancheId":"p1","nbRangs":2,"confirmationEmail":true}')).not.toBe(empreinteSaisie(semis))
   })
 
   it('un fichier renvoyé est reconnu malgré son nouveau séparateur', async () => {

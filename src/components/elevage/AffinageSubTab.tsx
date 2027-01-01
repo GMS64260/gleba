@@ -21,7 +21,7 @@ import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
-import { envoiIncertain, garderSousPortee } from "@/lib/creation-cliente"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { demainLocalISO, formatMontantDevise, formatNombre, symboleDevise, todayLocalISO } from "@/lib/format-utils"
 import { useDevise } from "@/hooks/use-devise"
@@ -189,6 +189,8 @@ export function AffinageSubTab() {
       }), { libelleConfirmerStockPromis: "Vendre quand même" })
       if (!envoi) return
       const { res, json: j } = envoi
+      // Une passerelle qui répond à la place du serveur ne dit pas si la vente est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
       if (!res.ok) { toast({ variant: "destructive", title: "Erreur", description: j.error }); return }
       toast({ title: "Vente enregistrée", description: `${formatNombre(quantite, 3)} ${enKg ? "kg" : "pièce(s)"} · ${montant(arrondiEuros(quantite * prixUnitaire))}` })
       setSortie(null); resetForm(); reload()
@@ -204,6 +206,7 @@ export function AffinageSubTab() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lotFromageId: sortie.id, date: form.date, type: form.type, nbPieces, poidsKg, notes: form.notes || null }),
     })
+    if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
     const j = await res.json()
     if (!res.ok) { toast({ variant: "destructive", title: "Erreur", description: j.error }); return }
     toast({ title: "Sortie enregistrée" })

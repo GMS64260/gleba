@@ -435,7 +435,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                 {formatQuantite(stock.quantiteProduite)} récolté · {formatQuantite(stock.sorti)} sorti
                 {(stock.bloque ?? 0) > 0 && (
                   <p className="mt-1 font-medium text-red-700">
-                    Bloqué : {formatQuantite(stock.bloque!)} {stock.unite}, en rayon mais hors du disponible. Ne sort que pour une destruction qui désigne la récolte.
+                    Bloqué : {formatQuantite(stock.bloque!)} {stock.unite}, en rayon mais hors du disponible. Depuis son blocage, ne sort que pour une destruction qui désigne la récolte.
                   </p>
                 )}
               </CardContent>
