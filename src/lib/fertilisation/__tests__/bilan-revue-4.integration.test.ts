@@ -6,6 +6,9 @@
  * refaites chaque année, fiches laissées ouvertes, comptent comme autant de
  * plantations, jusqu'à ce qu'on termine les anciennes fiches.
  *
+ * S'y ajoutent les défauts trouvés en relisant cette correction : l'ancienne
+ * fiche terminée en début d'année, et le plant abandonné en pépinière.
+ *
  * Base jetable uniquement : DATABASE_URL = TEST_DATABASE_URL (base
  * `gleba_tests`), sinon la suite est ignorée.
  */
@@ -97,6 +100,40 @@ describe.skipIf(!active)('bilan de fumure : défauts de la quatrième relecture,
     expect([b25.apports, b26.apports]).toEqual([0, 1])
   })
 
+  it('50 m de fraisiers, une fiche par an, l’ancienne terminée le 20 février 2026 : 0,74 kg en 2026, pas deux fumures', async () => {
+    const p = await planche('B6')
+    await culture(e.Fraisier, p, 2025, '2025-03-15', '2025-06-15', { longueur: 50, terminee: 'x', termineeLe: jour('2026-02-20') })
+    await culture(e.Fraisier, p, 2026, '2026-03-15', '2026-06-15', { longueur: 50 })
+    // 0,65 kg pour 50 m², et 51 jours de l'ancienne fiche.
+    expect(await k2o(p, [2025, 2026])).toEqual([0.65, 0.74])
+  })
+  it('la même année, 50 m d’un côté et le reste de la planche de l’autre : 1,3 kg, quel que soit l’ordre de saisie', async () => {
+    const [p, q] = [await planche('B7a'), await planche('B7b')]
+    for (const [ou, longueurs] of [[p, [50, null]], [q, [null, 50]]] as const) for (const longueur of longueurs) await culture(e.Fraisier, ou, 2026, '2026-03-15', '2026-06-15', { longueur })
+    expect([await k2o(p, [2026]), await k2o(q, [2026])]).toEqual([[1.3], [1.3]])
+  })
+  it('un plant semé en pépinière et abandonné avant son repiquage n’a rien demandé à la planche ; un semis en place, si', async () => {
+    const [p, q] = [await planche('B8a'), await planche('B8b')]
+    // Semis fait en avance sur la date prévue, clos avant elle : seule l'étape dit que la culture a existé.
+    const abandon = { dateSemis: jour('2026-03-20'), semisFait: true, plantationFaite: false, terminee: 'x', termineeLe: jour('2026-03-10') }
+    await culture(e.Tomate, p, 2026, '2026-05-10', '2026-09-30', abandon)
+    await culture(e.Tomate, q, 2026, null, '2026-09-30', abandon)
+    const comptees = async (ou: string) => (await chargerBilansDePlanche(prisma, ferme, ou, [2026]))[0].cultures.length
+    expect([await comptees(p), await comptees(q)]).toEqual([0, 1])
+  })
+
+  it('anciennes fiches « Vivace (continue) », la dernière terminée à l’arrachage : plus rien les années d’après', async () => {
+    const [p, q] = [await planche('B9a'), await planche('B9b')]
+    for (const a of [2023, 2024]) await culture(e.Fraisier, p, a, `${a}-03-15`, `${a}-06-15`, { longueur: 100, terminee: 'v', termineeLe: jour(`${a}-11-15`) })
+    await culture(e.Fraisier, p, 2025, '2025-03-15', '2025-06-15', { longueur: 100, terminee: 'x', termineeLe: jour('2025-07-15') })
+    // 196 jours de 2025, puis la planche est nue.
+    expect(await k2o(p, [2024, 2025, 2026])).toEqual([1.3, 0.7, 0])
+    // Sur une partie de la planche, la fiche suivante prend la main : une plante, pas deux.
+    await culture(e.Fraisier, q, 2024, '2024-03-15', '2024-06-15', { longueur: 50, terminee: 'v', termineeLe: jour('2024-11-15') })
+    await culture(e.Fraisier, q, 2025, '2025-03-15', '2025-06-15', { longueur: 50 })
+    expect(await k2o(q, [2024, 2025, 2026])).toEqual([0.65, 0.65, 0.65])
+  })
+
   // ---- Champ « Terminée le »
   it('date seule : sur une fiche ouverte, sans effet ; avec « terminee » à null, la fiche se rouvre sans date', async () => {
     const c = await culture(e.Fraisier, null, 2024, '2024-03-01', '2024-06-01')
@@ -138,11 +175,29 @@ describe.skipIf(!active)('bilan de fumure : défauts de la quatrième relecture,
     const c = await culture(e.Fraisier, null, 2024, '2024-03-01', '2024-06-01', { terminee: 'x', termineeLe: jour('2027-06-01') })
     expect((await envoyer('PUT', c.id, { notes: 'Paillé.', termineeLe: '2027-06-01T00:00:00.000Z', versionLue: await version(c.id) })).status).toBe(200)
   })
-  it('clôture datée d’avant la plantation (année mal tapée) : refusée, ou au moins signalée', async () => {
+  it('clôture datée d’avant la plantation (année mal tapée) : refusée, le besoin de l’année ne disparaît pas', async () => {
     const p = await planche('T7')
     const c = await culture(e.Fraisier, p, 2025, '2025-03-15', '2025-06-15', { plantationFaite: false })
     const r = await envoyer('PUT', c.id, { terminee: 'x', termineeLe: '2024-11-15', versionLue: await version(c.id) })
-    expect({ status: r.status, avertie: !!r.corps.warnings, besoin2025: await k2o(p, [2025]) }).not.toEqual({ status: 200, avertie: false, besoin2025: [0] })
+    expect([r.status, r.corps.error, await k2o(p, [2025])]).toEqual([400, expect.stringContaining('ne peut pas précéder le semis ou la plantation'), [1.3]])
+  })
+  it('un plant abandonné en pépinière se termine avant la plantation prévue, jamais avant son semis', async () => {
+    const p = await planche('T9')
+    const c = await culture(e.Tomate, p, 2026, '2026-05-10', '2026-09-30', { dateSemis: jour('2026-02-01'), semisFait: true, plantationFaite: false })
+    const refus = await envoyer('PUT', c.id, { terminee: 'x', termineeLe: '2026-01-15', versionLue: await version(c.id) })
+    // Le refus dit quoi faire d'une culture qui n'a jamais existé.
+    expect([refus.status, refus.corps.error]).toEqual([400, expect.stringContaining('« Non significative »')])
+    expect((await envoyer('PUT', c.id, { terminee: 'x', termineeLe: '2026-03-10', versionLue: await version(c.id) })).status).toBe(200)
+    expect(await date(c.id)).toEqual(jour('2026-03-10'))
+    expect((await chargerBilansDePlanche(prisma, ferme, p, [2026]))[0].cultures).toEqual([])
+  })
+  it('le jour même s’enregistre, même juste après minuit à Paris ; le lendemain est refusé', async () => {
+    const c = await culture(e.Fraisier, null, 2026, '2026-03-01', '2026-06-01')
+    // 0 h 30 le 31 décembre à Paris : 23 h 30 la veille en temps universel, avant le minuit UTC du jour saisi.
+    vi.setSystemTime(new Date('2026-12-30T23:30:00.000Z'))
+    expect((await envoyer('PUT', c.id, { terminee: 'x', termineeLe: '2027-01-01', versionLue: await version(c.id) })).status).toBe(400)
+    expect((await envoyer('PUT', c.id, { terminee: 'x', termineeLe: '2026-12-31', versionLue: await version(c.id) })).status).toBe(200)
+    expect(await date(c.id)).toEqual(jour('2026-12-31'))
   })
   it('clore sans jour par le formulaire (champ vide) : la base date de maintenant', async () => {
     const c = await culture(e.Fraisier, null, 2024, '2024-03-01', '2024-06-01')

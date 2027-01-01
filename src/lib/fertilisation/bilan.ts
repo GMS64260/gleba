@@ -94,11 +94,14 @@ export function campagneDeLApport(
     const nommee = culturesDeLaPlanche.find((c) => c.id === apport.cultureId)
     if (nommee) {
       const sienne = campagneDeLaFiche(nommee) ?? civile
-      if (horsBilan(nommee) || !persiste(nommee)) return sienne
+      if (!persiste(nommee)) return sienne
+      // Vivace écartée du bilan (« non significative ») : ses apports gardent chacun leur année.
+      if (horsBilan(nommee)) return Math.max(sienne, civile)
       // Une plante qui reste reçoit sa fumure de l'année. Notée sur une ancienne fiche que la suivante a remplacée,
-      // elle suit la plante : l'année de l'apport, tant qu'une fiche de l'espèce y compte.
-      const laPlanteCompte = culturesDeLaPlanche.some((c) => c.especeId === nommee.especeId && compteEn(sejours.get(c.id), civile))
-      return laPlanteCompte ? Math.max(sienne, civile) : Math.max(sienne, Math.min(civile, sejours.get(nommee.id)?.derniere ?? civile))
+      // elle suit la plante : l'année de l'apport, ou la dernière où une fiche de l'espèce compte encore.
+      const laPlanteCompte = (annee: number) => culturesDeLaPlanche.some((c) => c.especeId === nommee.especeId && compteEn(sejours.get(c.id), annee))
+      for (let annee = civile; annee > sienne; annee--) if (laPlanteCompte(annee)) return annee
+      return sienne
     }
   }
 

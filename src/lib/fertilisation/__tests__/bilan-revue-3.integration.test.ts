@@ -121,7 +121,7 @@ describe.skipIf(!active)('bilan de fumure : défauts de la troisième contre-rev
     // Refermée par l'action rapide, sans jour donné : la base date de l'instant.
     expect(Math.abs(refermee!.getTime() - Date.now())).toBeLessThan(120_000)
   })
-  it('le jour de clôture se corrige dans la fiche ; renvoyé tel quel il ne fige rien, dans le futur il est refusé', async () => {
+  it('le jour de clôture se corrige dans la fiche ; renvoyé tel quel il ne change rien, donné avec une nouvelle marque il est retenu, dans le futur il est refusé', async () => {
     const c = await culture(e.Fraisier, null, 2024, '2024-03-01', '2024-06-01', { terminee: 'v', termineeLe: new Date('2024-11-15T08:30:00.000Z') })
     const envoyer = async (corps: object) => {
       const version = (await prisma.culture.findUniqueOrThrow({ where: { id: c.id } })).version
@@ -130,9 +130,15 @@ describe.skipIf(!active)('bilan de fumure : défauts de la troisième contre-rev
     // Le formulaire renvoie le jour qu'il a lu avec le reste : une note corrigée ne touche pas à l'instant en base.
     expect((await envoyer({ notes: 'Paillé.', termineeLe: '2024-11-15' })).status).toBe(200)
     expect(await date(c.id)).toEqual(new Date('2024-11-15T08:30:00.000Z'))
-    // La « vivace continue » qu'on arrache : le jour relu n'est pas celui de l'arrachage, la base date de l'instant.
-    expect((await envoyer({ terminee: 'x', termineeLe: '2024-11-15' })).status).toBe(200)
+    // La « vivace continue » qu'on arrache sans donner de jour (le formulaire vide le champ) : la base date de l'instant.
+    expect((await envoyer({ terminee: 'x', termineeLe: null })).status).toBe(200)
     expect(Math.abs((await date(c.id))!.getTime() - Date.now())).toBeLessThan(120_000)
+    // Le même jour qu'en base, donné avec une nouvelle marque : c'est un choix, il est gardé.
+    expect((await envoyer({ terminee: 'x', termineeLe: '2024-11-15' })).status).toBe(200)
+    for (const terminee of ['v', 'x']) {
+      expect((await envoyer({ terminee, termineeLe: '2024-11-15' })).status).toBe(200)
+      expect((await date(c.id))!.toISOString().slice(0, 10)).toBe('2024-11-15')
+    }
     // Corrigé à la main : un autre jour, retenu tel quel.
     expect((await envoyer({ terminee: 'x', termineeLe: '2025-10-20' })).status).toBe(200)
     expect(await date(c.id)).toEqual(jour('2025-10-20'))

@@ -141,7 +141,7 @@ describe("bilan affiché", () => {
     expect(html).toContain("Dans son dernier mois seulement, un apport prépare déjà la culture suivante")
     expect(html).toContain("au prorata du temps resté sur la planche")
     expect(html).toContain("sauf si leurs longueurs tiennent côte à côte")
-    expect(html).toContain("terminez les anciennes fiches d’une même plante")
+    expect(html).toContain("marquez l’ancienne « Vivace (continue) » : la suivante prend sa place")
     expect(html).toContain("Sans date de récolte, une culture est supposée rester six mois")
   })
 })

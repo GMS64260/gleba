@@ -53,7 +53,7 @@ export const cultureSchema = z.object({
 export const createCultureSchema = cultureSchema
 export const MESSAGE_CLOTURE_FUTURE = 'La date de clôture ne peut pas être dans le futur.'
 export const MESSAGE_CLOTURE_ILLISIBLE = 'Date de clôture illisible : choisissez un jour du calendrier.'
-export const MESSAGE_CLOTURE_AVANT_DEBUT = 'La date de clôture ne peut pas précéder le semis ou la plantation.'
+export const MESSAGE_CLOTURE_AVANT_DEBUT = 'La date de clôture ne peut pas précéder le semis ou la plantation. Pour une culture jamais mise en place, choisissez « Non significative ».'
 /**
  * Modification : s'y ajoute le jour de clôture (`Culture.termineeLe`). La base
  * le pose seule à la clôture ; on ne l'envoie que pour le corriger (une fiche

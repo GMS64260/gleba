@@ -43,12 +43,17 @@ export function PrudenceBilan({ className = "" }: { className?: string }) {
           </li>
           <li>
             Une vivace compte chaque année, jusqu’à sa clôture ; l’année où elle est arrachée, au prorata du temps
-            resté sur la planche. Avec une fiche par campagne, la plus récente tient la place de la précédente, sauf
-            si leurs longueurs tiennent côte à côte sur la planche : terminez les anciennes fiches d’une même plante.
+            resté sur la planche. Avec une fiche par campagne, celle de l’année compte l’année entière si celle de
+            l’année suivante existe.
           </li>
           <li>
-            Une culture close compte si elle a été semée, plantée ou récoltée, ou si sa date de mise en place était
-            passée. Pour écarter une culture qui n’a jamais existé, marquez-la « Non significative ».
+            La fiche la plus récente d’une vivace tient la place de la précédente, sauf si leurs longueurs tiennent
+            côte à côte sur la planche : elles comptent alors toutes les deux. Si c’est la même plante, marquez
+            l’ancienne « Vivace (continue) » : la suivante prend sa place.
+          </li>
+          <li>
+            Une culture close compte si elle a été semée en place, plantée ou récoltée, ou si sa date de mise en place
+            était passée. Pour écarter une culture qui n’a jamais existé, marquez-la « Non significative ».
           </li>
           <li>
             L’azote est compté en azote disponible l’année de l’apport ; le phosphore et la potasse se jugent sur

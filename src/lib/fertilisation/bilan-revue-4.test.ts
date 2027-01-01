@@ -15,7 +15,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { BesoinsDesCultures } from "@/components/fertilisation/BilanFumure"
 import { bilanDePlanche, campagneDeLApport, culturesDeLaCampagne, type CultureDuBilan } from "./bilan"
-import { compteEn, sejoursDeLaPlanche, surfaceEnCampagne, type PlancheMesuree } from "./sejours"
+import { sejoursDeLaPlanche, surfaceEnCampagne, type PlancheMesuree } from "./sejours"
+import { tireur } from "./__tests__/tirage"
 
 const jour = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 const culture = (extra: Partial<CultureDuBilan> = {}): CultureDuBilan => ({
@@ -52,9 +53,9 @@ describe("relais par la place", () => {
     const recopiee = { datePlantation: jour("2025-03-01"), longueur: 50 }
     expect(lire([fraisier(2025, recopiee), fraisier(2026, recopiee)], 2026).m2).toBe(50)
   })
-  it("50 m de fraisiers (fiches 2025 et 2026) à côté de 50 m de rhubarbe : jamais plus de 100 m² sur 100", () => {
+  it("50 m de fraisiers (fiches 2025 et 2026) à côté de 50 m de rhubarbe : 100 m² en tout, pas 150", () => {
     const rhubarbe = fraisier(2024, { id: 9, especeId: "rhubarbe", especeNom: "Rhubarbe", longueur: 50 })
-    expect(lire([rhubarbe, fraisier(2025, { longueur: 50 }), fraisier(2026, { longueur: 50 })], 2026).m2).toBeLessThanOrEqual(100)
+    expect(lire([rhubarbe, fraisier(2025, { longueur: 50 }), fraisier(2026, { longueur: 50 })], 2026).m2).toBe(100)
   })
   it("moitié de 2023 en place, moitié de 2024 arrachée et close en octobre 2024, replantée en 2025 : 100 m² en 2025 et 2026", () => {
     const f = [fraisier(2023, { longueur: 50 }), fraisier(2024, { longueur: 50, terminee: "x", closeLe: jour("2024-10-15") }), fraisier(2025, { longueur: 50 })]
@@ -62,7 +63,7 @@ describe("relais par la place", () => {
   })
   it("deux fiches de 50 m la même année (deux variétés), une seule refaite en 2025 : 100 m² en 2025, pas 150", () => {
     const f = [fraisier(2024, { longueur: 50 }), fraisier(2024, { id: 2, longueur: 50 }), fraisier(2025, { longueur: 50 })]
-    expect(lire(f, 2025).m2).toBeLessThanOrEqual(100)
+    expect(lire(f, 2025).m2).toBe(100)
   })
   it("fraisier 2024 en place ; fiche 2025 close en novembre sans étape cochée : 1,3 kg en 2025 ET en 2026", () => {
     const f = [fraisier(2024), fraisier(2025, { etapeFaite: false, terminee: "x", closeLe: jour("2025-11-15") })]
@@ -75,8 +76,8 @@ describe("relais par la place", () => {
   it("persil (non marqué vivace) 2024 « vivace (continue) », fiche 2025 en cours, 100 m chacune : 100 m² en 2025, pas 200", () => {
     expect(lire([persil(2024, { longueur: 100, terminee: "v", closeLe: jour("2024-11-15") }), persil(2025, { longueur: 100 })], 2025).m2).toBe(100)
   })
-  it("la même sans longueur propre : 100 m² au plus", () => {
-    expect(lire([persil(2024, { terminee: "v", closeLe: jour("2024-11-15") }), persil(2025)], 2025).m2).toBeLessThanOrEqual(100)
+  it("la même sans longueur propre : 100 m²", () => {
+    expect(lire([persil(2024, { terminee: "v", closeLe: jour("2024-11-15") }), persil(2025)], 2025).m2).toBe(100)
   })
   it("arrondis : deux moitiés (6,17 + 6,18 m) d'une planche de 12,35 m × 0,75 m (9,26 m² enregistrés), trois tiers de 16,7 m sur 50 m", () => {
     const petite = { largeur: 0.75, longueur: 12.35, surface: 9.26 }, serre = { largeur: 1, longueur: 50, surface: 50 }
@@ -94,9 +95,11 @@ describe("relais par la place", () => {
 })
 
 describe("clôture et mise en place", () => {
-  it("une fiche par campagne, celle de 2026 arrachée le 15 avril, tomate le 10 mai : pas une année entière de fraisier en plus (a2)", () => {
+  it("une fiche par campagne, celle de 2026 arrachée le 15 avril, tomate le 10 mai : 105 jours de fraisier en plus, 1,97 kg", () => {
     const f = [fraisier(2024), fraisier(2025), fraisier(2026, { terminee: "x", closeLe: jour("2026-04-15") }), culture()]
-    expect(lire(f, 2026).k).toBeLessThan(2.1)
+    // Les fiches de 2024 et 2025 sont restées ouvertes : la plante est partie, mais rien ne le dit d'elles. Terminées, le compte est juste.
+    const closes = f.map((c) => (c.annee! < 2026 ? { ...c, terminee: "x", closeLe: jour(`${c.annee}-12-20`) } : c))
+    expect(lire(closes, 2026).k).toBe(1.97)
   })
   it("annuelle « Terminée » sans aucune date ni étape (historique saisi pour la rotation) : elle compte pour sa campagne, comme ouverte", () => {
     const f = culture({ annee: 2024, etapeFaite: false, datePlantation: null, dateRecolte: null, finRecolte: null })
@@ -121,13 +124,10 @@ describe("campagne d'un apport", () => {
     const f = [fraisier(2024), fraisier(2026)]
     expect([campagneDeLApport(le("2026-03-20"), f), campagneDeLApport(le("2026-03-20", 2024), f)]).toEqual([2026, 2026])
   })
-  it("jour de la clôture, lendemain, entre deux cultures, après tout : 2026, 2026, 2026, et l'année civile", () => {
-    const f = [fraisier(2023, { terminee: "x", closeLe: jour("2026-04-15") }), culture()]
-    expect(["2026-04-15", "2026-04-16", "2026-05-09", "2026-11-20"].map((d) => campagneDeLApport(le(d), f))).toEqual([2026, 2026, 2026, 2026])
-  })
-  it("clôture du 10 janvier : l'apport du 5 janvier ne tombe pas dans une campagne qui ne compte plus rien si une tomate suit", () => {
-    const f = [fraisier(2023, { terminee: "x", closeLe: jour("2026-01-10") }), culture()]
-    expect(campagneDeLApport(le("2026-01-05"), f)).toBe(2026)
+  it("autour d'un arrachage : tant que la plante est là, son année ; après, celle de la culture suivante, même l'an prochain", () => {
+    const f = [fraisier(2023, { terminee: "x", closeLe: jour("2025-10-15") }), culture()]
+    // Arrachés le 15 octobre 2025, tomate le 10 mai 2026 : le compost du 16 octobre est déjà pour la tomate.
+    expect(["2025-10-15", "2025-10-16", "2026-05-09", "2026-11-20"].map((d) => campagneDeLApport(le(d), f))).toEqual([2025, 2026, 2026, 2026])
   })
 })
 
@@ -140,8 +140,7 @@ describe("textes", () => {
 })
 
 describe("tirages au sort : cohérence d'un séjour", () => {
-  let graine = 20270101
-  const hasard = (n: number) => { graine = (graine * 1103515245 + 12345) % 2147483648; return Math.floor((graine / 2147483648) * n) }
+  const hasard = tireur(20270101)
   const tirer = () => Array.from({ length: 1 + hasard(5) }, (_, id) => {
     const a = 2022 + hasard(5), terminee = [null, null, "x", "x", "v", "NS"][hasard(6)]
     return fraisier(a, { id: id + 1, especeId: `e${hasard(2)}`, longueur: [null, 20, 50, 100][hasard(4)], datePlantation: hasard(8) === 0 ? null : jour(`${a}-0${1 + hasard(9)}-15`), terminee, etapeFaite: hasard(3) > 0,
@@ -169,7 +168,16 @@ describe("tirages au sort : cohérence d'un séjour", () => {
     }
     expect([fautes.length, fautes.slice(0, 5)]).toEqual([0, []])
   })
-  it("compteEn et la somme des besoins suivent part : aucune culture de part nulle dans la liste", () => {
-    for (let i = 0; i < 3000; i++) { const f = tirer(), s = sejoursDeLaPlanche(f, PLANCHE); for (const a of [2024, 2026]) for (const c of f) expect(compteEn(s.get(c.id), a)).toBe((s.get(c.id)?.part(a) ?? 0) > 0) }
+  it("le bilan liste exactement les fiches qui comptent, et son total est leur somme au prorata", () => {
+    const fautes: string[] = []
+    for (let i = 0; i < 3000; i++) {
+      const fiches = tirer(), sejours = sejoursDeLaPlanche(fiches, PLANCHE), annee = 2022 + hasard(6)
+      const lues = fiches.map((c) => ({ ...c, surfaceM2: surfaceEnCampagne(c, fiches, sejours, PLANCHE, annee) }))
+      const b = bilanDePlanche("p1", annee, lues, [], sejours)
+      const attendues = lues.filter((c) => (sejours.get(c.id)?.part(annee) ?? 0) > 0)
+      const total = attendues.reduce((somme, c) => somme + (130 * c.surfaceM2! * sejours.get(c.id)!.part(annee)) / 10_000, 0)
+      if (b.cultures.length !== attendues.length || Math.abs(b.elements.k2o.besoin - total) > 1e-9) fautes.push(`${i} en ${annee} : ${b.elements.k2o.besoin} contre ${total}`)
+    }
+    expect([fautes.length, fautes.slice(0, 5)]).toEqual([0, []])
   })
 })

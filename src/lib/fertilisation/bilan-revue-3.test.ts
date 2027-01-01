@@ -16,6 +16,7 @@
 import { describe, expect, it } from "vitest"
 import { campagneDeLApport, culturesDeLaCampagne, type CultureDuBilan } from "./bilan"
 import { compteEn, sejoursDeLaPlanche, surfaceEnCampagne } from "./sejours"
+import { tireur } from "./__tests__/tirage"
 
 const jour = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 const culture = (extra: Partial<CultureDuBilan> = {}): CultureDuBilan => ({
@@ -121,8 +122,7 @@ describe("campagne d'un apport", () => {
 })
 
 describe("tirages au sort", () => {
-  let graine = 987654321
-  const hasard = (n: number) => { graine = (graine * 1103515245 + 12345) % 2147483648; return graine % n }
+  const hasard = tireur(987654321)
   const tirer = () => Array.from({ length: 1 + hasard(6) }, (_, id) => {
     const a = 2022 + hasard(5), debut = hasard(6) === 0 ? null : new Date(Date.UTC(a, hasard(12), 1 + hasard(28)))
     const fin = !debut || hasard(4) === 0 ? null : new Date(debut.getTime() + hasard(320) * 86_400_000)
@@ -162,13 +162,20 @@ describe("tirages au sort", () => {
   })
   it("clore une vivace dont une étape est faite ne change rien aux campagnes d'avant la clôture", () => {
     const fautes: string[] = []
+    let verifiees = 0
     for (let i = 0; i < 20000; i++) {
       const fiches = tirer()
-      const cible = fiches.find((c) => c.terminee === null && c.espece?.vivace && c.etapeFaite)
+      // Terminée avant d'être plantée : une contradiction que la fiche refuse d'enregistrer.
+      const cible = fiches.find((c) => c.terminee === null && c.espece?.vivace && c.etapeFaite && !(c.datePlantation && c.datePlantation > jour("2026-11-30")))
       if (!cible) continue
+      // Une culture dont le cycle dépasse la clôture gagne la place laissée : c'est juste, et hors de cet essai.
+      const sejours = sejoursDeLaPlanche(fiches, PLANCHE), cloture = Math.floor(Date.UTC(2026, 10, 30) / 86_400_000)
+      if (fiches.some((c) => (sejours.get(c.id)?.fin ?? 0) > cloture)) continue
+      verifiees++
       const closes = fiches.map((c) => (c === cible ? { ...c, terminee: "x", closeLe: new Date("2026-11-30T09:00:00Z") } : c))
       for (const annee of [2022, 2023, 2024, 2025]) if (JSON.stringify(lire(fiches, annee)) !== JSON.stringify(lire(closes, annee))) fautes.push(`${i} ${annee} ${lire(fiches, annee)} | ${lire(closes, annee)}`)
     }
+    expect(verifiees).toBeGreaterThan(3000)
     expect(fautes.slice(0, 3)).toEqual([])
   })
 })

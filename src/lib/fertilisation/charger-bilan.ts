@@ -104,7 +104,8 @@ async function lirePlanches(db: Db, userId: string, plancheIds: readonly string[
         dateSemis: c.dateSemis, datePlantation: c.datePlantation, dateRecolte: c.dateRecolte, finRecolte: c.finRecolte,
         terminee: c.terminee,
         espece: { vivace: c.espece.vivace },
-        etapeFaite: c.semisFait || c.plantationFaite || c.recolteFaite || c._count.recoltes > 0,
+        // Un plant semé en pépinière et abandonné avant son repiquage n'a jamais été sur la planche.
+        etapeFaite: c.plantationFaite || c.recolteFaite || c._count.recoltes > 0 || (c.semisFait && c.datePlantation === null),
         closeLe: c.termineeLe,
       }
     })

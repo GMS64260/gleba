@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 import { saisonParDefaut } from "@/lib/cultures/saison-culture"
 import { lectureBilan } from "./affichage"
 import { campagneDeLApport, culturesDeLaCampagne, etatDuSol, type BilanElement, type CultureDuBilan } from "./bilan"
+import { tireur } from "./__tests__/tirage"
 
 const jour = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 const propre = (t: string) => t.replace(/[\u00a0\u202f]/g, " ")
@@ -49,8 +50,7 @@ describe("campagne d'un apport", () => {
     ]).toEqual([2026, 2026, 2027, 2027, 2027, 2026, 2020, 2026])
   })
   it("cohérence : un apport fait sous une culture qui demande quelque chose tombe toujours dans une campagne où une culture compte", () => {
-    let graine = 12345
-    const hasard = (n: number) => { graine = (graine * 1103515245 + 12345) % 2147483648; return graine % n }
+    const hasard = tireur(12345)
     const orphelins: string[] = []
     for (let i = 0; i < 20000; i++) {
       const cultures = Array.from({ length: 1 + hasard(4) }, (_, id) => {
