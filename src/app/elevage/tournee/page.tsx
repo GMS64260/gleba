@@ -19,6 +19,7 @@ import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useSession } from "next-auth/react"
 import { ajouterOperation, lireFile, lireTachesCachees, oublierAutreActeur, sansTachesEnFile, sauverTaches, synchroniserOperations, type BilanSynchronisation, type PorteeTournee, type RefusTournee, type TacheTournee } from "@/lib/elevage/offline-tournee"
+import { vueConsigne } from "@/lib/elevage/consigne-tournee"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { CATEGORIES_TACHE, CIBLE_EXPLOITATION, cibleTache, nomAnimal, nomLot } from "@/lib/elevage/cible"
 
@@ -200,7 +201,8 @@ export default function TourneePage() {
     }
   }
   async function acquitter(task: TacheTournee) {
-    const op = { tacheId: task.id, dateEcheance: task.prochaineEcheance, dateRealisation: new Date().toISOString(), notes: null, clientOperationId: crypto.randomUUID() }
+    // L'acquittement vaut pour la consigne lue : modifiée au bureau avant la synchronisation, elle reste à faire.
+    const op = { tacheId: task.id, dateEcheance: task.prochaineEcheance, dateRealisation: new Date().toISOString(), notes: null, clientOperationId: crypto.randomUUID(), vu: vueConsigne(task) }
     if (!await ajouterOperation(op)) {
       toast({ variant: 'destructive', title: 'Tâche non enregistrée', description: 'Rechargez la tournée en ligne avant de la reprendre hors connexion.' })
       return

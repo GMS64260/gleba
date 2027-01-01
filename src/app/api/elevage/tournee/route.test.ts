@@ -16,6 +16,7 @@ vi.mock('@/lib/prisma', () => ({ default: {
   }),
 } }))
 import { POST } from './route'
+import { vueConsigne } from '@/lib/elevage/consigne-tournee'
 
 const due = new Date('2026-07-20T08:00:00Z')
 const request = () => new NextRequest('http://localhost/api/elevage/tournee', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tacheId: 't1', dateEcheance: due, clientOperationId: '5d8b72e1-45eb-4f3b-a4b9-bb710ea83f3e' }) })
@@ -124,5 +125,34 @@ describe('acquittement tournée', () => {
       new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' }),
     )
     expect((await POST(request())).status).toBe(409)
+  })
+
+  // Fiche du 2026-12-31 : « cuve nord » cochée hors connexion validait « cuve sud », qui l'avait remplacée au
+  // bureau à la même échéance.
+  describe('la case cochée vaut pour la consigne lue', () => {
+    const nord = { titre: 'Cuve nord', description: 'Vérifier le flotteur', categorie: 'controle', animalId: null, lotId: null }
+    const sud = { ...nord, titre: 'Cuve sud', description: 'Vérifier la vanne' }
+    const modifiee = new Date('2026-07-20T07:55:00Z')
+    const avec = (vu: string) => POST(new NextRequest('http://localhost/api/elevage/tournee', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tacheId: 't1', dateEcheance: due, clientOperationId: '11111111-1111-4111-8111-111111111111', vu }) }))
+
+    it('consigne remplacée à échéance inchangée : rien n’est validé, elle reste à faire et le refus la nomme', async () => {
+      mocks.taskFindFirst.mockResolvedValue({ id: 't1', userId: 'u1', actif: true, prochaineEcheance: due, recurrenceJours: null, updatedAt: modifiee, ...sud })
+      const res = await avec(vueConsigne(nord))
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({ code: 'ECHEANCE_DEPLACEE', error: 'Cette consigne a été modifiée depuis que vous l’avez cochée : elle demande maintenant « Cuve sud ». Rien n’est validé, elle reste à faire. Vérifiez la tournée avant de la cocher à nouveau.' })
+      expect(mocks.taskUpdate).not.toHaveBeenCalled()
+      expect(mocks.realisationCreate).not.toHaveBeenCalled()
+    })
+
+    it('consigne inchangée : validée, et l’écriture ne vaut que pour la consigne comparée', async () => {
+      mocks.taskFindFirst.mockResolvedValue({ id: 't1', userId: 'u1', actif: true, prochaineEcheance: due, recurrenceJours: null, updatedAt: modifiee, ...nord })
+      const res = await avec(vueConsigne(nord))
+      expect(res.status).toBe(200)
+      expect(mocks.taskUpdate).toHaveBeenCalledWith({
+        where: { id: 't1', userId: 'u1', actif: true, prochaineEcheance: due, recurrenceJours: null, updatedAt: modifiee },
+        data: { actif: false },
+      })
+      expect(mocks.realisationCreate).toHaveBeenCalledOnce()
+    })
   })
 })

@@ -25,6 +25,8 @@ export type TacheTournee = {
 }
 export type OperationTournee = {
   tacheId: string; dateEcheance: string; dateRealisation: string; notes: string | null; clientOperationId: string
+  /** Ce que la consigne disait au moment de cocher (`vueConsigne`) ; absent d'une file antérieure. */
+  vu?: string
 }
 /** Personne connectée (acteur) et exploitation lue (propriétaire), selon le serveur. */
 export type PorteeTournee = { acteurId: string; proprietaireId: string }
