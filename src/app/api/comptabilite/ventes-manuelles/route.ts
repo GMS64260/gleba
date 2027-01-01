@@ -100,7 +100,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export const POST = creationRejouable(creer)
+// La vente gardée sous sa clé peut avoir été supprimée depuis : ressaisie, elle est alors créée de nouveau.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.venteManuelle.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()

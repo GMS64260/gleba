@@ -250,7 +250,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const resultat = await noterRecolte({ cultureId, especeId, unite }, quantite)
       setHarvestLoading(false)
       if (!resultat.ok) {
-        toast({ variant: "destructive", title: "Récolte non enregistrée", description: resultat.error })
+        toast({ variant: "destructive", title: resultat.titre ?? "Récolte non enregistrée", description: resultat.error, ...(resultat.incertain ? { duration: 30_000 } : {}) })
         return
       }
       // La récolte existe : fenêtre laissée ouverte, elle était saisie deux fois.

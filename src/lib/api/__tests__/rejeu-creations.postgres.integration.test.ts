@@ -13,6 +13,9 @@ vi.mock('@/lib/auth-utils', async () => (await import('@/lib/comptabilite/__test
 import prisma from '@/lib/prisma'
 import { ENTETE_CLE_CREATION, ENTETE_DEJA_CREE, ENTETE_PORTEES_CREATION } from '@/lib/creation-cliente'
 import { BASE_JETABLE, creerFerme } from '@/lib/comptabilite/__tests__/fixtures/ferme-comptable'
+import { GET as lireDepenses } from '@/app/api/comptabilite/depenses/route'
+import { POST as creerDepense } from '@/app/api/comptabilite/depenses-manuelles/route'
+import { POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
 import { GET as lireConsommations } from '@/app/api/consommations/route'
 import { POST as creerCulture } from '@/app/api/cultures/route'
 import { GET as lireEspeces } from '@/app/api/especes/route'
@@ -64,6 +67,28 @@ describe.skipIf(!BASE_JETABLE)('créations rejouées : une seule fois, et la por
     expect(rejouee(await envoyer(intervenir, '/api/interventions', binage, cle))).toEqual([201, false])
     expect(await prisma.intervention.count({ where: { userId } })).toBe(1)
     expect((await (await lire(lireInterventions, '/api/interventions?annee=all')).json()).porteeSaisie).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('achat et vente saisis dans Transactions : même clé, une seule ligne ; supprimée, elle se recrée ; la lecture porte les deux portées', async () => {
+    const userId = await creerFerme('franchise-293b')
+    const commun = { date: '2026-12-10', description: 'Saisie fictive', montant: 23.47, paye: false, tauxTVA: 0, modeReglement: null, numeroPiece: 'PIECE-FICTIVE-1', pjUrl: null }
+    const achat = { ...commun, categorie: 'semences', module: 'potager', journal: 'AC', fournisseurNom: null }
+    const vente = { ...commun, categorie: 'oeufs', module: 'elevage', journal: 'VE', quantite: 1, unite: 'lot', prixUnitaire: 23.47, clientNom: null }
+    for (const [route, chemin, corps, compter, vider] of [
+      [creerDepense, '/api/comptabilite/depenses-manuelles', achat, () => prisma.depenseManuelle.count({ where: { userId } }), () => prisma.depenseManuelle.deleteMany({ where: { userId } })],
+      [creerVente, '/api/comptabilite/ventes-manuelles', vente, () => prisma.venteManuelle.count({ where: { userId } }), () => prisma.venteManuelle.deleteMany({ where: { userId } })],
+    ] as const) {
+      const cle = randomUUID()
+      const premiere = await envoyer(route, chemin, corps, cle)
+      expect(premiere.status, JSON.stringify(await premiere.clone().json())).toBe(201)
+      expect(rejouee(await envoyer(route, chemin, corps, cle)), chemin).toEqual([201, true])
+      expect(await compter(), chemin).toBe(1)
+      await vider()
+      expect(rejouee(await envoyer(route, chemin, corps, cle)), chemin).toEqual([201, false])
+      expect(await compter(), chemin).toBe(1)
+    }
+    const portees = (await lire(lireDepenses, '/api/comptabilite/depenses?year=2026&limit=50')).headers.get(ENTETE_PORTEES_CREATION)
+    expect(portees).toMatch(/^\/api\/comptabilite\/depenses-manuelles=[0-9a-f]{64};\/api\/comptabilite\/ventes-manuelles=[0-9a-f]{64}$/)
   })
 
   it('perte d’un lot livré : Récoltes sert la portée des sorties, la même que Stocks > Consommations', async () => {

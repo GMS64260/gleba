@@ -46,6 +46,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { ENTETE_CLE_CREATION, ENTETE_CREATION_EN_COURS, ENTETE_DEJA_CREE } from "@/lib/creation-cliente"
+import { confirmDialog } from "@/lib/global-dialog"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { ConsommationsTab } from "@/components/stocks/ConsommationsTab"
@@ -131,7 +132,8 @@ interface Comptage {
  * comptage déjà reçu. `dateAvant` : date du comptage en base quand celui-ci est parti.
  */
 /** `enCours` : le serveur a dit le premier envoi encore en cours ; relue ou non, son issue n'est pas connue. */
-type Attente = Comptage & { valeur: number | null; etat: "envoi" | "echec"; numero: number; relue?: boolean; cleEnvoi?: string; dateAvant?: string | null; enCours?: boolean }
+/** `auDepart` : valeur en base quand la saisie est partie ; `confirmee`, elle, suit les relectures. */
+type Attente = Comptage & { valeur: number | null; etat: "envoi" | "echec"; numero: number; relue?: boolean; cleEnvoi?: string; dateAvant?: string | null; enCours?: boolean; auDepart?: number | null }
 
 const cleDe = (c: Pick<Comptage, "type" | "id">) => `${c.type}:${c.id}`
 const valeurEcrite = (c: Comptage, valeur: number | null) =>
@@ -474,19 +476,22 @@ function StocksPageContent() {
   const [attentes, setAttentes] = React.useState<Record<string, Attente>>({})
   // La dernière demande gagne.
   const demandeStocks = React.useRef(0)
-  const fetchData = React.useCallback(async () => {
+  /** Rend ce qui vient d'être lu ; `null` si la lecture a échoué ou a été dépassée par une autre. */
+  const fetchData = React.useCallback(async (): Promise<StockData | null> => {
     const numero = ++demandeStocks.current
     setRelecture("en_cours")
     try {
       const response = await fetch(url)
       if (!response.ok) throw new Error("Erreur chargement")
       const result: StockData = await response.json()
-      if (numero !== demandeStocks.current) return
+      if (numero !== demandeStocks.current) return null
       setLecture({ url, data: result })
       setAttentes((avant) => apresRelecture(avant, result))
       setRelecture(null)
+      return result
     } catch {
       if (numero === demandeStocks.current) setRelecture("echec")
+      return null
     }
   }, [url])
 
@@ -508,15 +513,50 @@ function StocksPageContent() {
   /**
    * Une case à la fois : deux comptages de suite partent dans l'ordre de la saisie.
    * `cleEnvoi` : celle du comptage que l'on renvoie (« Réessayer ») ; une saisie nouvelle en tire une autre.
+   * Toute case porte sa clé, plus seulement la récolte : 400 graines comptées au téléphone, réponse perdue,
+   * 150 recomptées au bureau, « Réessayer » renvoyait les 400 sans clé et le serveur les acceptait (fiche
+   * du 2026-12-31). Sous sa clé, le comptage déjà reçu est reconnu et n'est pas rejoué.
    */
-  const enregistrer = (c: Comptage, valeur: number | null, cleEnvoi?: string) => {
+  const enregistrer = (c: Comptage & { auDepart?: number | null }, valeur: number | null, cleEnvoi?: string) => {
     const cle = cleDe(c)
     const numero = ++dernierEnvoi.current
-    const envoi = c.type === "recolte" ? cleEnvoi ?? crypto.randomUUID() : undefined
-    setAttentes((avant) => ({ ...avant, [cle]: { ...c, valeur, etat: "envoi", numero, cleEnvoi: envoi, dateAvant: dateComptageLue(data, c) } }))
+    const envoi = cleEnvoi ?? crypto.randomUUID()
+    // Au renvoi, la valeur de départ reste celle de la première saisie : `confirmee` a pu être relue depuis.
+    const auDepart = cleEnvoi && c.auDepart !== undefined ? c.auDepart : c.confirmee
+    setAttentes((avant) => ({ ...avant, [cle]: { ...c, valeur, etat: "envoi", numero, cleEnvoi: envoi, auDepart, dateAvant: dateComptageLue(data, c) } }))
     const suite = (envois.current.get(cle) ?? Promise.resolve()).then(() => envoyer(c, valeur, numero, envoi))
     envois.current.set(cle, suite)
     return suite
+  }
+
+  /**
+   * « Réessayer » relit d'abord : le stock a pu être recompté sur un autre poste depuis la saisie. Hors
+   * récolte (dont le stock bouge aussi par les ventes et les dons, et que sa clé suffit à protéger), un
+   * stock qui n'est ni celui du départ ni celui de la saisie se montre, et le comptage ne le remplace que
+   * sur demande, comme un comptage neuf.
+   */
+  const reessayer = async (a: Attente) => {
+    const lu = await relire.current()
+    if (!lu) {
+      toast({ variant: "destructive", title: "Comptage non renvoyé", description: "Les stocks n’ont pas pu être relus : votre comptage est gardé, réessayez quand la connexion est revenue." })
+      return
+    }
+    const actuelle = valeurLue(lu, a)
+    if (actuelle !== undefined && actuelle === a.valeur && a.valeur !== a.auDepart) {
+      // Déjà en base : la relecture vient de retirer la saisie de la liste.
+      toast({ title: "Comptage déjà enregistré", description: `${a.libelle} : ${valeurEcrite(a, a.valeur)}.` })
+      return
+    }
+    if (a.type !== "recolte" && actuelle !== undefined && a.auDepart !== undefined && actuelle !== a.auDepart && actuelle !== a.valeur) {
+      const remplacer = await confirmDialog(
+        `${a.libelle} : depuis votre saisie, ce stock est passé à ${valeurEcrite(a, actuelle)} (il a été recompté ou a bougé ailleurs). Le remplacer par votre comptage de ${valeurEcrite(a, a.valeur)} ?`,
+        { title: "Le stock a changé depuis votre comptage", confirmLabel: "Remplacer par mon comptage", cancelLabel: `Garder ${valeurEcrite(a, actuelle)}`, variant: "warning" },
+      )
+      if (!remplacer) { oublier(cleDe(a)); return }
+      // Décision prise devant l'écart : un comptage neuf, sous sa propre clé.
+      return enregistrer({ ...a, confirmee: actuelle, auDepart: undefined }, a.valeur)
+    }
+    return enregistrer(a, a.valeur, a.cleEnvoi)
   }
 
   const envoyer = async (c: Comptage, valeur: number | null, numero: number, cleEnvoi?: string) => {
@@ -720,7 +760,7 @@ function StocksPageContent() {
               {enEchec.map((a) => (
                 <li key={cleDe(a)} className="flex flex-wrap items-center gap-2">
                   <span className="min-w-0 flex-1 basis-56 break-words">{a.libelle} : {valeurEcrite(a, a.valeur)}</span>
-                  <Button size="sm" disabled={!peutEcrire} onClick={() => void enregistrer(a, a.valeur, a.cleEnvoi)}>Réessayer</Button>
+                  <Button size="sm" disabled={!peutEcrire} onClick={() => void reessayer(a)}>Réessayer</Button>
                   {a.relue && <Button variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal" onClick={() => oublier(cleDe(a))}>
                     {a.confirmee === null ? "Annuler la saisie" : `Revenir à ${valeurEcrite(a, a.confirmee)}`}
                   </Button>}

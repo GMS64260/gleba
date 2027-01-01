@@ -40,6 +40,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { changerEncaissement, type Encaissement } from "@/lib/comptabilite/encaissement-vente"
 import { MODULE_COMPTA_LABELS } from "@/lib/comptabilite/modules"
 import { CHAMPS_DE_SUIVI_SAISIS_VENTE, type ChampSuiviSaisiVente } from "@/lib/comptabilite/ecriture-derivee"
@@ -996,6 +997,8 @@ function TransactionsPageInner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si la transaction est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
 
       if (res.ok) {
         toast({
@@ -1028,11 +1031,18 @@ function TransactionsPageInner() {
         throw new Error(data.error || `Erreur ${res.status}`)
       }
     } catch (err) {
+      // Réponse non reçue : la transaction est peut-être enregistrée. Ressaisie après rechargement, le même
+      // achat inscrivait deux dettes et deux charges (fiche du 2026-12-31). La liste se relit derrière la saisie.
+      const sansReponse = envoiIncertain(err)
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: err instanceof Error ? err.message : "Impossible d'enregistrer",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? `La ${formType === "vente" ? "vente" : "dépense"} est peut-être enregistrée : la liste se relit, vérifiez-la (et son numéro de pièce) avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page.`
+          : err instanceof Error ? err.message : "Impossible d'enregistrer",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) fetchData()
     } finally {
       setIsSubmitting(false)
     }

@@ -141,7 +141,7 @@ describe("Tâches : récolte notée", () => {
   })
 
   it("après un refus, la même saisie se renvoie : le verrou est rendu", async () => {
-    creer = panne
+    creer = () => Response.json({ error: "Refus fictif" }, { status: 400 })
     lecture = () => Response.json(taches({ recoltes: [tache(9, "recolte", "Tomate")] }))
     render(React.createElement(TachesPage))
     await screen.findByText("Tomate")
@@ -150,6 +150,25 @@ describe("Tâches : récolte notée", () => {
     fireEvent.change(champ, { target: { value: "2,5" } })
     fireEvent.keyDown(champ, { key: "Enter" })
     await dernierMessage("Erreur")
+    creer = () => Response.json({ id: 1 }, { status: 201 })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await dernierMessage("Récolte enregistrée")
+    expect(recoltesCreees).toBe(2)
+  })
+
+  // Fiche du 2026-12-31 : une erreur du serveur peut suivre l'écriture. Elle n'est plus dite comme un refus :
+  // « Confirmation en attente », et la même quantité se renvoie.
+  it("après une erreur du serveur : « Confirmation en attente », pas un refus, et la même saisie se renvoie", async () => {
+    creer = panne
+    lecture = () => Response.json(taches({ recoltes: [tache(9, "recolte", "Tomate")] }))
+    render(React.createElement(TachesPage))
+    await screen.findByText("Tomate")
+    await cliquer(/Noter/)
+    const champ = await screen.findByLabelText("Quantité récoltée")
+    fireEvent.change(champ, { target: { value: "2,5" } })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await dernierMessage("Confirmation en attente")
+    expect(m.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Erreur" }))
     creer = () => Response.json({ id: 1 }, { status: 201 })
     fireEvent.keyDown(champ, { key: "Enter" })
     await dernierMessage("Récolte enregistrée")

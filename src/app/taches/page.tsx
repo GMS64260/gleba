@@ -35,6 +35,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
+import { verdictPeseeSansReponse } from "@/lib/accueil/client"
 import { format, startOfWeek, endOfWeek, addWeeks } from "date-fns"
 import { fr } from "date-fns/locale"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
@@ -240,6 +241,12 @@ function TachesContent() {
             uniteAttendue: pendingAction?.unite,
           }),
         })
+        // Une erreur du serveur ou d'une passerelle peut suivre l'écriture : ce n'est pas un refus établi.
+        if (recolteRes.status >= 500) {
+          const verdict = await verdictPeseeSansReponse(cultureId, todayLocalISO(), quantite)
+          toast({ variant: "destructive", title: verdict.titre, description: verdict.error, duration: 30_000 })
+          return
+        }
         if (!recolteRes.ok) {
           const p = await recolteRes.json().catch(() => null)
           toast({ variant: "destructive", title: "Erreur", description: p?.error || "La récolte n'a pas pu être enregistrée." })
@@ -276,7 +283,9 @@ function TachesContent() {
           // remplacerait ce message par une erreur de lecture.
           setData(prev => prev && { ...prev, recoltes: prev.recoltes.map(t => t.id === cultureId ? { ...t, fait: true } : t) })
         } else {
-          toast({ variant: "destructive", title: "Récolte non enregistrée", description: "Pas de connexion au serveur. Réessayez." })
+          // Réponse non reçue : la pesée est peut-être enregistrée. Les lots du jour sont relus pour le dire.
+          const verdict = await verdictPeseeSansReponse(cultureId, todayLocalISO(), quantite)
+          toast({ variant: "destructive", title: verdict.titre, description: verdict.error, duration: 30_000 })
         }
       } finally {
         // Un seul message tient à l'écran : la confirmation effaçait aussitôt

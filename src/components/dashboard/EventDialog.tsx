@@ -166,7 +166,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate }: EventDialog
       setLoading(false)
       if (!resultat.ok) {
         // Le refus du serveur dit quoi corriger (récolte avant la plantation, cmv2r19al).
-        toast({ variant: "destructive", title: "Récolte non enregistrée", description: resultat.error })
+        toast({ variant: "destructive", title: resultat.titre ?? "Récolte non enregistrée", description: resultat.error, ...(resultat.incertain ? { duration: 30_000 } : {}) })
         return
       }
       // L'unité est celle que le serveur a figée sur la récolte (comme la

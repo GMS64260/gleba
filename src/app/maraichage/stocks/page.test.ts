@@ -4,10 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import StocksPage from "./page"
 
-const m = vi.hoisted(() => ({ onglet: "recoltes", toast: vi.fn() }))
+const m = vi.hoisted(() => ({ onglet: "recoltes", toast: vi.fn(), confirmer: vi.fn<(...question: unknown[]) => Promise<boolean>>(async () => false) }))
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(`tab=${m.onglet}`), usePathname: () => "/maraichage/stocks" }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: m.toast }) }))
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
+vi.mock("@/lib/global-dialog", async (original) => ({ ...(await original<object>()), confirmDialog: m.confirmer }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null, status: "authenticated" }) }))
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null, PageToolbar: () => null }))
 vi.mock("@/components/stocks/ConsommationsTab", () => ({
@@ -274,7 +275,8 @@ describe("Comptage d'une récolte resté sans réponse", () => {
     expect(envois()[2]).not.toBe(premiere)
   })
 
-  it("une autre case que la récolte part sans clé", async () => {
+  // Fiche du 2026-12-31 (graines) : sans clé, le renvoi d'un comptage déjà reçu n'était pas reconnu.
+  it("une autre case que la récolte porte aussi sa clé", async () => {
     m.onglet = "graines"
     graines = [variete("v1", "Nantaise 2", { stockGraines: 10 })]
     render(createElement(StocksPage))
@@ -282,7 +284,83 @@ describe("Comptage d'une récolte resté sans réponse", () => {
     const champ = screen.getByRole("textbox", { name: /Nantaise 2.*grammes/ })
     fireEvent.change(champ, { target: { value: "12" } })
     fireEvent.blur(champ)
-    await waitFor(() => expect(envois()).toEqual([null]))
+    await waitFor(() => expect(envois()).toHaveLength(1))
+    expect(envois()[0]).toMatch(/^[0-9a-f-]{36}$/)
+  })
+})
+
+/**
+ * Fiche du 2026-12-31 : 400 graines comptées au téléphone à la place de 500, réponse et relecture perdues ;
+ * 150 recomptées au bureau ; « Réessayer » renvoyait les 400 et écrasait les 150.
+ */
+describe("Comptage de graines resté sans réponse", () => {
+  const CLE = "x-cle-creation"
+  const lecture = () => Response.json({ graines, plants, fertilisants: [], recoltes })
+  afterEach(() => { fetchMock.mockImplementation(async (_url?: string, init?: RequestInit) => (init?.method ? Response.json({ success: true }) : lecture())) })
+  const envois = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH").map(([, init]) => ({ cle: new Headers(init!.headers).get(CLE), stock: JSON.parse(String(init!.body)).stock }))
+  const nantaise = (stockNbGraines: number) => [variete("v1", "Nantaise 2", { stockNbGraines })]
+  /** Le téléphone compte 400 ; le serveur l'enregistre ou non, la réponse se perd et la relecture aussi. */
+  const compter400SansReponse = async (arrive: boolean) => {
+    m.onglet = "graines"
+    m.confirmer.mockClear()
+    graines = nantaise(500)
+    const etat = { coupe: false }
+    fetchMock.mockImplementation(async (_url?: string, init?: RequestInit) => {
+      if (init?.method === "PATCH" && !etat.coupe) { etat.coupe = true; if (arrive) graines = nantaise(400); throw new TypeError("Failed to fetch") }
+      if (etat.coupe && !init?.method) throw new TypeError("Failed to fetch")
+      return init?.method ? Response.json({ success: true, data: {} }) : lecture()
+    })
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: /Nantaise 2 \(Carotte\), nombre de graines : 500/ }))
+    const champ = screen.getByRole("textbox", { name: "Nantaise 2 (Carotte), nombre de graines" })
+    fireEvent.change(champ, { target: { value: "400" } })
+    fireEvent.blur(champ)
+    await screen.findByRole("button", { name: "Réessayer" })
+    // La connexion revient : désormais les lectures et les envois passent.
+    fetchMock.mockImplementation(async (_url?: string, init?: RequestInit) => (init?.method ? Response.json({ success: true, data: {} }) : lecture()))
+  }
+  const reessayer = async () => fireEvent.click((await screen.findAllByRole("button", { name: "Réessayer" })).at(-1)!)
+
+  it("recompté à 150 au bureau entre-temps : le renvoi montre l'écart, et garder 150 n'envoie rien", async () => {
+    await compter400SansReponse(true)
+    graines = nantaise(150)
+    m.confirmer.mockResolvedValue(false)
+    await reessayer()
+    await waitFor(() => expect(m.confirmer).toHaveBeenCalledTimes(1))
+    expect(String(m.confirmer.mock.calls[0][0])).toMatch(/ce stock est passé à 150 graines.*Le remplacer par votre comptage de 400 graines \?/)
+    expect(m.confirmer.mock.calls[0][1]).toMatchObject({ cancelLabel: "Garder 150 graines" })
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Réessayer" })).toBeNull())
+    expect(envois()).toHaveLength(1)
+    expect(await screen.findByRole("button", { name: /nombre de graines : 150 graines/ })).toBeTruthy()
+  })
+
+  it("remplacer après avoir vu l'écart est un comptage neuf, sous une autre clé", async () => {
+    await compter400SansReponse(false)
+    graines = nantaise(150)
+    m.confirmer.mockResolvedValue(true)
+    await reessayer()
+    await waitFor(() => expect(envois()).toHaveLength(2))
+    const [premier, second] = envois()
+    expect(second.stock).toBe(400)
+    expect(second.cle).toMatch(/^[0-9a-f-]{36}$/)
+    expect(second.cle).not.toBe(premier.cle)
+  })
+
+  it("rien n'a changé en base : le renvoi part sans question, sous la même clé", async () => {
+    await compter400SansReponse(false)
+    await reessayer()
+    await waitFor(() => expect(envois()).toHaveLength(2))
+    expect(m.confirmer).not.toHaveBeenCalled()
+    expect(envois()[1]).toEqual(envois()[0])
+  })
+
+  it("relecture impossible : rien n'est renvoyé, la saisie reste", async () => {
+    await compter400SansReponse(true)
+    fetchMock.mockImplementation(async (_url?: string, init?: RequestInit) => { if (!init?.method) throw new TypeError("Failed to fetch"); return Response.json({ success: true, data: {} }) })
+    await reessayer()
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Comptage non renvoyé" })))
+    expect(envois()).toHaveLength(1)
+    expect((await screen.findAllByRole("button", { name: "Réessayer" })).length).toBeGreaterThan(0)
   })
 })
 

@@ -145,7 +145,7 @@ export function TuileAujourdhui({
     const resultat = await noterRecolte(saisie, quantite)
     if (!resultat.ok) {
       poserPhase(e.id, null)
-      toast({ variant: "destructive", title: "Récolte non enregistrée", description: resultat.error })
+      toast({ variant: "destructive", title: resultat.titre ?? "Récolte non enregistrée", description: resultat.error, ...(resultat.incertain ? { duration: 30_000 } : {}) })
       return
     }
     setRecolteEnSaisie(null)
