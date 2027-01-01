@@ -7,7 +7,7 @@
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
-import { useVersionsLues } from "@/hooks/use-versions-lues"
+import { REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import { noterRecolte } from "@/lib/accueil/client"
@@ -101,6 +101,8 @@ interface TacheItem {
   fait: boolean
   couleur: string | null
   retardJours: number
+  /** Version de la culture lue avec la ligne. */
+  version?: number | null
 }
 
 interface TachesData {
@@ -256,13 +258,14 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       setHarvestLoading(false)
       if (!resultat.ok) {
         // Pesée peut-être enregistrée : la version de la culture n'est plus sûre.
-        if (resultat.incertain) versionsCultures.oublier(cultureId)
+        if (resultat.incertain) { versionsCultures.oublier(cultureId); fetchTaches(); relireAutour() }
         // Unité de la ferme changée depuis l'affichage : la quantité tapée reste, l'unité montrée devient la bonne.
         const nouvelle = resultat.unite
         if (nouvelle) setPendingHarvest((p) => p && { ...p, unite: nouvelle })
         toast({ variant: "destructive", title: resultat.titre ?? "Récolte non enregistrée", description: resultat.error, ...(resultat.incertain ? { duration: 30_000 } : {}) })
         return
       }
+      versionsCultures.oublier(cultureId)
       // La récolte existe : fenêtre laissée ouverte, elle était saisie deux fois.
       setPendingHarvest(null)
       toast({
@@ -278,13 +281,15 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
 
     // Un geste à la fois par culture, avec la version de la ligne affichée : la culture remplacée sur un autre
     // poste depuis l'affichage n'est pas validée sous son ancien nom (fiche du 2026-12-31).
+    const affichee = taches?.[({ semis: "semis", plantation: "plantations", recolte: "recoltes" } as const)[type]].find((t) => t.id === cultureId)?.version
     await versionsCultures.enFile(cultureId, async () => {
     try {
+      const lue = versionsCultures.joindre(cultureId, affichee)
       const fieldMap = { semis: "semisFait", plantation: "plantationFaite", recolte: "recolteFaite" }
       const res = await fetch(`/api/cultures/${cultureId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [fieldMap[type]]: !currentValue, ...versionsCultures.joindre(cultureId) }),
+        body: JSON.stringify({ [fieldMap[type]]: !currentValue, ...lue }),
       })
       if (!res.ok) {
         const p = await res.json().catch(() => null)
@@ -295,7 +300,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         return
       }
       const reponse = await res.json().catch(() => null)
-      versionsCultures.adopter(cultureId, reponse?.version)
+      versionsCultures.adopter(cultureId, reponse?.version, lue.versionLue)
       const avertissements = avertissementsReponse(reponse)
       setTaches((prev) => {
         if (!prev) return prev
@@ -312,7 +317,11 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         toast({ title: currentValue ? "Annulé" : "Fait !" })
       }
     } catch {
-      toast({ variant: "destructive", title: "Erreur" })
+      // Étape peut-être enregistrée : la semaine se relit, sinon le second essai passait pour celui d'un autre poste.
+      toast({ variant: "destructive", title: "Réponse perdue", description: REPONSE_PERDUE, duration: 15000 })
+      versionsCultures.oublier(cultureId)
+      fetchTaches()
+      relireAutour()
     }
     })
   }
@@ -333,7 +342,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // La version de chaque ligne affichée : la culture remplacée ailleurs n'est pas cochée sous son ancien nom.
-        body: JSON.stringify({ ids, type, versions: Object.fromEntries(ids.flatMap((id) => { const v = versionsCultures.joindre(id).versionLue; return v === undefined ? [] : [[String(id), v]] })) }),
+        body: JSON.stringify({ ids, type, versions: Object.fromEntries(ids.flatMap((id) => { const v = versionsCultures.joindre(id, taches[key].find((t) => t.id === id)?.version).versionLue; return v === undefined ? [] : [[String(id), v]] })) }),
       })
       if (!res.ok) throw new Error("Échec")
       // Chaque culture cochée a changé de version : l'étape suivante ne dit rien d'elle tant que la liste

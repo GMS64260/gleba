@@ -170,7 +170,7 @@ export async function GET(request: NextRequest) {
         })
       : Promise.resolve([]),
     plancheIds.length > 0
-      ? prisma.planche.findMany({ where: { id: { in: plancheIds }, userId }, select: { id: true, nom: true, parcelleGeoId: true } })
+      ? prisma.planche.findMany({ where: { userId, OR: [{ id: { in: plancheIds } }, { nom: { in: plancheIds } }] }, select: { id: true, nom: true, parcelleGeoId: true } })
       : Promise.resolve([]),
     arbreIds.length > 0
       ? prisma.arbre.findMany({ where: { id: { in: arbreIds }, userId }, select: { id: true, nom: true, espece: true, variete: true, parcelleGeoId: true } })
@@ -178,7 +178,8 @@ export async function GET(request: NextRequest) {
   ])
 
   const cultureById = new Map(cultures.map((c) => [c.id, c]))
-  const plancheById = new Map(planches.map((p) => [p.id, p]))
+  // Avant le 2026-09-28, une intervention citait sa planche par son nom : sans lui, l'export donnait la planche actuelle de la culture.
+  const plancheById = new Map([...planches.map((p) => [p.nom, p] as const), ...planches.map((p) => [p.id, p] as const)])
   const arbreById = new Map(arbres.map((a) => [a.id, a]))
 
   // Modèle ligne d'export normalisé + filtrage post-fetch par especeId/methode/produit.

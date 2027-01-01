@@ -457,7 +457,7 @@ export function dessinerFacture(doc: PDFKit.PDFDocument, facture: FacturePourExp
 export interface OptionsPdfFacture {
   /** XML CII à incorporer : le PDF devient un PDF/A-3 Factur-X. */
   facturX?: { xml: string; profil: ProfilFacturX } | null
-  /** Acompte déjà reçu (`lireEncaissementFacture`). Jamais avec `facturX` : le PDF contredirait son XML. */
+  /** Somme déjà reçue : à ce jour (`lireEncaissementFacture`), ou à l'émission pour un Factur-X, qui dit la même chose que son XML (`preparerExportFacture`). */
   encaissement?: EncaissementFacture | null
   /**
    * Paiement d'une facture soldée (`lirePaiementFacture`), ou à l'émission pour un Factur-X (`preparerExportFacture`).
@@ -472,7 +472,7 @@ export function genererPdfFacture(facture: FacturePourExport, emetteur: Emetteur
     ? creerDocumentPdfA3({ titre, auteur: emetteur?.raisonSociale, sujet: `${titre} — ${facture.clientNom}` })
     : new PDFDocument({ size: "A4", margin: 50 })
   return terminerPdf(doc, () => {
-    dessinerFacture(doc, facture, emetteur, options.facturX ? null : options.encaissement, options.paiement)
+    dessinerFacture(doc, facture, emetteur, options.encaissement, options.paiement)
     if (options.facturX) attacherFacturX(doc, options.facturX.xml, options.facturX.profil)
   })
 }

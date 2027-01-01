@@ -635,7 +635,7 @@ describe.skipIf(!active)('commandes des clients', () => {
       const lot = await lotDe(10, { cultureId: await culturePassee() })
       const id = await prete(lot.id, 6, 2)
       const question = await fiche(lot.id, { datePeremption: `${jourDans(1)}T00:00:00.000Z` })
-      expect(question).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('Avec ces dates, il ne pourra plus servir cette livraison.') })
+      expect(question).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('Avec ces dates, il ne pourra plus servir cette livraison et en sera retiré.') })
       expect((await etat(id))[0]).toBe('prete')
       // Commande en retard d'un jour : périmé hier, le lot ne la livrera pas non plus aujourd'hui.
       const retard = await lotDe(10, { cultureId: lot.cultureId, date: new Date(`${jourDans(-3)}T12:00:00Z`) })
@@ -648,7 +648,9 @@ describe.skipIf(!active)('commandes des clients', () => {
       const porte = await prete(surBon.id, 4, 3)
       const bon = await creerDocument(userId, randomUUID(), bonDuLot(4, surBon.id), { id: porte })
       await agirSurDocument(userId, bon.id, 'emettre')
-      expect(await fiche(surBon.id, { datePeremption: `${jourDans(1)}T00:00:00.000Z` })).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE' })
+      const portee = await fiche(surBon.id, { datePeremption: `${jourDans(1)}T00:00:00.000Z` })
+      expect(portee).toMatchObject({ status: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringContaining('bon de livraison en attente pour Restaurant fictif : annulez ce bon') })
+      expect(question.error).not.toContain('bon de livraison')
       const autre = await prisma.espece.create({ data: { id: `Radis-${userId}`, nom: 'Radis', userId } })
       const planche = await prisma.planche.create({ data: { userId, nom: 'P10', largeur: 1, longueur: 4 } })
       const semis = new Date(`${jourDans(-90)}T12:00:00Z`)
@@ -690,9 +692,21 @@ describe.skipIf(!active)('commandes des clients', () => {
         expect([(await etat(id))[0], (await prisma.recolte.findUniqueOrThrow({ where: { id: lot.id } })).datePeremption?.toISOString().slice(0, 10)]).toEqual(['prete', jourDans(1)])
         expect(await corriger(lot.id, { ...limite, confirmerMisDeCote: true })).toMatchObject({ status: 200, caissesARefaire: ['Restaurant fictif'] })
         const feuille = await preparation(`?jour=${jourDans(1)}`)
-        expect(feuille.commandes.find((c) => c.id === id)?.preparation).toBe('a_preparer')
+        // Le lot hors date quitte la caisse : « 2 kg à porter » et « 2 kg introuvables » se contredisaient.
+        expect(feuille.commandes.find((c) => c.id === id)).toMatchObject({ preparation: 'a_preparer', lots: [] })
         expect(feuille.lots.find((l) => l.id === lot.id)?.reserves ?? []).toEqual([])
       }
+    })
+
+    it('le lot hors date quitte la caisse, l’autre lot y reste ; déjà à préparer, la commande change quand même de version', async () => {
+      const cultureId = await culturePassee()
+      const [perd, garde] = [await lotDe(3, { cultureId, datePeremption: new Date(`${jourDans(2)}T00:00:00Z`) }), await lotDe(5, { cultureId })]
+      const id = await confirmee({ dateLivraison: jourDans(1), lignes: [{ especeId, produit: '', quantite: 4, unite: 'kg' }] })
+      expect(await mettreDeCote(id, [{ recolteId: perd.id, quantite: 1.5 }, { recolteId: garde.id, quantite: 2.5 }], { preparation: 'a_preparer', versionLue: (await etat(id))[1] })).toMatchObject({ status: 200 })
+      const [, version] = await etat(id)
+      expect(await fiche(perd.id, { datePeremption: `${jourDans(0)}T00:00:00.000Z`, confirmerMisDeCote: true })).toMatchObject({ status: 200, caissesARefaire: ['Restaurant fictif'] })
+      expect(await prisma.affectationCommande.findMany({ where: { commandeId: id }, select: { recolteId: true, quantite: true } })).toEqual([{ recolteId: garde.id, quantite: 2.5 }])
+      expect(await etat(id)).toEqual(['a_preparer', version + 1])
     })
   })
 

@@ -12,7 +12,7 @@ import { CODE_STOCK_MIS_DE_COTE } from '@/lib/elevage/lait-indisponible'
 import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { formatQuantite } from '@/lib/recolte/quantites'
 import { recolteDeLigne } from './livraisons'
-import { lireAHonorer, retenuDe } from './service'
+import { lireAHonorer, retenuDe, retirerLotsPerdus } from './service'
 import { uniteConnue } from './stock-promis'
 
 type Garde = { commandeId: string; clientNom: string; quantite: number }
@@ -63,8 +63,11 @@ async function lotsEntames(tx: Prisma.TransactionClient, userId: string, lignes:
     .filter((l) => l.sortie > l.reste - l.gardes.reduce((s, g) => s + g.quantite, 0) + 1e-6)
 }
 
-/** Commandes dont une sortie entame la caisse : leurs identifiants, et leurs clients pour le dire à l'écran. */
-export type CaissesARefaire = { ids: string[]; clients: string[] }
+/**
+ * Commandes dont une sortie entame la caisse : leurs identifiants, et leurs clients pour le dire à l'écran.
+ * `perdus` : lots que leurs nouvelles dates retirent de ces commandes.
+ */
+export type CaissesARefaire = { ids: string[]; clients: string[]; perdus?: { commandeId: string; recolteId: number }[] }
 
 /**
  * Commandes qu'une sortie confirmée entame. Se lit AVANT d'écrire la sortie (ce qui est gardé se juge sur le
@@ -85,10 +88,19 @@ export async function lireCaissesARefaire(
  * La sortie s'écrit : les commandes qu'elle entame repassent « à préparer », leur caisse est à refaire. À
  * appeler une fois tous les refus passés, dans la transaction de la sortie.
  * Fiche du 2026-12-31 : la commande restait « prête » avec une caisse de 6 kg sur un lot vendu en entier.
+ * Un lot que ses dates excluent de la livraison quitte la caisse : la feuille annonçait 2 kg à porter et 2 kg
+ * introuvables pour la même commande (fiche du 2027-01-01). Ce qu'un bon livré a déjà sorti y reste.
  */
-export async function rendreAPreparer(tx: Prisma.TransactionClient, userId: string, ids: readonly string[]): Promise<void> {
+export async function rendreAPreparer(tx: Prisma.TransactionClient, userId: string, { ids, perdus = [] }: CaissesARefaire): Promise<void> {
   if (!ids.length) return
-  await tx.commandeClient.updateMany({ where: { id: { in: [...ids] }, userId, preparation: { not: 'a_preparer' } }, data: { preparation: 'a_preparer', ...INCREMENT_VERSION } })
+  const retirees: string[] = []
+  for (const id of new Set(perdus.map((p) => p.commandeId))) {
+    if (await retirerLotsPerdus(tx, userId, id, perdus.filter((p) => p.commandeId === id).map((p) => p.recolteId))) retirees.push(id)
+  }
+  await tx.commandeClient.updateMany({
+    where: { id: { in: [...ids] }, userId, OR: [{ preparation: { not: 'a_preparer' } }, { id: { in: retirees } }] },
+    data: { preparation: 'a_preparer', ...INCREMENT_VERSION },
+  })
 }
 
 /** Avant une sortie : elle ne prend ce qui est gardé pour une autre commande que sur confirmation. */
@@ -121,7 +133,7 @@ export async function correctionDeLotsGardes(tx: Prisma.TransactionClient, userI
   const aujourdhui = aujourdhuiPiece(new Date())
   const commandes = (await lireAHonorer(userId, aujourdhui, tx)).filter((c) => c.retenus.some((r) => ids.includes(r.id)))
   if (!commandes.length) return null
-  const atteintes: Garde[] = [], phrases: string[] = []
+  const atteintes: Garde[] = [], phrases: string[] = [], lotsPerdus: NonNullable<CaissesARefaire['perdus']> = []
   for (const lot of await tx.recolte.findMany({ where: { userId, id: { in: ids } }, select: SELECT_LOT_GARDE })) {
     const corrige = lots.find((l) => l.id === lot.id)!
     const peremption = corrige.datePeremption === undefined ? lot.datePeremption : corrige.datePeremption
@@ -132,22 +144,26 @@ export async function correctionDeLotsGardes(tx: Prisma.TransactionClient, userI
     const sert = (c: (typeof commandes)[number], v: ReturnType<typeof vu>) =>
       retenuDe({ ...c, retenus: c.retenus.map((r) => ({ ...r, surBon: 0 })) }, v) > 0 && !(v.jusquAu !== null && v.jusquAu < aujourdhui)
     const gardes = commandes
-      .map((c) => ({ commandeId: c.id, clientNom: c.clientNom, quantite: retenuDe(c, avant), encore: retenuDe(c, apres), perdue: sert(c, avant) && !sert(c, apres) }))
+      .map((c) => ({ commandeId: c.id, clientNom: c.clientNom, quantite: retenuDe(c, avant), encore: retenuDe(c, apres), perdue: sert(c, avant) && !sert(c, apres), surBon: (c.retenus.find((r) => r.id === lot.id)?.surBon ?? 0) > 0 }))
       .filter((g) => g.quantite > 0)
     const unite = uniteConnue(lot.unite), nom = lot.espece.nom || lot.especeId
     const baisse = corrige.quantite === undefined ? 0 : lot.quantite - corrige.quantite
     const reste = (lot.stockDisponibleCommercial ?? lot.quantite) - baisse
     const perdues = gardes.filter((g) => g.perdue)
     const servies = gardes.filter((g) => !perdues.includes(g))
-    if (perdues.length) phrases.push(`Dans ce lot de « ${nom} », vous avez mis de côté ${enTexte(perdues, unite)}. Avec ces dates, il ne pourra plus servir ${perdues.length > 1 ? 'ces livraisons' : 'cette livraison'}.`)
+    if (perdues.length) phrases.push(`Dans ce lot de « ${nom} », vous avez mis de côté ${enTexte(perdues, unite)}. Avec ces dates, il ne pourra plus servir ${perdues.length > 1 ? 'ces livraisons' : 'cette livraison'} et en sera retiré.`)
+    // Le bon garde sa ligne : rien ne le disait, et la feuille comptait encore ces kilos en stock.
+    const surBon = [...new Set(perdues.filter((g) => g.surBon).map((g) => g.clientNom))]
+    if (surBon.length) phrases.push(`Il figure encore sur un bon de livraison en attente pour ${surBon.join(', ')} : annulez ce bon, puis refaites-le avec un autre lot.`)
     if (baisse > 0 && servies.reduce((n, g) => n + g.encore, 0) > reste + 1e-6) {
       phrases.push(`Dans ce lot de « ${nom} », vous avez mis de côté ${enTexte(servies, unite)}. Après cette correction, il n’y resterait que ${formatQuantite(Math.max(0, Math.round(reste * 1000) / 1000), unite)}.`)
       atteintes.push(...servies)
     }
     atteintes.push(...perdues)
+    lotsPerdus.push(...perdues.map((g) => ({ commandeId: g.commandeId, recolteId: lot.id })))
   }
   if (!phrases.length) return null
-  const caisses = { ids: [...new Set(atteintes.map((g) => g.commandeId))], clients: [...new Set(atteintes.map((g) => g.clientNom))] }
+  const caisses = { ids: [...new Set(atteintes.map((g) => g.commandeId))], clients: [...new Set(atteintes.map((g) => g.clientNom))], perdus: lotsPerdus }
   return { caisses, question: `${phrases.join(' ')} ${caisses.ids.length > 1 ? 'Si vous confirmez, ces commandes seront à préparer de nouveau.' : 'Si vous confirmez, cette commande sera à préparer de nouveau.'}` }
 }
 

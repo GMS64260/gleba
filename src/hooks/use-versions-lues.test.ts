@@ -21,6 +21,22 @@ describe("versions des fiches affichées", () => {
     v.retenir(null)
   })
 
+  // Contre-relecture du 2027-01-01 : changer de mois retenait la version des navets, et la ligne « radis » de la semaine les validait.
+  it("la ligne d'une liste garde sa version quand l'autre liste se relit ; seuls les gestes d'ici la font avancer", () => {
+    const v = renderHook(() => useVersionsLues()).result.current
+    v.retenir([{ id: 5, version: 4 }])
+    v.retenir([{ id: 5, version: 6 }])
+    expect([v.joindre(5, 4), v.joindre(5, 6)]).toEqual([{ versionLue: 4 }, { versionLue: 6 }])
+    // Deux gestes d'ici, avant toute relecture : la ligne suit ce qu'ils ont rendu.
+    v.adopter(8, 2, 1); v.adopter(8, 3, 2)
+    expect(v.joindre(8, 1)).toEqual({ versionLue: 3 })
+    // Réponse perdue : rien n'est dit jusqu'à la relecture.
+    v.oublier(8)
+    expect(v.joindre(8, 1)).toEqual({})
+    v.retenir([{ id: 8, version: 3 }])
+    expect(v.joindre(8, 3)).toEqual({ versionLue: 3 })
+  })
+
   it("passe un geste à la fois par fiche, sans retenir ceux des autres", async () => {
     const { result } = renderHook(() => useVersionsLues())
     const v = result.current, ordre: string[] = []

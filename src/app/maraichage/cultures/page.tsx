@@ -23,7 +23,7 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
-import { useVersionsLues } from "@/hooks/use-versions-lues"
+import { REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { masquerActionPlantation } from "@/components/potager/CulturesTab"
 import { etatCulture } from "@/lib/cultures/etat"
@@ -496,8 +496,9 @@ function CulturesPageInner() {
       toast({
         variant: 'destructive',
         title: 'Changement refusé',
-        description: error instanceof Error ? error.message : 'Impossible de mettre à jour',
+        description: error instanceof TypeError ? REPONSE_PERDUE : error instanceof Error ? error.message : 'Impossible de mettre à jour',
       })
+      if (error instanceof TypeError) await relire.current(true)
     } finally {
       updatesInFlight.current.delete(id)
       setUpdatingIds(new Set(updatesInFlight.current))

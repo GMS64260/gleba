@@ -170,6 +170,8 @@ export function validerFactureStructuree(d: DonneesFactureStructuree): string[] 
   }
   if (d.paiement) {
     if (round(d.paiement.montant) !== round(d.totalGross)) issues.push('Facture payée : le montant réglé doit être égal au total TTC')
+  } else if (d.avance && round(d.avance) >= round(d.totalGross)) {
+    issues.push('Facture encore à payer : le montant déjà réglé doit être inférieur au total TTC')
   } else if (d.dueDate && d.typeCode !== '386' && dateIsoFacture(d.dueDate) < dateIsoFacture(d.issueDate)) {
     issues.push("Date d'échéance antérieure à la date de facture")
   }
@@ -270,8 +272,9 @@ export function buildUblInvoice(d: DonneesFactureStructuree): string {
     ? `<cac:PaymentMeans><cbc:PaymentMeansCode>58</cbc:PaymentMeansCode>${paymentDueDate}${paymentId}<cac:PayeeFinancialAccount><cbc:ID>${xml(d.paymentIban.replace(/\s/g, ''))}</cbc:ID></cac:PayeeFinancialAccount></cac:PaymentMeans>`
     : `<cac:PaymentMeans><cbc:PaymentMeansCode>1</cbc:PaymentMeansCode>${paymentDueDate}${paymentId}</cac:PaymentMeans>`
   const paymentTerms = d.conditionsPaiement ? `<cac:PaymentTerms><cbc:Note>${xml(d.conditionsPaiement)}</cbc:Note></cac:PaymentTerms>` : ''
-  const prepaid = d.paiement ? `<cbc:PrepaidAmount currencyID="${xml(currency)}">${amount(d.paiement.montant)}</cbc:PrepaidAmount>` : ''
-  const payable = d.paiement ? 0 : d.totalGross
+  const recu = d.paiement?.montant ?? d.avance
+  const prepaid = recu !== undefined ? `<cbc:PrepaidAmount currencyID="${xml(currency)}">${amount(recu)}</cbc:PrepaidAmount>` : ''
+  const payable = d.paiement ? 0 : d.totalGross - (d.avance ?? 0)
 
   const entete = avoir
     ? `<cbc:ID>${xml(d.number)}</cbc:ID><cbc:IssueDate>${dateIsoFacture(d.issueDate)}</cbc:IssueDate><cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>${notes}<cbc:DocumentCurrencyCode>${xml(currency)}</cbc:DocumentCurrencyCode>`

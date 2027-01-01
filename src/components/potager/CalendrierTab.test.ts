@@ -219,6 +219,67 @@ it("une étape se coche avec la version de la culture affichée ; remplacée ail
   expect(onOpenChange).toHaveBeenCalledWith(false)
 })
 
+// Fiche du 2027-01-01 : la plantation du 31 décembre, corrigée au bureau, redevenait à faire depuis la fenêtre qui montrait le 1er janvier.
+it("une plantation faite ne s'annule qu'avec la version affichée : corrigée ailleurs, le mois se relit", async () => {
+  const onUpdate = vi.fn(), onOpenChange = vi.fn()
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    demandes.push({ url: String(url), corps: JSON.parse(String(init?.body)) })
+    return Response.json({ error: "Modifiée", code: "MODIFIE_AILLEURS" }, { status: 409 })
+  })
+  render(createElement(EventDialog, { event: { ...evenement, type: "plantation", fait: true }, open: true, onOpenChange, onUpdate, versions }))
+  fireEvent.click(screen.getByRole("button", { name: "Marquer comme non faite" }))
+  await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1))
+  expect(demandes.at(-1)).toEqual({ url: "/api/cultures/12", corps: { plantationFaite: false, versionLue: 4 } })
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+  expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining("remplacée sur un autre poste") }))
+})
+
+// Contre-relecture du 2027-01-01 : le mois relu retenait la version des navets, et le semis de radis resté dans la semaine les validait.
+it("le mois relu ne rajeunit pas une ligne restée dans la semaine", async () => {
+  taches = { ...tachesVides, semis: [{ id: 12, especeId: "radis", especeNom: "Radis", varieteId: null, plancheId: "P1", couleur: null, date: new Date().toISOString(), fait: false, retardJours: 0, version: 4 }] }
+  render(createElement(CalendrierTab, { year: annee }))
+  await screen.findByText("Radis")
+  await waitFor(() => expect(lectures("/api/calendrier")).toBe(1))
+  // Remplacés par des navets au bureau ; ici, seul le mois se relit.
+  const moisSuivant = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 10, 12).toISOString()
+  evenements = [{ ...evenement, especeId: "navet", especeNom: "Navet", type: "semis", fait: false, date: moisSuivant, version: 6 }]
+  fireEvent.click(screen.getByRole("button", { name: /mois suivant/i }))
+  await waitFor(() => expect(lectures("/api/calendrier")).toBe(2))
+  await screen.findAllByRole("button", { name: /semis/ })
+  fireEvent.click(screen.getByRole("button", { name: /^Fait/ }))
+  await waitFor(() => expect(demandes.find((d) => d.url === "/api/cultures/12")?.corps).toEqual({ semisFait: true, versionLue: 4 }))
+})
+
+// Contre-relecture du 2027-01-01 : étape enregistrée mais réponse perdue, le second essai accusait un autre poste.
+it("réponse perdue sur une étape : la semaine se relit, et l'essai suivant part avec la version relue", async () => {
+  const semis = { id: 12, especeId: "radis", especeNom: "Radis", varieteId: null, plancheId: "P1", couleur: null, date: new Date().toISOString(), fait: false, retardJours: 0, version: 4 }
+  taches = { ...tachesVides, semis: [semis] }
+  render(createElement(CalendrierTab, { year: annee }))
+  await screen.findByText("Radis")
+  const suite = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (options?.method !== "PATCH") return suite(url, options)
+    taches = { ...tachesVides, semis: [{ ...semis, fait: true, version: 5 }] }
+    throw new TypeError("Failed to fetch")
+  })
+  fireEvent.click(screen.getByRole("button", { name: /^Fait/ }))
+  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Réponse perdue" })))
+  vi.mocked(fetch).mockImplementation(suite)
+  // La semaine relue montre l'étape faite ; la décocher part avec la version du serveur.
+  fireEvent.click(await screen.findByRole("button", { name: /^Annuler/ }))
+  await waitFor(() => expect(demandes.find((d) => d.url === "/api/cultures/12")?.corps).toEqual({ semisFait: false, versionLue: 5 }))
+})
+
+it("réponse perdue dans la fenêtre du mois : elle se ferme et le mois se relit", async () => {
+  const onUpdate = vi.fn(), onOpenChange = vi.fn()
+  vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"))
+  render(createElement(EventDialog, { event: { ...evenement, type: "semis", fait: false }, open: true, onOpenChange, onUpdate, versions }))
+  fireEvent.click(screen.getByRole("button", { name: "Marquer comme fait" }))
+  await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1))
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+  expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({ description: expect.stringContaining("peut-être déjà enregistré") }))
+})
+
 // Contre-relecture du 2027-01-01 : le second déplacement partait avec la version d'avant le premier.
 it("deux étapes d'une culture glissées sans attendre : la seconde part avec la version que la première a rendue", async () => {
   const jour = (n: number) => `${annee}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(n).padStart(2, "0")}T12:00:00.000Z`

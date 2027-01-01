@@ -33,7 +33,7 @@ import { formatNombre } from "@/lib/format-utils"
 import { lireJson } from "@/hooks/use-chargement"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
-import { useVersionsLues } from "@/hooks/use-versions-lues"
+import { REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 
 const CULTURE_ETATS = [
   { value: "all", label: "Toutes", icon: Leaf },
@@ -431,8 +431,9 @@ export function CulturesTab({ year }: CulturesTabProps = {}) {
         toast({
           variant: "destructive",
           title: "Changement refusé",
-          description: e instanceof Error ? e.message : "Erreur",
+          description: e instanceof TypeError ? REPONSE_PERDUE : e instanceof Error ? e.message : "Erreur",
         })
+        if (e instanceof TypeError) await relire.current(true)
       } finally {
         updatesInFlight.current.delete(id)
         setUpdatingIds(new Set(updatesInFlight.current))

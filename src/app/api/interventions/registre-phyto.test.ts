@@ -135,6 +135,29 @@ describe('C3 : historique des rectifications', () => {
   })
 })
 
+// Contre-relecture du 2027-01-01 : prévu au levant, la culture déplacée puis traitée au couchant, le registre disait le levant.
+describe('lieu d’un traitement planifié quand la culture a changé de planche', () => {
+  beforeEach(async () => { mocks.cultureFindFirst.mockResolvedValue({ ...(await mocks.cultureFindFirst()), plancheId: 'couchant' }) })
+
+  it('réalisé, il se fixe sur la planche où est la culture', async () => {
+    mocks.findFirst.mockResolvedValue({ ...traitementRealise, fait: false, plancheId: 'levant' })
+    expect((await PATCH(requete('PATCH', { id: 42, fait: true, date: '2026-05-04' }))).status).toBe(200)
+    expect(mocks.update.mock.calls[0][0].data).toMatchObject({ fait: true, plancheId: 'couchant' })
+  })
+
+  it('prévu sans planche, il se fixe aussi', async () => {
+    mocks.findFirst.mockResolvedValue({ ...traitementRealise, fait: false, plancheId: null })
+    expect((await PATCH(requete('PATCH', { id: 42, fait: true, date: '2026-05-04' }))).status).toBe(200)
+    expect(mocks.update.mock.calls[0][0].data).toMatchObject({ plancheId: 'couchant' })
+  })
+
+  it('déjà réalisé, il garde la sienne', async () => {
+    mocks.findFirst.mockResolvedValue({ ...traitementRealise, plancheId: 'levant' })
+    expect((await PATCH(requete('PATCH', { id: 42, doseAppliquee: '2', motif: 'Dose mal recopiée' }))).status).toBe(200)
+    expect(mocks.update.mock.calls[0][0].data).not.toHaveProperty('plancheId')
+  })
+})
+
 describe('C8 et MAR-03 : le PATCH écrit les valeurs validées', () => {
   it('« 2,5 » et « 12,75 » : enregistrés 2.5 et 12.75, plus tronqués en 2 et 12', async () => {
     const res = await PATCH(requete('PATCH', { id: 42, doseAppliquee: '2,5', coutTotal: '12,75' }))

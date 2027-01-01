@@ -400,6 +400,10 @@ export default function SaisieRecoltePage() {
             ? { ...c, espece: { ...c.espece, uniteRendement: RENDEMENT_COMPTE_EN[nouvelle], rendement: null } } : c
           setSelectedCultureData((actuelle) => actuelle && changer(actuelle))
           setCultures((liste) => liste.map(changer))
+          // Proposée par l'estimation, pas tapée : 200 tiges restantes ne deviennent pas 200 bottes.
+          // Un autre poids tapé pendant l'envoi reste.
+          const maintenant = saisieCourante.current
+          if (estimation && quantite === estimation.restant.toString() && maintenant.culture === envoyee.culture && maintenant.quantite === envoyee.quantite) setQuantite("")
         }
         throw new Error(error?.error || "Erreur lors de l'enregistrement")
       }
@@ -656,7 +660,7 @@ export default function SaisieRecoltePage() {
                     )}
                     {selectedCultureData && !estimation && selectedCultureData.planche && (
                       <p className="text-xs text-muted-foreground italic">
-                        Pas de rendement renseigné pour cette espèce
+                        Pas d’estimation : le rendement de cette espèce ou la surface de la planche n’est pas renseigné, ou l’unité vient de changer.
                       </p>
                     )}
                   </div>

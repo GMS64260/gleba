@@ -408,9 +408,9 @@ export const verrouillerAffectations = (tx: Prisma.TransactionClient, userId: st
  * rouverte reprenait 6 kg d'un lot réservé depuis à une autre. Les premières
  * caisses sont gardées, ce qu'un bon livré a déjà sorti n'est pas touché, et le
  * surplus est rendu : l'appelant le dit à l'écran.
- * Sous le verrou des affectations (`verrouillerAffectations`).
+ * Sous le verrou des affectations (`verrouillerAffectations`). `perdus` : lots qui ne peuvent plus la servir.
  */
-async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: string, auLibre = false): Promise<LotsLiberes> {
+async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: string, auLibre = false, perdus: readonly number[] = []): Promise<LotsLiberes> {
   const rangs = await tx.affectationCommande.findMany({
     where: { commandeId: id, commande: { userId } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true, recolteId: true, quantite: true, caisse: true, recolte: { select: { especeId: true, unite: true, espece: { select: { nom: true } } } } },
@@ -434,6 +434,7 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
     const sert = (lot: (typeof ferme)[number]) => recolteATemps(lot, jourPromis, aujourdhui) && !(lot.jusquAu !== null && lot.jusquAu < jourPromis)
     for (const lot of ferme) libres.set(lot.id, sert(lot) ? Math.max(0, millieme(lot.libre - autres.reduce((s, c) => s + retenuDe(c, lot), 0))) : 0)
   }
+  for (const lot of perdus) libres.set(lot, 0)
   const besoins = new Map(produits.map((p) => [p, p.reste]))
   const liberes = new Map<string, LotsLiberes[number]>()
   for (const { rang, attend } of caisses) {
@@ -463,6 +464,10 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
  * 2027-01-01). Sous le verrou des affectations, pris avant celui de la commande.
  */
 export const recalerCommandeRouverte = (tx: Prisma.TransactionClient, userId: string, id: string): Promise<LotsLiberes> => recalerAuLibre(tx, userId, id)
+
+/** Retire d'une commande les lots que leurs dates corrigées empêchent de la servir ; `true` si elle en avait en caisse. */
+export const retirerLotsPerdus = async (tx: Prisma.TransactionClient, userId: string, id: string, perdus: readonly number[]): Promise<boolean> =>
+  (await recalerLots(tx, userId, id, false, perdus)).length > 0
 
 /**
  * Recalage sur ce que les lots ont de libre. S'il rend des caisses, la commande n'est plus « Prête » :

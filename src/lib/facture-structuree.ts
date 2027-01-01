@@ -5,7 +5,7 @@ import { cleFacture } from "@/lib/comptabilite/cle-reglement"
 import { monnaieFacture } from "@/lib/comptabilite/devise-reglement"
 import { enCentimes } from "@/lib/comptabilite/monnaie"
 import { acheteurDeFacture, AVERTISSEMENT_ACHETEUR_NON_FIGE } from "@/lib/comptabilite/rattachement-client"
-import { paiementParMode, type PaiementFacture } from "@/lib/comptabilite/encaissement-facture"
+import { encaissementDesVersements, paiementParMode, type EncaissementFacture, type PaiementFacture } from "@/lib/comptabilite/encaissement-facture"
 import { suiviReglementActif } from "@/lib/comptabilite/suivi-reglement-source"
 import { lireVersementsActifs, versementQuiSolde, type VersementActif } from "@/lib/comptabilite/versement-qui-solde"
 import { cadreFacturation, dateIsoFacture, mentionsCodifiees, traitementFacture, type CategorieOperation, type MentionCodifiee } from "@/lib/facture-regles"
@@ -55,6 +55,11 @@ export interface DonneesFactureStructuree extends UblInvoiceData {
   adresseLivraison: UblAddress | null
   /** Facture payée à l'émission (cadre x2) : BT-113 = TTC, BT-115 = 0, BT-9 = date de paiement. Null si payée après l'émission. */
   paiement: { date: Date; montant: number } | null
+  /**
+   * Somme reçue avant l'émission, ou le jour même, sans solder la facture : BT-113, et BT-115 pour le reste. Le
+   * cadre reste x1, la facture est encore à payer. Ce qui arrive ensuite n'y entre pas.
+   */
+  avance?: number
 }
 
 export class ErreurDeviseFacture extends Error {
@@ -118,6 +123,12 @@ export function noteLibreDeFacture(facture: Pick<FacturePourExport, "notes" | "o
 const recusAvant = (versements: VersementActif[] | null, emission: Date) =>
   versements && versements.filter((v) => dateIsoFacture(v.date) <= dateIsoFacture(emission))
 
+/** Avance reçue quand la facture a été émise, et ce qu'elle laissait à payer ; `null` sans avance, ou pour un avoir. */
+const avanceALEmission = (facture: Pick<FacturePourExport, "type" | "totalTTC">, recus: VersementActif[] | null): EncaissementFacture | null => {
+  const avance = facture.type === "avoir" || !recus ? null : encaissementDesVersements(facture.totalTTC, recus)
+  return avance && avance.reste > 0 ? avance : null
+}
+
 export function donneesFactureStructuree(
   facture: FacturePourExport,
   emetteur: EmetteurSnapshot,
@@ -149,6 +160,8 @@ export function donneesFactureStructuree(
     : facture.statut === "payee" ? facture.datePaiement || facture.date : null
   const payeeALEmission = typeCode !== "381" && !!datePaiement && dateIsoFacture(datePaiement) <= jourEmission
   const paiement = payeeALEmission ? { date: datePaiement, montant: facture.totalTTC } : null
+  // 7,37 € virés l'avant-veille d'une facture de 18,90 € : omis, le client réglait le tout une seconde fois (fiche du 2027-01-01).
+  const avance = paiement ? null : avanceALEmission(facture, recusALEmission)
 
   return {
     number: facture.numero,
@@ -214,6 +227,7 @@ export function donneesFactureStructuree(
         }
       : null,
     paiement,
+    ...(avance ? { avance: avance.regle / 100 } : {}),
   }
 }
 
@@ -224,6 +238,8 @@ export type PreparationExport =
       emetteur: EmetteurSnapshot
       /** Paiement à l'émission, à imprimer sur le PDF qui porte ces données : il dit la même chose que son XML. */
       paiement: PaiementFacture | null
+      /** Avance reçue avant l'émission, imprimée sur ce même PDF avec le reste à payer. */
+      encaissement: EncaissementFacture | null
       /** Rapport d'export : ce que l'utilisateur doit savoir de la pièce (ex. acheteur non figé). */
       avertissements: string[]
     }
@@ -267,6 +283,7 @@ export async function preparerExportFacture(facture: FacturePourExport, userId: 
   const versements = suivi ? await lireVersementsActifs(prisma, userId, suivi.dossierId) : null
   const avertissements = acheteurDeFacture(facture).fige ? [] : [AVERTISSEMENT_ACHETEUR_NON_FIGE]
   const donnees = donneesFactureStructuree(facture, emetteur, origine, versements)
-  const paiement = donnees.paiement && paiementParMode(donnees.paiement.date, recusAvant(versements, facture.date) ?? [])
-  return { ok: true, donnees, emetteur, paiement, avertissements }
+  const recus = recusAvant(versements, facture.date)
+  const paiement = donnees.paiement && paiementParMode(donnees.paiement.date, recus ?? [])
+  return { ok: true, donnees, emetteur, paiement, encaissement: paiement ? null : avanceALEmission(facture, recus), avertissements }
 }

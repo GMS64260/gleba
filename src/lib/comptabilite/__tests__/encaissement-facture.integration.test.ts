@@ -17,10 +17,11 @@ vi.mock('@/lib/auth-utils', () => ({
 }))
 
 // La police du PDF/A-3 est incorporée : son texte ne se relit pas. Le dessin demandé par la route, si, en police standard.
-const facturx = vi.hoisted(() => ({ dessin: async (): Promise<Buffer> => { throw new Error('aucun Factur-X dessiné') } }))
+const facturx = vi.hoisted(() => ({ xml: '', dessin: async (): Promise<Buffer> => { throw new Error('aucun Factur-X dessiné') } }))
 vi.mock('@/lib/facture-pdf', async (original) => {
   const reel = await original<typeof import('@/lib/facture-pdf')>()
   return { ...reel, genererPdfFacture: (...[facture, emetteur, options]: Parameters<typeof reel.genererPdfFacture>) => {
+    if (options?.facturX) facturx.xml = options.facturX.xml
     if (options?.facturX) facturx.dessin = () => reel.genererPdfFacture(facture, emetteur, { ...options, facturX: null })
     return reel.genererPdfFacture(facture, emetteur, options)
   } }
@@ -136,6 +137,29 @@ describe.skipIf(!active)('acompte reçu sur une facture', () => {
     // Soldée à nouveau le lendemain : toujours le même document.
     await f.regler(2.4, '2026-12-22', 'Virement')
     expect(await xml()).toBe(avant)
+  })
+
+  // Fiche du 2027-01-01 : 7,37 € reçus deux jours avant l'émission, et les deux exports réclamaient encore les 18,90 €.
+  it('une avance reçue avant l’émission : les deux exports la déduisent, et ce qui arrive ensuite n’y change rien', async () => {
+    const f = await facturer()
+    await f.regler(7.37, '2026-12-17', 'Virement')
+    const appeler = async (route: typeof ublRoute) => {
+      const r = await route(new NextRequest(`http://localhost/api/comptabilite/factures/${f.id}/export`), { params: Promise.resolve({ id: String(f.id) }) })
+      expect(r.status).toBe(200)
+      return r
+    }
+    const lireExports = async () => ({ ubl: await (await appeler(ublRoute)).text(), pdf: await f.texteFacturx(), cii: facturx.xml })
+    const emis = await lireExports()
+    expect(emis.ubl).toMatch(/TaxInclusiveAmount currencyID="EUR">105\.50<[\s\S]*PrepaidAmount currencyID="EUR">7\.37<[\s\S]*PayableAmount currencyID="EUR">98\.13</)
+    expect(emis.cii).toMatch(/<ram:GrandTotalAmount>105\.50<[\s\S]*<ram:TotalPrepaidAmount>7\.37<[\s\S]*<ram:DuePayableAmount>98\.13</)
+    // Encore à payer : le cadre de facturation n'est pas celui d'une facture acquittée.
+    expect(emis.ubl).toContain('<cbc:ProfileID>B1</cbc:ProfileID>')
+    expect(emis.pdf).toMatch(/Déjà réglé le 17\/12\/2026 \(Virement\)\n- 7,37 €\nReste à payer\n98,13 €/)
+    // Un autre acompte, le solde, puis un remboursement, tous après l'émission.
+    for (const [montant, date, extra] of [[50, '2026-12-22', {}], [48.13, '2026-12-23', {}], [10, '2026-12-24', { remboursement: true }]] as const) {
+      await f.regler(montant, date, 'Espèces', extra)
+      expect(await lireExports()).toEqual(emis)
+    }
   })
 
   it('une partie rendue au client : le réglé est net, et le PDF ne parle pas de plusieurs paiements', async () => {

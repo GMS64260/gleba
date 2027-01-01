@@ -158,7 +158,7 @@ export async function enregistrerInventaireEspece(
       if (ajustement.type === 'ecart' && ajustement.nonSorti > 0) throw new ComptageNonAlignable(ajustement.nonSorti, unite)
       const atteinte = ajustement.type === 'ecart' ? questionCaissesEntamees(gardes, ajustement.entames, 'ce comptage') : null
       if (atteinte && !confirmerMisDeCote) throw new ComptageSousUneCaisse(atteinte.question)
-      if (atteinte) await rendreAPreparer(tx, userId, atteinte.caisses.ids)
+      if (atteinte) await rendreAPreparer(tx, userId, atteinte.caisses)
       return { ok: true, especeId: espece.id, unite, ligne, ajustement, caissesARefaire: atteinte?.caisses.clients ?? [] }
     })
   } catch (error) {

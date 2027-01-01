@@ -180,7 +180,9 @@ export async function GET(request: NextRequest) {
         source: 'intervention' as const,
         sourceLabel: null as string | null,
         cultureNom: cult ? `${cult.espece?.nom ?? cult.espece?.id ?? '?'}${cult.variete ? ' - ' + (cult.variete.nom ?? cult.variete.id) : ''}` : (arbre ? arbre.nom : null),
-        plancheNom: lieuIntervention(i.plancheId, planche, cult?.planche)?.nom || null,
+        plancheNom: lieuIntervention(i.plancheId, planche, cult?.planche, i.fait)?.nom || null,
+        // Planifiée, elle suit la culture : le formulaire propose la planche nommée ici.
+        ...(!i.fait && cult?.planche ? { plancheId: cult.planche.id } : {}),
       }
     })
 
@@ -900,6 +902,12 @@ export async function PATCH(request: NextRequest) {
         }
       }
 
+      // Réalisée, elle se fixe sur la planche où est la culture : prévue au levant, la culture déplacée au couchant
+      // puis traitée, le registre aurait désigné le levant (contre-relecture du 2027-01-01).
+      const realisee = updates.fait === true && !existing.fait && !referenceChange('cultureId') && !referenceChange('plancheId')
+      const plancheDuJour = realisee && existing.cultureId
+        ? (await tx.culture.findFirst({ where: { id: existing.cultureId, userId }, select: { plancheId: true } }))?.plancheId ?? null : null
+
       // DEV2 #7 — Audit comptable : la transition "Planifié → Fait" exige
       // une durée renseignée (sinon les statistiques de coût MO restent
       // à 0). On la bloque ici plutôt que de filtrer après coup.
@@ -945,6 +953,7 @@ export async function PATCH(request: NextRequest) {
       if (present('fait') && v.fait !== undefined) data.fait = v.fait
       // Planche inchangée : la valeur stockée (ancien nom compris) est gardée.
       if (referenceChange('plancheId')) data.plancheId = references.plancheId ?? null
+      else if (plancheDuJour) data.plancheId = plancheDuJour
       if (present('operateurId')) data.operateurId = phyto.operateurId
       for (const champ of CHAMPS_PATCH_SIMPLES) {
         if (!present(champ)) continue
@@ -1018,7 +1027,7 @@ export async function PATCH(request: NextRequest) {
       if ((typeFinal === 'traitement_phyto' || semences) && (lieuChange || jamaisFige || utilisationChange)) {
         const relu = await chargerContexteRegistre(tx, userId, {
           cultureId: present('cultureId') ? v.cultureId ?? null : existing.cultureId,
-          plancheId: referenceChange('plancheId') ? references.plancheId ?? null : existing.plancheId,
+          plancheId: referenceChange('plancheId') ? references.plancheId ?? null : plancheDuJour ?? existing.plancheId,
           arbreId: present('arbreId') ? v.arbreId ?? null : existing.arbreId,
           parcelleId: existing.parcelleId,
         }, dateFinale)

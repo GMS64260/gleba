@@ -370,7 +370,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         if (garde && (corps as { confirmerMisDeCote?: unknown } | null)?.confirmerMisDeCote !== true) {
           return { ok: false as const, response: NextResponse.json({ error: garde.question, code: CODE_STOCK_MIS_DE_COTE }, { status: 422 }) }
         }
-        if (garde) { await rendreAPreparer(tx, userId, garde.caisses.ids); caissesARefaire = garde.caisses.clients }
+        if (garde) { await rendreAPreparer(tx, userId, garde.caisses); caissesARefaire = garde.caisses.clients }
       }
       // Lignée : rattachée à une autre culture ou à une autre espèce, une
       // récolte saisie laisse ses parts à la plus ancienne d'entre elles.
@@ -784,7 +784,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         await tx.affectationCommande.updateMany({ where: { recolteId, commande: { userId, statut: { in: ['a_confirmer', 'confirmee'] } } }, data: { recolteId: reste.id } })
       }
       // Plus aucun refus ne suit : les commandes que cette sortie entame repassent « à préparer ».
-      await rendreAPreparer(tx, userId, caissesARefaire.ids)
+      await rendreAPreparer(tx, userId, caissesARefaire)
       // Une vente ou une sortie partielle change la quantité de la fiche : sa
       // version avance. Le statut, le prix et le client seuls ne la touchent pas.
       const recolte = await tx.recolte.update({ where: { id: recolteId }, data: avecVersionSiFiche(updateData, CHAMPS_HORS_FICHE.recolte),

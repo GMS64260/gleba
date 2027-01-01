@@ -53,7 +53,7 @@ import { jourLocalISO } from "@/lib/jour-civil"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { avecEtatVu, CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
-import { useVersionsLues } from "@/hooks/use-versions-lues"
+import { REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 
 interface TacheItem {
   id: number
@@ -440,8 +440,10 @@ function TachesContent() {
       toast({
         variant: "destructive",
         title: "Changement refusé",
-        description: e instanceof Error ? e.message : "Impossible de mettre à jour",
+        description: e instanceof TypeError ? REPONSE_PERDUE : e instanceof Error ? e.message : "Impossible de mettre à jour",
       })
+      // La version affichée reste dite tant que la liste n'est pas relue : au pire, un refus de trop.
+      if (e instanceof TypeError) fetchData({ silencieux: true })
     }
   }
 

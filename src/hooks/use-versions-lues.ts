@@ -10,6 +10,11 @@ import * as React from "react"
  * - les gestes d'une même fiche passent un par un (`enFile`) : double appui, ou semis puis plantation sans
  *   attendre, le second part avec la version que le premier a fait avancer.
  * Une version n'avance jamais à reculons : une lecture partie avant un geste ne remplace pas ce qu'il a rendu.
+ *
+ * Deux listes sur un même écran (la semaine et le mois) se relisent chacune à leur tour. La version lue par l'une
+ * ne dit rien de la ligne restée affichée dans l'autre : changer de mois retenait celle des navets, et le semis de
+ * radis encore listé dans la semaine les validait (contre-relecture du 2027-01-01). Elles passent donc la version
+ * de LEUR ligne (`joindre(id, version)`), que seuls les gestes de cet écran font avancer.
  */
 const ATTENTE_MAX_MS = 8_000
 
@@ -17,27 +22,39 @@ const ATTENTE_MAX_MS = 8_000
 export const CULTURE_MODIFIEE_AILLEURS =
   "Cette culture a été corrigée ou remplacée sur un autre poste depuis l’affichage. Rien n’est changé : le calendrier se relit, vérifiez la ligne avant de recommencer."
 
+/** La réponse s'est perdue : le geste est peut-être écrit. L'écran relit sa liste au lieu d'accuser un autre poste au second essai. */
+export const REPONSE_PERDUE =
+  "La réponse n’est pas arrivée : le changement est peut-être déjà enregistré. La liste se relit, vérifiez la ligne avant de recommencer."
+
 export type VersionsLues = ReturnType<typeof useVersionsLues>
 
 export function useVersionsLues() {
   const versions = React.useRef(new Map<number, number>())
   const files = React.useRef(new Map<number, Promise<void>>())
+  /** Par fiche, version envoyée par un geste d'ici et celle qu'il a rendue. */
+  const avancees = React.useRef(new Map<number, Map<number, number>>())
+  const incertaines = React.useRef(new Set<number>())
   return React.useMemo(() => {
-    const adopter = (id: number, version: unknown) => {
-      if (typeof version === "number") versions.current.set(id, Math.max(versions.current.get(id) ?? 0, version))
+    /** Version rendue par le serveur après un geste ; `envoyee` : celle que ce geste disait. */
+    const adopter = (id: number, version: unknown, envoyee?: number) => {
+      if (typeof version !== "number") return
+      versions.current.set(id, Math.max(versions.current.get(id) ?? 0, version))
+      if (envoyee !== undefined && version > envoyee) avancees.current.set(id, (avancees.current.get(id) ?? new Map()).set(envoyee, version))
     }
     return {
       /** Retient les versions servies par une lecture de la liste. */
       retenir(fiches: ReadonlyArray<{ id: number; version?: number | null }> | null | undefined) {
-        for (const f of fiches ?? []) adopter(f.id, f.version)
+        for (const f of fiches ?? []) { adopter(f.id, f.version); incertaines.current.delete(f.id) }
       },
-      /** Version rendue par le serveur après un geste. */
       adopter,
       /** La version n'est plus sûre (réponse perdue) : le prochain geste ne dit rien, jusqu'à la relecture. */
-      oublier(id: number) { versions.current.delete(id) },
-      /** `{ versionLue }` à joindre au corps ; vide quand la version n'est pas connue. */
-      joindre(id: number): { versionLue?: number } {
-        const v = versions.current.get(id)
+      oublier(id: number) { versions.current.delete(id); incertaines.current.add(id) },
+      /** `{ versionLue }` à joindre au corps ; vide quand elle n'est pas connue. `affichee` : version de la ligne montrée. */
+      joindre(id: number, affichee?: number | null): { versionLue?: number } {
+        let v = affichee ?? undefined
+        if (v === undefined) v = versions.current.get(id)
+        else if (incertaines.current.has(id)) v = undefined
+        else for (let suite = avancees.current.get(id)?.get(v); suite !== undefined; suite = avancees.current.get(id)?.get(v)) v = suite
         return v === undefined ? {} : { versionLue: v }
       },
       /** Un geste à la fois par fiche ; `geste` ne doit pas rejeter. */

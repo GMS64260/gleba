@@ -249,7 +249,7 @@ export async function enregistrerSortieConsommation(
     // Ce qu'une commande attend se prend en dernier, et se confirme (fiche du 2027-01-01).
     const atteinte = questionCaissesEntamees(gardes, parLots.entames, 'cette sortie')
     if (atteinte && saisie.confirmerMisDeCote !== true) throw new SortieSousUneCaisse(atteinte.question)
-    if (atteinte) await rendreAPreparer(tx, userId, atteinte.caisses.ids)
+    if (atteinte) await rendreAPreparer(tx, userId, atteinte.caisses)
     // Hors date, faute de mieux : la personne dit si c'est bien ce lot qui est sorti (fiche du 2027-01-01).
     if (statut !== 'perte' && parLots.perimes.length > 0
       && (saisie.confirmerPeremption !== true || saisie.peremptionVue !== vuePeremption(parLots.perimes))) throw new LotsHorsDate(parLots.perimes, parLots.aDateLaisse)

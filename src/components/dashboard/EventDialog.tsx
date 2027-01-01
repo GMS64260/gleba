@@ -32,7 +32,7 @@ import {
   type UniteQuantite,
 } from "@/lib/recolte/projection"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
-import { CULTURE_MODIFIEE_AILLEURS, type VersionsLues } from "@/hooks/use-versions-lues"
+import { CULTURE_MODIFIEE_AILLEURS, REPONSE_PERDUE, type VersionsLues } from "@/hooks/use-versions-lues"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { saisieQuantite } from "@/lib/recolte/quantites"
 import { Input } from "@/components/ui/input"
@@ -59,6 +59,8 @@ interface CalendarEvent {
   couleur: string | null
   cultureId?: number | null // Pour les irrigations, ID de la culture liée (nul : arrosage noté sur la planche seule)
   cultureCount?: number
+  /** Version de la culture lue avec l'événement. */
+  version?: number | null
   /** Récolte : unité de saisie de l'espèce sur la ferme (`/api/calendrier`). */
   unite?: UniteQuantite | null
 }
@@ -143,8 +145,10 @@ export function EventDialog({ event, open, onOpenChange, onUpdate, versions }: E
   const handleToggle = async () => {
     if (!open || envoiEnCours.current) return
     envoiEnCours.current = true
+    // Dès l'attente : fermée puis rouverte sur une autre culture, la fenêtre se serait refermée avec ce geste.
+    setLoading(true)
     // Après un glisser-déposer encore en route sur la même culture, avec la version qu'il aura rendue.
-    try { await versions.enFile(event.id, enregistrer) } finally { envoiEnCours.current = false }
+    try { await versions.enFile(event.id, enregistrer) } finally { envoiEnCours.current = false; setLoading(false) }
   }
 
   const enregistrer = async () => {
@@ -174,13 +178,12 @@ export function EventDialog({ event, open, onOpenChange, onUpdate, versions }: E
         return
       }
 
-      setLoading(true)
       // L'unité affichée part avec la quantité : 9 tiges devenaient 9 bottes quand la ferme avait changé
       // d'unité entre-temps (fiche du 2027-01-01).
       const resultat = await noterRecolte({ cultureId: event.id, especeId: event.especeId, unite }, parsedQuantite, dateRecolte)
-      setLoading(false)
       // La pesée fait avancer la version de la culture ; sans réponse, on ne sait pas.
       if (resultat.ok || resultat.incertain) versions.oublier(event.id)
+      if (!resultat.ok && resultat.incertain) onUpdate()
       if (!resultat.ok) {
         // Le mois se relit aussi : fenêtre fermée puis rouverte, l'ancienne unité ne revient pas.
         if (resultat.unite) { setUniteDuJour(resultat.unite); onUpdate() }
@@ -204,7 +207,6 @@ export function EventDialog({ event, open, onOpenChange, onUpdate, versions }: E
     }
 
     // Pour les autres types (semis, plantation, irrigation)
-    setLoading(true)
     let avertissements: string[] = []
     try {
       if (event.type === "irrigation") {
@@ -220,13 +222,14 @@ export function EventDialog({ event, open, onOpenChange, onUpdate, versions }: E
         })
         if (!response.ok) throw new Error(await motifDuRefus(response))
       } else {
-        // Marquer semis/plantation/recolte
+        // Marquer semis/plantation/recolte, sur la culture que cette fenêtre montre
+        const lue = versions.joindre(event.id, event.version)
         const response = await fetch(`/api/cultures/${event.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             [config.field]: !event.fait,
-            ...versions.joindre(event.id),
+            ...lue,
           }),
         })
         if (!response.ok) {
@@ -236,7 +239,7 @@ export function EventDialog({ event, open, onOpenChange, onUpdate, versions }: E
           throw new Error(motif)
         }
         const reponse = await response.json().catch(() => null)
-        versions.adopter(event.id, reponse?.version)
+        versions.adopter(event.id, reponse?.version, lue.versionLue)
         avertissements = avertissementsReponse(reponse)
       }
 
@@ -259,14 +262,19 @@ export function EventDialog({ event, open, onOpenChange, onUpdate, versions }: E
       onOpenChange(false)
     } catch (error) {
       // Réponse perdue : le geste a pu être enregistré, la version affichée n'est plus sûre.
-      if (error instanceof TypeError && event.type !== "irrigation") versions.oublier(event.id)
+      // La fenêtre montre la ligne d'avant : elle se ferme, le mois relu dit où en est l'étape.
+      if (error instanceof TypeError && event.type !== "irrigation") {
+        versions.oublier(event.id)
+        toast({ variant: "destructive", title: "Réponse perdue", description: REPONSE_PERDUE, duration: 15000 })
+        onUpdate()
+        onOpenChange(false)
+        return
+      }
       toast({
         variant: "destructive",
         title: "Erreur",
         description: error instanceof Error ? error.message : "Impossible de mettre à jour",
       })
-    } finally {
-      setLoading(false)
     }
   }
 

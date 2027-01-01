@@ -44,7 +44,7 @@ import {
 import { EventDialog } from "./EventDialog"
 import { YearView } from "./YearView"
 import { useToast } from "@/hooks/use-toast"
-import { CULTURE_MODIFIEE_AILLEURS, useVersionsLues, type VersionsLues } from "@/hooks/use-versions-lues"
+import { CULTURE_MODIFIEE_AILLEURS, REPONSE_PERDUE, useVersionsLues, type VersionsLues } from "@/hooks/use-versions-lues"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useDernierChargeur } from "@/hooks/use-chargement"
@@ -197,12 +197,13 @@ export function CalendarView({ year, version = 0, onModifie, versions: versionsP
     // Un geste à la fois par culture : le semis puis la plantation déplacés sans attendre ne se refusent pas l'un l'autre.
     await versions.enFile(deplace.id, async () => {
       try {
+        const lue = versions.joindre(deplace.id, deplace.version)
         const response = await fetch(`/api/cultures/${deplace.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             [field]: newDate.toISOString(),
-            ...versions.joindre(deplace.id),
+            ...lue,
           }),
         })
 
@@ -210,7 +211,7 @@ export function CalendarView({ year, version = 0, onModifie, versions: versionsP
           const error = await response.json().catch(() => null)
           throw new Error(error?.code === CODE_FICHE_MODIFIEE ? CULTURE_MODIFIEE_AILLEURS : error?.error || "Erreur")
         }
-        versions.adopter(deplace.id, (await response.json().catch(() => null))?.version)
+        versions.adopter(deplace.id, (await response.json().catch(() => null))?.version, lue.versionLue)
 
         // Mettre à jour localement
         setEvents(prev =>
@@ -229,7 +230,7 @@ export function CalendarView({ year, version = 0, onModifie, versions: versionsP
         console.error("Erreur déplacement:", error)
         // Réponse perdue : le déplacement a pu être enregistré, la version affichée n'est plus sûre.
         if (error instanceof TypeError) versions.oublier(deplace.id)
-        toast({ variant: "destructive", title: "Déplacement impossible", description: error instanceof Error ? error.message : "Réessayez." })
+        toast({ variant: "destructive", title: error instanceof TypeError ? "Réponse perdue" : "Déplacement impossible", description: error instanceof TypeError ? REPONSE_PERDUE : error instanceof Error ? error.message : "Réessayez." })
         refreshEvents() // remet l'événement à sa place
       }
     })

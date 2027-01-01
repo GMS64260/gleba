@@ -316,7 +316,7 @@ describe("Reprise d’une pesée sur l’écran", () => {
     fireEvent.change(liste(), { target: { value: "5" } })
     expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 20 kg/)
     await soumettre()
-    await screen.findByText("Pas de rendement renseigné pour cette espèce")
+    await screen.findByText(/Pas d’estimation : le rendement de cette espèce ou la surface/)
     expect(screen.queryByText(/Restant estimé/)).toBeNull()
     expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2")
     post.mockResolvedValueOnce(Response.json({ id: 901, unite: "botte" }, { status: 201 }))
@@ -324,6 +324,17 @@ describe("Reprise d’une pesée sur l’écran", () => {
     await screen.findByText("Total session (1 saisie)")
     const envoyees = fetchMock.mock.calls.filter(([, options]) => options?.method === "POST").map(([, options]) => JSON.parse(options!.body as string).uniteAttendue)
     expect(envoyees).toEqual(["kg", "botte"])
+  })
+
+  it("unité changée ailleurs : une quantité proposée par l'estimation s'efface, 20 kg ne deviennent pas 20 bottes", async () => {
+    post.mockResolvedValueOnce(Response.json({ error: "Cette culture se récolte en botte.", unite: "botte" }, { status: 400 }))
+    ouvrir(false)
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    const champ = screen.getByLabelText(/Quantité/) as HTMLInputElement
+    await waitFor(() => expect(champ.value).toBe("20"))
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
+    await waitFor(() => expect(champ.value).toBe(""))
   })
 
   it("compte aussi la première cagette après la perte de sa réponse puis le choix d’en ajouter une seconde", async () => {

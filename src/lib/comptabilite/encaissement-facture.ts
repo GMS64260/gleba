@@ -34,9 +34,13 @@ export async function lireEncaissementFacture(
   if (facture.type === 'avoir' || facture.statut !== 'emise') return null
   const suivi = await suiviReglementActif(db, userId, cleFacture(facture.id))
   const versements = suivi ? await lireVersementsActifs(db, userId, suivi.dossierId) : []
+  return encaissementDesVersements(facture.totalTTC, versements, enCentimes(await montantAvoirsEmis(db, userId, facture.id)))
+}
+
+/** Ce que ces versements et ces avoirs laissent à payer ; `null` s'ils ne changent pas ce qui est dû. */
+export function encaissementDesVersements(totalTTC: number, versements: readonly VersementActif[], avoirs = 0): EncaissementFacture | null {
   const regle = versements.reduce((n, v) => n + entierCentimes(v.montantCentimes), 0)
-  const avoirs = enCentimes(await montantAvoirsEmis(db, userId, facture.id))
-  const reste = enCentimes(facture.totalTTC) - avoirs - regle
+  const reste = enCentimes(totalTTC) - avoirs - regle
   if ((regle <= 0 && avoirs <= 0) || reste < 0) return null
   return { regle, avoirs, reste, versement: versements.length === 1 ? versements[0] : null, rembourse: versements.some((v) => entierCentimes(v.montantCentimes) < 0) }
 }
