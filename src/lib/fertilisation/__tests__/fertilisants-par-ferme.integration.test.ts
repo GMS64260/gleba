@@ -23,6 +23,7 @@ vi.mock('@/lib/auth-utils', async (original) => {
 
 import { DELETE, GET, PATCH, POST } from '@/app/api/stocks/fertilisants/route'
 import { GET as lireStocks, PATCH as noterStock } from '@/app/api/stocks/route'
+import { computeStocksUnifies } from '@/lib/comptabilite/stocks-unifies'
 import { PATCH as modifierIntervention, POST as creerIntervention } from '@/app/api/interventions/route'
 import { GET as exporter } from '@/app/api/export/route'
 import { POST as importerFichier } from '@/app/api/import/route'
@@ -86,6 +87,23 @@ describe.skipIf(!active)('Fertilisants propres à chaque ferme, PostgreSQL', () 
   })
 
   // Fiche du 2027-01-01 : fiche ouverte au bureau, azote corrigé au téléphone, puis note enregistrée au bureau.
+  // Fiche du 2027-01-01 : 1 kg en alerte ; compté à zéro, le fertilisant disparaissait des stocks et des alertes.
+  it('épuisé, un fertilisant reste en alerte jusqu’au réassort ; jamais compté ou retiré des listes, il n’y est pas', async () => {
+    const userId = await membre(); entrer(userId)
+    const [compte, jamais, retire] = await Promise.all(['Compté fictif', 'Jamais compté', 'Retiré fictif'].map(async (nom) => (await creer({ nom, n: 1 })).corps.data as Fiche))
+    await prisma.userStockFertilisant.create({ data: { userId, fertilisantId: jamais.id, stockMin: 5 } })
+    const compter = async (id: string, stock: number) => expect((await noterStock(requete('/api/stocks', 'PATCH', { type: 'fertilisant', id, stock }))).status).toBe(200)
+    const lignes = async () => (await computeStocksUnifies(userId)).data.filter((x) => x.categorie === 'Fertilisants').map((x) => [x.nom, x.stock, x.alerteBas])
+    await compter(retire.id, 0)
+    await modifier({ id: retire.id, actif: false })
+    await compter(compte.id, 1)
+    expect(await lignes()).toEqual([['Compté fictif', 1, true]])
+    await compter(compte.id, 0)
+    expect(await lignes()).toEqual([['Compté fictif', 0, true]])
+    await compter(compte.id, 10)
+    expect(await lignes()).toEqual([['Compté fictif', 10, false]])
+  })
+
   it('une note corrigée ne ramène pas l’azote corrigé ailleurs ; le même champ corrigé deux fois se refuse', async () => {
     entrer(await membre())
     const { corps: { data: f } } = await creer({ nom: 'Purin fictif', type: 'liquide', n: 4, p: 2, k: 3, densite: 1.25, nDisponiblePct: 50 })

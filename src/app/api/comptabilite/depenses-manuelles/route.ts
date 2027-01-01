@@ -26,7 +26,7 @@ import { ensureFournisseurForUser } from '@/lib/comptabilite/ensure-fournisseur'
 import { MESSAGE_FOURNISSEUR_INACCESSIBLE, fournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
-import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee } from '@/lib/api/etat-vu'
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, etatVu } from '@/lib/api/etat-vu'
 import { vueEcritureManuelle } from '@/lib/comptabilite/vue-ecriture-manuelle'
 
 /** L'écriture n'est plus celle que la liste montrait quand la suppression a été demandée. */
@@ -251,6 +251,10 @@ export async function PATCH(request: NextRequest) {
       await db.$queryRaw`SELECT id FROM depenses_manuelles WHERE id = ${id} AND user_id = ${session.user.id} FOR UPDATE`
       const courante = await db.depenseManuelle.findFirst({ where: { id, userId: session.user.id } })
       if (!courante) throw new ErreurReglement('Écriture introuvable. Actualisez les transactions.', 404)
+      // Pointée « Payée » sur 18 € affichés, l'écriture portée à 26 € entre-temps était soldée pour 26 € (fiche du
+      // 2027-01-01) : la correction vaut pour l'écriture que l'écran montrait. Sans empreinte, comme avant.
+      const partage = etatVu(request) === null ? null : await db.repartitionCharge.findFirst({ where: { userId: session.user.id, depenseId: id, remplaceeLe: null }, select: { id: true } })
+      if (etatVuPerime(request, vueEcritureManuelle(courante, partage?.id ?? null))) throw new EcritureChangee('Cette dépense a été modifiée ailleurs depuis son ouverture : rien n’a été enregistré. Relisez-la avant de la corriger.')
       await suivreAchatDuBien(db, session.user.id, id, { categorie: updates.categorie, date: updates.date })
       const retenu = accorderCredit(updateData, courante)
       const projection = await verifierPointageDetaille(db, session.user.id, cleMiroirReglement('depense', courante), updateData.montant ?? courante.montant, typeof retenu.paye === 'boolean' ? retenu.paye : undefined, { voulu: retenu.modeReglement as string | null | undefined, actuel: courante.modeReglement })
@@ -274,6 +278,7 @@ export async function PATCH(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof EcritureChangee) return NextResponse.json({ error: error.message, code: CODE_FICHE_CHANGEE }, { status: 409 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
       return NextResponse.json({ error: 'Cette écriture a été régénérée ou supprimée. Rechargez les transactions avant de la corriger.' }, { status: 409 })

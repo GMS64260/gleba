@@ -29,7 +29,8 @@ import { lireAnnee } from '@/lib/api/annee'
 import { refusDatesFiltre } from '@/lib/api/dates-filtre'
 import { createDepenseFromIntervention, deleteAutoEntry } from '@/lib/auto-compta'
 import { createInterventionSchema, updateInterventionSchema } from '@/lib/validations/intervention'
-import { verifierReferencesIntervention } from '@/lib/interventions/references'
+import { resoudreIdPlanche } from '@/lib/planches/resolution'
+import { refusPlancheDUneAutreCulture, verifierReferencesIntervention } from '@/lib/interventions/references'
 import { apportDIntervention, apportImporte, estFertilisation, poidsApport, SELECT_FERTILISANT_LU, TYPE_FERTILISATION, uniteImportee } from '@/lib/fertilisation/apports'
 import { libelleFertilisant, lienFertilisant } from '@/lib/fertilisation/catalogue'
 import { resoudreOperateurExploitation } from '@/lib/tracabilite/operateur-exploitation'
@@ -615,6 +616,8 @@ async function creer(request: NextRequest) {
     const references = await verifierReferencesIntervention(prisma, userId, d)
     if (!references.ok) return NextResponse.json({ error: references.error, champ: references.champ }, { status: 400 })
     const plancheIdNormalise = references.plancheId ?? null
+    const contradiction = await refusPlancheDUneAutreCulture(prisma, userId, { cultureId: d.cultureId, plancheId: plancheIdNormalise })
+    if (contradiction) return NextResponse.json(contradiction, { status: 400 })
     const phyto = await verifierChampsPhyto(userId, d)
     if ('refus' in phyto) return NextResponse.json({ error: phyto.refus, champ: phyto.champ }, { status: 400 })
     // Fertilisant choisi au catalogue : ses teneurs donneront les kg de N, P2O5
@@ -875,6 +878,12 @@ export async function PATCH(request: NextRequest) {
         ...(referenceChange('plancheId') ? { plancheId: v.plancheId } : {}),
       })
       if (!references.ok) throw new RefusModification(references.error, 400, references.champ)
+      // Jugé seulement si l'un des deux change : une culture déplacée depuis ne bloque pas la correction d'un coût.
+      if (referenceChange('cultureId') || referenceChange('plancheId')) {
+        const plancheFinale = referenceChange('plancheId') ? references.plancheId : existing.plancheId && await resoudreIdPlanche(tx, existing.plancheId, userId)
+        const contradiction = await refusPlancheDUneAutreCulture(tx, userId, { cultureId: present('cultureId') ? v.cultureId : existing.cultureId, plancheId: plancheFinale })
+        if (contradiction) throw new RefusModification(contradiction.error, 400, contradiction.champ)
+      }
 
       // DEV2 #7 — Audit comptable : la transition "Planifié → Fait" exige
       // une durée renseignée (sinon les statistiques de coût MO restent

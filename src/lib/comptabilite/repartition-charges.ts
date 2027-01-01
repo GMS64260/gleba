@@ -33,6 +33,8 @@ export const repartitionSchema = z.object({
   if (!r.parts.some((p) => p.valeur > 0)) ctx.addIssue({ code: 'custom', path: ['parts'], message: 'Indiquez la part d’au moins un atelier.' })
   if (r.base === 'pourcentage' && somme(r.parts) > 100 + 1e-9) ctx.addIssue({ code: 'custom', path: ['parts'], message: 'Les parts dépassent 100 %.' })
 })
+/** Ce que l'écran rend quand la dépense n'était pas partagée à l'ouverture. */
+export const AUCUN_PARTAGE = 'aucun'
 export type RepartitionDemandee = z.infer<typeof repartitionSchema>
 
 const somme = (parts: readonly { valeur: number }[]) => parts.reduce((s, p) => s + p.valeur, 0)

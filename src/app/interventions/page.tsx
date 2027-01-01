@@ -515,6 +515,13 @@ export default function InterventionsPage() {
     setForm((f) => (f.plancheId && f.plancheId !== deduiteAvant ? f : { ...f, plancheId: valeur }))
   }, [form.cultureId, cultures, planches])
 
+  // Fiche du 2027-01-01 : radis de la planche A notés sur la planche B, sans un mot ; le serveur le refuse aussi.
+  const cultureChoisie = form.cultureId && form.plancheId ? cultures.find((c) => String(c.id) === form.cultureId) : undefined
+  const plancheDeLaCulture = cultureChoisie ? valeurOptionPlanche(cultureChoisie, planches) : ""
+  const plancheContredite = plancheDeLaCulture && plancheDeLaCulture !== form.plancheId
+    ? `Cette culture est sur la planche « ${planches.find((p) => p.id === plancheDeLaCulture)?.nom ?? cultureChoisie?.planche?.nom ?? "d’origine"} ». Choisissez-la, ou videz la culture si le travail concerne toute cette planche-ci.`
+    : null
+
   // QA cmswubyce — deux cultures homonymes (même espèce/variété/planche)
   // étaient indiscernables dans le sélecteur : on suffixe l'identifiant
   // uniquement quand le libellé est porté par plusieurs cultures.
@@ -1152,6 +1159,8 @@ export default function InterventionsPage() {
                         ))}
                       </select>
                       {erreurChamp("plancheId")}
+                      {/* Une planche choisie à la main reste quand la culture change : le désaccord se voit avant l'envoi. */}
+                      <p role="status" className={plancheContredite ? "mt-1 text-sm text-amber-800" : "sr-only"}>{plancheContredite ?? ""}</p>
                     </div>
                   </div>
 

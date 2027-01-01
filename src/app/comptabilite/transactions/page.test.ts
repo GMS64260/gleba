@@ -223,6 +223,37 @@ describe('transactions — correction et chargement', () => {
     expect([...modes.options].some((o) => o.value === 'À crédit')).toBe(propose)
   })
 
+  // Fiche du 2027-01-01 : « Encaissé » préparé au téléphone sur 137,15 €, montant corrigé au bureau ; l'envoi soldait le nouveau montant.
+  it('montant changé ailleurs : rien n’est soldé, la fenêtre montre le nouveau montant et garde le choix', async () => {
+    const corps: Array<[string | null, Record<string, unknown>]> = []
+    const habituel = fetchMock.getMockImplementation()!
+    let ligne = { ...vente(), reglementsDisponibles: false, modeReglement: null, vu: 'vu-1' } as Record<string, unknown>
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === 'PATCH') {
+        const vu = new URL(String(url), 'http://localhost').searchParams.get('vu')
+        corps.push([vu, JSON.parse(init.body as string)])
+        return vu === ligne.vu ? Response.json({ data: {} }) : Response.json({ error: 'Modifiée ailleurs.', code: 'FICHE_CHANGEE' }, { status: 409 })
+      }
+      return String(url).startsWith('/api/comptabilite/revenus?')
+        ? Response.json({ data: [ligne], stats: { total: TOTAL, count: 1, parModule: { potager: TOTAL }, parCategorie: [] } })
+        : habituel(url, init)
+    })
+    render(createElement(TransactionsPage))
+    fireEvent.click(await screen.findByTitle('Corriger cette écriture'))
+    const dialogue = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialogue.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+    ligne = { ...ligne, montant: 200, vu: 'vu-2' }
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Écriture modifiée ailleurs', description: expect.stringMatching(/maintenant de 200,00/) })))
+    await waitFor(() => expect(dialogue.getByLabelText<HTMLInputElement>(/^Montant TTC/).value).toBe('200'))
+    expect(dialogue.getByLabelText<HTMLSelectElement>('Mode de règlement').value).toBe('Virement')
+    fireEvent.click(dialogue.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(corps).toHaveLength(2))
+    expect(corps[1][0]).toBe('vu-2')
+    expect(corps[1][1]).toMatchObject({ modeReglement: 'Virement' })
+    expect(corps[1][1]).not.toHaveProperty('montant')
+  })
+
   it('corriger une écriture : le client et le n° de pièce vidés sont effacés, une description vide est refusée (FB-J0K81H)', async () => {
     const corps: Array<Record<string, unknown>> = []
     const habituel = fetchMock.getMockImplementation()!

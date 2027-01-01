@@ -55,3 +55,34 @@ it("pourcentages : au-delà de 100 %, l'écart se dit aussi", async () => {
   saisir(/Verger/, "30")
   expect(screen.getByRole("status").textContent).toBe("Toute la charge est affectée.")
 })
+
+// Fiche du 2027-01-01 : « Retirer le partage » resté ouvert sur 60 / 40 supprimait le partage à 25 / 75 fait entre-temps.
+it("partagée autrement ailleurs : le retrait est refusé, la fenêtre montre le partage du moment et repart de lui", async () => {
+  const cle = (id: string, potager: number) => ({
+    id, base: "pourcentage", parts: [{ atelier: "potager", valeur: potager }, { atelier: "verger", valeur: 100 - potager }], depasse: false,
+    parAtelier: { potager, verger: 100 - potager, elevage: 0, autre: 0 }, du: "2026-01-01", au: "2026-12-31", auteur: null, creeeLe: "2026-12-01T10:00:00.000Z", remplaceeLe: null, remplaceePar: null, remplaceeMotif: null,
+  })
+  let active = cle("partage-1", 60)
+  const retraits: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") {
+      retraits.push(new URL(url, "http://localhost").searchParams.get("vu")!)
+      return retraits.at(-1) === active.id ? Response.json({ data: {} }) : Response.json({ error: "Modifié ailleurs.", code: "FICHE_CHANGEE" }, { status: 409 })
+    }
+    return Response.json({ data: {
+      depense: { id: 4, description: "Charge fictive", date: "2026-12-01", montant: 100, atelier: "potager" }, devise: "EUR", active, historique: [],
+      periode: { du: "2026-01-01", au: "2026-12-31" }, mesures: { heures: { potager: null, verger: null, elevage: null }, surface: { potager: null, verger: null, elevage: null } },
+    } })
+  }))
+  render(createElement(RepartirCharge, { depenseId: 4, partagee: true, onChange: () => {} }))
+  fireEvent.click(screen.getByRole("button", { name: "Partage" }))
+  await waitFor(() => expect((screen.getByLabelText(/Maraîchage/) as HTMLInputElement).value).toBe("60"))
+  active = cle("partage-2", 25)
+  fireEvent.change(screen.getByLabelText(/Pourquoi ce changement/), { target: { value: "Erreur" } })
+  fireEvent.click(screen.getByRole("button", { name: "Retirer le partage" }))
+  await waitFor(() => expect(screen.getByRole("alert").textContent!.replace(/\s/g, " ")).toContain("maintenant partagée ainsi : Maraîchage 25,00 €, Verger 75,00 €"))
+  expect((screen.getByLabelText(/Maraîchage/) as HTMLInputElement).value).toBe("25")
+  fireEvent.click(screen.getByRole("button", { name: "Retirer le partage" }))
+  await waitFor(() => expect(retraits).toEqual(["partage-1", "partage-2"]))
+  await waitFor(() => expect(stables.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Partage retiré" })))
+})

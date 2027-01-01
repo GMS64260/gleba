@@ -242,6 +242,27 @@ describe.skipIf(!active)('dépenses d’une intervention', () => {
     })
   })
 
+  // Fiche du 2027-01-01 : radis de la planche A, planche B sélectionnée. Le coût allait aux radis, l'azote à la planche B.
+  it('une culture et une planche qui ne vont pas ensemble se refusent, à la saisie comme à la correction', async () => {
+    const f = await ferme()
+    const [a, b] = await Promise.all(['A', 'B'].map((nom) => prisma.planche.create({ data: { userId: f.userId, nom, largeur: 1, longueur: 10 } })))
+    await prisma.culture.update({ where: { id: f.culture.id }, data: { plancheId: a.id } })
+    const poster = async (champs: object) => { const r = await creer(requete('interventions', 'POST', { date: '2026-06-10', type: 'binage', dureeMinutes: 30, fait: true, ...champs })); return { statut: r.status, ...(await r.json()) as { id?: number; error?: string; champ?: string; version?: number } } }
+    const refus = await poster({ cultureId: f.culture.id, plancheId: b.id })
+    expect(refus).toMatchObject({ statut: 400, champ: 'plancheId', error: expect.stringContaining('Cette culture est sur la planche « A », pas sur « B »') })
+    expect(await prisma.intervention.count({ where: { userId: f.userId } })).toBe(0)
+    const { id } = await poster({ cultureId: f.culture.id, plancheId: a.id })
+    for (const libre of [{ cultureId: f.culture.id }, { plancheId: b.id }]) expect((await poster(libre)).statut).toBe(201)
+    const patch = async (champs: object) => { const r = await modifier(requete('interventions', 'PATCH', { id, ...champs })); return { statut: r.status, ...(await r.json()) as { champ?: string } } }
+    expect(await patch({ plancheId: b.id })).toMatchObject({ statut: 400, champ: 'plancheId' })
+    expect((await patch({ plancheId: b.id, cultureId: null })).statut).toBe(200)
+    expect(await patch({ cultureId: f.culture.id })).toMatchObject({ statut: 400, champ: 'plancheId' })
+    expect((await patch({ plancheId: a.id, cultureId: f.culture.id })).statut).toBe(200)
+    // Culture déplacée depuis : la durée se corrige encore.
+    await prisma.culture.update({ where: { id: f.culture.id }, data: { plancheId: b.id } })
+    expect((await patch({ dureeMinutes: 45 })).statut).toBe(200)
+  })
+
   it('signale la TVA présumée des intrants, anciennes écritures comprises (FB-OPPCS1)', async () => {
     const f = await ferme()
     const i = await f.saisir({ coutMainOeuvre: 110, intrantCout: '12', coutTotal: 122 })

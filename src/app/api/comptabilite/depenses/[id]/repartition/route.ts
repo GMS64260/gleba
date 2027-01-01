@@ -1,9 +1,10 @@
 /** Partage d'une charge entre ateliers : clé en vigueur, historique et mesures de la période (GET `?du&au`), saisie (PUT), retrait (DELETE). */
 import { NextRequest, NextResponse } from 'next/server'
+import { etatVu } from '@/lib/api/etat-vu'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { repartitionSchema } from '@/lib/comptabilite/repartition-charges'
-import { enregistrerRepartition, lireRepartition } from '@/lib/comptabilite/repartition-charges.server'
+import { enregistrerRepartition, lireRepartition, RepartitionChangee } from '@/lib/comptabilite/repartition-charges.server'
 import { invalidateKpi } from '@/lib/kpi'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
@@ -14,6 +15,7 @@ const JOUR = /^(19|20)\d{2}-\d{2}-\d{2}$/
 function refus(e: unknown, geste: string) {
   const clos = refusExerciceClos(e)
   if (clos) return clos
+  if (e instanceof RepartitionChangee) return NextResponse.json({ error: e.message, code: e.code }, { status: e.status })
   if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })
   console.error(`${geste} /api/comptabilite/depenses/[id]/repartition error:`, e)
   return NextResponse.json({ error: 'La répartition n’a pas abouti. Réessayez.' }, { status: 500 })
@@ -38,7 +40,7 @@ export async function PUT(request: NextRequest, contexte: Contexte) {
   const lu = repartitionSchema.safeParse(await request.json().catch(() => null))
   if (!lu.success) return NextResponse.json({ error: lu.error.issues[0]?.message ?? 'Vérifiez la répartition.' }, { status: 400 })
   try {
-    await enregistrerRepartition(session.user.id, session.user.name ?? null, id, lu.data, lu.data.motif || null)
+    await enregistrerRepartition(session.user.id, session.user.name ?? null, id, lu.data, lu.data.motif || null, etatVu(request))
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: await lireRepartition(session.user.id, id) })
   } catch (e) { return refus(e, 'PUT') }
@@ -50,7 +52,7 @@ export async function DELETE(request: NextRequest, contexte: Contexte) {
   const id = await identifiant(contexte), motif = request.nextUrl.searchParams.get('motif')?.trim().slice(0, 300)
   if (!id) return NextResponse.json({ error: 'Dépense introuvable.' }, { status: 404 })
   try {
-    await enregistrerRepartition(session.user.id, session.user.name ?? null, id, null, motif || null)
+    await enregistrerRepartition(session.user.id, session.user.name ?? null, id, null, motif || null, etatVu(request))
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: await lireRepartition(session.user.id, id) })
   } catch (e) { return refus(e, 'DELETE') }

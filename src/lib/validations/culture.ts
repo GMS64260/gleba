@@ -53,6 +53,12 @@ export const cultureSchema = z.object({
 export const createCultureSchema = cultureSchema
 export const MESSAGE_CLOTURE_FUTURE = 'La date de clôture ne peut pas être dans le futur.'
 export const MESSAGE_CLOTURE_ILLISIBLE = 'Date de clôture illisible : choisissez un jour du calendrier.'
+/** Jours de pesée (AAAA-MM-JJ, triés) notés après la clôture demandée. */
+export const messageClotureAvantRecolte = (jours: readonly string[]): string => {
+  const fr = (j: string) => j.split('-').reverse().join('/'), derniere = jours[jours.length - 1]
+  const notees = jours.length > 3 ? `${jours.length} jours de récolte sont notés` : jours.length > 1 ? `Des récoltes sont notées` : 'Une récolte est notée'
+  return `${notees} après ce jour (${jours.length > 3 ? `la dernière le ${fr(derniere)}` : jours.map(fr).join(', ')}) : la culture était encore sur sa planche. Choisissez le ${fr(derniere)} ou un jour suivant, ou corrigez d’abord la date de ces récoltes.`
+}
 export const MESSAGE_CLOTURE_AVANT_DEBUT = 'La date de clôture ne peut pas précéder le semis ou la plantation. Pour une culture jamais mise en place, choisissez « Non significative ».'
 /**
  * Modification : s'y ajoute le jour de clôture (`Culture.termineeLe`). La base

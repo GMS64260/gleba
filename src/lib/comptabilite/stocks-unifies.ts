@@ -140,10 +140,12 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
     }),
 
     // Fertilisants avec stock per-user
+    // Compté à zéro, un fertilisant est épuisé : il reste listé, et en alerte, jusqu'au réassort. Le dernier kilo
+    // parti, l'alerte disparaissait (fiche du 2027-01-01). Jamais compté (`null`) ou fiche retirée des listes : rien.
     prisma.userStockFertilisant.findMany({
       where: {
         userId,
-        stock: { gt: 0 },
+        OR: [{ stock: { gt: 0 } }, { stock: { lte: 0 }, fertilisant: { actif: true } }],
       },
       include: {
         fertilisant: true,

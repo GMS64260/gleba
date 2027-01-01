@@ -329,17 +329,23 @@ export async function PATCH(request: NextRequest) {
     // l'écriture relue sous le verrou, pas sur la lecture d'avant : deux
     // corrections concurrentes du montant et du taux laissaient sinon une
     // ventilation fausse. Ventilation fournie contrôlée au même endroit (COM-02).
-    const vente = await enregistrerReglementVente(session.user.id, existing, (courante) => accorderCredit({
-      ...updateData,
-      ...mesureSousVerrou(courante, envoyes, updates, devise),
-      ...ventilationSousVerrou(courante, envoyes, updateData, updates, 5.5),
-    }, courante))
+    const vente = await enregistrerReglementVente(session.user.id, existing, (courante) => {
+      // Pointée « Payée » sur 18 € affichés, l'écriture portée à 26 € entre-temps était soldée pour 26 € (fiche du
+      // 2027-01-01) : la correction vaut pour l'écriture que l'écran montrait. Sans empreinte, comme avant.
+      if (etatVuPerime(request, vueEcritureManuelle(courante))) throw new EcritureChangee('Cette vente a été modifiée ailleurs depuis son ouverture : rien n’a été enregistré. Relisez-la avant de la corriger.')
+      return accorderCredit({
+        ...updateData,
+        ...mesureSousVerrou(courante, envoyes, updates, devise),
+        ...ventilationSousVerrou(courante, envoyes, updateData, updates, 5.5),
+      }, courante)
+    })
 
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: vente })
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof EcritureChangee) return NextResponse.json({ error: error.message, code: CODE_FICHE_CHANGEE }, { status: 409 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ReglementVenteError) {
       return NextResponse.json({ error: error.message, champ: 'paye' }, { status: 409 })

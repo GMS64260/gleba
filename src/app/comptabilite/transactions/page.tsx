@@ -493,8 +493,7 @@ function TransactionsPageInner() {
       ? "/api/comptabilite/ventes-manuelles"
       : "/api/comptabilite/depenses-manuelles"
 
-  const openEdit = (t: Transaction) => {
-    const initial = {
+  const valeursDe = (t: Transaction): typeof editFormVide => ({
       ...editFormVide,
       date: jourCivilStocke(t.date) ?? "",
       description: t.description ?? "",
@@ -513,7 +512,10 @@ function TransactionsPageInner() {
       modeReglement: t.modeReglement ?? "",
       numeroPiece: t.numeroPiece ?? "",
       tauxTVA: t.tauxTVA == null ? "" : String(t.tauxTVA),
-    }
+  })
+
+  const openEdit = (t: Transaction) => {
+    const initial = valeursDe(t)
     setEditForm(initial)
     editInitial.current = initial
     setEditing(t)
@@ -524,6 +526,26 @@ function TransactionsPageInner() {
     const { paye, ...mode } = changerEncaissement({ paye: f.paye === "true", modeReglement: f.modeReglement }, choix)
     return { ...f, ...mode, ...(paye === undefined ? {} : { paye: String(paye) }) }
   })
+
+  /**
+   * Écriture corrigée ailleurs pendant que la fenêtre était ouverte : rien n'est enregistré. La fenêtre prend ses
+   * valeurs du moment, montant compris, et garde ce qui a été changé ici : on confirme en le voyant.
+   */
+  const reprendreEdition = async (ouverte: Transaction) => {
+    const lues = await lireDonnees(false)
+    const relue = lues?.find((t) => t.source === ouverte.source && t.sourceId === ouverte.sourceId && t.corrigeable)
+    if (!relue) {
+      setEditing(null)
+      toast({ variant: "destructive", title: "Écriture modifiée ailleurs", description: "Rien n’a été enregistré. Elle n’est plus dans cette liste : sa date ou son atelier a changé, ou elle a été supprimée." })
+      return
+    }
+    const avant = editInitial.current, actuelles = valeursDe(relue)
+    setEditForm((f) => ({ ...actuelles, ...Object.fromEntries((Object.keys(actuelles) as Array<keyof typeof editFormVide>).filter((champ) => f[champ].trim() !== avant[champ].trim()).map((champ) => [champ, f[champ]])) }))
+    editInitial.current = actuelles
+    setEditing(relue)
+    const montant = `Son montant est ${relue.montant === ouverte.montant ? "toujours" : "maintenant"} de ${formatTransaction(relue.montant, relue)}.`
+    toast({ variant: "destructive", title: "Écriture modifiée ailleurs", description: `Rien n’a été enregistré. ${montant} Vos changements sont gardés : vérifiez, puis enregistrez de nouveau.`, duration: 20_000 })
+  }
 
   const saveEdit = async () => {
     if (!editing || isSavingEdit || saisieInvalide()) return
@@ -581,13 +603,14 @@ function TransactionsPageInner() {
         setEditing(null)
         return
       }
-      const res = await fetch(endpointFor(editing), {
+      const res = await fetch(editing.vu ? avecEtatVu(endpointFor(editing), editing.vu) : endpointFor(editing), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
+        if (data.code === CODE_FICHE_CHANGEE) return await reprendreEdition(editing)
         throw new Error(data.error || "Correction refusée")
       }
       toast({
@@ -838,7 +861,8 @@ function TransactionsPageInner() {
   // `squelette` à faux : relecture après un règlement (D374). Le tableau reste
   // monté, donc la fenêtre des règlements ouverte dans sa ligne aussi, et
   // l'utilisateur relit le versement et le reste à payer qu'elle vient de recharger.
-  const lireDonnees = React.useCallback(async (squelette: boolean) => {
+  /** Rend les lignes lues, ou rien si une autre lecture a pris la suite. */
+  const lireDonnees = React.useCallback(async (squelette: boolean): Promise<Transaction[] | undefined> => {
     const numero = ++demandeDonnees.current
     if (squelette) setIsLoading(true)
     const params = new URLSearchParams({ year: selectedYear.toString() })
@@ -857,7 +881,7 @@ function TransactionsPageInner() {
       // Même exercice et même atelier que les deux listes (D231).
       lire(`/api/comptabilite/sources?${params}`),
     ])
-    if (numero !== demandeDonnees.current) return
+    if (numero !== demandeDonnees.current) return undefined
     // Une liste non lue se vide et le dit : ni « aucun revenu », ni les lignes
     // de l'exercice précédent. Après un règlement, la liste affichée reste.
     if (revenusLus || squelette) {
@@ -878,6 +902,7 @@ function TransactionsPageInner() {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger toutes les données" })
     }
     setIsLoading(false)
+    return [...(revenusLus?.data ?? []), ...(depensesLues?.data ?? [])]
   }, [selectedYear, selectedModule, toast])
   const fetchData = React.useCallback(() => lireDonnees(true), [lireDonnees])
   const relireApresReglement = React.useCallback(() => { void lireDonnees(false) }, [lireDonnees])

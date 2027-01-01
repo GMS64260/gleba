@@ -174,12 +174,12 @@ function reperer(noms: string[]): Colonnes | null {
     /^(?:devise|monnaie|currency|currencycode|(?:code|sigle)(?:de(?:la)?)?(?:devise|monnaie)|devise(?:du|de)?(?:compte|montant)|codeiso)$/.test(v) ? [i] : [])
   return { date, libelle, montant, debit, credit, ref, sens, type, devises }
 }
-/** « Débit », « D », « - » : sortie ; « Crédit », « C », « + » : entrée ; toute autre valeur ne dit rien du sens. */
+/** « Débit », « D », « DBIT » (ISO 20022), « - » : sortie ; « Crédit », « C », « CRDT », « + » : entrée ; toute autre valeur ne dit rien du sens. */
 function lireSens(cellule: string): -1 | 1 | 0 {
   const brut = cellule.trim()
   const mot = normaliser(brut)
-  if (/^[-−–]$/.test(brut) || /^(?:d|db|dr|debit|debiteur|sortie|depense|paiementemis|retrait)$/.test(mot)) return -1
-  if (brut === '+' || /^(?:c|cr|credit|crediteur|entree|recette|depot)$/.test(mot)) return 1
+  if (/^[-−–]$/.test(brut) || /^(?:d|db|dr|dbit|debit|debiteur|sortie|depense|paiementemis|retrait)$/.test(mot)) return -1
+  if (brut === '+' || /^(?:c|cr|crdt|credit|crediteur|entree|recette|depot)$/.test(mot)) return 1
   return 0
 }
 const estMontant = (cellule: string) => {
@@ -277,8 +277,9 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
       if (montant >= 0 && row[montant].trim()) {
         const lu = lireMontantReleve(row[montant])
         const signe = Math.sign(cents) || (sens >= 0 ? lireSens(row[sens]) : 0)
-        // « 45,60 ; DBIT » entrait en recette : un sens illisible ne se devine pas.
-        if (!signe && sens >= 0 && !montantsSignes)
+        // Un sens écrit et illisible ne se devine pas : « 45,60 ; XDT » entrait en recette. Un montant négatif
+        // ailleurs dans le fichier n'y change rien (fiche du 2027-01-01) ; négatif sur sa ligne, il dit son sens.
+        if (!signe && sens >= 0 && (!montantsSignes || (lu > 0 && !vide(row, sens))))
           throw new ErreurReglement(vide(row, sens) ? 'Le sens manque : Débit ou Crédit est attendu.' : 'Le sens « ' + row[sens].trim().slice(0, 40) + ' » n’est pas reconnu : Débit ou Crédit est attendu.', 400)
         // Un montant signé dans l'autre sens, ou différent du débit ou du crédit
         // de sa ligne, ne se devine pas : rien n'est importé.

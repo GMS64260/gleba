@@ -202,8 +202,19 @@ describe('colonnes Type et Sens', () => {
     expect(cents('Date;Libellé;Type;Montant\n02/10/2026;Coop fictive;Débit;45,60\n05/10/2026;Marché fictif;Crédit;320,00\n')).toEqual([-4560, 32000])
   })
   it('un sens illisible se refuse au lieu d’entrer en recette', () => {
-    expect(() => lireReleveCsv('Date;Libellé;Sens;Montant\n02/10/2026;Coop fictive;DBIT;45,60\n')).toThrow(/n’est pas reconnu/)
+    expect(() => lireReleveCsv('Date;Libellé;Sens;Montant\n02/10/2026;Coop fictive;XDT;45,60\n')).toThrow(/n’est pas reconnu/)
     expect(() => lireReleveCsv('Date;Libellé;Sens;Montant\n02/10/2026;Coop fictive;;45,60\n')).toThrow(/Le sens manque/)
     expect(cents('Date;Libellé;Sens;Montant\n02/10/2026;Coop fictive;D;45,60\n05/10/2026;Marché fictif;C;320,00\n')).toEqual([-4560, 32000])
+  })
+  // Fiche du 2027-01-01 : 29,80 € au sens inconnu, refusés seuls, entraient en recette dès qu'une autre ligne était négative.
+  it('un montant négatif sur une autre ligne ne dispense pas de lire le sens écrit', () => {
+    const avec = (sens: string, montant = '29,80') => `Date;Libellé;Sens;Montant;Référence\n08/04/2026;Achat semences;${sens};${montant};S-1\n09/04/2026;Achat semences;Débit;-29,80;S-2\n`
+    expect(() => cents(avec('XDT'))).toThrow('Ligne 2 : Le sens « XDT » n’est pas reconnu')
+    // Codes des relevés ISO 20022.
+    expect(cents(avec('DBIT'))).toEqual([-2980, -2980])
+    expect(cents(avec('CRDT'))).toEqual([2980, -2980])
+    // Le signe de la ligne elle-même suffit ; une case vide laisse foi aux montants signés.
+    expect(cents(avec('XDT', '-29,80'))).toEqual([-2980, -2980])
+    expect(cents(avec('', '29,80'))).toEqual([2980, -2980])
   })
 })

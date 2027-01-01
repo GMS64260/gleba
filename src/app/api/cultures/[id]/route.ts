@@ -12,7 +12,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import prisma from '@/lib/prisma'
 import {
-  MESSAGE_CLOTURE_AVANT_DEBUT, MESSAGE_CLOTURE_FUTURE, MESSAGE_CLOTURE_ILLISIBLE,
+  MESSAGE_CLOTURE_AVANT_DEBUT, MESSAGE_CLOTURE_FUTURE, MESSAGE_CLOTURE_ILLISIBLE, messageClotureAvantRecolte,
   updateCultureSchema, normalizeCultureDateFields, retenirDatesCulture,
 } from '@/lib/validations'
 import { jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
@@ -294,6 +294,12 @@ export async function PUT(
           // La première des deux : un plant abandonné en pépinière se clôt avant la plantation prévue.
           const debut = [finale('dateSemis'), finale('datePlantation')].flatMap((d) => jourCivilStocke(d) ?? []).sort()[0]
           if (debut && cloture < debut) return refus(MESSAGE_CLOTURE_AVANT_DEBUT)
+          // Une culture ne quitte pas sa planche avant sa dernière pesée : close au 29 décembre avec des pesées du 31
+          // et du 1er, elle contredisait son cahier (fiche du 2027-01-01). Le jour de la dernière convient. Une date
+          // de récolte seulement prévue ne compte pas : un abandon se note quand il a lieu.
+          const pesees = await tx.recolte.findMany({ where: { cultureId: existing.id, userId: session!.user.id, date: { gte: new Date(`${cloture}T00:00:00.000Z`) } }, select: { date: true } })
+          const apres = [...new Set(pesees.flatMap((r) => jourCivilStocke(r.date) ?? []))].filter((j) => j > cloture).sort()
+          if (apres.length) return refus(messageClotureAvantRecolte(apres))
           // Nouvelle marque, même instant qu'en base : le déclencheur croirait la date oubliée et mettrait
           // aujourd'hui. Midi plutôt que minuit dit que ce jour a été choisi.
           if (saisie.getTime() === existing.termineeLe?.getTime()) data.termineeLe = new Date(saisie.getTime() + 12 * 3_600_000)

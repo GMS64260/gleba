@@ -284,6 +284,10 @@ describe("Intervention : planche déduite de la culture (D351)", () => {
     changer("cultureId", "2")
     await waitFor(() => expect((document.getElementsByName("cultureId")[0] as HTMLSelectElement).value).toBe("2"))
     expect(planche()).toBe("pl-c")
+    // Fiche du 2027-01-01 : le désaccord se dit avant l'envoi, et s'efface une fois la planche choisie.
+    expect(document.body.textContent).toContain("Cette culture est sur la planche « B1 »")
+    changer("plancheId", "pl-b")
+    await waitFor(() => expect(document.body.textContent).not.toContain("Cette culture est sur la planche"))
   })
 })
 
