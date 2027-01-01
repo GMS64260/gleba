@@ -38,12 +38,13 @@ export function PrudenceBilan({ className = "" }: { className?: string }) {
           </li>
           <li>
             Une culture d’hiver porte l’année de sa plantation, et ses apports du printemps avec elle. Dans son
-            dernier mois seulement, un apport prépare déjà la culture suivante.
+            dernier mois seulement, un apport prépare déjà la culture suivante. Sans date de récolte, une culture
+            est supposée rester six mois : renseignez la fin de récolte d’une culture d’hiver.
           </li>
           <li>
             Une vivace compte chaque année, jusqu’à sa clôture ; l’année où elle est arrachée, au prorata du temps
-            resté sur la planche. Avec une fiche par campagne, la plus récente remplace la précédente, sauf si leurs
-            longueurs tiennent côte à côte sur la planche.
+            resté sur la planche. Avec une fiche par campagne, la plus récente tient la place de la précédente, sauf
+            si leurs longueurs tiennent côte à côte sur la planche : terminez les anciennes fiches d’une même plante.
           </li>
           <li>
             Une culture close compte si elle a été semée, plantée ou récoltée, ou si sa date de mise en place était
@@ -82,13 +83,14 @@ export function EcartsFumure({ elements }: { elements: Record<Element, BilanElem
 /** « Tomate, 12 m² : N 0,13 kg · P₂O₅ 36 g · K₂O 0,19 kg (repère pour 5 kg/m²) ». */
 function besoinDeLaCulture(culture: BesoinCulture): { nom: string; texte: string } {
   // L'année où une vivace quitte la planche, son besoin suit le temps qu'elle y est restée.
-  const partielle = culture.partDeLAnnee < 1 ? `, en place ${formatNombre(Math.max(1, Math.round(culture.partDeLAnnee * 100)))} % de l’année` : ""
+  const pourCent = Math.max(1, Math.round(culture.partDeLAnnee * 100))
+  const partielle = pourCent < 100 ? `, en place ${formatNombre(pourCent)} % de l’année` : ""
   const nom = culture.surfaceM2 === null ? culture.especeNom : `${culture.especeNom}, ${formatNombre(culture.surfaceM2, 1)} m²${partielle}`
+  // Zéro mètre carré : les longueurs des autres cultures prennent toute la planche. À dire avant tout le reste,
+  // une légumineuse gardant un azote « nul » qui ferait croire ses autres besoins non renseignés.
+  if (culture.surfaceM2 === 0) return { nom, texte: "aucune place laissée par les autres cultures, besoin non calculé" }
   if (ELEMENTS.every((e) => culture.besoin[e] === null)) {
-    if (culture.surfaceM2 === null) return { nom, texte: "surface inconnue, besoin non calculé" }
-    // Zéro mètre carré : les longueurs des autres cultures prennent toute la planche.
-    if (culture.surfaceM2 === 0) return { nom, texte: "aucune place laissée par les autres cultures, besoin non calculé" }
-    return { nom, texte: "pas de repère de fumure pour cette espèce" }
+    return { nom, texte: culture.surfaceM2 === null ? "surface inconnue, besoin non calculé" : "pas de repère de fumure pour cette espèce" }
   }
   const parts = ELEMENTS.map((e) => {
     const kg = culture.besoin[e]

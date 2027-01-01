@@ -106,7 +106,7 @@ describe.skipIf(!active)('bilan de fumure : défauts de la troisième contre-rev
     const c = await culture(e.Fraisier, null, 2024, '2024-03-01', '2024-06-01')
     const appeler = async (methode: 'PUT' | 'PATCH', corps: object) => {
       const version = (await prisma.culture.findUniqueOrThrow({ where: { id: c.id } })).version
-      const r = await (methode === 'PUT' ? modifierCulture : actionRapide)(requete(c.id, methode, { ...corps, ...(methode === 'PUT' ? { version } : {}) }), { params: Promise.resolve({ id: String(c.id) }) })
+      const r = await (methode === 'PUT' ? modifierCulture : actionRapide)(requete(c.id, methode, { ...corps, ...(methode === 'PUT' ? { versionLue: version } : {}) }), { params: Promise.resolve({ id: String(c.id) }) })
       expect(r.status, JSON.stringify(await r.clone().json()).slice(0, 300)).toBe(200)
       return date(c.id)
     }
@@ -125,7 +125,7 @@ describe.skipIf(!active)('bilan de fumure : défauts de la troisième contre-rev
     const c = await culture(e.Fraisier, null, 2024, '2024-03-01', '2024-06-01', { terminee: 'v', termineeLe: new Date('2024-11-15T08:30:00.000Z') })
     const envoyer = async (corps: object) => {
       const version = (await prisma.culture.findUniqueOrThrow({ where: { id: c.id } })).version
-      return modifierCulture(requete(c.id, 'PUT', { ...corps, version }), { params: Promise.resolve({ id: String(c.id) }) })
+      return modifierCulture(requete(c.id, 'PUT', { ...corps, versionLue: version }), { params: Promise.resolve({ id: String(c.id) }) })
     }
     // Le formulaire renvoie le jour qu'il a lu avec le reste : une note corrigée ne touche pas à l'instant en base.
     expect((await envoyer({ notes: 'Paillé.', termineeLe: '2024-11-15' })).status).toBe(200)
@@ -238,7 +238,7 @@ describe.skipIf(!active)('bilan de fumure : défauts de la troisième contre-rev
     // Refermée aujourd'hui, la fiche dit que le fraisier est resté jusqu'à aujourd'hui.
     expect(await annees()).toEqual([1, 1, 1])
     const version = (await prisma.culture.findUniqueOrThrow({ where: { id: c.id } })).version
-    expect((await modifierCulture(requete(c.id, 'PUT', { termineeLe: '2024-10-01', version }), { params: Promise.resolve({ id: String(c.id) }) })).status).toBe(200)
+    expect((await modifierCulture(requete(c.id, 'PUT', { termineeLe: '2024-10-01', versionLue: version }), { params: Promise.resolve({ id: String(c.id) }) })).status).toBe(200)
     expect(await annees()).toEqual([1, 0, 0])
   })
 

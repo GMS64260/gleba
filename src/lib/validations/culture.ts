@@ -52,6 +52,8 @@ export const cultureSchema = z.object({
 
 export const createCultureSchema = cultureSchema
 export const MESSAGE_CLOTURE_FUTURE = 'La date de clôture ne peut pas être dans le futur.'
+export const MESSAGE_CLOTURE_ILLISIBLE = 'Date de clôture illisible : choisissez un jour du calendrier.'
+export const MESSAGE_CLOTURE_AVANT_DEBUT = 'La date de clôture ne peut pas précéder le semis ou la plantation.'
 /**
  * Modification : s'y ajoute le jour de clôture (`Culture.termineeLe`). La base
  * le pose seule à la clôture ; on ne l'envoie que pour le corriger (une fiche
@@ -141,7 +143,8 @@ export function cultureUpdateFormSchemaPour(
   avant?: Pick<CultureInput, 'dateRecolte' | 'finRecolte'> | null,
 ) {
   return cultureModifiable.superRefine(refineChronologie).superRefine((data, ctx) => {
-    const cloture = jourCivilStocke(data.termineeLe)
+    // Seulement pour une fiche terminée : le champ est masqué sinon, et son refus resterait invisible.
+    const cloture = data.terminee === 'x' ? jourCivilStocke(data.termineeLe) : null
     if (cloture && cloture > jourLocalISO(new Date())) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['termineeLe'], message: MESSAGE_CLOTURE_FUTURE })
     }

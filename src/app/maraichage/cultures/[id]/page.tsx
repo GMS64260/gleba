@@ -979,7 +979,11 @@ export default function EditCulturePage() {
                           une culture close par erreur ne pouvait plus être rouverte. */}
                       <Select
                         disabled={lectureSeule || undefined}
-                        onValueChange={(value) => field.onChange(value === NON_TERMINEE ? null : value)}
+                        onValueChange={(value) => {
+                          field.onChange(value === NON_TERMINEE ? null : value)
+                          // Le jour affiché était celui de l'ancienne marque : vidé, la clôture sera datée de l'enregistrement.
+                          form.setValue("termineeLe", null)
+                        }}
                         value={field.value || NON_TERMINEE}
                       >
                         <FormControl>

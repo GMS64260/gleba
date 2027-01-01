@@ -9,6 +9,9 @@
  * espèce annuelle marquée « vivace (continue) » puis close perd toujours ses
  * années intermédiaires : rien ne la distingue d'une annuelle close en retard,
  * qu'on ferait sinon compter des années de trop.
+ *
+ * Depuis la quatrième relecture, la place se juge année par année : une fiche
+ * ouverte remplacée par une plus récente revient l'année où celle-ci n'est plus là.
  */
 import { describe, expect, it } from "vitest"
 import { campagneDeLApport, culturesDeLaCampagne, type CultureDuBilan } from "./bilan"
@@ -45,8 +48,11 @@ describe("relais d'une vivace", () => {
     expect(lire([fraisier(2024, { longueur: 100 }), fraisier(2025, { longueur: 100 })], 2026)).toEqual(["Fraisier 2025 : 100"])
   })
   it("fiche 2025 close sans étape cochée, fraisier de 2024 toujours en place : une plante, une fumure en 2025", () => {
-    const surfaces = lire([fraisier(2024), fraisier(2025, { terminee: "x", etapeFaite: false, closeLe: jour("2025-11-15") })], 2025).map((l) => Number(l.split(" : ")[1]))
-    expect(surfaces.reduce((s, v) => s + v, 0)).toBeLessThanOrEqual(100)
+    // La fiche de l'année tient la planche jusqu'au 15 novembre, l'ancienne ensuite : 100 m² à elles deux sur l'année.
+    const fiches = [fraisier(2024), fraisier(2025, { terminee: "x", etapeFaite: false, closeLe: jour("2025-11-15") })]
+    const sejours = sejoursDeLaPlanche(fiches, PLANCHE)
+    const surLAnnee = fiches.reduce((somme, c) => somme + (surfaceEnCampagne(c, fiches, sejours, PLANCHE, 2025) ?? 0) * sejours.get(c.id)!.part(2025), 0)
+    expect(Math.round(surLAnnee * 10) / 10).toBe(100)
   })
   it("fiches 2024, 2025 et 2026 portant la vraie date de plantation (mars 2024) : la laitue de 2025 partage avec UN fraisier, pas deux", () => {
     const recopiee = { datePlantation: jour("2024-03-01") }
@@ -60,12 +66,14 @@ describe("relais d'une vivace", () => {
   })
   it("trois fiches en chaîne, fiche « non significative » et fiche d'une autre variété au milieu", () => {
     const f = [fraisier(2023), fraisier(2024, { terminee: "NS" }), fraisier(2025, { terminee: "x", closeLe: jour("2025-12-01") }), fraisier(2027)]
-    expect([annees(f, 2023), annees(f, 2024), annees(f, 2025), annees(f, 2027)]).toEqual([[2023, 2024], [], [2025], [2027, 2028]])
+    // La fiche de 2025 est close le 1er décembre 2025 et celle de 2027 n'est pas encore là : la fiche de 2023,
+    // restée ouverte, tient la planche en décembre 2025 et toute l'année 2026.
+    expect([annees(f, 2023), annees(f, 2024), annees(f, 2025), annees(f, 2027)]).toEqual([[2023, 2024, 2025, 2026], [], [2025], [2027, 2028]])
   })
   it("relais daté avant la fiche relayée : la campagne change quand même de fiche, sans séjour à l'envers", () => {
     const f = [fraisier(2025), fraisier(2026, { datePlantation: jour("2023-04-01") })]
     expect([annees(f, 2025), annees(f, 2026)]).toEqual([[2025], [2026, 2027, 2028]])
-    for (const s of sejoursDeLaPlanche(f, PLANCHE).values()) expect(s.fin === null || s.fin >= s.debut!).toBe(true)
+    for (const s of sejoursDeLaPlanche(f, PLANCHE).values()) for (const a of [2025, 2026]) { const jours = s.periode(a); expect(jours === null || jours[0] <= jours[1]).toBe(true) }
   })
 })
 
@@ -143,10 +151,11 @@ describe("tirages au sort", () => {
     for (let i = 0; i < 20000; i++) {
       const fiches = tirer(), sejours = sejoursDeLaPlanche(fiches, PLANCHE)
       const date = new Date(Date.UTC(2022 + hasard(6), hasard(12), 1 + hasard(28))), rang = Math.floor(date.getTime() / 86_400_000)
-      if (!fiches.some((c) => { const s = sejours.get(c.id); return s?.datee && s.debut! <= rang && (s.fin === null || rang <= s.fin) })) continue
+      const annee = date.getUTCFullYear()
+      if (!fiches.some((c) => { const s = sejours.get(c.id), jours = c.espece?.vivace || c.terminee === "v" ? s?.periode(annee) : s?.datee && s.debut !== null && s.fin !== null ? [s.debut, s.fin] : null; return !!jours && jours[0] <= rang && rang <= jours[1] })) continue
       sous++
-      const annee = campagneDeLApport({ date, cultureId: null }, fiches, sejours)
-      if (culturesDeLaCampagne(fiches, annee, sejours).length === 0) orphelins.push(`${i} ${date.toISOString().slice(0, 10)} → ${annee}`)
+      const campagne = campagneDeLApport({ date, cultureId: null }, fiches, sejours)
+      if (culturesDeLaCampagne(fiches, campagne, sejours).length === 0) orphelins.push(`${i} ${date.toISOString().slice(0, 10)} → ${campagne}`)
     }
     expect(sous).toBeGreaterThan(5000)
     expect(orphelins.slice(0, 5)).toEqual([])

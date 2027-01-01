@@ -140,9 +140,12 @@ export async function GET(request: NextRequest, { params }: Params) {
     // plantée il y a trois ans n'a de fiche qu'à son année de plantation et demande pourtant sa fumure
     // chaque année : toute campagne de la fenêtre lue se choisit dès qu'elle a une culture ou un apport,
     // même quand la fiche est plus ancienne que la fenêtre (une aspergeraie de douze ans).
-    const plusAncienne = includeFertilisations
-      ? (await prisma.culture.aggregate({ where: { plancheId: planche.id, userId: session!.user.id }, _min: { annee: true } }))._min.annee
+    // Une ancienne fiche sans année se situe par ses dates.
+    const debuts = includeFertilisations
+      ? (await prisma.culture.aggregate({ where: { plancheId: planche.id, userId: session!.user.id }, _min: { annee: true, datePlantation: true, dateSemis: true } }))._min
       : null
+    const anneesDeDebut = debuts ? [debuts.annee, anneeCivile(debuts.datePlantation), anneeCivile(debuts.dateSemis)].flatMap((a) => a ?? []) : []
+    const plusAncienne = anneesDeDebut.length > 0 ? Math.min(...anneesDeDebut) : null
     const premiere = Math.max(Math.min(plusAncienne ?? currentYear, ...yearsAvailable, currentYear), minYear, currentYear - PROFONDEUR_DES_BILANS)
     const candidates = [...new Set([...yearsAvailable, ...Array.from({ length: currentYear - premiere + 1 }, (_, i) => premiere + i)])].sort((a, b) => b - a)
     const calcules = includeFertilisations ? await chargerBilansDePlanche(prisma, session!.user.id, planche.id, candidates) : []

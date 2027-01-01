@@ -11,8 +11,11 @@ import { CHAMPS_HORS_FICHE, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLu
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import prisma from '@/lib/prisma'
-import { MESSAGE_CLOTURE_FUTURE, updateCultureSchema, normalizeCultureDateFields, retenirDatesCulture } from '@/lib/validations'
-import { jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
+import {
+  MESSAGE_CLOTURE_AVANT_DEBUT, MESSAGE_CLOTURE_FUTURE, MESSAGE_CLOTURE_ILLISIBLE,
+  updateCultureSchema, normalizeCultureDateFields, retenirDatesCulture,
+} from '@/lib/validations'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { controlerOccupationModification, verrouillerOccupationExploitation } from '@/lib/cultures/occupation-modification'
 import type { Prisma, Culture } from '@prisma/client'
 import { erreurChronologieCycle, erreurFinRecolte, fenetreRecolteIncoherente, finRecolteApresModification } from '@/lib/cultures/fenetre-recolte'
@@ -271,11 +274,22 @@ export async function PUT(
       // jour que celui en base ; renvoyé tel quel par le formulaire, il figerait à son ancienne date une
       // « vivace continue » qu'on arrache. Vidé, il garde sa valeur.
       if ('termineeLe' in data) {
-        const cloture = data.termineeLe instanceof Date ? jourCivilStocke(data.termineeLe) : null
-        if (cloture && cloture > jourLocalISO(new Date())) {
-          return NextResponse.json({ error: MESSAGE_CLOTURE_FUTURE, champ: 'termineeLe' }, { status: 400 })
+        const saisie = data.termineeLe instanceof Date ? data.termineeLe : null
+        const cloture = saisie ? jourCivilStocke(saisie) : null
+        const marque = data.terminee !== undefined ? data.terminee : existing.terminee
+        // Inchangé (même une vieille date fausse déjà en base ne doit pas empêcher de corriger une note), vidé,
+        // ou fiche qui reste ouverte : rien à écrire.
+        if (!saisie || !marque || cloture === jourCivilStocke(existing.termineeLe)) delete data.termineeLe
+        else {
+          const refus = (error: string) => NextResponse.json({ error, champ: 'termineeLe' }, { status: 400 })
+          const annee = saisie.getUTCFullYear()
+          if (!cloture || annee < 2000 || annee > 2100) return refus(MESSAGE_CLOTURE_ILLISIBLE)
+          if (saisie.getTime() > Date.now()) return refus(MESSAGE_CLOTURE_FUTURE)
+          // Une année mal tapée daterait la clôture d'avant la mise en place : la culture sortirait des bilans.
+          const finale = (champ: 'dateSemis' | 'datePlantation') => (data[champ] !== undefined ? data[champ] : existing[champ]) as Date | null
+          const debut = jourCivilStocke(finale('datePlantation') ?? finale('dateSemis'))
+          if (debut && cloture < debut) return refus(MESSAGE_CLOTURE_AVANT_DEBUT)
         }
-        if (!cloture || cloture === jourCivilStocke(existing.termineeLe)) delete data.termineeLe
       }
 
       if (data.plancheId) {

@@ -6,7 +6,7 @@ import { origineEtatDuSol } from "@/components/planche/RotationAdvice"
 import { lectureBilan } from "@/lib/fertilisation/affichage"
 import type { BilanElement } from "@/lib/fertilisation/bilan"
 import type { BilanPlancheNomme } from "@/lib/fertilisation/charger-bilan"
-import { BilanDePlanche, BilanFerme, PrudenceBilan } from "./BilanFumure"
+import { BesoinsDesCultures, BilanDePlanche, BilanFerme, PrudenceBilan } from "./BilanFumure"
 
 const ligne = (extra: Partial<BilanElement> = {}): BilanElement =>
   ({ besoin: 1.2, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansPlace: false, sansCulture: false, apport: 0.8, apportsComptes: 1, apportPartiel: false, ecart: -0.4, ...extra })
@@ -95,6 +95,19 @@ describe("bilan affiché", () => {
     expect(lire(ligne({ besoinInconnu: true, sansPlace: true, besoin: 0, ecart: null })).titre).toBe("Culture sans place sur la planche")
   })
 
+  it("dit aussi d'une légumineuse sans place qu'elle n'a pas de place, pas que ses besoins ne sont pas renseignés", () => {
+    const pois = [{ id: 1, especeNom: "Pois", surfaceM2: 0, rendementRef: null, fixeAzote: true, partDeLAnnee: 1, besoin: { n: 0, p2o5: null, k2o: null } }]
+    const html = propre(renderToStaticMarkup(createElement(BesoinsDesCultures, { cultures: pois })))
+    expect(html).toContain("Pois, 0 m²")
+    expect(html).toContain("aucune place laissée par les autres cultures")
+    expect(html).not.toContain("non renseigné")
+  })
+
+  it("n'écrit pas « en place 100 % de l'année » pour une vivace close le 30 décembre", () => {
+    const close = bilan({ cultures: [{ id: 1, especeNom: "Fraisier", surfaceM2: 100, rendementRef: 1, fixeAzote: false, partDeLAnnee: 364 / 365, besoin: { n: 1, p2o5: 1, k2o: 1 } }] })
+    expect(propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: close })))).not.toContain("en place")
+  })
+
   it("dit la part de l'année comptée pour une vivace arrachée en cours d'année", () => {
     const arrachee = bilan({ cultures: [{ id: 1, especeNom: "Fraisier", surfaceM2: 100, rendementRef: 1, fixeAzote: false, partDeLAnnee: 105 / 365, besoin: { n: 0.23, p2o5: 0.115, k2o: 0.374 } }] })
     expect(propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: arrachee })))).toContain("Fraisier, 100 m², en place 29 % de l’année")
@@ -128,6 +141,8 @@ describe("bilan affiché", () => {
     expect(html).toContain("Dans son dernier mois seulement, un apport prépare déjà la culture suivante")
     expect(html).toContain("au prorata du temps resté sur la planche")
     expect(html).toContain("sauf si leurs longueurs tiennent côte à côte")
+    expect(html).toContain("terminez les anciennes fiches d’une même plante")
+    expect(html).toContain("Sans date de récolte, une culture est supposée rester six mois")
   })
 })
 

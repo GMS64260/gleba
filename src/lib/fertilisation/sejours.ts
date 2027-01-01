@@ -8,19 +8,25 @@
  *
  * - Une fiche compte pour sa campagne : son année (une culture d'hiver porte
  *   celle de sa plantation). Une fiche « non significative » ne compte nulle part.
- * - Une fiche close n'a compté que si elle a été mise en place : une étape
- *   faite, une récolte pesée, ou une date de semis ou de plantation atteinte
- *   avant sa clôture (une date passée non cochée vaut faite, comme dans
- *   `src/lib/cultures/en-place.ts`). Pour dire qu'une culture prévue n'a jamais
- *   existé : « non significative ».
+ * - Une fiche close n'a occupé la planche que si elle a été mise en place : une
+ *   étape faite, une récolte pesée, ou une date de semis ou de plantation
+ *   atteinte avant sa clôture (une date passée non cochée vaut faite, comme
+ *   dans `src/lib/cultures/en-place.ts`). Close avant sa date, elle n'a jamais
+ *   existé. Close sans aucune date, elle garde la campagne qu'elle déclare,
+ *   sans plus. Pour écarter une culture prévue qui n'a jamais existé :
+ *   « non significative ».
  * - Une plante qui reste (espèce vivace, ou fiche marquée « vivace (continue) »)
- *   compte aussi les années suivantes, en entier, jusqu'à sa clôture ; l'année
- *   de sa clôture, au prorata des jours où elle est restée.
- * - Une vivace a souvent une fiche par campagne. Une fiche plus récente de la
- *   même espèce prend le relais de la précédente, sauf si les deux tiennent
- *   côte à côte sur la planche (50 m plantés une année, 50 m la suivante) :
- *   ce sont alors deux plantations, et les deux comptent. La variété ne décide
- *   rien : elle manque souvent sur une fiche et pas sur l'autre.
+ *   compte aussi les années suivantes, jusqu'à sa clôture ; l'année où elle est
+ *   arrachée, au prorata des jours où elle est restée.
+ * - Une vivace a souvent une fiche par campagne. Année par année, les fiches
+ *   d'une même espèce présentes cette année-là prennent place de la plus
+ *   récente à la plus ancienne : celle qui ne tient plus à côté des plus
+ *   récentes leur cède la place (c'est la même plante), celles qui tiennent
+ *   côte à côte comptent toutes (50 m plantés une année, 50 m la suivante). Une
+ *   fiche ouverte reprend sa place quand celle qui l'avait remplacée est close.
+ *   La variété ne décide rien : elle manque souvent sur une fiche et pas sur
+ *   l'autre. Deux fiches portant la même date de mise en place sont la même
+ *   plante, quelle que soit la place.
  */
 import { surfaceCultureM2 } from "@/lib/culture-surface"
 import { debutOccupation, finDeCycle, type CycleCulture } from "@/lib/cultures/fenetre-recolte"
@@ -48,10 +54,8 @@ const DUREE_SANS_FIN = 180
 const PRESENCE_NEGLIGEABLE = 14
 /** En deçà de deux semaines, ou de la moitié du cycle le plus court, deux cultures se relaient : elles ne partagent pas la planche. */
 const CHEVAUCHEMENT_MIN = 14
-/** Rang de jour d'une plante toujours en place, pour comparer des durées. */
-const SANS_FIN = 10_000_000
-/** Deux plantations tiennent côte à côte si leurs surfaces ne dépassent pas la planche, à l'arrondi près. */
-const TOLERANCE_DE_PLACE = 1.0001
+/** Deux plantations tiennent côte à côte si leurs surfaces ne dépassent pas la planche, à 1 % près : les surfaces enregistrées sont arrondies. */
+const TOLERANCE_DE_PLACE = 1.01
 
 /** Rang du jour CIVIL d'une date stockée : un apport du 1er mars reste au 1er mars, quelle que soit l'heure enregistrée. */
 export const jourDe = (d: Date) => {
@@ -80,120 +84,192 @@ export function campagneDeLaFiche(c: Pick<FicheDePlanche, "annee" | "dateSemis" 
 export interface Sejour {
   /** Première campagne où la fiche compte : la sienne. `null` : elle ne compte nulle part. */
   premiere: number | null
-  /** Dernière campagne où elle compte ; `Infinity` tant que la plante reste. */
+  /** Dernière année où elle peut compter : celle de sa clôture ; `Infinity` tant que la plante reste. */
   derniere: number
-  /** Premier et dernier jours sur la planche (rangs de jours) ; `fin` `null` : toujours là. */
+  /** Premier et dernier jours d'une annuelle sur la planche (rangs de jours). Pour une plante qui reste, voir `periode`. */
   debut: number | null
   fin: number | null
   /** Faux pour une annuelle sans date : on sait sa campagne, pas ses jours. */
   datee: boolean
-  /** La fin est supposée (annuelle sans date de récolte), pas enregistrée. */
+  /** La fin est supposée (annuelle sans date de récolte, que rien ne borne avant six mois), pas connue. */
   finSupposee: boolean
   /** Part de l'année `annee` où la fiche demande sa fumure : 0, elle ne compte pas ; 1, l'année entière. */
   part(annee: number): number
+  /** Jours de l'année `annee` où la fiche tient sa place, bornes comprises ; `null` : elle n'y est pas. */
+  periode(annee: number): readonly [number, number] | null
 }
 
-const JAMAIS_LA: Sejour = { premiere: null, derniere: -Infinity, debut: null, fin: null, datee: false, finSupposee: false, part: () => 0 }
+const JAMAIS_LA: Sejour = { premiere: null, derniere: -Infinity, debut: null, fin: null, datee: false, finSupposee: false, part: () => 0, periode: () => null }
 
 interface Lue {
   c: FicheDePlanche
-  premiere: number | null
+  premiere: number
   debut: number | null
   /** Jour de la clôture d'une fiche close ('x') ; `null` : ouverte, « vivace (continue) », ou close sans date. */
   cloture: number | null
-  /** Mise en place : elle a occupé la planche, ou elle est encore prévue. */
-  reelle: boolean
+  /** Close sans étape ni date : elle garde la campagne qu'elle déclare, rien de plus. */
+  declareeSeulement: boolean
   persiste: boolean
 }
 
+/** Ce qu'une fiche tient d'une année : sa part, et les jours où elle y est. */
+interface Tenue { part: number; debut: number; fin: number }
+
 /**
  * Séjours des fiches d'UNE planche, toutes années confondues, par identifiant.
- * Sans les dimensions de la planche, on ne sait pas si deux plantations
- * tiennent côte à côte : la plus récente relaie alors toujours l'autre.
+ * Sans les dimensions de la planche, on ne sait pas ce qui tient côte à côte :
+ * deux fiches à longueur propre comptent alors toutes deux, et une fiche sans
+ * longueur cède toujours à la plus récente.
  */
 export function sejoursDeLaPlanche(fiches: readonly FicheDePlanche[], planche: PlancheMesuree = {}): Map<number, Sejour> {
-  const lues: Lue[] = fiches.filter((c) => !horsBilan(c)).map((c) => {
+  const sejours = new Map<number, Sejour>()
+  const lues: Lue[] = []
+  for (const c of fiches) {
+    if (horsBilan(c)) continue
     const depart = debutOccupation(c)
     const debut = depart ? jourDe(depart) : null
+    const premiere = campagneDeLaFiche(c)
     const cloture = c.terminee === "x" && c.closeLe ? jourDeLInstant(c.closeLe) : null
-    const reelle = c.terminee !== "x" || c.etapeFaite || (debut !== null && (cloture === null || debut <= cloture))
-    return { c, premiere: campagneDeLaFiche(c), debut, cloture, reelle, persiste: persiste(c) }
-  })
-  const sejours = new Map<number, Sejour>()
+    const sansEtape = c.terminee === "x" && !c.etapeFaite
+    // Close avant la date prévue, sans rien de fait : elle n'a jamais existé.
+    if (premiere === null || (sansEtape && debut !== null && cloture !== null && debut > cloture)) { sejours.set(c.id, JAMAIS_LA); continue }
+    lues.push({ c, premiere, debut, cloture, declareeSeulement: sansEtape && debut === null, persiste: persiste(c) })
+  }
+
+  const parEspece = new Map<string, Lue[]>()
+  for (const lue of lues) parEspece.set(lue.c.especeId, [...(parEspece.get(lue.c.especeId) ?? []), lue])
+  const entiere = surfaceCultureM2({ longueur: null, planche })
+  const aSaPlace = (lue: Lue) => aSaLongueur(lue.c, planche)
+  const placeDe = (lue: Lue) => (aSaPlace(lue) ? surfaceCultureM2({ longueur: lue.c.longueur, planche }) : Infinity)
+
+  /** Dernier jour de l'année `annee` où la fiche est sur la planche ; `null` : elle n'y est pas cette année-là. */
+  const finDansLAnnee = (lue: Lue, annee: number): number | null => {
+    if (annee < lue.premiere) return null
+    const saCampagne = annee === lue.premiere ? dernierJour(annee) : null
+    // Une annuelle tient sa campagne ; une fiche seulement déclarée, ou close sans date, la sienne aussi, sans plus.
+    if (!lue.persiste || lue.declareeSeulement) return saCampagne
+    if (lue.c.terminee !== "x") return dernierJour(annee)
+    if (lue.cloture === null) return saCampagne
+    const anneeCloture = anneeDuJour(lue.cloture)
+    // Close avant sa campagne : elle garde l'année qu'elle porte.
+    if (anneeCloture < lue.premiere) return saCampagne
+    if (annee !== anneeCloture) return annee < anneeCloture ? dernierJour(annee) : null
+    // L'année de la clôture. Une fiche de campagne close quand la suivante existe n'est pas un arrachage : la plante
+    // va au bout de l'année, et la fiche suivante prend la suite.
+    const releve = (parEspece.get(lue.c.especeId) ?? []).some((o) => o !== lue && o.premiere > lue.premiere && o.premiere <= anneeCloture + 1)
+    if (releve) return dernierJour(annee)
+    return lue.cloture - premierJour(annee) + 1 > PRESENCE_NEGLIGEABLE ? lue.cloture : null
+  }
+
+  /**
+   * Place laissée aux fiches d'une espèce : la planche, moins la plus grande longueur propre de chaque autre
+   * plante qui reste, présente cette année-là (50 m de rhubarbe ne laissent que 50 m aux fraisiers). Les
+   * annuelles ne comptent pas ici : elles passent, se succèdent, et leur longueur est souvent celle que le
+   * formulaire a remplie seul, toute la planche.
+   */
+  const capacite = (especeId: string, annee: number): number | null => {
+    if (!(entiere > 0)) return null
+    let prise = 0
+    for (const [autre, siennes] of parEspece) {
+      if (autre === especeId) continue
+      const places = siennes.filter((o) => o.persiste && aSaPlace(o) && finDansLAnnee(o, annee) !== null).map(placeDe)
+      if (places.length > 0) prise += Math.max(...places)
+    }
+    return Math.max(0, entiere - prise)
+  }
+
+  // Année par année, les fiches d'une espèce prennent place de la plus récente à la plus ancienne. Toutes
+  // commencent l'année au 1er janvier ; elles la quittent à des jours différents, ce qui découpe l'année en
+  // tranches : une fiche chassée par une plus récente reprend sa place quand celle-ci part.
+  const tenues = new Map<string, Map<number, Tenue>>()
+  const tenuesDe = (especeId: string, annee: number): Map<number, Tenue> => {
+    const cle = `${annee}|${especeId}`
+    const connues = tenues.get(cle)
+    if (connues) return connues
+    const presentes = (parEspece.get(especeId) ?? [])
+      .flatMap((lue) => { const fin = finDansLAnnee(lue, annee); return fin === null ? [] : [{ lue, fin }] })
+      .sort((a, b) => b.lue.premiere - a.lue.premiere || b.lue.c.id - a.lue.c.id)
+    const place = capacite(especeId, annee)
+    const jours = new Map<number, { duree: number; depuis: number; fin: number }>()
+    let depuis = premierJour(annee)
+    for (const borne of [...new Set(presentes.map((p) => p.fin))].sort((a, b) => a - b)) {
+      const gardees: Lue[] = []
+      let occupee = 0
+      for (const { lue, fin } of presentes) {
+        if (fin < borne) continue
+        // Même date de mise en place qu'une fiche plus récente d'une autre campagne : la même plante, recopiée.
+        const recopiee = gardees.some((g) => g.debut !== null && g.debut === lue.debut && g.premiere !== lue.premiere)
+        const tient = gardees.length === 0 || !lue.persiste || (!recopiee && (place === null
+          ? aSaPlace(lue) && gardees.every(aSaPlace)
+          : occupee + placeDe(lue) <= place * TOLERANCE_DE_PLACE))
+        if (!tient) continue
+        gardees.push(lue)
+        occupee += placeDe(lue)
+        const deja = jours.get(lue.c.id)
+        jours.set(lue.c.id, { duree: (deja?.duree ?? 0) + borne - depuis + 1, depuis: deja?.depuis ?? depuis, fin })
+      }
+      depuis = borne + 1
+    }
+    const dureeDeLAnnee = premierJour(annee + 1) - premierJour(annee)
+    const resultat = new Map<number, Tenue>()
+    for (const { lue } of presentes) {
+      const tenu = jours.get(lue.c.id)
+      if (!tenu) continue
+      // Jours sur la planche : pas avant la mise en place quand elle tombe dans l'année (une laitue de mars ne
+      // partage rien avec un fraisier planté en septembre).
+      const arrivee = lue.debut !== null && lue.debut <= tenu.fin ? Math.max(tenu.depuis, lue.debut) : tenu.depuis
+      resultat.set(lue.c.id, { part: Math.min(1, tenu.duree / dureeDeLAnnee), debut: arrivee, fin: tenu.fin })
+    }
+    tenues.set(cle, resultat)
+    return resultat
+  }
+
   for (const lue of lues) {
-    if (lue.premiere === null || !lue.reelle) sejours.set(lue.c.id, JAMAIS_LA)
-    else if (lue.persiste) sejours.set(lue.c.id, sejourDUnePlanteQuiReste(lue, lue.premiere, lues, planche))
-    else sejours.set(lue.c.id, sejourDUneAnnuelle(lue, lue.premiere, lues))
+    if (!lue.persiste) { sejours.set(lue.c.id, sejourDUneAnnuelle(lue, lues)); continue }
+    const tenue = (annee: number) => (annee < lue.premiere ? undefined : tenuesDe(lue.c.especeId, annee).get(lue.c.id))
+    const close = lue.c.terminee === "x" || lue.declareeSeulement
+    const anneeCloture = !close ? Infinity : lue.cloture === null ? lue.premiere : Math.max(lue.premiere, anneeDuJour(lue.cloture))
+    sejours.set(lue.c.id, {
+      premiere: lue.premiere,
+      derniere: anneeCloture,
+      debut: Math.max(lue.debut ?? premierJour(lue.premiere), premierJour(lue.premiere)),
+      fin: null,
+      datee: true,
+      finSupposee: false,
+      part: (annee) => tenue(annee)?.part ?? 0,
+      periode: (annee) => { const t = tenue(annee); return t ? [t.debut, t.fin] : null },
+    })
   }
   return sejours
 }
 
-function sejourDUneAnnuelle({ c, debut }: Lue, premiere: number, lues: readonly Lue[]): Sejour {
+function sejourDUneAnnuelle({ c, premiere, debut }: Lue, lues: readonly Lue[]): Sejour {
   const part = (annee: number) => (annee === premiere ? 1 : 0)
+  const jours = (d: number, f: number) => (annee: number): readonly [number, number] | null => {
+    const bornes = [Math.max(d, premierJour(annee)), Math.min(f, dernierJour(annee))] as const
+    return bornes[0] <= bornes[1] ? bornes : null
+  }
   // Sans date, on sait seulement qu'elle est de cette campagne.
-  if (debut === null) return { premiere, derniere: premiere, debut: premierJour(premiere), fin: dernierJour(premiere), datee: false, finSupposee: false, part }
+  if (debut === null) {
+    const [d, f] = [premierJour(premiere), dernierJour(premiere)]
+    return { premiere, derniere: premiere, debut: d, fin: f, datee: false, finSupposee: false, part, periode: jours(d, f) }
+  }
   const cycle = finDeCycle(c)
-  if (cycle) return { premiere, derniere: premiere, debut, fin: Math.max(jourDe(cycle), debut), datee: true, finSupposee: false, part }
-  // Sans date de fin : seule une culture d'une campagne postérieure la borne. Une culture associée, plantée
-  // après elle la même année, ne la chasse pas de la planche.
-  const suivantes = lues.flatMap((o) => (o.c.id !== c.id && o.reelle && o.debut !== null && o.debut > debut && (o.premiere ?? -Infinity) > premiere ? [o.debut - 1] : []))
-  return { premiere, derniere: premiere, debut, fin: Math.min(debut + DUREE_SANS_FIN, ...suivantes), datee: true, finSupposee: true, part }
+  if (cycle) {
+    const fin = Math.max(jourDe(cycle), debut)
+    return { premiere, derniere: premiere, debut, fin, datee: true, finSupposee: false, part, periode: jours(debut, fin) }
+  }
+  // Sans date de fin : six mois, sauf si la culture d'une campagne postérieure arrive avant (elle la remplace, et
+  // cette fin-là est connue). Une culture associée, plantée après elle la même année, ne la chasse pas.
+  const suivantes = lues.flatMap((o) => (o.c.id !== c.id && o.debut !== null && o.debut > debut && o.premiere > premiere ? [o.debut - 1] : []))
+  const fin = Math.min(debut + DUREE_SANS_FIN, ...suivantes)
+  return { premiere, derniere: premiere, debut, fin, datee: true, finSupposee: fin === debut + DUREE_SANS_FIN, part, periode: jours(debut, fin) }
 }
 
 const aSaLongueur = (c: { longueur: number | null }, planche: PlancheMesuree) => (c.longueur ?? 0) > 0 && (planche.largeur ?? 0) > 0
 
-function sejourDUnePlanteQuiReste(lue: Lue, premiere: number, lues: readonly Lue[], planche: PlancheMesuree): Sejour {
-  const { c, debut, cloture } = lue
-  // Relais : les fiches plus récentes de la même espèce s'ajoutent, campagne après campagne ; la première
-  // qui ne tient plus à côté de celle-ci la remplace, pour de bon.
-  const entiere = surfaceCultureM2({ longueur: null, planche })
-  const place = (o: Lue) => (aSaLongueur(o.c, planche) ? surfaceCultureM2({ longueur: o.c.longueur, planche }) : entiere)
-  const plusRecentes = lues
-    .filter((o) => o !== lue && o.persiste && o.reelle && c.especeId !== "" && o.c.especeId === c.especeId && o.premiere !== null && o.premiere > premiere)
-    .sort((a, b) => (a.premiere as number) - (b.premiere as number) || a.c.id - b.c.id)
-  let relais: number | null = null
-  let occupee = place(lue)
-  for (const o of plusRecentes) {
-    occupee += place(o)
-    if (!(entiere > 0) || occupee > entiere * TOLERANCE_DE_PLACE) { relais = o.premiere; break }
-  }
-
-  // Clôture : l'année où la plante part compte au prorata des jours où elle est restée.
-  const close = c.terminee === "x"
-  const anneeCloture = !close ? null : cloture === null ? premiere : anneeDuJour(cloture)
-  const joursLAnneeDeCloture = cloture === null || anneeCloture === null ? 0 : cloture - premierJour(anneeCloture) + 1
-  const partALaCloture = joursLAnneeDeCloture > PRESENCE_NEGLIGEABLE && anneeCloture !== null
-    ? Math.min(1, joursLAnneeDeCloture / (premierJour(anneeCloture + 1) - premierJour(anneeCloture)))
-    : 0
-  const part = (annee: number): number => {
-    if (annee < premiere || (relais !== null && annee >= relais)) return 0
-    // Sa propre campagne compte en entier : c'est l'année qu'elle porte, plantation comprise.
-    if (annee === premiere) return 1
-    if (anneeCloture === null || annee < anneeCloture) return 1
-    return annee === anneeCloture ? partALaCloture : 0
-  }
-  let derniere = anneeCloture === null ? Infinity : partALaCloture > 0 ? anneeCloture : anneeCloture - 1
-  if (relais !== null) derniere = Math.min(derniere, relais - 1)
-  derniere = Math.max(derniere, premiere)
-
-  // Jours sur la planche : jamais avant sa campagne (une date de plantation recopiée d'une fiche à l'autre
-  // ferait occuper deux fois la même place), jusqu'à la clôture ou à la fin de sa dernière campagne.
-  const depart = Math.max(debut ?? premierJour(premiere), premierJour(premiere))
-  let fin = Math.min(cloture ?? Infinity, Number.isFinite(derniere) ? dernierJour(derniere) : Infinity)
-  // Close avant d'avoir commencé : elle garde l'année qu'elle porte.
-  if (fin < depart) fin = dernierJour(Math.max(premiere, anneeDuJour(depart)))
-  return { premiere, derniere, debut: depart, fin: Number.isFinite(fin) ? fin : null, datee: true, finSupposee: false, part }
-}
-
 /** La fiche compte-t-elle pour la campagne `annee` ? */
 export const compteEn = (sejour: Sejour | undefined, annee: number): boolean => !!sejour && sejour.part(annee) > 0
-
-/** Deux séjours partagent-ils vraiment la planche ? Quelques jours de recouvrement sont un relais, pas un partage. */
-function partagent(a: readonly [number, number], b: readonly [number, number]): boolean {
-  const commun = Math.min(a[1], b[1]) - Math.max(a[0], b[0]) + 1
-  const court = Math.min(a[1] - a[0], b[1] - b[0]) + 1
-  return commun > 0 && commun >= Math.min(CHEVAUCHEMENT_MIN, court / 2)
-}
 
 /**
  * Surface qu'une culture occupe pendant la campagne `annee`, en m² : `null`
@@ -202,14 +278,14 @@ function partagent(a: readonly [number, number], b: readonly [number, number]): 
  * Avec une longueur propre : largeur × longueur. Sans : la surface de la
  * planche, moins celle des cultures à longueur propre présentes au même
  * moment, partagée entre les cultures sans longueur présentes au même moment ;
- * en moyenne sur son cycle (une plante qui reste : sur la part de l'année où
- * elle est là). Une tomate de cinq mois ne perd pas la moitié de sa surface
- * pour trois semaines de radis intercalés. Zéro : ses voisines ne lui laissent
- * aucune place.
+ * en moyenne sur son cycle (une plante qui reste : sur les jours de l'année où
+ * elle tient sa place). Une tomate de cinq mois ne perd pas la moitié de sa
+ * surface pour trois semaines de radis intercalés. Zéro : ses voisines ne lui
+ * laissent aucune place.
  *
  * Les voisines sont lues sur les mêmes séjours que le reste du bilan : une
- * vivace close garde sa place jusqu'à sa clôture, et une fiche relayée a
- * quitté la planche quand celle qui la remplace y arrive.
+ * vivace close garde sa place jusqu'à sa clôture, et une fiche remplacée par
+ * une plus récente de la même plante n'occupe rien tant qu'elle l'est.
  */
 export function surfaceEnCampagne(
   c: FicheDePlanche,
@@ -222,33 +298,33 @@ export function surfaceEnCampagne(
   if (!(entiere > 0)) return null
   if (aSaLongueur(c, planche)) return entiere
   const mien = sejours.get(c.id)
-  if (!mien || mien.debut === null) return entiere
-
-  let debut = mien.debut
-  let fin = mien.fin ?? SANS_FIN
-  if (persiste(c)) {
-    const dansLAnnee = [Math.max(debut, premierJour(annee)), Math.min(fin, dernierJour(annee))] as const
-    // Dates hors de l'année lue (fiche 2025 plantée en 2026) : sa première année en place.
-    if (dansLAnnee[0] <= dansLAnnee[1]) [debut, fin] = dansLAnnee
-    else fin = Math.min(fin, debut + 364)
-  }
+  const fenetre = !mien ? null : persiste(c) ? mien.periode(annee) : mien.debut === null || mien.fin === null ? null : ([mien.debut, mien.fin] as const)
+  if (!fenetre) return entiere
+  const [debut, fin] = fenetre
+  const longueur = fin - debut + 1
+  const annees = Array.from({ length: anneeDuJour(fin) - anneeDuJour(debut) + 1 }, (_, rang) => anneeDuJour(debut) + rang)
 
   const voisines = fiches.flatMap((o) => {
     const sien = o.id === c.id ? undefined : sejours.get(o.id)
-    if (!sien || sien.debut === null) return []
-    const sejour = [sien.debut, sien.fin ?? SANS_FIN] as const
-    return partagent([debut, fin], sejour) ? [{ o, debut: sejour[0], fin: sejour[1] }] : []
+    if (!sien) return []
+    // Jours où la voisine est là pendant la fenêtre : année par année pour une plante qui reste.
+    const presences = (persiste(o) ? annees.map((a) => sien.periode(a)) : [sien.debut === null || sien.fin === null ? null : ([sien.debut, sien.fin] as const)])
+      .flatMap((p) => (p && p[0] <= fin && p[1] >= debut ? [[Math.max(p[0], debut), Math.min(p[1], fin)] as const] : []))
+    const commun = presences.reduce((somme, [d, f]) => somme + f - d + 1, 0)
+    const sienne = persiste(o) ? Infinity : (sien.fin as number) - (sien.debut as number) + 1
+    // Quelques jours de recouvrement sont un relais, pas un partage.
+    return commun > 0 && commun >= Math.min(CHEVAUCHEMENT_MIN, Math.min(longueur, sienne) / 2) ? [{ o, presences }] : []
   })
   if (voisines.length === 0) return entiere
 
   const apres = fin + 1
-  const coupes = [...new Set([debut, apres, ...voisines.flatMap((v) => [v.debut, v.fin + 1]).filter((jour) => jour > debut && jour < apres)])].sort((a, b) => a - b)
+  const coupes = [...new Set([debut, apres, ...voisines.flatMap((v) => v.presences.flatMap(([d, f]) => [d, f + 1])).filter((jour) => jour > debut && jour < apres)])].sort((a, b) => a - b)
   let cumul = 0
   for (let n = 0; n + 1 < coupes.length; n++) {
-    const presentes = voisines.filter((v) => v.debut <= coupes[n] && coupes[n] <= v.fin)
+    const presentes = voisines.filter((v) => v.presences.some(([d, f]) => d <= coupes[n] && coupes[n] <= f))
     const propres = presentes.filter((v) => aSaLongueur(v.o, planche)).reduce((m, v) => m + surfaceCultureM2({ longueur: v.o.longueur, planche }), 0)
     const sansLongueur = 1 + presentes.filter((v) => !aSaLongueur(v.o, planche)).length
     cumul += (Math.max(0, entiere - propres) / sansLongueur) * (coupes[n + 1] - coupes[n])
   }
-  return cumul / (apres - debut)
+  return cumul / longueur
 }

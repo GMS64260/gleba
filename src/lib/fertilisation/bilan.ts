@@ -89,39 +89,56 @@ export function campagneDeLApport(
   sejours: ReadonlyMap<number, Sejour> = sejoursDeLaPlanche(culturesDeLaPlanche),
 ): number {
   const civile = anneeDe(apport.date)
-  // Une plante qui reste reçoit sa fumure chaque année : celle de l'apport, de sa première à sa dernière campagne.
-  const campagne = (c: CultureDuBilan) => {
-    const sienne = campagneDeLaFiche(c) ?? civile
-    if (!persiste(c)) return sienne
-    const derniere = sejours.get(c.id)?.derniere ?? Infinity
-    return Math.max(sienne, Math.min(civile, Number.isFinite(derniere) || derniere > 0 ? derniere : sienne))
-  }
+  const jour = jourDe(apport.date)
   if (apport.cultureId !== null) {
     const nommee = culturesDeLaPlanche.find((c) => c.id === apport.cultureId)
-    if (nommee) return campagne(nommee)
+    if (nommee) {
+      const sienne = campagneDeLaFiche(nommee) ?? civile
+      if (horsBilan(nommee) || !persiste(nommee)) return sienne
+      // Une plante qui reste reçoit sa fumure de l'année. Notée sur une ancienne fiche que la suivante a remplacée,
+      // elle suit la plante : l'année de l'apport, tant qu'une fiche de l'espèce y compte.
+      const laPlanteCompte = culturesDeLaPlanche.some((c) => c.especeId === nommee.especeId && compteEn(sejours.get(c.id), civile))
+      return laPlanteCompte ? Math.max(sienne, civile) : Math.max(sienne, Math.min(civile, sejours.get(nommee.id)?.derniere ?? civile))
+    }
   }
-  const jour = jourDe(apport.date)
-  const cycles = culturesDeLaPlanche.flatMap((c) => {
-    const sejour = horsBilan(c) || sansBesoin(c) ? undefined : sejours.get(c.id)
-    // Une annuelle sans date : on sait sa campagne, pas si elle est en terre ce jour-là.
-    return !sejour || !sejour.datee || sejour.debut === null ? [] : [{ culture: c, debut: sejour.debut, fin: sejour.fin, finSupposee: sejour.finSupposee }]
-  })
-  const suivantes = cycles.filter((c) => c.debut > jour && c.debut - jour <= DELAI_CULTURE_SUIVANTE)
-  const premiere = suivantes.length > 0 ? Math.min(...suivantes.map((c) => c.debut)) : null
-  const prochaine = premiere === null ? null : campagne(suivantes.find((c) => c.debut === premiere)!.culture)
 
-  const enPlace = cycles.filter((c) => c.debut <= jour && (c.fin === null || jour <= c.fin))
+  interface Cycle { campagne: number; debut: number; fin: number; finSupposee: boolean }
+  const enPlace: Cycle[] = []
+  const suivantes: Cycle[] = []
+  for (const c of culturesDeLaPlanche) {
+    const sejour = horsBilan(c) || sansBesoin(c) ? undefined : sejours.get(c.id)
+    if (!sejour || sejour.premiere === null) continue
+    if (persiste(c)) {
+      // Année par année : une fiche remplacée par une plus récente ne tient pas la planche.
+      for (const annee of [civile, civile + 1]) {
+        const periode = sejour.periode(annee)
+        if (!periode) continue
+        const cycle = { campagne: Math.max(sejour.premiere, annee), debut: periode[0], fin: periode[1], finSupposee: false }
+        if (periode[0] <= jour && jour <= periode[1]) enPlace.push(cycle)
+        else if (periode[0] > jour) { suivantes.push(cycle); break }
+      }
+      continue
+    }
+    // Une annuelle sans date : on sait sa campagne, pas si elle est en terre ce jour-là.
+    if (!sejour.datee || sejour.debut === null || sejour.fin === null) continue
+    const cycle = { campagne: sejour.premiere, debut: sejour.debut, fin: sejour.fin, finSupposee: sejour.finSupposee }
+    if (sejour.debut <= jour && jour <= sejour.fin) enPlace.push(cycle)
+    else if (sejour.debut > jour) suivantes.push(cycle)
+  }
+  const proches = suivantes.filter((c) => c.debut - jour <= DELAI_CULTURE_SUIVANTE)
+  const prochaine = proches.length > 0 ? proches.reduce((a, b) => (b.debut < a.debut ? b : a)).campagne : null
+
   if (enPlace.length === 0) return prochaine ?? civile
-  const campagnes = enPlace.map((c) => campagne(c.culture))
+  const campagnes = enPlace.map((c) => c.campagne)
   // Une culture de l'année en place l'emporte.
   if (campagnes.includes(civile)) return civile
   // Culture d'hiver rangée dans l'année de sa récolte (l'ail d'octobre daté de l'année suivante).
   const aVenir = campagnes.filter((a) => a > civile)
   if (aVenir.length > 0) return Math.min(...aVenir)
   // Rien que des cultures d'une campagne passée : elles gardent l'apport tant qu'elles poussent ; près de
-  // leur fin, on fume déjà pour la culture d'après. Une fin supposée (l'ail sans date de récolte) n'est pas
-  // une fin proche : on ne sait pas quand elle part.
-  const derniereFin = enPlace.some((c) => c.fin === null || c.finSupposee) ? null : Math.max(...enPlace.map((c) => c.fin as number))
+  // leur fin, on fume déjà pour la culture d'après. Une fin supposée (l'ail sans date de récolte, que rien
+  // ne borne) n'est pas une fin proche : on ne sait pas quand il part.
+  const derniereFin = enPlace.some((c) => c.finSupposee) ? null : Math.max(...enPlace.map((c) => c.fin))
   if (prochaine !== null && prochaine >= civile && derniereFin !== null && derniereFin - jour <= FIN_PROCHE) return prochaine
   return Math.max(...campagnes)
 }

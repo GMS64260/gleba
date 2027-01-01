@@ -128,7 +128,7 @@ describe.skipIf(!active)('bilan de fumure : défauts de la seconde contre-revue,
     await clore(f.id, '2024-10-01')
     const annees = async () => Promise.all([2024, 2025, 2026].map(async (a) => (await bilan(p, a)).cultures.length))
     const avant = await annees()
-    const r = await modifierCulture(new NextRequest(`http://localhost/api/cultures/${f.id}`, { method: 'PUT', body: JSON.stringify({ notes: 'Arraché à l’automne 2024, plants donnés.', version: f.version }), headers: { 'content-type': 'application/json' } }), { params: Promise.resolve({ id: String(f.id) }) })
+    const r = await modifierCulture(new NextRequest(`http://localhost/api/cultures/${f.id}`, { method: 'PUT', body: JSON.stringify({ notes: 'Arraché à l’automne 2024, plants donnés.', versionLue: f.version }), headers: { 'content-type': 'application/json' } }), { params: Promise.resolve({ id: String(f.id) }) })
     expect(r.status, JSON.stringify(await r.clone().json()).slice(0, 300)).toBe(200)
     expect({ avant, apres: await annees() }).toEqual({ avant: [1, 0, 0], apres: [1, 0, 0] })
   })

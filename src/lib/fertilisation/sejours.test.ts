@@ -44,12 +44,19 @@ describe("fiche close : a-t-elle été mise en place ?", () => {
     expect(campagnes([fiche({ etapeFaite: false, terminee: "x", closeLe: jour("2026-10-15") })])[1]).toEqual([2026])
   })
 
-  it("non quand rien n'est fait et que la date n'a jamais été atteinte, ou manque : elle ne compte nulle part", () => {
+  it("non quand rien n'est fait et que la date n'a jamais été atteinte : elle ne compte nulle part", () => {
     // Prévue pour mai, abandonnée en mars.
     expect(campagnes([fiche({ etapeFaite: false, terminee: "x", closeLe: jour("2026-03-01") })])[1]).toEqual([])
-    expect(campagnes([fraisier(2024, { etapeFaite: false, datePlantation: null, terminee: "x", closeLe: jour("2026-03-10") })])[2024]).toEqual([])
+    expect(campagnes([fraisier(2025, { etapeFaite: false, terminee: "x", closeLe: jour("2025-02-01") })])[2025]).toEqual([])
     // Une étape faite suffit, même close avant la date prévue.
     expect(campagnes([fiche({ terminee: "x", closeLe: jour("2026-03-01") })])[1]).toEqual([2026])
+  })
+
+  it("close sans aucune date ni étape (un historique saisi pour la rotation), elle garde la campagne qu'elle déclare, sans plus", () => {
+    const sansDate = { etapeFaite: false, datePlantation: null, dateRecolte: null, finRecolte: null, terminee: "x", closeLe: jour("2026-03-10") }
+    expect(campagnes([fiche({ annee: 2024, ...sansDate })])[1]).toEqual([2024])
+    // Une vivace dans le même cas ne s'étend pas aux années suivantes : rien ne dit qu'elle a été plantée.
+    expect(campagnes([fraisier(2024, sansDate)])[2024]).toEqual([2024])
   })
 })
 
@@ -71,20 +78,29 @@ describe("clôture d'une vivace", () => {
     expect(campagnes([fraisier(2023, { terminee: "x", closeLe: new Date("2025-12-31T23:30:00.000Z") })])[2023]).toEqual([2023, 2024, 2025])
   })
 
-  it("sa propre campagne compte en entier, même close avant d'avoir commencé ou sans date de clôture", () => {
+  it("arrachée l'année de sa propre fiche, elle compte au prorata aussi ; close sans date, ou avant sa campagne, elle garde son année", () => {
+    // Une fiche par campagne, celle de l'année arrachée le 15 avril : 105 jours, pas l'année entière.
+    expect(part(fraisier(2026, { terminee: "x", closeLe: jour("2026-04-15") }), 2026)).toBe(0.288)
     const avantPlantation = fraisier(2026, { datePlantation: jour("2026-09-01"), terminee: "x", closeLe: jour("2026-02-01") })
-    expect([campagnes([avantPlantation])[2026], part(avantPlantation, 2026)]).toEqual([[2026], 1])
+    expect([campagnes([avantPlantation])[2026], part(avantPlantation, 2026)]).toEqual([[2026], 0.088])
     expect(surface(avantPlantation, [avantPlantation], 2026)).toBe(100)
     expect(campagnes([fraisier(2024, { terminee: "x", closeLe: null })])[2024]).toEqual([2024])
+    expect(part(fraisier(2026, { terminee: "x", closeLe: jour("2025-06-01") }), 2026)).toBe(1)
+  })
+
+  it("une fiche de campagne close quand la suivante existe n'est pas un arrachage : la plante va au bout de l'année", () => {
+    // Fiche 2025 close le 15 novembre, fiche 2026 créée : 2025 compte en entier, 2026 revient à la nouvelle fiche.
+    const fiches = [fraisier(2025, { terminee: "x", closeLe: jour("2025-11-15") }), fraisier(2026)]
+    expect([part(fiches[0], 2025, [fiches[1]]), part(fiches[0], 2026, [fiches[1]]), part(fiches[1], 2026, [fiches[0]])]).toEqual([1, 0, 1])
   })
 })
 
 describe("une fiche par campagne : relais, ou deux plantations ?", () => {
-  it("la fiche plus récente remplace la précédente quand elles ne tiennent pas côte à côte : une plante, une fumure par an", () => {
+  it("la fiche plus récente tient la place de la précédente quand elles ne tiennent pas côte à côte : une plante, une fumure par an", () => {
     expect(campagnes([fraisier(2024), fraisier(2025), fraisier(2026)])).toEqual({ 2024: [2024], 2025: [2025], 2026: [2026, 2027] })
     // Longueur remplie par le formulaire sur toute la planche : même lecture.
     expect(campagnes([fraisier(2024, { longueur: 100 }), fraisier(2025, { longueur: 100 })])).toEqual({ 2024: [2024], 2025: [2025, 2026, 2027] })
-    // La fiche relayée, close plus tard, ne revient pas.
+    // La fiche remplacée, close plus tard, ne revient pas.
     expect(campagnes([fraisier(2024, { terminee: "x", closeLe: jour("2026-12-30") }), fraisier(2026)])).toEqual({ 2024: [2024, 2025], 2026: [2026, 2027] })
     expect(campagnes([fraisier(2025, { terminee: "v", closeLe: jour("2025-11-15") }), fraisier(2026)])).toEqual({ 2025: [2025], 2026: [2026, 2027] })
   })
@@ -112,17 +128,55 @@ describe("une fiche par campagne : relais, ou deux plantations ?", () => {
     expect(campagnes([fraisier(2024), abandonnee])).toEqual({ 2024: [2024, 2025, 2026, 2027], 2025: [] })
   })
 
-  it("une fiche de campagne close sans étape cochée, la vivace toujours là : une plante, une fumure cette année-là", () => {
-    // La fiche 2025 porte une date atteinte : elle tient la campagne 2025 en entier, à la place de celle de 2024.
+  it("une fiche ouverte reprend sa place quand celle qui l'avait remplacée est close : une plante, une fumure par an", () => {
+    // Fraisier de 2024 resté ouvert ; fiche 2025 close en novembre sans étape cochée (sa date était atteinte).
     const fiches = [fraisier(2024), fraisier(2025, { etapeFaite: false, terminee: "x", closeLe: jour("2025-11-15") })]
-    const sejours = sejoursDeLaPlanche(fiches, PLANCHE)
-    expect(fiches.filter((c) => compteEn(sejours.get(c.id), 2025)).map((c) => [c.id, sejours.get(c.id)!.part(2025)])).toEqual([[2025, 1]])
+    const parts = (annee: number) => fiches.map((c) => part(c, annee, fiches.filter((o) => o !== c)))
+    // 2025 : la fiche de l'année jusqu'au 15 novembre, puis l'ancienne ; 2026 : l'ancienne seule.
+    expect([parts(2024), parts(2025), parts(2026)]).toEqual([[1, 0], [0.126, 0.874], [1, 0]])
+    // Même lecture quand la fiche close est celle d'une plante arrachée au printemps.
+    const arrachee = [fraisier(2024), fraisier(2026, { terminee: "x", closeLe: jour("2026-04-15") })]
+    expect(arrachee.map((c) => part(c, 2026, arrachee.filter((o) => o !== c)))).toEqual([0.712, 0.288])
   })
 
-  it("sans les dimensions de la planche, rien ne dit que deux plantations tiennent : la plus récente relaie", () => {
+  it("une fiche « vivace (continue) » d'une espèce annuelle cède la place à la fiche de l'année suivante", () => {
+    const persil = (annee: number, extra: Partial<FicheDePlanche> = {}) => fiche({ id: annee, annee, especeId: "persil", longueur: 100, datePlantation: jour(`${annee}-04-01`), dateRecolte: jour(`${annee}-06-01`), finRecolte: jour(`${annee}-10-30`), ...extra })
+    const fiches = [persil(2024, { terminee: "v", closeLe: jour("2024-11-15") }), persil(2025)]
+    expect(campagnes(fiches)).toEqual({ 2024: [2024, 2026, 2027], 2025: [2025] })
+  })
+
+  it("même date de mise en place recopiée d'une fiche à l'autre : la même plante, quelle que soit la place", () => {
+    const recopiee = { datePlantation: jour("2025-03-01"), longueur: 50 }
+    const fiches = [fraisier(2025, recopiee), fraisier(2026, recopiee)]
+    expect(campagnes(fiches)).toEqual({ 2025: [2025], 2026: [2026, 2027] })
+  })
+
+  it("une fiche close ne garde pas sa place : la moitié restée en terre compte toujours", () => {
+    // 50 m de 2023 en place ; 50 m de 2024 arrachés en octobre 2024 ; 50 m replantés en 2025.
+    const fiches = [fraisier(2023, { longueur: 50 }), fraisier(2024, { longueur: 50, terminee: "x", closeLe: jour("2024-10-15") }), fraisier(2025, { longueur: 50 })]
+    expect(campagnes(fiches)).toEqual({ 2023: [2023, 2024, 2025, 2026, 2027], 2024: [2024], 2025: [2025, 2026, 2027] })
+  })
+
+  it("une autre espèce à longueur propre prend sa place avant de laisser le reste", () => {
+    // 50 m de rhubarbe : il ne reste que 50 m, les deux fiches de fraisiers de 50 m sont la même plante.
+    const rhubarbe = fraisier(2024, { id: 9, especeId: "rhubarbe", longueur: 50 })
+    const fiches = [rhubarbe, fraisier(2025, { longueur: 50 }), fraisier(2026, { longueur: 50 })]
+    expect(campagnes(fiches)).toMatchObject({ 2025: [2025], 2026: [2026, 2027] })
+  })
+
+  it("les surfaces enregistrées sont arrondies : deux moitiés qui dépassent d'un rien tiennent côte à côte", () => {
+    const petite = { largeur: 0.75, longueur: 12.35, surface: 9.26 }
+    const fiches = [fraisier(2024, { longueur: 6.17 }), fraisier(2025, { longueur: 6.18 })]
+    const sejours = sejoursDeLaPlanche(fiches, petite)
+    expect(fiches.map((c) => compteEn(sejours.get(c.id), 2026))).toEqual([true, true])
+  })
+
+  it("sans largeur de planche, une longueur ne dit aucune surface : la plus récente tient la place ; avec la largeur seule, deux longueurs comptent", () => {
     const fiches = [fraisier(2024, { longueur: 50 }), fraisier(2025, { longueur: 50 })]
-    const sejours = sejoursDeLaPlanche(fiches)
-    expect(fiches.map((c) => compteEn(sejours.get(c.id), 2026))).toEqual([false, true])
+    const lire = (planche: object) => { const sejours = sejoursDeLaPlanche(fiches, planche); return fiches.map((c) => compteEn(sejours.get(c.id), 2026)) }
+    expect(lire({})).toEqual([false, true])
+    // Ni longueur ni surface de planche : on ne peut pas dire qu'elles se gênent.
+    expect(lire({ largeur: 1 })).toEqual([true, true])
   })
 })
 
@@ -132,21 +186,24 @@ describe("jours sur la planche", () => {
     const radis = fiche({ id: 2, especeId: "radis", datePlantation: null, dateSemis: jour("2026-05-15"), dateRecolte: jour("2026-06-10"), finRecolte: jour("2026-06-15") })
     const suivante = fiche({ id: 3, annee: 2027, datePlantation: jour("2026-10-20"), dateRecolte: jour("2027-06-20"), finRecolte: null })
     expect(sejoursDeLaPlanche([sansFin, radis]).get(1)).toMatchObject({ debut: rang("2026-05-10"), fin: rang("2026-11-06"), finSupposee: true })
-    expect(sejoursDeLaPlanche([sansFin, radis, suivante]).get(1)).toMatchObject({ fin: rang("2026-10-19"), finSupposee: true })
+    // Bornée par la culture suivante, sa fin est connue : c'est cette culture qui la remplace.
+    expect(sejoursDeLaPlanche([sansFin, radis, suivante]).get(1)).toMatchObject({ fin: rang("2026-10-19"), finSupposee: false })
     expect(sejoursDeLaPlanche([fiche()]).get(1)).toMatchObject({ fin: rang("2026-09-30"), finSupposee: false })
   })
 
-  it("une vivace relayée quitte la planche à la fin de sa dernière campagne, et celle qui la remplace n'y est pas avant la sienne", () => {
+  it("une vivace remplacée ne tient plus la planche, et celle qui la remplace n'y est pas avant sa campagne", () => {
     // Date de plantation recopiée d'une fiche à l'autre : la même place n'est pas occupée deux fois.
     const recopiee = { datePlantation: jour("2024-03-01") }
     const sejours = sejoursDeLaPlanche([fraisier(2024, recopiee), fraisier(2025, recopiee), fraisier(2026, recopiee)], PLANCHE)
-    expect([2024, 2025, 2026].map((a) => [sejours.get(a)!.debut, sejours.get(a)!.fin])).toEqual([
-      [rang("2024-03-01"), rang("2024-12-31")], [rang("2025-01-01"), rang("2025-12-31")], [rang("2026-01-01"), null],
+    const jours = (fiche: number, annee: number) => sejours.get(fiche)!.periode(annee)
+    expect([jours(2024, 2024), jours(2024, 2025), jours(2025, 2024), jours(2025, 2025), jours(2026, 2026)]).toEqual([
+      [rang("2024-03-01"), rang("2024-12-31")], null, null, [rang("2025-01-01"), rang("2025-12-31")], [rang("2026-01-01"), rang("2026-12-31")],
     ])
   })
 
-  it("une vivace close est là jusqu'au jour de sa clôture", () => {
-    expect(sejoursDeLaPlanche([fraisier(2023, { terminee: "x", closeLe: jour("2026-04-15") })], PLANCHE).get(2023)).toMatchObject({ debut: rang("2023-03-01"), fin: rang("2026-04-15") })
+  it("une vivace close est là jusqu'au jour de sa clôture, plantée dans l'année à partir de sa plantation", () => {
+    const arrachee = sejoursDeLaPlanche([fraisier(2023, { terminee: "x", closeLe: jour("2026-04-15") })], PLANCHE).get(2023)!
+    expect([arrachee.periode(2023), arrachee.periode(2026), arrachee.periode(2027)]).toEqual([[rang("2023-03-01"), rang("2023-12-31")], [rang("2026-01-01"), rang("2026-04-15")], null])
   })
 })
 
