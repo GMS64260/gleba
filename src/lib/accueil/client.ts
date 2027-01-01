@@ -5,6 +5,7 @@
 
 import { messageErreurReponse } from "@/lib/api-erreur"
 import { jourLocalISO } from "@/lib/jour-civil"
+import { DEJA_ENREGISTRE, ENTETE_CREATION_EN_COURS } from "@/lib/creation-cliente"
 import { PAS_DE_CONNEXION } from "@/lib/reseau-fr"
 
 import type { MutationLigne } from "./mutations"
@@ -65,7 +66,9 @@ export async function noterRecolte(
       body: JSON.stringify({ cultureId: saisie.cultureId, especeId: saisie.especeId, date: jour, quantite, ...(saisie.unite ? { uniteAttendue: saisie.unite } : {}) }),
     })
     // Une erreur du serveur ou d'une passerelle peut suivre l'écriture : ce n'est pas un refus établi.
-    if (res.status >= 500) return { ok: false, incertain: true, ...(await verdictPeseeSansReponse(saisie.cultureId, jour, quantite)) }
+    if (res.status >= 500) return { ok: false, incertain: true, ...(await verdictPeseeSansReponse(saisie.cultureId, jour, quantite, "erreur")) }
+    const sansVerdict = await refusPeseeSansVerdict(res)
+    if (sansVerdict) return { ok: false, ...sansVerdict }
     if (!res.ok) return { ok: false, error: await messageErreurReponse(res) }
     const json = await res.json().catch(() => null)
     const recolteId: number | null = json?.data?.id ?? json?.id ?? null
@@ -79,40 +82,62 @@ export async function noterRecolte(
   }
 }
 
-/** Refus d'une pesée. `incertain` : la réponse n'est pas arrivée, on ne sait pas si elle est enregistrée ; `titre` remplace alors « Récolte non enregistrée ». */
+/** Refus d'une pesée. `incertain` : on ne sait pas si elle est enregistrée ; `titre` remplace « Récolte non enregistrée ». */
 export type RefusPesee = { ok: false; error: string; incertain?: true; titre?: string }
 
 /**
- * Ce qu'on peut dire d'une pesée dont la réponse n'est pas arrivée : les lots de la culture ce jour-là sont
- * relus. La pesée y figure : « Récolte à vérifier », à corriger sur le lot, pas à ressaisir. Elle n'y figure
- * pas, ou la relecture échoue : « Confirmation en attente ». L'écran annonçait « Récolte non enregistrée »
- * et invitait à réessayer alors que le lot existait et que la culture était déjà marquée récoltée ; la
- * saisie corrigée était ensuite refusée sans dire où la corriger (fiche du 2026-12-31).
+ * Refus qui n'en sont pas : le serveur dit le premier envoi encore en cours ou interrompu (on ne sait pas
+ * s'il est enregistré), ou déjà enregistré alors que celui-ci dit autre chose. Les titrer « Récolte non
+ * enregistrée » faisait ressaisir une pesée qui existait (contre-relecture du 2027-01-01).
  */
-export async function verdictPeseeSansReponse(cultureId: number, jour: string, quantite: number): Promise<{ titre: string; error: string }> {
+export async function refusPeseeSansVerdict(res: Response): Promise<{ titre: string; error: string; incertain?: true } | null> {
+  if (res.status !== 409) return null
+  const corps = await res.clone().json().catch(() => null)
+  const message = typeof corps?.error === "string" ? corps.error : ""
+  if (res.headers.has(ENTETE_CREATION_EN_COURS)) {
+    return { titre: "Récolte à vérifier", incertain: true, error: message || "Votre envoi précédent n'a pas encore abouti. Vérifiez dans Récoltes avant de recommencer." }
+  }
+  if (corps?.code === DEJA_ENREGISTRE) {
+    return { titre: "Première pesée déjà enregistrée", error: `${message} Pour corriger son poids, modifiez le lot dans Récoltes.`.trim() }
+  }
+  return null
+}
+
+/**
+ * Ce qu'on peut dire d'une pesée dont on ne connaît pas l'issue : les lots de la culture ce jour-là sont
+ * relus. L'écran annonçait « Récolte non enregistrée » et invitait à réessayer alors que le lot existait et
+ * que la culture était déjà marquée récoltée ; la saisie corrigée était ensuite refusée sans dire où la
+ * corriger (fiche du 2026-12-31).
+ *
+ * Une pesée du même poids ce jour-là ne prouve pas que c'est celle-ci (deux cagettes de 12 kg) : le message
+ * le dit sans l'affirmer. Après une coupure (`coupure`), renvoyer la même quantité sans recharger la page
+ * fait reconnaître au serveur un envoi déjà reçu : la clé de l'envoi est gardée par la page, pas au-delà.
+ * Après une erreur du serveur, rien ne le garantit : seule la vérification est conseillée.
+ */
+export async function verdictPeseeSansReponse(cultureId: number, jour: string, quantite: number, apres: "coupure" | "erreur" = "coupure"): Promise<{ titre: string; error: string }> {
   const nombre = (n: number) => n.toLocaleString("fr-FR", { maximumFractionDigits: 3 })
+  const debut = apres === "coupure" ? "La réponse n'est pas arrivée" : "Le serveur a signalé une erreur après votre envoi"
+  const reprise = apres === "coupure"
+    ? "Dans le doute, renvoyez la même quantité sans recharger la page : si elle était arrivée, elle sera reconnue et rien ne sera ajouté sans vous le demander."
+    : "Vérifiez dans Récoltes avant de la ressaisir."
   try {
     const res = await fetch(`/api/recoltes?cultureId=${cultureId}&dateFrom=${jour}&dateTo=${jour}&pageSize=50`)
     if (!res.ok) throw new Error("relecture refusée")
     const lots = ((await res.json())?.data ?? []) as Array<{ quantite?: number | null; unite?: string | null }>
     const pesees = lots.filter((l) => typeof l.quantite === "number").map((l) => `${nombre(l.quantite!)} ${l.unite || "kg"}`)
-    if (lots.some((l) => l.quantite === quantite)) {
+    const meme = lots.find((l) => l.quantite === quantite)
+    if (meme) {
       return {
         titre: "Récolte à vérifier",
-        error: `Cette pesée de ${nombre(quantite)} est déjà notée pour cette culture : sa réponse ne vous était pas parvenue. Ne la ressaisissez pas ; pour la corriger, modifiez le lot dans Récoltes.`,
+        error: `${debut}. Une pesée de ${nombre(quantite)} ${meme.unite || "kg"} figure déjà ce jour-là pour cette culture : si c'est celle que vous venez de noter, ne la ressaisissez pas, et pour la corriger modifiez le lot dans Récoltes. ${reprise}`,
       }
     }
     return {
       titre: "Confirmation en attente",
-      error: pesees.length
-        ? `La réponse n'est pas arrivée. Déjà noté ce jour-là pour cette culture : ${pesees.join(", ")}. Si votre pesée n'y est pas, réessayez avec la même quantité : elle ne sera pas comptée deux fois.`
-        : "La réponse n'est pas arrivée, et aucune pesée n'apparaît encore pour cette culture ce jour-là. Réessayez avec la même quantité : elle ne sera pas comptée deux fois.",
+      error: `${debut}. ${pesees.length ? `Déjà noté ce jour-là pour cette culture : ${pesees.join(", ")}` : "Aucune pesée n'apparaît encore pour cette culture ce jour-là"}. ${reprise}`,
     }
   } catch {
-    return {
-      titre: "Confirmation en attente",
-      error: "La réponse n'est pas arrivée : la pesée est peut-être enregistrée. Vérifiez dans Récoltes avant de la ressaisir ; un nouvel essai avec la même quantité ne sera pas compté deux fois.",
-    }
+    return { titre: "Confirmation en attente", error: `${debut} : la pesée est peut-être enregistrée. ${apres === "coupure" ? `Vérifiez dans Récoltes. ${reprise}` : reprise}` }
   }
 }
 

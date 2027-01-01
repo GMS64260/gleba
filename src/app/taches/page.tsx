@@ -35,7 +35,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
-import { verdictPeseeSansReponse } from "@/lib/accueil/client"
+import { refusPeseeSansVerdict, verdictPeseeSansReponse } from "@/lib/accueil/client"
 import { format, startOfWeek, endOfWeek, addWeeks } from "date-fns"
 import { fr } from "date-fns/locale"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
@@ -243,8 +243,14 @@ function TachesContent() {
         })
         // Une erreur du serveur ou d'une passerelle peut suivre l'écriture : ce n'est pas un refus établi.
         if (recolteRes.status >= 500) {
-          const verdict = await verdictPeseeSansReponse(cultureId, todayLocalISO(), quantite)
+          const verdict = await verdictPeseeSansReponse(cultureId, todayLocalISO(), quantite, "erreur")
           toast({ variant: "destructive", title: verdict.titre, description: verdict.error, duration: 30_000 })
+          return
+        }
+        // Premier envoi encore en cours, interrompu, ou déjà enregistré avec un autre poids : pas un refus.
+        const sansVerdict = await refusPeseeSansVerdict(recolteRes)
+        if (sansVerdict) {
+          toast({ variant: "destructive", title: sansVerdict.titre, description: sansVerdict.error, duration: 30_000 })
           return
         }
         if (!recolteRes.ok) {

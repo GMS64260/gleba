@@ -256,10 +256,14 @@ describe("Comptage d'une récolte resté sans réponse", () => {
     recoltes = [recolte("Carotte", 5)]
     // Le comptage est arrivé, puis 1,25 kg a été donné au bureau : la relecture montre 3,75 kg.
     reseau({ perdre: true, apres: [recolte("Carotte", 3.75, { dateInventaire: "2026-12-31T10:15:00.000Z" })], rejeu: true })
+    // Le stock a bougé depuis la saisie : le renvoi le montre d'abord, puis part sous la même clé.
+    m.confirmer.mockClear()
+    m.confirmer.mockResolvedValueOnce(true)
     render(createElement(StocksPage))
     await compter("5,0")
     fireEvent.click(await screen.findByRole("button", { name: "Réessayer" }))
     await waitFor(() => expect(envois()).toHaveLength(2))
+    expect(String(m.confirmer.mock.calls[0][0])).toMatch(/ce stock est passé à 3,75 kg \(recompté, vendu ou sorti ailleurs\).*Si votre comptage était déjà arrivé, il ne sera pas compté une seconde fois/)
     const [premiere, seconde] = envois()
     expect(premiere).toMatch(/^[0-9a-f-]{36}$/)
     expect(seconde).toBe(premiere)
@@ -351,7 +355,36 @@ describe("Comptage de graines resté sans réponse", () => {
     await reessayer()
     await waitFor(() => expect(envois()).toHaveLength(2))
     expect(m.confirmer).not.toHaveBeenCalled()
+    // Une vraie clé, la même : sans elle, un comptage déjà reçu ne serait pas reconnu.
+    expect(envois()[0].cle).toMatch(/^[0-9a-f-]{36}$/)
     expect(envois()[1]).toEqual(envois()[0])
+  })
+
+  // Contre-relecture du 2027-01-01 : pour une récolte aussi, un recomptage fait ailleurs ne s'écrase pas sans question.
+  it("récolte recomptée au bureau alors que le premier envoi n'était jamais arrivé : garder ce stock n'envoie rien", async () => {
+    m.onglet = "recoltes"
+    m.confirmer.mockClear()
+    m.confirmer.mockResolvedValue(false)
+    recoltes = [recolte("Carotte", 5)]
+    const etat = { coupe: false }
+    fetchMock.mockImplementation(async (_url?: string, init?: RequestInit) => {
+      if (init?.method === "PATCH" && !etat.coupe) { etat.coupe = true; throw new TypeError("Failed to fetch") }
+      if (etat.coupe && !init?.method) throw new TypeError("Failed to fetch")
+      return init?.method ? Response.json({ success: true, data: {} }) : lecture()
+    })
+    render(createElement(StocksPage))
+    fireEvent.click(await screen.findByRole("button", { name: /^Carotte, stock récolté/ }))
+    const champ = screen.getByRole("textbox", { name: /^Carotte/ })
+    fireEvent.change(champ, { target: { value: "4" } })
+    fireEvent.blur(champ)
+    await screen.findByRole("button", { name: "Réessayer" })
+    recoltes = [recolte("Carotte", 2.5, { dateInventaire: "2026-12-31T11:00:00.000Z" })]
+    fetchMock.mockImplementation(async (_url?: string, init?: RequestInit) => (init?.method ? Response.json({ success: true, data: {} }) : lecture()))
+    await reessayer()
+    await waitFor(() => expect(m.confirmer).toHaveBeenCalledTimes(1))
+    expect(m.confirmer.mock.calls[0][1]).toMatchObject({ cancelLabel: "Garder 2,5 kg" })
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Réessayer" })).toBeNull())
+    expect(envois()).toHaveLength(1)
   })
 
   it("relecture impossible : rien n'est renvoyé, la saisie reste", async () => {

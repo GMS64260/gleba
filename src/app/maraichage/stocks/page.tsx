@@ -476,21 +476,22 @@ function StocksPageContent() {
   const [attentes, setAttentes] = React.useState<Record<string, Attente>>({})
   // La dernière demande gagne.
   const demandeStocks = React.useRef(0)
-  /** Rend ce qui vient d'être lu ; `null` si la lecture a échoué ou a été dépassée par une autre. */
-  const fetchData = React.useCallback(async (): Promise<StockData | null> => {
+  /** Rend ce qui vient d'être lu ; `null` si la lecture a échoué, `undefined` si une autre, plus récente, l'a dépassée. */
+  const fetchData = React.useCallback(async (): Promise<StockData | null | undefined> => {
     const numero = ++demandeStocks.current
     setRelecture("en_cours")
     try {
       const response = await fetch(url)
       if (!response.ok) throw new Error("Erreur chargement")
       const result: StockData = await response.json()
-      if (numero !== demandeStocks.current) return null
+      if (numero !== demandeStocks.current) return undefined
       setLecture({ url, data: result })
       setAttentes((avant) => apresRelecture(avant, result))
       setRelecture(null)
       return result
     } catch {
-      if (numero === demandeStocks.current) setRelecture("echec")
+      if (numero !== demandeStocks.current) return undefined
+      setRelecture("echec")
       return null
     }
   }, [url])
@@ -504,6 +505,8 @@ function StocksPageContent() {
 
   const envois = React.useRef(new Map<string, Promise<void>>())
   const dernierEnvoi = React.useRef(0)
+  /** Numéro du dernier envoi de chaque case : un renvoi ne recouvre pas une saisie partie depuis. */
+  const numeroParCase = React.useRef(new Map<string, number>())
   const oublier = (cle: string, numero?: number) =>
     setAttentes((avant) => {
       if (!avant[cle] || (numero !== undefined && avant[cle].numero !== numero)) return avant
@@ -520,6 +523,7 @@ function StocksPageContent() {
   const enregistrer = (c: Comptage & { auDepart?: number | null }, valeur: number | null, cleEnvoi?: string) => {
     const cle = cleDe(c)
     const numero = ++dernierEnvoi.current
+    numeroParCase.current.set(cle, numero)
     const envoi = cleEnvoi ?? crypto.randomUUID()
     // Au renvoi, la valeur de départ reste celle de la première saisie : `confirmee` a pu être relue depuis.
     const auDepart = cleEnvoi && c.auDepart !== undefined ? c.auDepart : c.confirmee
@@ -530,31 +534,37 @@ function StocksPageContent() {
   }
 
   /**
-   * « Réessayer » relit d'abord : le stock a pu être recompté sur un autre poste depuis la saisie. Hors
-   * récolte (dont le stock bouge aussi par les ventes et les dons, et que sa clé suffit à protéger), un
-   * stock qui n'est ni celui du départ ni celui de la saisie se montre, et le comptage ne le remplace que
-   * sur demande, comme un comptage neuf.
+   * « Réessayer » relit d'abord : le stock a pu être recompté sur un autre poste depuis la saisie. Un stock
+   * qui n'est ni celui du départ ni celui de la saisie se montre, et le comptage ne le remplace que sur
+   * demande. Hors récolte, c'est alors un comptage neuf, sous sa propre clé. Pour une récolte, dont le stock
+   * bouge aussi par les ventes et les dons, la clé du premier envoi est gardée : s'il était arrivé, le
+   * serveur le reconnaît et ne recompte pas ; s'il ne l'était pas, il ne part qu'après cette question.
    */
   const reessayer = async (a: Attente) => {
+    const cle = cleDe(a)
     const lu = await relire.current()
-    if (!lu) {
+    // Dépassée par une autre lecture : c'est elle qui met l'écran à jour, rien n'est renvoyé à l'aveugle.
+    if (lu === undefined) return
+    if (lu === null) {
       toast({ variant: "destructive", title: "Comptage non renvoyé", description: "Les stocks n’ont pas pu être relus : votre comptage est gardé, réessayez quand la connexion est revenue." })
       return
     }
+    // Une saisie plus récente de la même case est partie pendant la relecture : c'est elle qui compte.
+    if (numeroParCase.current.get(cle) !== a.numero) return
     const actuelle = valeurLue(lu, a)
     if (actuelle !== undefined && actuelle === a.valeur && a.valeur !== a.auDepart) {
       // Déjà en base : la relecture vient de retirer la saisie de la liste.
       toast({ title: "Comptage déjà enregistré", description: `${a.libelle} : ${valeurEcrite(a, a.valeur)}.` })
       return
     }
-    if (a.type !== "recolte" && actuelle !== undefined && a.auDepart !== undefined && actuelle !== a.auDepart && actuelle !== a.valeur) {
+    if (actuelle !== undefined && a.auDepart !== undefined && actuelle !== a.auDepart && actuelle !== a.valeur) {
+      const recolte = a.type === "recolte"
       const remplacer = await confirmDialog(
-        `${a.libelle} : depuis votre saisie, ce stock est passé à ${valeurEcrite(a, actuelle)} (il a été recompté ou a bougé ailleurs). Le remplacer par votre comptage de ${valeurEcrite(a, a.valeur)} ?`,
+        `${a.libelle} : depuis votre saisie, ce stock est passé à ${valeurEcrite(a, actuelle)} (${recolte ? "recompté, vendu ou sorti ailleurs" : "il a été recompté ou a bougé ailleurs"}). Le remplacer par votre comptage de ${valeurEcrite(a, a.valeur)} ?${recolte ? " Si votre comptage était déjà arrivé, il ne sera pas compté une seconde fois." : ""}`,
         { title: "Le stock a changé depuis votre comptage", confirmLabel: "Remplacer par mon comptage", cancelLabel: `Garder ${valeurEcrite(a, actuelle)}`, variant: "warning" },
       )
-      if (!remplacer) { oublier(cleDe(a)); return }
-      // Décision prise devant l'écart : un comptage neuf, sous sa propre clé.
-      return enregistrer({ ...a, confirmee: actuelle, auDepart: undefined }, a.valeur)
+      if (!remplacer) { oublier(cle); return }
+      return recolte ? enregistrer(a, a.valeur, a.cleEnvoi) : enregistrer({ ...a, confirmee: actuelle, auDepart: undefined }, a.valeur)
     }
     return enregistrer(a, a.valeur, a.cleEnvoi)
   }

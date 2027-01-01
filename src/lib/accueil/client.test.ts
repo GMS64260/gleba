@@ -26,7 +26,7 @@ describe("noterRecolte", () => {
     vi.stubGlobal("fetch", reseau)
     const resultat = await noterRecolte(saisie, 2.375, "2026-12-31")
     expect(resultat).toMatchObject({ ok: false, incertain: true, titre: "Récolte à vérifier" })
-    expect(!resultat.ok && resultat.error).toMatch(/pesée de 2,375 est déjà notée.*Ne la ressaisissez pas.*modifiez le lot dans Récoltes/)
+    expect(!resultat.ok && resultat.error).toMatch(/^La réponse n'est pas arrivée\. Une pesée de 2,375 kg figure déjà ce jour-là.*ne la ressaisissez pas.*modifiez le lot dans Récoltes.*renvoyez la même quantité sans recharger la page/)
     expect(String(reseau.mock.calls[1][0])).toBe("/api/recoltes?cultureId=12&dateFrom=2026-12-31&dateTo=2026-12-31&pageSize=50")
   })
 
@@ -36,10 +36,10 @@ describe("noterRecolte", () => {
       .mockResolvedValueOnce(reponse({ data: [{ id: 70, quantite: 1.5, unite: "kg" }] })))
     const autre = await noterRecolte(saisie, 2.375, "2026-12-31")
     expect(autre).toMatchObject({ ok: false, incertain: true, titre: "Confirmation en attente" })
-    expect(!autre.ok && autre.error).toMatch(/Déjà noté ce jour-là pour cette culture : 1,5 kg\. Si votre pesée n'y est pas, réessayez avec la même quantité/)
+    expect(!autre.ok && autre.error).toMatch(/Déjà noté ce jour-là pour cette culture : 1,5 kg\. Dans le doute, renvoyez la même quantité sans recharger la page/)
 
     vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(reponse({ data: [] })))
-    expect(await noterRecolte(saisie, 2.375, "2026-12-31")).toMatchObject({ incertain: true, titre: "Confirmation en attente", error: expect.stringContaining("aucune pesée n'apparaît encore") })
+    expect(await noterRecolte(saisie, 2.375, "2026-12-31")).toMatchObject({ incertain: true, titre: "Confirmation en attente", error: expect.stringContaining("Aucune pesée n'apparaît encore") })
 
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")))
     expect(await noterRecolte(saisie, 2.375, "2026-12-31")).toMatchObject({ incertain: true, titre: "Confirmation en attente", error: expect.stringContaining("la pesée est peut-être enregistrée") })
@@ -47,11 +47,28 @@ describe("noterRecolte", () => {
 
   it("une erreur du serveur n'est pas un refus établi ; un refus métier le reste", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(reponse({ error: "Erreur serveur" }, 500)).mockResolvedValueOnce(reponse({ data: [{ id: 77, quantite: 2.375, unite: "kg" }] })))
-    expect(await noterRecolte(saisie, 2.375, "2026-12-31")).toMatchObject({ ok: false, incertain: true, titre: "Récolte à vérifier" })
+    const apresErreur = await noterRecolte(saisie, 2.375, "2026-12-31")
+    expect(apresErreur).toMatchObject({ ok: false, incertain: true, titre: "Récolte à vérifier" })
+    // Après une erreur du serveur, rien ne garantit qu'un renvoi sera reconnu : seule la vérification est conseillée.
+    expect(!apresErreur.ok && apresErreur.error).toMatch(/^Le serveur a signalé une erreur après votre envoi\..*Vérifiez dans Récoltes avant de la ressaisir\.$/)
+    expect(!apresErreur.ok && apresErreur.error).not.toContain("sans recharger la page")
     const reseau = vi.fn().mockResolvedValueOnce(reponse({ error: "Récolte avant la plantation" }, 400))
     vi.stubGlobal("fetch", reseau)
     expect(await noterRecolte(saisie, 2.375, "2026-12-31")).toEqual({ ok: false, error: "Récolte avant la plantation" })
     expect(reseau).toHaveBeenCalledTimes(1)
+  })
+
+  // Contre-relecture du 2027-01-01 : ces deux 409 étaient titrés « Récolte non enregistrée ».
+  it("premier envoi sans issue connue, ou déjà enregistré avec un autre poids : ni l'un ni l'autre n'est un refus", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ error: "Votre envoi précédent a été interrompu : nous ne savons pas s’il est enregistré." }), { status: 409, headers: { "x-creation-en-cours": "1" } })))
+    expect(await noterRecolte(saisie, 2.375, "2026-12-31")).toEqual({ ok: false, incertain: true, titre: "Récolte à vérifier", error: "Votre envoi précédent a été interrompu : nous ne savons pas s’il est enregistré." })
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(reponse({ error: "Votre envoi précédent avait bien été enregistré. Celui-ci ne l’est pas.", code: "DEJA_ENREGISTRE" }, 409)))
+    const deja = await noterRecolte(saisie, 2.5, "2026-12-31")
+    expect(deja).toMatchObject({ ok: false, titre: "Première pesée déjà enregistrée" })
+    expect(!deja.ok && deja.error).toMatch(/Celui-ci ne l’est pas\. Pour corriger son poids, modifiez le lot dans Récoltes\.$/)
+    // Un autre 409 (délai avant récolte, par exemple) reste un refus ordinaire.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(reponse({ error: "Délai avant récolte en cours" }, 409)))
+    expect(await noterRecolte(saisie, 2.375, "2026-12-31")).toEqual({ ok: false, error: "Délai avant récolte en cours" })
   })
 })
 

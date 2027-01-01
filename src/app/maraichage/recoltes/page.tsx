@@ -707,8 +707,12 @@ export default function RecoltesPage() {
       toast({
         variant: "destructive",
         title: sansReponse ? "Réponse non reçue" : "Erreur",
+        // Seule la perte d'un lot déjà livré part avec une clé (Consommations) : la sortie d'un lot entier
+        // modifie sa fiche, et rien ne la reconnaîtrait si elle était renvoyée.
         description: sansReponse
-          ? "La sortie est peut-être enregistrée : la liste se relit, vérifiez le reste du lot avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          ? sortieRecolte.stockDisponibleCommercial != null
+            ? "La sortie est peut-être enregistrée : la liste se relit, vérifiez le reste du lot avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+            : "La sortie est peut-être enregistrée : la liste se relit. Vérifiez le reste du lot avant de recommencer : renvoyée, la même sortie serait déduite une seconde fois."
           : "La sortie n'a pas pu être enregistrée.",
         ...(sansReponse ? { duration: 30_000 } : {}),
       })
