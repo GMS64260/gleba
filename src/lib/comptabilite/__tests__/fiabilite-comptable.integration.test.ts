@@ -139,14 +139,14 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
 
     it('versement noté sur la vente avant sa facture : la facture le justifie tant qu’elle existe, plus une fois annulée', async () => {
       const userId = await creerFerme()
-      const miroir = await prisma.venteManuelle.create({ data: { userId, date: jour('2025-06-10'), categorie: 'oeufs', description: 'Œufs', montant: 105.5, montantHT: 105.5, montantTVA: 0, tauxTVA: 0, module: 'elevage', paye: false, auto: true, sourceType: 'vente_produit', sourceId: 900001 } })
+      const miroir = await prisma.venteManuelle.create({ data: { userId, date: jour('2025-06-10'), categorie: 'recoltes', description: 'Radis', montant: 105.5, montantHT: 105.5, montantTVA: 0, tauxTVA: 0, module: 'potager', paye: false, auto: true, sourceType: 'recolte', sourceId: 900001 } })
       const v = await regler(userId, 'VenteManuelle', miroir.id, 105.5, '2025-06-20')
       const f = await facture(userId, '2025-06-21', [{ ttc: 105.5 }])
-      await prisma.$transaction((tx) => rattacherReglementsFacture(tx, userId, 'vente', 'vente_produit', 900001, f.id))
+      await prisma.$transaction((tx) => rattacherReglementsFacture(tx, userId, 'vente', 'recolte', 900001, f.id))
       await annulerReglement(userId, userId, v.id, 'Erreur de saisie')
       const cibles = () => prisma.cibleReglement.count({ where: { userId } })
       // L'écriture de la vente part : la facture porte encore ces versements, rien n'est détaché.
-      await deleteAutoEntry('vente_produit', 900001, 'vente', userId)
+      await deleteAutoEntry('recolte', 900001, 'vente', userId)
       expect(await cibles()).toBe(2)
       expect((await soldesFec(2027))['411000'] ?? 0).toBe(105.5)
       // La facture annulée à son tour, plus aucune pièce ne les justifie.
