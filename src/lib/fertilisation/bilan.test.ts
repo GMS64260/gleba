@@ -8,12 +8,12 @@ const jour = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 const TOMATE = { n: 110, p2o5: 30, k2o: 160, rendementRef: 5 }
 const culture = (extra: Partial<CultureDuBilan> = {}): CultureDuBilan => ({
   id: 1, plancheId: "p1", annee: 2026, especeNom: "Tomate", surfaceM2: 100, reperes: TOMATE, fixeAzote: false,
-  especeId: "tomate", varieteId: null, longueur: null, etapeFaite: true, closeLe: null, couvert: false,
+  especeId: "tomate", longueur: null, etapeFaite: true, closeLe: null, couvert: false,
   dateSemis: null, datePlantation: jour("2026-05-10"), dateRecolte: jour("2026-07-15"), finRecolte: jour("2026-09-30"), terminee: null,
   espece: { vivace: false }, ...extra,
 })
 const apport = (extra: Partial<ApportDeCampagne> = {}): ApportDeCampagne => ({ plancheId: "p1", annee: 2026, n: 0.8, p2o5: 0.4, k2o: 0.9, ...extra })
-const ligne = (extra: Partial<BilanElement> = {}): BilanElement => ({ besoin: 1, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansCulture: false, apport: 1, apportsComptes: 1, apportPartiel: false, ecart: 0, ...extra })
+const ligne = (extra: Partial<BilanElement> = {}): BilanElement => ({ besoin: 1, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansPlace: false, sansCulture: false, apport: 1, apportsComptes: 1, apportPartiel: false, ecart: 0, ...extra })
 
 describe("besoin d'une culture", () => {
   it("vaut le repère de l'espèce rapporté à la surface occupée", () => {
@@ -127,7 +127,7 @@ describe("bilan d'une planche", () => {
     expect(bilan.elements.n.apport).toBeCloseTo(0.8, 10)
     expect(bilan.elements.n.ecart).toBeCloseTo(-0.3, 10)
     expect(lireBilan(bilan.elements.n)).toEqual({ etat: "manque", incertain: false })
-    expect(bilan.cultures).toEqual([{ id: 1, especeNom: "Tomate", surfaceM2: 100, rendementRef: 5, fixeAzote: false, besoin: { n: expect.closeTo(1.1, 10), p2o5: expect.closeTo(0.3, 10), k2o: expect.closeTo(1.6, 10) } }])
+    expect(bilan.cultures).toEqual([{ id: 1, especeNom: "Tomate", surfaceM2: 100, rendementRef: 5, fixeAzote: false, partDeLAnnee: 1, besoin: { n: expect.closeTo(1.1, 10), p2o5: expect.closeTo(0.3, 10), k2o: expect.closeTo(1.6, 10) } }])
     expect(bilan.apports).toBe(1)
   })
 

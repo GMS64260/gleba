@@ -126,8 +126,10 @@ export function lectureBilan(b: BilanElement): LectureBilan {
     : `apport ${b.apportPartiel ? "d’au moins " : "de "}${formatKg(b.apport)}`
   if (b.sansCulture) return { titre: "Aucune culture", detail: apport, etat: "inconnu" }
   if (etat === "inconnu") {
-    // Le repère de l'espèce existe : c'est la surface de la planche qui manque, et cela se corrige.
-    return { titre: b.surfaceInconnue ? "Surface de la planche inconnue" : "Besoin non renseigné", detail: apport, etat }
+    // Le repère de l'espèce existe : c'est la surface de la planche qui manque, ou la place sur la planche,
+    // et l'un comme l'autre se corrige dans la fiche de la planche ou de la culture.
+    const titre = b.surfaceInconnue ? "Surface de la planche inconnue" : b.sansPlace ? "Culture sans place sur la planche" : "Besoin non renseigné"
+    return { titre, detail: apport, etat }
   }
   const detail = `besoin ${b.besoinPartiel ? "d’au moins " : "de "}${formatKg(b.besoin)} · ${apport}`
   if (b.besoinPartiel && b.apportPartiel) return { titre: "Écart non calculable", detail, etat: "inconnu" }

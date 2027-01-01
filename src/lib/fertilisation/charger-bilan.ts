@@ -69,7 +69,7 @@ async function lirePlanches(db: Db, userId: string, plancheIds: readonly string[
     db.culture.findMany({
       where: { userId, plancheId: { in: ids } },
       select: {
-        id: true, plancheId: true, longueur: true, annee: true, especeId: true, varieteId: true,
+        id: true, plancheId: true, longueur: true, annee: true, especeId: true,
         dateSemis: true, datePlantation: true, dateRecolte: true, finRecolte: true,
         terminee: true, termineeLe: true, semisFait: true, plantationFaite: true, recolteFaite: true,
         _count: { select: { recoltes: true } },
@@ -95,7 +95,6 @@ async function lirePlanches(db: Db, userId: string, plancheIds: readonly string[
         plancheId: planche.id,
         annee: c.annee,
         especeId: c.especeId,
-        varieteId: c.varieteId,
         longueur: c.longueur,
         especeNom: nomEspece({ id: c.especeId, nom: c.espece.nom }),
         surfaceM2: null,
@@ -109,7 +108,7 @@ async function lirePlanches(db: Db, userId: string, plancheIds: readonly string[
         closeLe: c.termineeLe,
       }
     })
-    const sejours = sejoursDeLaPlanche(cultures)
+    const sejours = sejoursDeLaPlanche(cultures, planche)
     const recus: ApportDeCampagne[] = (recusParPlanche.get(planche.id) ?? [])
       .map((a) => ({ plancheId: planche.id, annee: campagneDeLApport(a, cultures, sejours), n: a.nDisponible, p2o5: a.p2o5, k2o: a.k2o }))
     return { planche, cultures, sejours, recus, anneesNotees }
@@ -130,7 +129,7 @@ function culturesDeLAnnee({ planche, cultures, sejours }: PlancheLue, annee: num
 function bilanNomme(lue: PlancheLue, annee: number): BilanPlancheNomme {
   const { planche, recus, anneesNotees } = lue
   const campagnes = campagnesDuCumul(annee)
-  const parCampagne = campagnes.map((campagne) => bilanDePlanche(planche.id, campagne, culturesDeLAnnee(lue, campagne), recus))
+  const parCampagne = campagnes.map((campagne) => bilanDePlanche(planche.id, campagne, culturesDeLAnnee(lue, campagne), recus, lue.sejours))
   return {
     ...parCampagne[parCampagne.length - 1],
     plancheNom: planche.nom,

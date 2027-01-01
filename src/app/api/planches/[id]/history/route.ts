@@ -22,7 +22,7 @@ interface Params {
   params: Promise<{ id: string }>
 }
 
-/** Campagnes remontées pour le bilan d'une vivace ancienne : au-delà, seules les années de ses fiches se choisissent. */
+/** Plafond des campagnes remontées pour le bilan, quelle que soit la fenêtre demandée. */
 const PROFONDEUR_DES_BILANS = 30
 
 export async function GET(request: NextRequest, { params }: Params) {
@@ -138,9 +138,12 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     // Bilan de fumure de chaque campagne affichable : besoins des cultures, apports, écart. Une vivace
     // plantée il y a trois ans n'a de fiche qu'à son année de plantation et demande pourtant sa fumure
-    // chaque année : toute campagne, de la première connue à celle en cours, se choisit dès qu'elle a
-    // une culture ou un apport.
-    const premiere = Math.max(Math.min(...yearsAvailable, currentYear), currentYear - PROFONDEUR_DES_BILANS)
+    // chaque année : toute campagne de la fenêtre lue se choisit dès qu'elle a une culture ou un apport,
+    // même quand la fiche est plus ancienne que la fenêtre (une aspergeraie de douze ans).
+    const plusAncienne = includeFertilisations
+      ? (await prisma.culture.aggregate({ where: { plancheId: planche.id, userId: session!.user.id }, _min: { annee: true } }))._min.annee
+      : null
+    const premiere = Math.max(Math.min(plusAncienne ?? currentYear, ...yearsAvailable, currentYear), minYear, currentYear - PROFONDEUR_DES_BILANS)
     const candidates = [...new Set([...yearsAvailable, ...Array.from({ length: currentYear - premiere + 1 }, (_, i) => premiere + i)])].sort((a, b) => b - a)
     const calcules = includeFertilisations ? await chargerBilansDePlanche(prisma, session!.user.id, planche.id, candidates) : []
     const bilans = calcules.filter((b) => yearsAvailable.includes(b.annee) || b.cultures.length > 0 || b.apports > 0)

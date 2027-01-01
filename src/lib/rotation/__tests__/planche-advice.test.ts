@@ -101,7 +101,7 @@ describe('conseilRotationPlanche — état du sol', () => {
     famille: { id: 'Solanaceae', intervalle: 4, couleur: null }, besoinN: 5, besoinP: 5, besoinK: 5,
   }
   const ligne = (besoin: number, apport: number, extra = {}) =>
-    ({ besoin, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansCulture: false, apport, apportsComptes: 1, apportPartiel: false, ecart: apport - besoin, ...extra })
+    ({ besoin, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansPlace: false, sansCulture: false, apport, apportsComptes: 1, apportPartiel: false, ecart: apport - besoin, ...extra })
 
   beforeEach(() => {
     mocks.cultureFindMany.mockResolvedValue([2024, 2025, 2026].map((annee) => ({ annee, especeId: 'Tomate', espece: gourmande })))

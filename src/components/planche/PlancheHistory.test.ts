@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { BilanPlancheNomme } from "@/lib/fertilisation/charger-bilan"
 import { PlancheHistory } from "./PlancheHistory"
 
-const element = { besoin: 1, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansCulture: false, apport: 0, apportsComptes: 0, apportPartiel: false, ecart: -1 }
+const element = { besoin: 1, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansPlace: false, sansCulture: false, apport: 0, apportsComptes: 0, apportPartiel: false, ecart: -1 }
 const elements = { n: element, p2o5: element, k2o: element }
 const bilan = (annee: number, espece: string): BilanPlancheNomme => ({
   plancheId: "p1", plancheNom: "Nord 1", surfaceM2: 100, annee, apports: 0, elements,
-  cultures: [{ id: annee, especeNom: espece, surfaceM2: 100, rendementRef: 1, fixeAzote: false, besoin: { n: 1, p2o5: 1, k2o: 1 } }],
+  cultures: [{ id: annee, especeNom: espece, surfaceM2: 100, rendementRef: 1, fixeAzote: false, partDeLAnnee: 1, besoin: { n: 1, p2o5: 1, k2o: 1 } }],
   cumul: { campagnes: [annee - 2, annee - 1, annee], campagnesSansNote: [], elements },
 })
 const ligne = (annee: number, especeNom: string) => ({ id: annee, annee, especeId: especeNom, especeNom, familleId: null, familleNom: null, familleCouleur: null, dateSemis: null, datePlantation: null, dateRecolte: null, terminee: null, etat: "Planifiée", recoltes: [], nombreRecoltes: 0, totalRecolte: 0 })

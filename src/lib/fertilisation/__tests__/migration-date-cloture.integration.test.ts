@@ -1,21 +1,19 @@
 /**
  * Date de clôture d'une culture (`cultures.terminee_le`), tenue par un
  * déclencheur de la base : ce que la migration `20261231130000` promet, sur
- * PostgreSQL jetable.
+ * PostgreSQL jetable. Toutes les transitions, et la migration rejouée sur une
+ * table peuplée, sont dans `bilan-revue-3.integration.test.ts`.
  *
  * Base jetable uniquement : DATABASE_URL = TEST_DATABASE_URL (base
  * `gleba_tests`), sinon la suite est ignorée.
  */
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import prisma from '@/lib/prisma'
 
 const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
-const MIGRATION = readFileSync(join(process.cwd(), 'prisma/migrations/20261231130000_cultures_date_cloture/migration.sql'), 'utf8')
 
 describe.skipIf(!active)('date de clôture d’une culture, PostgreSQL', () => {
   const ferme = randomUUID()
@@ -62,22 +60,6 @@ describe.skipIf(!active)('date de clôture d’une culture, PostgreSQL', () => {
     expect(await lue(restauree.id)).toEqual(new Date('2022-10-05T08:00:00.000Z'))
     // Une date de clôture posée sur une fiche ouverte ne tient pas.
     const ouverte = await creer({ termineeLe: new Date('2023-09-30T08:00:00.000Z') })
-    expect(await lue(ouverte.id)).toBeNull()
-  })
-
-  it('la reprise de la migration date une fiche déjà close de sa dernière écriture, et laisse les fiches ouvertes', async () => {
-    const close = await creer({ terminee: 'x' })
-    const ouverte = await creer()
-    await prisma.$executeRaw`ALTER TABLE cultures DISABLE TRIGGER cultures_dater_cloture`
-    try {
-      await prisma.$executeRaw`UPDATE cultures SET terminee_le = NULL, updated_at = '2025-10-01T08:00:00Z' WHERE id IN (${close.id}, ${ouverte.id})`
-      const reprise = MIGRATION.split('\n').filter((l) => l.startsWith('UPDATE "cultures"'))
-      expect(reprise).toHaveLength(1)
-      await prisma.$executeRawUnsafe(reprise[0].replace(/;$/, ''))
-    } finally {
-      await prisma.$executeRaw`ALTER TABLE cultures ENABLE TRIGGER cultures_dater_cloture`
-    }
-    expect(await lue(close.id)).toEqual(new Date('2025-10-01T08:00:00.000Z'))
     expect(await lue(ouverte.id)).toBeNull()
   })
 })

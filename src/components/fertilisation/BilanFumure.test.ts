@@ -9,15 +9,15 @@ import type { BilanPlancheNomme } from "@/lib/fertilisation/charger-bilan"
 import { BilanDePlanche, BilanFerme, PrudenceBilan } from "./BilanFumure"
 
 const ligne = (extra: Partial<BilanElement> = {}): BilanElement =>
-  ({ besoin: 1.2, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansCulture: false, apport: 0.8, apportsComptes: 1, apportPartiel: false, ecart: -0.4, ...extra })
+  ({ besoin: 1.2, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansPlace: false, sansCulture: false, apport: 0.8, apportsComptes: 1, apportPartiel: false, ecart: -0.4, ...extra })
 const propre = (texte: string) => texte.replace(/[\u00a0\u202f]/g, " ").replace(/&#x27;/g, "'")
 const lire = (b: BilanElement) => { const l = lectureBilan(b); return { ...l, titre: propre(l.titre), detail: propre(l.detail) } }
 const bilan = (extra: Partial<BilanPlancheNomme> = {}): BilanPlancheNomme => ({
   plancheId: "p1", plancheNom: "Nord 1", annee: 2026, surfaceM2: 12, apports: 2,
   cultures: [
-    { id: 1, especeNom: "Tomate", surfaceM2: 12, rendementRef: 5, fixeAzote: false, besoin: { n: 0.132, p2o5: 0.036, k2o: 0.192 } },
-    { id: 2, especeNom: "Haricot vert", surfaceM2: 12, rendementRef: 1.5, fixeAzote: true, besoin: { n: 0, p2o5: 0.072, k2o: 0.24 } },
-    { id: 3, especeNom: "Crosne", surfaceM2: 12, rendementRef: null, fixeAzote: false, besoin: { n: null, p2o5: null, k2o: null } },
+    { id: 1, especeNom: "Tomate", surfaceM2: 12, rendementRef: 5, fixeAzote: false, partDeLAnnee: 1, besoin: { n: 0.132, p2o5: 0.036, k2o: 0.192 } },
+    { id: 2, especeNom: "Haricot vert", surfaceM2: 12, rendementRef: 1.5, fixeAzote: true, partDeLAnnee: 1, besoin: { n: 0, p2o5: 0.072, k2o: 0.24 } },
+    { id: 3, especeNom: "Crosne", surfaceM2: 12, rendementRef: null, fixeAzote: false, partDeLAnnee: 1, besoin: { n: null, p2o5: null, k2o: null } },
   ],
   elements: { n: ligne(), p2o5: ligne({ besoin: 1, apport: 1.05, ecart: 0.05 }), k2o: ligne({ besoinInconnu: true, besoin: 0, ecart: null }) },
   cumul: { campagnes: [2024, 2025, 2026], campagnesSansNote: [], elements: { n: ligne(), p2o5: ligne({ besoin: 3, apport: 6, ecart: 3 }), k2o: ligne({ besoin: 9, apport: 2, ecart: -7 }) } },
@@ -85,8 +85,23 @@ describe("bilan affiché", () => {
     expect(propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: bilan() })))).not.toContain("Aucune fertilisation notée")
   })
 
+  it("ne dit pas d'une culture sans place que son espèce n'a pas de repère", () => {
+    // Les longueurs des autres cultures prennent toute la planche : 0 m², alors que l'espèce a son repère.
+    const sansPlace = bilan({ cultures: [{ id: 1, especeNom: "Laitue", surfaceM2: 0, rendementRef: 2.5, fixeAzote: false, partDeLAnnee: 1, besoin: { n: null, p2o5: null, k2o: null } }] })
+    const html = propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: sansPlace })))
+    expect(html).toContain("Laitue, 0 m²")
+    expect(html).toContain("aucune place laissée par les autres cultures, besoin non calculé")
+    expect(html).not.toContain("pas de repère de fumure pour cette espèce")
+    expect(lire(ligne({ besoinInconnu: true, sansPlace: true, besoin: 0, ecart: null })).titre).toBe("Culture sans place sur la planche")
+  })
+
+  it("dit la part de l'année comptée pour une vivace arrachée en cours d'année", () => {
+    const arrachee = bilan({ cultures: [{ id: 1, especeNom: "Fraisier", surfaceM2: 100, rendementRef: 1, fixeAzote: false, partDeLAnnee: 105 / 365, besoin: { n: 0.23, p2o5: 0.115, k2o: 0.374 } }] })
+    expect(propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: arrachee })))).toContain("Fraisier, 100 m², en place 29 % de l’année")
+  })
+
   it("dit qu'une planche sans dimensions ne permet pas de calculer le besoin", () => {
-    const sansSurface = bilan({ surfaceM2: null, cultures: [{ id: 1, especeNom: "Tomate", surfaceM2: null, rendementRef: 5, fixeAzote: false, besoin: { n: null, p2o5: null, k2o: null } }] })
+    const sansSurface = bilan({ surfaceM2: null, cultures: [{ id: 1, especeNom: "Tomate", surfaceM2: null, rendementRef: 5, fixeAzote: false, partDeLAnnee: 1, besoin: { n: null, p2o5: null, k2o: null } }] })
     expect(propre(renderToStaticMarkup(createElement(BilanDePlanche, { bilan: sansSurface })))).toContain("surface inconnue, besoin non calculé")
   })
 
@@ -108,6 +123,11 @@ describe("bilan affiché", () => {
     expect(html).toContain("la fumure d’automne sert la culture du printemps")
     // Et la convention qui surprend : l'ail planté en octobre est de la campagne de sa plantation.
     expect(html).toContain("Une culture d’hiver porte l’année de sa plantation")
+    // Les règles qui surprennent sont dites, repliées : dernier mois d'une culture d'hiver, prorata, relais.
+    expect(html).toContain("Comment ce bilan est calculé")
+    expect(html).toContain("Dans son dernier mois seulement, un apport prépare déjà la culture suivante")
+    expect(html).toContain("au prorata du temps resté sur la planche")
+    expect(html).toContain("sauf si leurs longueurs tiennent côte à côte")
   })
 })
 

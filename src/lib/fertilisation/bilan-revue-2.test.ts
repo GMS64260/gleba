@@ -11,7 +11,7 @@ const jour = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 const propre = (t: string) => t.replace(/[\u00a0\u202f]/g, " ")
 const culture = (extra: Partial<CultureDuBilan> = {}): CultureDuBilan => ({
   id: 1, plancheId: "p1", annee: 2026, especeNom: "Tomate", surfaceM2: 100, reperes: { n: 110, p2o5: 30, k2o: 160, rendementRef: 5 }, fixeAzote: false,
-  especeId: "tomate", varieteId: null, longueur: null, etapeFaite: true, closeLe: null, couvert: false,
+  especeId: "tomate", longueur: null, etapeFaite: true, closeLe: null, couvert: false,
   dateSemis: null, datePlantation: jour("2026-05-10"), dateRecolte: jour("2026-07-15"), finRecolte: jour("2026-09-30"), terminee: null,
   espece: { vivace: false }, ...extra,
 })
@@ -70,7 +70,7 @@ describe("campagne d'un apport", () => {
 })
 
 describe("mots", () => {
-  const ligne = (extra: Partial<BilanElement> = {}): BilanElement => ({ besoin: 1, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansCulture: false, apport: 1, apportsComptes: 1, apportPartiel: false, ecart: 0, ...extra })
+  const ligne = (extra: Partial<BilanElement> = {}): BilanElement => ({ besoin: 1, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansPlace: false, sansCulture: false, apport: 1, apportsComptes: 1, apportPartiel: false, ecart: 0, ...extra })
   it("légumineuse (besoin d'azote nul) et trace d'azote : le bilan ne parle pas d'excédent", () => {
     expect(propre(lectureBilan(ligne({ besoin: 0, apport: 0.0004, ecart: 0.0004 })).titre)).toBe("Besoin couvert")
   })

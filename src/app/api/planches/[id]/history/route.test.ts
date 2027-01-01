@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   plancheFindUnique: vi.fn(),
   plancheFindMany: vi.fn(),
   cultureFindMany: vi.fn(),
+  cultureAggregate: vi.fn(),
   interventionFindMany: vi.fn(),
   fertilisationFindMany: vi.fn(),
   chargerBilansDePlanche: vi.fn(),
@@ -20,7 +21,7 @@ vi.mock('@/lib/planches/resolution', () => ({ resoudreIdPlanche: vi.fn(async (_p
 vi.mock('@/lib/prisma', () => ({
   default: {
     planche: { findUnique: mocks.plancheFindUnique, findMany: mocks.plancheFindMany },
-    culture: { findMany: mocks.cultureFindMany },
+    culture: { findMany: mocks.cultureFindMany, aggregate: mocks.cultureAggregate },
     intervention: { findMany: mocks.interventionFindMany },
     fertilisation: { findMany: mocks.fertilisationFindMany },
   },
@@ -46,6 +47,8 @@ beforeEach(() => {
   mocks.plancheFindMany.mockResolvedValue([{ id: 'p1', nom: 'Nord 1' }, { id: 'p2', nom: 'Nord 2' }])
   // Premier appel : les cultures de la planche ; second : la planche des cultures citées par une intervention.
   mocks.cultureFindMany.mockImplementation(async (args: { select?: unknown }) => (args.select ? [{ id: 7, plancheId: 'p1' }] : []))
+  // Aucune fiche de culture plus ancienne que les apports.
+  mocks.cultureAggregate.mockResolvedValue({ _min: { annee: null } })
   mocks.interventionFindMany.mockResolvedValue([
     { id: 1, date: new Date('2026-03-10T10:00:00.000Z'), plancheId: 'p1', cultureId: null, intrantNom: 'Compost maison', intrantQuantite: 20, intrantUnite: 'kg', fertilisant: compost },
     { id: 2, date: new Date('2025-04-02T10:00:00.000Z'), plancheId: 'Nord 1', cultureId: null, intrantNom: 'Compost du voisin', intrantQuantite: 10, intrantUnite: 'kg', fertilisant: null },
@@ -83,6 +86,18 @@ describe('GET /api/planches/[id]/history', () => {
     expect(mocks.chargerBilansDePlanche).toHaveBeenCalledWith(expect.anything(), 'u1', 'p1', [2026, 2025, 2024])
     expect(corps.bilans).toEqual([{ annee: 2026 }, { annee: 2025 }, { annee: 2024 }])
     expect(corps.surfaceM2).toBe(10)
+  })
+
+  it('demande un bilan pour chaque campagne de la fenêtre quand une fiche est plus ancienne qu’elle (une aspergeraie de douze ans)', async () => {
+    mocks.cultureAggregate.mockResolvedValue({ _min: { annee: 2014 } })
+    // Seules les campagnes qui ont une culture ou un apport se choisissent : ici celles de 2019 à 2026.
+    mocks.chargerBilansDePlanche.mockImplementation(async (_db: unknown, _userId: string, _plancheId: string, annees: number[]) =>
+      annees.map((annee) => ({ annee, cultures: annee >= 2019 ? [{ id: 1 }] : [], apports: 0 })))
+    const { corps } = await lire()
+    // La fenêtre lue est de dix ans : les fiches d'avant 2016 ne sont pas chargées, leurs années non plus.
+    expect(mocks.chargerBilansDePlanche).toHaveBeenCalledWith(expect.anything(), 'u1', 'p1', [2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016])
+    expect(corps.yearsAvailable).toEqual([2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019])
+    expect(mocks.cultureAggregate.mock.calls[0][0].where).toEqual({ plancheId: 'p1', userId: 'u1' })
   })
 
   it('ne lit que les interventions faites de la ferme connectée', async () => {

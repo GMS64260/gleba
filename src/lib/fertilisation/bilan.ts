@@ -94,7 +94,7 @@ export function campagneDeLApport(
     const sienne = campagneDeLaFiche(c) ?? civile
     if (!persiste(c)) return sienne
     const derniere = sejours.get(c.id)?.derniere ?? Infinity
-    return Math.max(sienne, Math.min(civile, derniere))
+    return Math.max(sienne, Math.min(civile, Number.isFinite(derniere) || derniere > 0 ? derniere : sienne))
   }
   if (apport.cultureId !== null) {
     const nommee = culturesDeLaPlanche.find((c) => c.id === apport.cultureId)
@@ -104,7 +104,7 @@ export function campagneDeLApport(
   const cycles = culturesDeLaPlanche.flatMap((c) => {
     const sejour = horsBilan(c) || sansBesoin(c) ? undefined : sejours.get(c.id)
     // Une annuelle sans date : on sait sa campagne, pas si elle est en terre ce jour-là.
-    return !sejour || !sejour.datee || sejour.debut === null ? [] : [{ culture: c, debut: sejour.debut, fin: sejour.fin }]
+    return !sejour || !sejour.datee || sejour.debut === null ? [] : [{ culture: c, debut: sejour.debut, fin: sejour.fin, finSupposee: sejour.finSupposee }]
   })
   const suivantes = cycles.filter((c) => c.debut > jour && c.debut - jour <= DELAI_CULTURE_SUIVANTE)
   const premiere = suivantes.length > 0 ? Math.min(...suivantes.map((c) => c.debut)) : null
@@ -119,8 +119,9 @@ export function campagneDeLApport(
   const aVenir = campagnes.filter((a) => a > civile)
   if (aVenir.length > 0) return Math.min(...aVenir)
   // Rien que des cultures d'une campagne passée : elles gardent l'apport tant qu'elles poussent ; près de
-  // leur fin, on fume déjà pour la culture d'après.
-  const derniereFin = enPlace.some((c) => c.fin === null) ? null : Math.max(...enPlace.map((c) => c.fin as number))
+  // leur fin, on fume déjà pour la culture d'après. Une fin supposée (l'ail sans date de récolte) n'est pas
+  // une fin proche : on ne sait pas quand elle part.
+  const derniereFin = enPlace.some((c) => c.fin === null || c.finSupposee) ? null : Math.max(...enPlace.map((c) => c.fin as number))
   if (prochaine !== null && prochaine >= civile && derniereFin !== null && derniereFin - jour <= FIN_PROCHE) return prochaine
   return Math.max(...campagnes)
 }
@@ -144,6 +145,8 @@ export interface BilanElement {
   besoinInconnu: boolean
   /** Le besoin manque parce qu'une planche n'a pas de dimensions, alors que l'espèce a son repère. */
   surfaceInconnue: boolean
+  /** Le besoin manque parce que les autres cultures ne laissent aucune place à celle-ci, alors que l'espèce a son repère. */
+  sansPlace: boolean
   /** Aucune culture cette campagne : la planche ne demande rien, ce qui n'est pas « inconnu ». */
   sansCulture: boolean
   /** kg reçus, apports comptés seulement. */
@@ -162,6 +165,8 @@ export interface BesoinCulture {
   surfaceM2: number | null
   rendementRef: number | null
   fixeAzote: boolean
+  /** Part de l'année comptée : 1, sauf l'année où une vivace quitte la planche. */
+  partDeLAnnee: number
   /** kg demandés par la culture ; `null` quand le repère ou la surface manque. */
   besoin: Record<Element, number | null>
 }
@@ -175,8 +180,12 @@ export interface BilanPlanche {
   elements: Record<Element, BilanElement>
 }
 
-/** Besoin d'une culture pour un élément, en kg ; `null` s'il ne peut pas être calculé. */
-export function besoinKg(culture: CultureDuBilan, element: Element): number | null {
+/**
+ * Besoin d'une culture pour un élément, en kg ; `null` s'il ne peut pas être
+ * calculé. `partDeLAnnee` : part de l'année où la plante est restée (une vivace
+ * arrachée en avril n'a pas demandé la fumure de l'année entière).
+ */
+export function besoinKg(culture: CultureDuBilan, element: Element, partDeLAnnee = 1): number | null {
   // Un engrais vert ne demande rien, même sans repère saisi ; une légumineuse fixe son azote.
   if (culture.couvert || (element === "n" && culture.fixeAzote)) return 0
   const repere = culture.reperes?.[element] ?? null
@@ -184,21 +193,24 @@ export function besoinKg(culture: CultureDuBilan, element: Element): number | nu
   // Un besoin nul ne dépend pas de la surface : un engrais vert ne demande rien, même sur une planche sans dimensions.
   if (repere === 0) return 0
   if (culture.surfaceM2 === null || !(culture.surfaceM2 > 0)) return null
-  return (repere * culture.surfaceM2) / 10_000
+  return ((repere * culture.surfaceM2) / 10_000) * partDeLAnnee
 }
 
 /**
- * Bilan d'une planche pour une campagne. `cultures` sont celles de la campagne
- * (`culturesDeLaCampagne`), avec la surface qu'elles y occupent ; `apports`
- * ceux de la planche.
+ * Bilan d'une planche pour une campagne. `cultures` : des fiches de la planche,
+ * avec la surface qu'elles occupent cette campagne-là ; `apports` ceux de la
+ * planche. `sejours` : ceux de TOUTES les fiches de la planche, lus avec ses
+ * dimensions ; à défaut ils sont relus sur `cultures` seules.
  */
 export function bilanDePlanche(
   plancheId: string,
   annee: number,
   cultures: readonly CultureDuBilan[],
   apports: readonly ApportDeCampagne[],
+  sejours: ReadonlyMap<number, Sejour> = sejoursDeLaPlanche(cultures),
 ): BilanPlanche {
-  const deLaCampagne = culturesDeLaCampagne(cultures, annee)
+  const deLaCampagne = culturesDeLaCampagne(cultures, annee, sejours)
+  const part = (c: CultureDuBilan) => sejours.get(c.id)?.part(annee) ?? 1
   const recus = apports.filter((a) => a.plancheId === plancheId && a.annee === annee)
   const besoins: BesoinCulture[] = deLaCampagne.map((c) => ({
     id: c.id,
@@ -206,7 +218,8 @@ export function bilanDePlanche(
     surfaceM2: c.surfaceM2,
     rendementRef: c.reperes?.rendementRef ?? null,
     fixeAzote: c.fixeAzote,
-    besoin: { n: besoinKg(c, "n"), p2o5: besoinKg(c, "p2o5"), k2o: besoinKg(c, "k2o") },
+    partDeLAnnee: part(c),
+    besoin: { n: besoinKg(c, "n", part(c)), p2o5: besoinKg(c, "p2o5", part(c)), k2o: besoinKg(c, "k2o", part(c)) },
   }))
   const element = (e: Element): BilanElement => {
     const connus = besoins.flatMap((b) => (b.besoin[e] === null ? [] : [b.besoin[e] as number]))
@@ -221,6 +234,7 @@ export function bilanDePlanche(
       besoinInconnu,
       // Planche sans dimensions seulement : une culture à qui ses voisines ne laissent aucune place a une surface, nulle.
       surfaceInconnue: deLaCampagne.some((c) => c.surfaceM2 === null && besoinKg(c, e) === null && (c.reperes?.[e] ?? null) !== null),
+      sansPlace: deLaCampagne.some((c) => c.surfaceM2 === 0 && besoinKg(c, e) === null && (c.reperes?.[e] ?? null) !== null),
       sansCulture,
       apport,
       apportsComptes: comptes.length,
@@ -248,6 +262,7 @@ export function cumulerBilans(bilans: readonly BilanPlanche[]): Record<Element, 
       besoinPartiel: connues.length > 0 && (connues.length < cultivees.length || connues.some((l) => l.besoinPartiel)),
       besoinInconnu,
       surfaceInconnue: lignes.some((l) => l.surfaceInconnue),
+      sansPlace: lignes.some((l) => l.sansPlace),
       sansCulture,
       apport,
       apportsComptes: lignes.reduce((s, l) => s + l.apportsComptes, 0),

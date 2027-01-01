@@ -38,7 +38,7 @@ describe.skipIf(!active)('bilan de fumure : défauts de la contre-revue, Postgre
   let compost = ''
   const planche = async (nom: string, longueur = 100, userId = ferme) => (await prisma.planche.create({ data: { userId, nom: `${nom} ${m}`, largeur: 1, longueur, surface: longueur } })).id
   const culture = (especeId: string, plancheId: string, annee: number | null, debut: string | null, fin: string | null, extra: Record<string, unknown> = {}) =>
-    prisma.culture.create({ data: { userId: ferme, especeId, plancheId, annee, datePlantation: debut ? jour(debut) : null, dateRecolte: fin ? jour(fin) : null, finRecolte: fin ? jour(fin) : null, plantationFaite: true, ...extra } as never })
+    prisma.culture.create({ data: { userId: ferme, especeId, plancheId, annee, datePlantation: debut ? jour(debut) : null, dateRecolte: fin ? jour(fin) : null, finRecolte: fin ? jour(fin) : null, ...extra } as never })
   const epandre = (plancheId: string, date: string, kg: number, extra: Record<string, unknown> = {}) =>
     prisma.intervention.create({ data: { userId: ferme, type: 'fertilisation', fait: true, date: jour(date), plancheId, fertilisantId: compost, intrantQuantite: kg, intrantUnite: 'kg', ...extra } as never })
   /** Conseil d'AVANT le lot : la même fonction, sans le bilan. */

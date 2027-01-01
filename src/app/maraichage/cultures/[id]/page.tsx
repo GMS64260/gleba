@@ -26,6 +26,7 @@ import {
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -49,7 +50,7 @@ import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import type { OrigineBadgeReferentiel } from "@/lib/referentiel-communaute"
 import { datesDepuisItp, recolteRecalee } from "@/lib/cultures/dates-itp"
 import { finRecolteApresModification } from "@/lib/cultures/fenetre-recolte"
-import { jourCivilStocke } from "@/lib/jour-civil"
+import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { datesApresChangementItp, datesCalculeesEnJoursSeuls, valeurChampDate } from "@/lib/cultures/champ-date"
 import { compterLignees } from "@/lib/recolte/lignee"
 import { ChampNombre } from "@/components/ui/champ-decimal"
@@ -155,6 +156,7 @@ export default function EditCulturePage() {
       plantationFaite: false,
       recolteFaite: false,
       terminee: null,
+      termineeLe: null,
       quantite: null,
       nbRangs: null,
       longueur: null,
@@ -262,6 +264,7 @@ export default function EditCulturePage() {
           plantationFaite: cultureData.plantationFaite || false,
           recolteFaite: cultureData.recolteFaite || false,
           terminee: cultureData.terminee || null,
+          termineeLe: cultureData.termineeLe || null,
           // Ticket cmvnpkkhp — une culture née sans quantité (assistant
           // « Semer » avant le 2026-10-25) montrait un champ « auto » vide
           // sous une formule qui disait 159 : on affiche la quantité que la
@@ -995,6 +998,33 @@ export default function EditCulturePage() {
                     </FormItem>
                   )}
                 />
+
+                {form.watch("terminee") === "x" && (
+                  <FormField
+                    control={form.control}
+                    name="termineeLe"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Terminée le</FormLabel>
+                        <FormControl>
+                          <Input
+                            type="date"
+                            className="sm:max-w-xs"
+                            disabled={lectureSeule || undefined}
+                            max={jourLocalISO(new Date())}
+                            value={valeurChampDate(field.value)}
+                            onChange={(e) => field.onChange(e.target.value ? e.target.value : null)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          Jour où la culture a quitté la planche. Laissé vide, c’est le jour où vous la marquez
+                          terminée. Le bilan de fumure y lit la dernière année d’une vivace arrachée.
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
               </CardContent>
             </Card>
 

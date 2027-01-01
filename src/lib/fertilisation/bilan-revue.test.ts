@@ -15,11 +15,11 @@ const propre = (t: string) => t.replace(/[\u00a0\u202f]/g, " ")
 const TOMATE = { n: 110, p2o5: 30, k2o: 160, rendementRef: 5 }
 const culture = (extra: Partial<CultureDuBilan> = {}): CultureDuBilan => ({
   id: 1, plancheId: "p1", annee: 2027, especeNom: "Tomate", surfaceM2: 100, reperes: TOMATE, fixeAzote: false,
-  especeId: "tomate", varieteId: null, longueur: null, etapeFaite: true, closeLe: null, couvert: false,
+  especeId: "tomate", longueur: null, etapeFaite: true, closeLe: null, couvert: false,
   dateSemis: null, datePlantation: jour("2027-05-10"), dateRecolte: jour("2027-07-15"), finRecolte: jour("2027-09-30"), terminee: null,
   espece: { vivace: false }, ...extra,
 })
-const ligne = (extra: Partial<BilanElement> = {}): BilanElement => ({ besoin: 1, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansCulture: false, apport: 1, apportsComptes: 1, apportPartiel: false, ecart: 0, ...extra })
+const ligne = (extra: Partial<BilanElement> = {}): BilanElement => ({ besoin: 1, besoinPartiel: false, besoinInconnu: false, surfaceInconnue: false, sansPlace: false, sansCulture: false, apport: 1, apportsComptes: 1, apportPartiel: false, ecart: 0, ...extra })
 const le = (iso: string) => ({ date: jour(iso), cultureId: null })
 
 describe("campagne d'un apport : couvert d'hiver ou annuelle sans fin", () => {

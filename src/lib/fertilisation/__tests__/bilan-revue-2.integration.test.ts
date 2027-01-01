@@ -4,10 +4,13 @@
  * attend le comportement corrigé. Seule l'identité de session est simulée ;
  * l'horloge est figée au 31 décembre 2026.
  *
- * Deux précisions apportées aux scénarios d'origine : une culture réellement
- * mise en place porte « plantation faite » (c'est ce qui la distingue d'une
- * fiche abandonnée, seule à ne pas le porter ici), et une clôture se date par
- * `terminee_le`, la colonne que la correction a ajoutée.
+ * Les scénarios sont ceux d'origine : les cultures y sont créées sans aucune
+ * étape cochée, comme le fait un utilisateur qui oublie de les cocher. Deux
+ * essais ont changé avec les règles. Une clôture se date par `terminee_le`, la
+ * colonne ajoutée par la correction. Et un fraisier prévu, jamais planté, puis
+ * clos des années plus tard ne se distingue pas d'un fraisier planté sans
+ * cocher l'étape : il compte jusqu'à sa clôture, sauf clos avant sa date ou
+ * marqué « non significative ».
  *
  * Base jetable uniquement : DATABASE_URL = TEST_DATABASE_URL (base
  * `gleba_tests`), sinon la suite est ignorée.
@@ -46,8 +49,8 @@ describe.skipIf(!active)('bilan de fumure : défauts de la seconde contre-revue,
   const planche = async (nom: string, extra: Record<string, unknown> = { largeur: 1, longueur: 100, surface: 100 }) =>
     (await prisma.planche.create({ data: { userId: ferme, nom: `${nom} ${m}`, ...extra } })).id
   const culture = (especeId: string, plancheId: string, annee: number | null, debut: string | null, fin: string | null, extra: Record<string, unknown> = {}) =>
-    prisma.culture.create({ data: { userId: ferme, especeId, plancheId, annee, datePlantation: debut ? jour(debut) : null, dateRecolte: fin ? jour(fin) : null, finRecolte: fin ? jour(fin) : null, plantationFaite: true, ...extra } as never })
-  /** Clore une fiche tel jour : la base date la clôture à l'instant de l'écriture, sauf date fournie. */
+    prisma.culture.create({ data: { userId: ferme, especeId, plancheId, annee, datePlantation: debut ? jour(debut) : null, dateRecolte: fin ? jour(fin) : null, finRecolte: fin ? jour(fin) : null, ...extra } as never })
+  /** Clore une fiche tel jour : la base date la clôture de l'instant de l'écriture, sauf date fournie. */
   const clore = (id: number, le: string, marque = 'x') => prisma.$executeRaw`UPDATE cultures SET terminee = ${marque}, terminee_le = ${new Date(`${le}T10:00:00Z`)} WHERE id = ${id}`
   const epandre = (plancheId: string, date: string, kg: number) =>
     prisma.intervention.create({ data: { userId: ferme, type: 'fertilisation', fait: true, date: jour(date), plancheId, fertilisantId: compost, intrantQuantite: kg, intrantUnite: 'kg' } as never })
@@ -134,7 +137,7 @@ describe.skipIf(!active)('bilan de fumure : défauts de la seconde contre-revue,
     for (const id of [source, cible]) await prisma.user.create({ data: { id, email: `${id}@example.invalid` } })
     try {
       const pl = await prisma.planche.create({ data: { userId: source, nom: `V6 ${m}`, largeur: 1, longueur: 100, surface: 100 } })
-      const c = await prisma.culture.create({ data: { userId: source, especeId: e.Fraisier, plancheId: pl.id, annee: 2023, datePlantation: jour('2023-04-01'), plantationFaite: true } })
+      const c = await prisma.culture.create({ data: { userId: source, especeId: e.Fraisier, plancheId: pl.id, annee: 2023, datePlantation: jour('2023-04-01') } })
       await clore(c.id, '2024-10-01')
       session.userId = source
       const fichier = await (await exporter(new NextRequest('http://localhost/api/export?format=json'))).text()
@@ -154,18 +157,28 @@ describe.skipIf(!active)('bilan de fumure : défauts de la seconde contre-revue,
     expect((await bilan(p, 2025)).cultures).toHaveLength(1)
   })
 
-  it('fraisier prévu en 2024, jamais planté, fiche abandonnée (close) en mars 2026 : 2025 et 2026 ne demandent rien', async () => {
+  it('fraisier prévu, jamais planté : clos avant sa date de plantation, ou marqué « non significative », il ne demande rien', async () => {
     const p = await planche('V8')
-    const f = await culture(e.Fraisier, p, 2024, '2024-04-01', '2024-06-15', { plantationFaite: false, semisFait: false })
+    // Prévu pour avril 2024, abandonné dès mars : la date n'a jamais été atteinte.
+    const f = await culture(e.Fraisier, p, 2024, '2024-04-01', '2024-06-15')
+    await clore(f.id, '2024-03-10')
+    const annees = async () => Promise.all([2024, 2025, 2026].map(async (a) => (await bilan(p, a)).cultures.length))
+    expect(await annees()).toEqual([0, 0, 0])
+    // Laissé ouvert puis clos en mars 2026 : rien ne le distingue d'un fraisier planté sans cocher l'étape
+    // (un oubli courant), il compte donc jusqu'à sa clôture.
     await clore(f.id, '2026-03-10')
-    expect(await Promise.all([2025, 2026].map(async (a) => (await bilan(p, a)).cultures.length))).toEqual([0, 0])
+    expect(await annees()).toEqual([1, 1, 1])
+    // « Non significative » dit qu'il n'a jamais existé.
+    await clore(f.id, '2026-03-10', 'NS')
+    expect(await annees()).toEqual([0, 0, 0])
   })
   it('deux fiches de campagne laissées ouvertes se partagent la planche, une seule fumure', async () => {
     const p = await planche('V9')
     await culture(e.Fraisier, p, 2025, '2025-03-01', '2025-06-30')
     await culture(e.Fraisier, p, 2026, '2026-03-01', '2026-06-30')
     const b = await bilan(p, 2026)
-    expect(b.elements.k2o.besoin).toBeLessThan(1.45)
+    // La fiche de 2026 remplace celle de 2025 : une seule culture, toute la planche.
+    expect({ surfaces: surfaces(b), k: arrondi(b.elements.k2o.besoin) }).toEqual({ surfaces: ['Fraisier 100'], k: 1.3 })
   })
   it('le partage de V1 avec la date de plantation recopiée d’une fiche à l’autre', async () => {
     const p = await planche('V10')
