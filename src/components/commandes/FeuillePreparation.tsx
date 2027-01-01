@@ -48,7 +48,9 @@ type LotSaisi = { cle: string; recolteId: string; quantite: string; caisse: stri
 type Saisie = { etat: EtatPreparation; responsable: string; lots: LotSaisi[] }
 const empreinteDe = ({ etat, responsable, lots }: Saisie) => JSON.stringify([etat, responsable.trim(), lots.map(({ recolteId, quantite, caisse }) => [recolteId, quantite, caisse.trim()])])
 
-function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; lots: LotProposable[]; onRelire: () => void; onModifiee: (id: string, modifiee: boolean) => void }) {
+function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: CommandeVue; lots: LotProposable[]; aujourdhui: string; onRelire: () => void; onModifiee: (id: string, modifiee: boolean) => void }) {
+  /** Vendable le jour de la livraison : pas périmé avant, et pas daté d'après (une pesée du lendemain). */
+  const sertCetteLivraison = (l: LotProposable) => (!l.jusquAu || l.jusquAu >= c.dateLivraison) && l.recolteLe <= (c.dateLivraison > aujourdhui ? c.dateLivraison : aujourdhui)
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const parId = new Map(lots.map((l) => [String(l.id), l]))
@@ -101,7 +103,7 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
   function ajouter(p: SuiviProduit) {
     const deja = saisis.filter((s) => { const lot = parId.get(s.recolteId); return lot && duProduit(p)(lot) }).reduce((s, l) => s + (lireNombreSaisi(l.quantite) ?? 0), 0)
     // Le plus proche de sa date d'abord ; le serveur les range ainsi.
-    const lot = lots.filter(duProduit(p)).find((l) => (!l.jusquAu || l.jusquAu >= c.dateLivraison) && libre(l) - pris(String(l.id)) > 0)
+    const lot = lots.filter(duProduit(p)).find((l) => sertCetteLivraison(l) && libre(l) - pris(String(l.id)) > 0)
     if (!lot) return
     const quantite = Math.round(Math.min(Math.max(0, p.reste - deja), libre(lot) - pris(String(lot.id))) * 1000) / 1000
     const cle = crypto.randomUUID()
@@ -145,7 +147,7 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
           const siens = saisis.filter((s) => { const lot = parId.get(s.recolteId); return lot && duProduit(p)(lot) })
           const mis = siens.reduce((s, l) => s + (lireNombreSaisi(l.quantite) ?? 0), 0)
           const aCueillir = Math.max(0, Math.round((p.reste - mis) * 1000) / 1000)
-          const reste = lots.filter(duProduit(p)).some((l) => (!l.jusquAu || l.jusquAu >= c.dateLivraison) && libre(l) - pris(String(l.id)) > 0)
+          const reste = lots.filter(duProduit(p)).some((l) => sertCetteLivraison(l) && libre(l) - pris(String(l.id)) > 0)
           return (
             <li key={produit} id={`${prefixe}-${produit}`} tabIndex={-1} className="space-y-2 py-2 first:pt-0">
               <p className="flex flex-wrap justify-between gap-x-3 text-sm"><span><span aria-hidden="true" className="mr-2 hidden h-3 w-3 border border-black print:inline-block" />{p.produit}</span><span className="font-medium tabular-nums">{q(p.reste)}</span></p>
@@ -162,8 +164,8 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
                         <Label htmlFor={`${id}-lot`}>Lot</Label>
                         <SelectNatif id={`${id}-lot`} value={s.recolteId} onChange={(e) => changer(s.cle, { recolteId: e.target.value })}>
                           {lots.filter(duProduit(p)).map((l) => (
-                            <option key={l.id} value={l.id} disabled={!!l.jusquAu && l.jusquAu < c.dateLivraison}>
-                              {l.numero}, {q(libre(l))} libres{l.jusquAu ? `, à vendre jusqu’au ${jourCourt(l.jusquAu)}` : ", sans date"}
+                            <option key={l.id} value={l.id} disabled={!sertCetteLivraison(l)}>
+                              {l.numero}, {q(libre(l))} libres{l.jusquAu ? `, à vendre jusqu’au ${jourCourt(l.jusquAu)}` : ", sans date"}{l.recolteLe > (c.dateLivraison > aujourdhui ? c.dateLivraison : aujourdhui) ? `, daté du ${jourCourt(l.recolteLe)}, après cette livraison` : ""}
                             </option>
                           ))}
                         </SelectNatif>
@@ -289,7 +291,7 @@ export function FeuillePreparation() {
               <section className="space-y-3">
                 <h2 className="text-lg font-semibold">Par client</h2>
                 <datalist id="prepa-responsables">{responsables.map((r) => <option key={r} value={r} />)}</datalist>
-                <ul className="space-y-3">{f.commandes.map((c) => <CommandeAPreparer key={c.id} c={c} lots={f.lots} onRelire={() => void recharger()} onModifiee={noterModifiee} />)}</ul>
+                <ul className="space-y-3">{f.commandes.map((c) => <CommandeAPreparer key={c.id} c={c} lots={f.lots} aujourdhui={f.aujourdhui} onRelire={() => void recharger()} onModifiee={noterModifiee} />)}</ul>
               </section>
             </>
           )}

@@ -17,7 +17,7 @@ import { estAuMillieme } from '@/lib/stocks/milliemes'
 import { recolteDeLigne } from './livraisons'
 import { estAHonorer, type ContenuPreparation } from './regles'
 import { ErreurCommande, chargerBesoins, lireAHonorer, retenuDe, verrouillerVersion, type CommandeVue } from './service'
-import { chargerLots } from './stock-promis'
+import { chargerLots, recolteATemps } from './stock-promis'
 
 export type ProduitFeuille = {
   cle: string
@@ -41,6 +41,8 @@ export type LotProposable = {
   especeId: string
   unite: UniteQuantite
   jusquAu: string | null
+  /** Jour de récolte : le lot ne se propose pas pour une livraison d'avant. */
+  recolteLe: string
   libre: number
   /** Mis de côté pour d'autres commandes. */
   reserves: { commandeId: string; clientNom: string; quantite: number }[]
@@ -104,7 +106,7 @@ export async function chargerPreparation(userId: string, voulu: { jour?: string 
     if (!p.especeId) continue
     p.manqueJour = besoins.find((b) => b.jour === jour && memeUnite(p)(b))?.manque ?? 0
     p.introuvable = Math.min(p.aCueillir, p.manqueJour)
-    const libre = somme(ferme.lots.filter(memeUnite(p)).filter((l) => l.jusquAu === null || l.jusquAu >= jour).map((l) => Math.max(0, l.libre - somme(toutes.map((c) => retenuDe(c, l))))))
+    const libre = somme(ferme.lots.filter(memeUnite(p)).filter((l) => l.jusquAu === null || l.jusquAu >= jour).filter((l) => recolteATemps(l, jour, aujourdhui)).map((l) => Math.max(0, l.libre - somme(toutes.map((c) => retenuDe(c, l))))))
     p.aChoisir = Math.min(libre, millieme(p.aCueillir - p.introuvable))
     p.aCueillir = millieme(p.aCueillir - p.aChoisir)
   }
@@ -120,7 +122,7 @@ export async function chargerPreparation(userId: string, voulu: { jour?: string 
     lots: proposables.map((l) => {
       const fiche = fiches.get(l.id)!
       return {
-        id: l.id, especeId: l.especeId, unite: l.unite, jusquAu: l.jusquAu, libre: l.libre,
+        id: l.id, especeId: l.especeId, unite: l.unite, jusquAu: l.jusquAu, recolteLe: l.recolteLe, libre: l.libre,
         numero: numeroLotRecolte({ ...fiche, planche: fiche.culture?.planche?.nom, espece: fiche.espece.nom || fiche.especeId }),
         reserves: toutes.map((c) => ({ commandeId: c.id, clientNom: c.clientNom, quantite: retenuDe(c, l) })).filter((r) => r.quantite > 0),
       }
@@ -175,6 +177,10 @@ async function verifierLots(tx: Prisma.TransactionClient, userId: string, id: st
     if (lot.unite === 'kg' && lots.some((l) => l.recolteId === lotId && !estAuMillieme(l.quantite))) throw new ErreurCommande(`« ${demande.produit} » : un poids se note au gramme près, soit trois chiffres après la virgule. Corrigez la quantité de la caisse.`, 400)
     if (lot.jusquAu && lot.jusquAu < commande.dateLivraison) {
       throw new ErreurCommande(`Un lot de « ${demande.produit} » se vend jusqu’au ${jourPeremptionFr(lot.jusquAu)}, avant cette livraison. Choisissez-en un autre.`, 409)
+    }
+    // Pesé pour le lendemain : invendable le jour de la livraison, il n'est pas mis de côté pour elle.
+    if (!recolteATemps(lot, commande.dateLivraison, aujourdhui)) {
+      throw new ErreurCommande(`Un lot de « ${demande.produit} » est daté du ${jourPeremptionFr(lot.recolteLe)}, après cette livraison. Choisissez-en un autre, ou corrigez la date de la récolte.`, 409)
     }
     const autres = commandes.filter((c) => c.id !== id).map((c) => ({ clientNom: c.clientNom, quantite: retenuDe(c, lot) })).filter((a) => a.quantite > 0)
     const reste = Math.max(0, millieme(lot.libre - somme(autres.map((a) => a.quantite))))

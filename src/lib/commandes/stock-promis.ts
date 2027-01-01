@@ -9,6 +9,13 @@ import { UNITES_QUANTITE, type UniteQuantite } from '@/lib/recolte/projection'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 
 type Db = Prisma.TransactionClient
+/**
+ * Un lot ne sert une livraison que s'il est récolté au plus tard ce jour-là. Une pesée datée du lendemain
+ * était proposée, mise de côté et comptée « Couvert » pour une livraison de la veille, invendable ce jour-là
+ * (fiche du 2026-12-31). Une commande en retard se sert aujourd'hui : un lot d'aujourd'hui lui convient.
+ */
+export const recolteATemps = (lot: { recolteLe: string }, jourLivraison: string, aujourdhui: string): boolean =>
+  lot.recolteLe <= (jourLivraison > aujourdhui ? jourLivraison : aujourdhui)
 export type LotFerme = {
   id: number
   especeId: string

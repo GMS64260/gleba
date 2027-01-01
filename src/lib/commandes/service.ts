@@ -149,11 +149,11 @@ async function chargerApports(userId: string, annees: number[], enCours: string)
   const inconnus = new Map<string, string>()
   for (const annee of annees) {
     const { recoltesCreees } = await getRecoltesPrevuesDetail(userId, annee, 'semaine')
-    for (const { especeId, unite, quantite, rendementInconnu, periodeNum, fin } of recoltesCreees) {
+    for (const { especeId, unite, quantite, rendementInconnu, periodeNum, fin, debut } of recoltesCreees) {
       const lundi = lundiDeSemaineIso(annee, periodeNum)
       const finie = (fin && lundiDe(fin) > lundi ? lundiDe(fin) : lundi) < enCours
       if (rendementInconnu && !finie && lundi < (inconnus.get(especeId) ?? '9999')) inconnus.set(especeId, lundi)
-      apports.push(...etalerRecolte({ especeId, unite, quantite, lundi }, fin))
+      apports.push(...etalerRecolte({ especeId, unite, quantite, lundi, debut }, fin))
     }
   }
   return { apports, inconnus }
@@ -220,7 +220,7 @@ export async function chargerBesoins(userId: string, commandes: readonly Command
       confirmee: c.statut === 'confirmee',
       lots: ferme.lots.map((l) => ({ id: l.id, quantite: retenuDe(c, l) })).filter((l) => l.quantite > 0),
     }] : []))),
-    ferme.lots.map((l) => ({ id: l.id, especeId: l.especeId, unite: l.unite, libre: Math.max(0, l.libre - (horsDemande.get(l.id) ?? 0)), jusquAu: l.jusquAu })),
+    ferme.lots.map((l) => ({ id: l.id, especeId: l.especeId, unite: l.unite, libre: Math.max(0, l.libre - (horsDemande.get(l.id) ?? 0)), jusquAu: l.jusquAu, recolteLe: l.recolteLe })),
     apports,
     aujourdhui,
   )

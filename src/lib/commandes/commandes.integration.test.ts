@@ -535,6 +535,41 @@ describe.skipIf(!active)('commandes des clients', () => {
     expect(await vendre(autre.id, 4)).not.toHaveProperty('caissesARefaire')
   })
 
+  // Fiche du 2026-12-31 : le lundi était « Couvert » par 6 kg dont la seule récolte était prévue le vendredi.
+  it('une récolte prévue plus tard dans la semaine ne couvre pas une livraison d’avant son jour', async () => {
+    // Un jour de récolte dont la veille tombe dans la même semaine.
+    const n = [14, 15].find((k) => lundiDe(jourDans(k)) === lundiDe(jourDans(k - 1)))!
+    const planche = await prisma.planche.create({ data: { userId, nom: 'P2', largeur: 1, longueur: 4 } })
+    const recolte = new Date(`${jourDans(n)}T12:00:00Z`)
+    await prisma.culture.create({ data: { userId, especeId, plancheId: planche.id, longueur: 4, annee: recolte.getUTCFullYear(), datePlantation: new Date(`${jourDans(-30)}T12:00:00Z`), dateRecolte: recolte } })
+    const six = { confirmee: true, lignes: [{ especeId, produit: '', quantite: 6, unite: 'kg' }] }
+    await commander({ ...six, dateLivraison: jourDans(n - 1) })
+    await commander({ ...six, dateLivraison: jourDans(n) })
+    // 8 kg prévus le jour n : la veille, rien ne couvre ; le jour prévu, la quantité suffit.
+    expect((await tableau()).semaines.flatMap((x) => x.besoins)).toMatchObject([
+      { jour: jourDans(n - 1), recolte: 0, manque: 6, verdict: 'manque' },
+      { jour: jourDans(n), recolte: 6, manque: 0, verdict: 'couvert' },
+    ])
+  })
+
+  // Fiche du 2026-12-31 : six kilos pesés pour le lendemain rendaient « Couverte » et « Prête » une livraison
+  // d'aujourd'hui, alors qu'ils sont invendables ce jour-là.
+  it('un lot daté du lendemain ne couvre pas une livraison d’aujourd’hui, ne se propose pas et ne se met pas de côté pour elle', async () => {
+    const demain = await lotDe(6, { date: new Date(`${jourDans(1)}T12:00:00Z`) })
+    const id = await confirmee({ lignes: [{ especeId, produit: '', quantite: 6, unite: 'kg' }] })
+    expect((await tableau()).semaines.flatMap((x) => x.besoins)).toMatchObject([{ jour: jourDans(0), stock: 0, sansDate: 0, manque: 6, verdict: 'manque' }])
+    const f = await preparation()
+    expect(f.produits).toMatchObject([{ enStock: 0, aChoisir: 0 }])
+    expect(f.lots).toMatchObject([{ id: demain.id, recolteLe: jourDans(1) }])
+    const refus = await mettreDeCote(id, [{ recolteId: demain.id, quantite: 6 }])
+    expect(refus.status).toBe(409)
+    expect(refus.error).toMatch(/Un lot de « Navet » est daté du .*, après cette livraison\. Choisissez-en un autre, ou corrigez la date de la récolte\./)
+    expect(await prisma.affectationCommande.count({ where: { commandeId: id } })).toBe(0)
+    // Pour une livraison de demain, le même lot sert.
+    const pourDemain = await confirmee({ dateLivraison: jourDans(1), lignes: [{ especeId, produit: '', quantite: 6, unite: 'kg' }] })
+    expect(await mettreDeCote(pourDemain, [{ recolteId: demain.id, quantite: 6 }])).toMatchObject({ status: 200 })
+  })
+
   it('un bon préparé avant un autre est refusé, et la copie d’un bon rendu ne livre pas deux fois', async () => {
     await exploitation()
     const lot = await lotDe(60)

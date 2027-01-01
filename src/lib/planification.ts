@@ -973,7 +973,8 @@ export interface RecoltesPrevuesDetail {
   projectionCreeesParUnite: QuantiteParUnite
   projectionSuggestionsParUnite: QuantiteParUnite
   /** Chaque culture créée, avec la période où sa récolte commence et le jour où elle finit. */
-  recoltesCreees: { especeId: string; unite: UniteQuantite; quantite: number; rendementInconnu: boolean; periodeNum: number; fin: string | null }[]
+  /** `debut` : jour prévu d'une récolte pas encore commencée ; `null` quand elle est en cours ou sans date. */
+  recoltesCreees: { especeId: string; unite: UniteQuantite; quantite: number; rendementInconnu: boolean; periodeNum: number; fin: string | null; debut: string | null }[]
 }
 
 export async function getRecoltesPrevues(
@@ -1126,7 +1127,7 @@ export async function getRecoltesPrevuesDetail(
     const especeGroup = group.especes.get(key)!
     ajouterQuantite(especeGroup.quantiteParUnite, unite, quantite)
     if (culture.existante) {
-      recoltesCreees.push({ especeId: key, unite, quantite, rendementInconnu: inconnu, periodeNum, fin: creee?.finRecolte ? jourCivilStocke(creee.finRecolte) : null })
+      recoltesCreees.push({ especeId: key, unite, quantite, rendementInconnu: inconnu, periodeNum, fin: creee?.finRecolte ? jourCivilStocke(creee.finRecolte) : null, debut: creee && !creee.recolteFaite && creee.dateRecolte ? jourCivilStocke(creee.dateRecolte) : null })
     }
     if (unite === 'kg') especeGroup.quantite += quantite
     especeGroup.surface += surfaceRetenue

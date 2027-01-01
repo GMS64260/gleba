@@ -25,6 +25,8 @@ export type LotEnStock = {
   libre: number
   /** Dernier jour de vente, « AAAA-MM-JJ » ; `null` : durée de garde inconnue. */
   jusquAu: string | null
+  /** Jour de récolte, « AAAA-MM-JJ » : un lot ne sert pas une livraison d'avant sa récolte. Absent : non jugé. */
+  recolteLe?: string
 }
 export type DemandeDatee = {
   especeId: string
@@ -65,6 +67,8 @@ const servable = (n: number, unite: UniteQuantite) => (unite === 'kg' ? auGramme
 /** Ce qui manque : pour une demi-salade, il en faut une de plus. */
 const manquant = (n: number, unite: UniteQuantite) => Math.max(0, unite === 'kg' ? auGramme(n) : Math.ceil(n - POUSSIERE))
 const cle = (q: { especeId: string; unite: string }) => `${q.unite}|${q.especeId}`
+/** Une pesée datée d'après la livraison n'existait pas ce jour-là (fiche du 2026-12-31). */
+const recolteAvant = (l: { recolteLe?: string }, jour: string) => !l.recolteLe || l.recolteLe <= jour
 
 /** Besoins de chaque jour de livraison, dans l'ordre du temps. Une commande en retard pèse sur aujourd'hui. */
 export function disponibleParJour(
@@ -83,8 +87,9 @@ export function disponibleParJour(
   for (const [produit, siennes] of produits) {
     const stock = lots.filter((l) => cle(l) === produit).map((l) => ({ ...l, reste: Math.max(0, l.libre) }))
     // Une récolte prévue dans une semaine passée n'est plus comptée : si elle a eu lieu, elle est en stock.
-    const recoltes = new Map<Lundi, number>()
-    for (const a of apports) if (cle(a) === produit && a.lundi >= enCours) recoltes.set(a.lundi, (recoltes.get(a.lundi) ?? 0) + a.quantite)
+    // Une récolte pas encore commencée ne sert personne avant son jour prévu : le lundi était « Couvert »
+    // par 6 kg dont la seule récolte était prévue le vendredi (fiche du 2026-12-31). Sans jour, sa semaine.
+    const prevues = apports.filter((a) => cle(a) === produit && a.lundi >= enCours).map((a) => ({ lundi: a.lundi, debut: a.debut ?? a.lundi, reste: a.quantite }))
 
     const ordre = [...siennes].sort((a, b) => Number(b.confirmee) - Number(a.confirmee) || (a.jour < b.jour ? -1 : a.jour > b.jour ? 1 : 0))
     // Mis de côté d'abord, pour tout le monde : une autre commande ne prend pas ce lot.
@@ -92,8 +97,8 @@ export function disponibleParJour(
       let voulu = d.quantite
       return d.lots.flatMap(({ id, quantite }) => {
         const lot = stock.find((l) => l.id === id)
-        // Périmé avant la livraison (commande reportée) : il revient aux autres.
-        const pris = lot && (lot.jusquAu === null || lot.jusquAu >= d.jour) ? Math.min(lot.reste, quantite, voulu) : 0
+        // Périmé avant la livraison (commande reportée), ou récolté après elle : il revient aux autres.
+        const pris = lot && (lot.jusquAu === null || lot.jusquAu >= d.jour) && recolteAvant(lot, d.jour) ? Math.min(lot.reste, quantite, voulu) : 0
         if (!lot || pris <= 0) return []
         lot.reste -= pris
         voulu -= pris
@@ -115,21 +120,25 @@ export function disponibleParJour(
         }
       }
       const prendreARecolter = (source: 'recolte' | 'garde', semaine: Lundi) => {
-        const part = Math.min(voulu, recoltes.get(semaine) ?? 0)
-        recoltes.set(semaine, (recoltes.get(semaine) ?? 0) - part)
-        voulu -= part
-        pris[source] += part
+        for (const prevue of prevues) {
+          if (prevue.lundi !== semaine || prevue.debut > d.jour) continue
+          const part = Math.min(voulu, prevue.reste)
+          prevue.reste -= part
+          voulu -= part
+          pris[source] += part
+        }
       }
       for (const part of reserves[i]) {
         voulu -= part
         pris.stock += part
       }
-      const dates = stock.filter(seVend).sort((a, b) => (a.jusquAu! < b.jusquAu! ? -1 : 1))
-      const sansDate = stock.filter((l) => l.jusquAu === null)
+      // Le jour d'une demande en retard est déjà ramené à aujourd'hui : un lot récolté après ce jour ne la sert pas.
+      const dates = stock.filter(seVend).filter((l) => recolteAvant(l, d.jour)).sort((a, b) => (a.jusquAu! < b.jusquAu! ? -1 : 1))
+      const sansDate = stock.filter((l) => l.jusquAu === null && recolteAvant(l, d.jour))
       prendreAuStock('stock', d.jour === aujourdhui ? [...dates, ...sansDate] : dates)
       prendreARecolter('recolte', lundi)
       prendreAuStock('sansDate', sansDate)
-      for (const semaine of [...recoltes.keys()].filter((s) => s < lundi).sort()) prendreARecolter('garde', semaine)
+      for (const semaine of [...new Set(prevues.map((p) => p.lundi))].filter((s) => s < lundi).sort()) prendreARecolter('garde', semaine)
 
       const id = `${d.jour}|${produit}`
       const b = besoins.get(id) ?? { especeId: d.especeId, unite: d.unite, jour: d.jour, confirme: 0, aConfirmer: 0, stock: 0, recolte: 0, sansDate: 0, garde: 0, perime: null, manque: 0, manqueSiConfirme: 0, verdict: 'couvert' as Verdict }
