@@ -366,19 +366,21 @@ describe('sorties et filiation — /api/elevage/animaux/[id]', () => {
     expect(data.causeSortie).toBe('Mort')
   })
 
-  it("refuse (422) un décès, un abattage ou une vente datés d'avance, mais laisse noter la vente de demain (FB-Z6ZX12)", async () => {
+  it("refuse (422) un décès, un abattage ou une vente datés d'avance, mais laisse noter la vente à la limite du délai (FB-Z6ZX12)", async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 0, 1, 0, 30) })
+    onTestFinished(() => { vi.useRealTimers() })
     mocks.animalFindFirst.mockResolvedValue({ id: 7, statut: 'actif', dateSortie: null, dateArrivee: new Date('2026-01-10'), notes: null })
-    const dansDixJours = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10)
+    // Marge Outre-mer du serveur : J+1 pour le décès, J+2 pour la vente.
+    const apresDemain = '2027-01-03'
 
-    const refus = await callPatch({ statut: 'mort', dateSortie: dansDixJours, causeSortie: 'Mort' })
+    const refus = await callPatch({ statut: 'mort', dateSortie: apresDemain, causeSortie: 'Mort' })
     expect(refus.status).toBe(422)
     expect((await refus.json()).error).toContain("au plus tard aujourd'hui")
-    expect((await callPatch({ statut: 'abattu', dateSortie: dansDixJours, causeSortie: 'Abattage' })).status).toBe(422)
-    expect((await callPatch({ statut: 'vendu', dateSortie: dansDixJours, causeSortie: 'Vente' })).status).toBe(422)
+    expect((await callPatch({ statut: 'abattu', dateSortie: apresDemain, causeSortie: 'Abattage' })).status).toBe(422)
+    expect((await callPatch({ statut: 'vendu', dateSortie: '2027-01-04', causeSortie: 'Vente' })).status).toBe(422)
     expect(mocks.animalUpdate).not.toHaveBeenCalled()
 
-    const demain = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
-    expect((await callPatch({ statut: 'vendu', dateSortie: demain, causeSortie: 'Vente' })).status).toBe(200)
+    expect((await callPatch({ statut: 'vendu', dateSortie: apresDemain, causeSortie: 'Vente' })).status).toBe(200)
   })
 
   it("refuse (422) un décès daté avant l'arrivée de l'animal, sans rien écrire (D278)", async () => {

@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   XCircle,
   Users,
+  Sprout,
 } from "lucide-react"
 
 import { ListeRepliable } from "@/components/ui/liste-repliable"
@@ -26,6 +27,7 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { EditableSelectCell } from "@/components/planches/EditableSelectCell"
 import { supprimerPlancheVerifiee } from "@/components/planches/suppression-planche"
 import { associationDetailTitle } from "@/lib/association-display"
+import { ApportsFerme } from "@/components/fertilisation/ApportsFerme"
 import { formatNombre } from "@/lib/format-utils"
 
 // ============================================================
@@ -124,6 +126,10 @@ export function TerrainTab() {
           <Heart className="h-4 w-4" />
           Associations
         </TabsTrigger>
+        <TabsTrigger value="fertilisation" className="flex items-center gap-1.5">
+          <Sprout className="h-4 w-4" />
+          Fertilisation
+        </TabsTrigger>
       </TabsList>
 
       <TabsContent value="planches">
@@ -134,6 +140,10 @@ export function TerrainTab() {
       </TabsContent>
       <TabsContent value="associations">
         <AssociationsSubTab />
+      </TabsContent>
+      <TabsContent value="fertilisation">
+        {/* L'année se choisit dans l'en-tête du maraîchage : pas de second sélecteur ici. */}
+        <ApportsFerme selecteurAnnee={false} />
       </TabsContent>
     </Tabs>
   )

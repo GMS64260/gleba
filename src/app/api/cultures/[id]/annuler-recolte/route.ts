@@ -23,6 +23,7 @@ import { refusSiLectureSeule } from '@/lib/exploitation/garde-session'
 import { SELECT_ETAPES, ecrituresRetourANonFait, verrouillerCultures } from '@/lib/cultures/execution'
 import { erreurFinRecolte } from '@/lib/cultures/fenetre-recolte'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
+import { commandeQuiAttend, messageLotReserve } from '@/lib/commandes/lot-reserve'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { deleteAutoEntry } from '@/lib/auto-compta'
@@ -88,6 +89,10 @@ export async function POST(_request: NextRequest, { params }: RouteParams) {
       for (const r of recoltes) relues.push(await verrouillerRecolteLibre(tx, userId, r.id))
       const devenuesRetenues = relues.filter((r) => r.statut != null && !LIBRES_A_L_ANNULATION.includes(r.statut))
       if (devenuesRetenues.length > 0) throw new Refus(messageRecoltesRetenues(devenuesRetenues.map((r) => r.statut!)), 409)
+      // Mise de côté pour une commande, une pesée ne s'annule pas ici non plus : relue après le verrou des
+      // lots, qui attend une préparation en cours d'enregistrement. Tout est contrôlé avant la première suppression.
+      const attendue = await commandeQuiAttend(tx, userId, relues.map((r) => r.id))
+      if (attendue) throw new Refus(messageLotReserve('Une pesée de cette récolte', attendue.clientNom), 409)
       for (const r of relues) {
         await deleteAutoEntry('recolte', r.id, 'vente', userId, tx)
         await tx.recolte.delete({ where: { id: r.id } })

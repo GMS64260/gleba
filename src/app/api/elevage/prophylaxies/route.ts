@@ -4,13 +4,14 @@ import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const schema = z.object({
   id: z.string().optional(),
   especeAnimaleId: z.string().nullable().optional(),
   type: z.string().trim().min(1, 'Type de prophylaxie : champ obligatoire.').max(200),
-  datePrevue: z.coerce.date(),
-  dateRealisee: z.coerce.date().nullable().optional(),
+  datePrevue: dateReelle(),
+  dateRealisee: dateReelle().nullable().optional(),
   statut: z.enum(['a_faire', 'realisee', 'annulee']).default('a_faire'),
   organisme: z.string().max(200).nullable().optional(),
   resultat: z.string().max(1000).nullable().optional(),

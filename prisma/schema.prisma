@@ -255,6 +255,7 @@ model User {
   // Référentiel perso (créé par l'utilisateur, cf. partageCommunaute / referentiel-communaute.ts)
   especesPerso             Espece[]            @relation("EspecePerso")
   fournisseurs             Fournisseur[]       @relation("FournisseurDeFerme")
+  fertilisants             Fertilisant[]       @relation("FertilisantDeFerme")
   varietesPerso            Variete[]           @relation("VarietePerso")
   itpsPerso                ITP[]               @relation("ItpPerso")
   porteGreffesPerso        PorteGreffe[]       @relation("PorteGreffePerso")
@@ -710,25 +711,52 @@ model Destination {
 }
 
 /// Fertilisants (engrais, amendements)
+///
+/// Teneurs en % du produit BRUT, selon la convention des étiquettes : `n` est
+/// l'azote N, `p` le phosphore exprimé en P2O5, `k` la potasse exprimée en K2O
+/// (« 3-15-0 » = 15 % de P2O5, soit 6,5 % de phosphore pur). Calculs :
+/// `src/lib/fertilisation/quantites.ts`.
 model Fertilisant {
-  id          String    @id @map("fertilisant")
-  type        String?   @map("type") // Organique, Minéral, etc.
-  n           Float?    @map("n") // Azote (%)
-  p           Float?    @map("p") // Phosphore (%)
-  k           Float?    @map("k") // Potassium (%)
-  ca          Float?    @map("ca") // Calcium (%)
-  mg          Float?    @map("mg") // Magnésium (%)
-  s           Float?    @map("s") // Soufre (%)
-  densite     Float?    @map("densite") // kg/L
-  prix        Float?    @map("prix") // €/kg
-  stock       Float?    @map("stock") // Quantité en stock (kg ou L)
-  dateStock   DateTime? @map("date_stock")
-  description String?   @map("description")
+  // Clé technique : le nom historique pour une fiche antérieure au 2026-12-31,
+  // un cuid ensuite. Jamais affichée : le nom vit dans `nom`.
+  id              String    @id @default(cuid()) @map("fertilisant")
+  nom             String    @map("nom")
+  nomNormalise    String    @map("nom_normalise") // Clé de comparaison (`normalizeReferentielKey`)
+  // Fiche d'une ferme (son compost, un sac acheté), visible d'elle seule ; null =
+  // catalogue Gleba, commun à toutes les fermes et tenu par l'équipe. Règle
+  // d'accès : `src/lib/fertilisation/fertilisant-accessible.ts`.
+  userId          String?   @map("user_id")
+  proprietaire    User?     @relation("FertilisantDeFerme", fields: [userId], references: [id], onDelete: Cascade)
+  /// Nature du produit (`src/lib/fertilisation/natures.ts`) : amendement_organique,
+  /// engrais_organique, engrais_mineral, amendement_mineral, liquide, paillage.
+  type            String?   @map("type")
+  n               Float?    @map("n") // Azote N (% du produit brut)
+  p               Float?    @map("p") // Phosphore en P2O5 (% du produit brut)
+  k               Float?    @map("k") // Potasse en K2O (% du produit brut)
+  ca              Float?    @map("ca") // Calcium (%)
+  mg              Float?    @map("mg") // Magnésium (%)
+  s               Float?    @map("s") // Soufre (%)
+  /// Part de l'azote total que la culture peut prélever l'année de l'apport, en %
+  /// (0 à 100) : 10 pour un compost mûr, 85 pour du sang séché. Le reste nourrit
+  /// le sol les années suivantes. Inconnue si null.
+  nDisponiblePct  Float?    @map("n_disponible_pct")
+  densite         Float?    @map("densite") // kg/L, pour convertir un volume épandu
+  prix            Float?    @map("prix") // €/kg
+  stock           Float?    @map("stock") // Quantité en stock (kg ou L)
+  dateStock       DateTime? @map("date_stock")
+  description     String?   @map("description")
+  // Fiche retirée des listes de choix (doublon du catalogue, produit qu'une ferme
+  // n'emploie plus). Ses apports passés restent comptés.
+  actif           Boolean   @default(true) @map("actif")
 
   // Relations
   fertilisations Fertilisation[]
+  interventions  Intervention[]
   userStocks     UserStockFertilisant[]
 
+  // Un nom par ferme : index unique partiel (user_id, nom_normalise) WHERE user_id
+  // IS NOT NULL, posé en SQL (20261231110000_fertilisants_par_ferme).
+  @@index([userId])
   @@map("fertilisants")
 }
 
@@ -755,6 +783,14 @@ model Espece {
   besoinN        Float?    @map("besoin_n") // Besoin azote (1-5)
   besoinP        Float?    @map("besoin_p") // Besoin phosphore (1-5)
   besoinK        Float?    @map("besoin_k") // Besoin potassium (1-5)
+  // Repères de fumure, en kg/ha, pour le rendement de référence ci-dessous :
+  // azote (N), phosphore (P2O5) et potasse (K2O). Null = inconnu, jamais zéro
+  // par défaut (un engrais vert, lui, vaut bien 0). Ordres de grandeur pour un
+  // sol normalement pourvu ; le bilan les lit dans src/lib/fertilisation/bilan.ts.
+  besoinNKgHa        Float? @map("besoin_n_kg_ha")
+  besoinP2o5KgHa     Float? @map("besoin_p2o5_kg_ha")
+  besoinK2oKgHa      Float? @map("besoin_k2o_kg_ha")
+  besoinRendementRef Float? @map("besoin_rendement_ref") // kg/m² pour lesquels ces repères valent
   besoinEau      Float?    @map("besoin_eau") // Besoin eau (1-5)
   dateInventaire DateTime? @map("date_inventaire")
   inventaire     Float?    @map("inventaire") // Stock (kg)
@@ -1483,6 +1519,10 @@ model Culture {
   plantationFaite Boolean @default(false) @map("plantation_faite")
   recolteFaite    Boolean @default(false) @map("recolte_faite")
   terminee        String? @map("terminee") // NULL, 'x' (terminée), 'v' (vivace continue), 'NS' (non significative)
+  /// Jour où la fiche a été close, ou sa marque changée ; vide tant qu'elle est ouverte. Posée par un
+  /// déclencheur de la base (`cultures_dater_cloture`), jamais par le code : modifier une note ne la déplace pas.
+  /// Le bilan de fumure y lit la dernière année d'une vivace arrachée.
+  termineeLe      DateTime? @map("terminee_le")
 
   // Quantités
   quantite   Float? @map("quantite") // Surface ou nb plants
@@ -1913,6 +1953,13 @@ model RecolteArbre {
   parcelleId           String?      @map("parcelle_id")
   parcelle             ParcelleGeo? @relation("RecolteArbreParcelle", fields: [parcelleId], references: [id], onDelete: SetNull, map: "recoltes_arbres_parcelle_fkey")
   numLot               String?      @map("num_lot") // YYYYMMDD-PARCELLE-ESPECE-NN
+  /// Numéro généré par Gleba (vrai) ou saisi (faux) ; NULL sur un lot d'avant
+  /// ce suivi, jugé à la forme de son numéro.
+  numLotAuto           Boolean?     @map("num_lot_auto")
+  /// Espèce et variété du fruit à la pesée : l'étiquette ne suit plus la fiche
+  /// de l'arbre. NULL sur un lot d'avant ce suivi, lu sur l'arbre.
+  especeSnapshot       String?      @map("espece_snapshot")
+  varieteSnapshot      String?      @map("variete_snapshot")
   categorieCommerciale String?      @map("categorie_commerciale") // Cat I Extra | Cat I | Cat II | Industrie | Écart de tri
   destinationCommerce  String?      @map("destination_commerce") // Frais marché | Frais AMAP | Transformation | Jus/Cidre | Industrie | Don | Compost
   conditionnement      String?      @map("conditionnement") // Vrac | Cagette 5kg | Cagette 10kg | Palox | Big-bag
@@ -4870,6 +4917,11 @@ model Intervention {
   intrantUnite         String?           @map("intrant_unite") // kg, L, g, unités
   intrantCout          Float?            @map("intrant_cout") // Coût de l'intrant
   intrantNumLot        String?           @map("intrant_num_lot") // Numéro de lot (traçabilité)
+  /// Fertilisant du catalogue épandu par une fertilisation : ses teneurs donnent
+  /// les kg de N, P2O5 et K2O apportés (`src/lib/fertilisation/`). Facultatif :
+  /// une saisie libre reste possible, et `intrantNom` garde le nom noté.
+  fertilisantId        String?           @map("fertilisant_id")
+  fertilisant          Fertilisant?      @relation(fields: [fertilisantId], references: [id], onDelete: SetNull)
   notes                String?           @map("notes")
   createdAt            DateTime          @default(now()) @map("created_at")
   updatedAt            DateTime          @updatedAt @map("updated_at")
@@ -4884,6 +4936,7 @@ model Intervention {
   @@index([type])
   @@index([fait])
   @@index([produitPhytoId], map: "interventions_produit_phyto_idx")
+  @@index([fertilisantId])
   @@index([operateurId], map: "interventions_operateur_idx")
   @@index([observationLieeId], map: "interventions_observation_liee_idx")
   @@index([parcelleId], map: "interventions_parcelle_idx")

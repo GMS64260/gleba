@@ -16,6 +16,8 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import { avecCloture } from '@/lib/comptabilite/avec-cloture'
 import prisma from '@/lib/prisma'
 import { montantVenteFruit, periodeVenteVerger } from '@/lib/verger/montant-vente'
+import { chargerTauxEcritsFruits } from '@/lib/comptabilite/tva-vente'
+import { identiteFruit } from '@/lib/verger/identite-fruit'
 import { TAUX_TVA_BOIS_PAR_DEFAUT } from '@/lib/verger/tva-bois'
 import { genererFec, serialiserFec, validerEquilibre, type FecInputVente, type FecInputDepense, ventilationSourceBruteFec } from '@/lib/comptabilite/fec'
 import { ecrituresBiens } from '@/lib/comptabilite/ecritures-biens'
@@ -23,7 +25,7 @@ import { situationBiens } from '@/lib/comptabilite/immobilisations.server'
 import { ecrituresStocks } from '@/lib/comptabilite/inventaire-stocks'
 import { stocksAuxComptes } from '@/lib/comptabilite/inventaire-stocks.server'
 import { jourCivilStocke } from '@/lib/jour-civil'
-import { getTerritoire, collecteTvaFrancaise } from '@/lib/territoires'
+import { getTerritoire, collecteTvaFrancaise, tauxReduitAlimentaire } from '@/lib/territoires'
 import { categorieFecBois, categorieFecMiroirDepense, categorieFecMiroirVente, categorieFecVenteElevage, lignesFacturePourFec } from '@/lib/comptabilite/categorie-fec'
 import { chargerContexteCategorieFec } from '@/lib/comptabilite/categorie-fec-lecture'
 import { LIGNES_DETAIL } from '@/lib/comptabilite/detail-vente'
@@ -280,13 +282,15 @@ async function exporterFec(request: NextRequest) {
     })
   }
   // DEV3 #5 - Injection ventes RecolteArbre directes (sans facture)
+  const tauxEcritsFruits = await chargerTauxEcritsFruits(prisma, userId, ventesFruits.map((r) => r.id))
   for (const r of ventesFruits) {
     const ttc = montantVenteFruit(r)
     if (ttc <= 0) continue
-    const tauxTVA = tauxDeLaSource('recolte_arbre', r.id, 5.5)  // Fruits frais : 5.5% TVA réduite
+    // Fruits frais : le taux de l'écriture de la vente ; à défaut, le taux réduit du territoire.
+    const tauxTVA = tauxDeLaSource('recolte_arbre', r.id, tauxEcritsFruits.get(r.id) ?? tauxReduitAlimentaire(exploitation?.territoire))
     const { ht, tva } = ventilationSourceBruteFec(ttc, tauxTVA)
     const origine = r.arbre ?? r.lotArbres
-    const desc = `Vente fruits — ${origine?.espece || origine?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
+    const desc = `Vente fruits — ${identiteFruit(r, origine ?? {}).espece || origine?.nom || 'lot'} (${r.numLot ?? `#${r.id}`})`
     ventesIn.push({
       id: 2_000_000 + r.id,
       date: r.dateVente ?? r.date,

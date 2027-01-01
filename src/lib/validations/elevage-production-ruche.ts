@@ -1,8 +1,9 @@
 import { z } from "zod"
 import { PRODUITS_RUCHE, UNITES_PRODUITS_RUCHE } from "@/lib/elevage/produits-ruche"
+import { dateReelle } from "./jour-reel"
 
 export const productionRucheSchema = z.object({
-  date: z.coerce.date().optional(),
+  date: dateReelle().optional(),
   produit: z.enum(PRODUITS_RUCHE),
   quantite: z.number().positive("La quantité doit être positive").max(1_000_000),
   unite: z.enum(UNITES_PRODUITS_RUCHE),

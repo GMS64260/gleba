@@ -76,6 +76,7 @@ import { ChampNombre } from "@/components/ui/champ-decimal"
 import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { jourCivilStocke, libelleJourCivil, jourAffiche } from "@/lib/jour-civil"
+import { normalizeReferentielKey, normalizeVarieteName } from "@/lib/normalize"
 
 interface Arbre {
   id: number
@@ -1792,8 +1793,8 @@ function PollinisationSubTab() {
   // qu'au sein d'une même espèce : on filtre les candidats sur l'espèce de
   // l'arbre à polliniser et on pré-calcule la compatibilité depuis les
   // groupes de floraison (A/B/C/D, adjacents compatibles).
-  const normaliseEspece = (e: string | null) =>
-    (e || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase()
+  // Mêmes règles de comparaison que le serveur (`pollinisation-verger.ts`).
+  const normaliseEspece = (e: string | null) => normalizeReferentielKey(e || "")
   const arbrePollinise = data?.arbres.find((a) => a.id.toString() === formData.arbrePolliniseId) ?? null
   const groupeDe = (a: { groupePollinisation: string | null; groupePollinisationEffectif?: string | null }) =>
     a.groupePollinisationEffectif ?? a.groupePollinisation
@@ -1825,7 +1826,7 @@ function PollinisationSubTab() {
       // comme la garde de POST /api/arbres/pollinisation.
       const varieteCible = arbrePollinise ? arbrePollinise.varieteId ?? arbrePollinise.variete : null
       const varieteCandidat = a.varieteId ?? a.variete
-      if (varieteCible && varieteCandidat && varieteCandidat === varieteCible) return false
+      if (varieteCible && varieteCandidat && normalizeVarieteName(varieteCandidat) === normalizeVarieteName(varieteCible)) return false
       // QA cmswu5y82 — cible d'espèce connue : un candidat SANS espèce n'est
       // plus assimilé à un compatible, il est exclu comme sur le serveur.
       if (arbrePollinise?.espece && !a.espece) return false

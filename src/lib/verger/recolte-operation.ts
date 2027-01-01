@@ -28,15 +28,37 @@ export async function lienTravailRecolte(tx: Tx, userId: string, valeur: unknown
   return operation.id
 }
 
-/** Récoltes déjà liées à ce travail, et celles du même arbre qui ne le sont à aucun. */
+/**
+ * Récoltes déjà liées à ce travail, et celles du même arbre qui ne le sont à
+ * aucun. Un travail qui n'est plus une récolte garde ses pesées liées lisibles,
+ * pour qu'on puisse les détacher, mais n'en propose plus : exiger le type ici
+ * annulait le détachement, lu dans la même transaction (revue du 2026-12-31).
+ */
 export async function recoltesDuTravail(tx: Tx, userId: string, operationId: number) {
-  const operation = await travailDeRecolte(tx, userId, operationId)
+  const operation = Number.isInteger(operationId) && operationId > 0
+    ? await tx.operationArbre.findFirst({ where: { id: operationId, userId }, select: { id: true, type: true, arbreId: true, lotArbresId: true } })
+    : null
+  if (!operation) throw new ErreurVerger('Ce travail de récolte n’existe plus.', 404, 'operationArbreId')
+  const liees = await tx.recolteArbre.findMany({ where: { userId, operationArbreId: operation.id }, select: SELECT_RECOLTE, orderBy: { date: 'desc' } })
+  // Jamais de refus ici : la dernière pesée détachée, la réponse se lit dans la même transaction.
+  if (operation.type !== 'recolte') return { liees, libres: [] }
   const memeCible = operation.lotArbresId !== null ? { lotArbresId: operation.lotArbresId } : { arbreId: operation.arbreId }
-  const [liees, libres] = await Promise.all([
-    tx.recolteArbre.findMany({ where: { userId, operationArbreId: operation.id }, select: SELECT_RECOLTE, orderBy: { date: 'desc' } }),
-    tx.recolteArbre.findMany({ where: { userId, operationArbreId: null, ...memeCible }, select: SELECT_RECOLTE, orderBy: { date: 'desc' }, take: 30 }),
-  ])
+  const libres = await tx.recolteArbre.findMany({ where: { userId, operationArbreId: null, ...memeCible }, select: SELECT_RECOLTE, orderBy: { date: 'desc' }, take: 30 })
   return { liees, libres }
+}
+
+/**
+ * Un travail de récolte qui porte des pesées ne change pas de type : elles
+ * resteraient attribuées à une taille. À appeler quand le type quitte « récolte ».
+ */
+export async function exigerTravailSansPesee(tx: Tx, userId: string, operationId: number) {
+  const liees = await tx.recolteArbre.count({ where: { userId, operationArbreId: operationId } })
+  if (liees) {
+    throw new ErreurVerger(
+      `${liees > 1 ? `${liees} récoltes pesées sont liées` : 'Une récolte pesée est liée'} à ce travail : détachez-${liees > 1 ? 'les' : 'la'} avant de changer son type.`,
+      409, 'type',
+    )
+  }
 }
 
 export async function lierRecolte(tx: Tx, userId: string, operationId: number, recolteId: number) {

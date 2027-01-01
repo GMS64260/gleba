@@ -7,6 +7,8 @@
 import { useState, useEffect } from 'react'
 import { CultureHistory, PlancheHistory as PlancheHistoryType } from '@/lib/rotation'
 import { FamilyBadge } from './RotationBadge'
+import { FertilisationsPlanche } from './FertilisationsPlanche'
+import { BilanDePlanche, PrudenceBilan } from '@/components/fertilisation/BilanFumure'
 import { format } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { formatNombre } from '@/lib/format-utils'
@@ -56,6 +58,19 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
     selectedYear === 'all'
       ? history.cultures
       : history.cultures.filter((c) => c.annee === selectedYear)
+
+  // Bilan de fumure de l'année choisie ; sans filtre, celui de la campagne en cours, sinon de la
+  // dernière campagne commencée, sinon de la prochaine prévue : une culture prévue dans trois ans
+  // n'a encore rien reçu, et ne doit pas masquer celle de l'an prochain.
+  const bilansUtiles = (history.bilans ?? []).filter((b) => b.cultures.length > 0 || b.apports > 0)
+  const anneeCourante = new Date().getFullYear()
+  const parAnnee = [...bilansUtiles].sort((a, b) => b.annee - a.annee)
+  const bilan = selectedYear === 'all'
+    ? parAnnee.find((b) => b.annee === anneeCourante)
+      ?? parAnnee.find((b) => b.annee < anneeCourante)
+      ?? parAnnee[parAnnee.length - 1] ?? null
+    : bilansUtiles.find((b) => b.annee === selectedYear) ?? null
+  const situation = !bilan ? '' : bilan.annee === anneeCourante ? 'Campagne en cours.' : bilan.annee < anneeCourante ? 'Dernière campagne connue.' : 'Prochaine campagne prévue.'
 
   const filteredFertilisations =
     selectedYear === 'all'
@@ -117,7 +132,11 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
       <div>
         <h3 className="mb-3 text-lg font-semibold text-slate-900">Cultures</h3>
         {years.length === 0 ? (
-          <p className="text-sm text-slate-500">Aucune culture enregistrée</p>
+          <p className="text-sm text-slate-500">
+            {selectedYear !== 'all' && bilan && bilan.cultures.length > 0
+              ? `Aucune fiche de culture créée pour ${selectedYear} : les plantes restées en place figurent dans le bilan ci-dessous.`
+              : 'Aucune culture enregistrée'}
+          </p>
         ) : (
           <div className="space-y-6">
             {years.map((year) => (
@@ -139,46 +158,34 @@ export function PlancheHistory({ plancheId }: PlancheHistoryProps) {
         )}
       </div>
 
-      {/* Fertilisations */}
-      {filteredFertilisations.length > 0 && (
+      {bilan ? (
         <div>
-          <h3 className="mb-3 text-lg font-semibold text-slate-900">Fertilisations</h3>
-          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-            <table className="min-w-full divide-y divide-slate-200">
-              <thead className="bg-slate-50">
-                <tr>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-slate-500">
-                    Date
-                  </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-slate-500">
-                    Fertilisant
-                  </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-slate-500">
-                    Quantité
-                  </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-slate-500">
-                    N-P-K
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredFertilisations.map((f) => (
-                  <tr key={f.id}>
-                    <td className="whitespace-nowrap px-4 py-2 text-sm text-slate-900">
-                      {formatDate(f.date)}
-                    </td>
-                    <td className="px-4 py-2 text-sm text-slate-900">{f.fertilisantNom}</td>
-                    <td className="px-4 py-2 text-sm text-slate-900">{formatNombre(f.quantite, 3)} kg</td>
-                    <td className="px-4 py-2 text-sm text-slate-500">
-                      {[f.n, f.p, f.k].map((v) => (v == null ? '?' : formatNombre(v, 2))).join('-')}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <h3 className="mb-1 text-lg font-semibold text-slate-900">Besoins et apports de la campagne {bilan.annee}</h3>
+          {selectedYear === 'all' && (
+            <p className="mb-3 text-xs text-slate-600">
+              {situation} Choisissez une année pour voir son bilan.
+            </p>
+          )}
+          <div className="mt-2 rounded-lg border border-slate-200 bg-white p-4">
+            <BilanDePlanche bilan={bilan} />
           </div>
+          <PrudenceBilan className="mt-2" />
         </div>
-      )}
+      ) : selectedYear !== 'all' ? (
+        <div>
+          <h3 className="mb-1 text-lg font-semibold text-slate-900">Besoins et apports de la campagne {selectedYear}</h3>
+          <p className="max-w-prose text-sm text-slate-600">
+            Aucune culture ni fertilisation cette campagne-là : il n’y a rien à comparer.
+          </p>
+        </div>
+      ) : null}
+
+      <FertilisationsPlanche
+        fertilisations={filteredFertilisations}
+        surfaceM2={history.surfaceM2}
+        plancheId={plancheId}
+        annee={selectedYear}
+      />
     </div>
   )
 }

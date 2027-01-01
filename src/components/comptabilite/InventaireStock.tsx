@@ -88,8 +88,18 @@ function Comptage({ i, recharger }: { i: FicheInventaire; recharger: () => Promi
     setGele(false)
   }
   const abandonner = async () => {
+    // La réponse vaut pour le comptage affiché quand la question s'ouvre : sa version part avec l'abandon.
+    const versionLue = enregistre.version
     if (await confirmDialog("Ce comptage sera perdu. Vos stocks ne changent pas.", { title: "Abandonner ce comptage", confirmLabel: "Abandonner", variant: "destructive" })) await envoyer(async () => {
-      await envoyerSaisie(`/api/comptabilite/inventaires/${i.id}`, "DELETE"); toast({ title: "Comptage abandonné" }); routeur.push("/comptabilite/inventaires")
+      try {
+        await envoyerSaisie(`/api/comptabilite/inventaires/${i.id}`, "DELETE", { versionLue })
+      } catch (e) {
+        if ((e as { code?: string } | null)?.code !== "MODIFIE_AILLEURS") throw e
+        // Enregistré depuis sur un autre poste : rien n'est abandonné, le comptage à jour s'affiche.
+        toast({ variant: "destructive", title: "Abandon refusé", description: "Ce comptage a été enregistré depuis sur un autre poste. Il vient d’être relu : vérifiez-le avant de l’abandonner." })
+        return void await recharger()
+      }
+      toast({ title: "Comptage abandonné" }); routeur.push("/comptabilite/inventaires")
     })
   }
   return (

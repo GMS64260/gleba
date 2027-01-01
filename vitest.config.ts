@@ -4,6 +4,9 @@ import path from 'node:path'
 export default defineConfig({
   test: {
     environment: 'node',
+    // Les essais multi-fuseaux modifient process.env.TZ pendant le test.
+    // Les workers threads de Node ne répercutent pas ce changement sur Date.
+    pool: 'forks',
     globals: false,
     include: ['src/**/*.test.ts'],
     // Mêmes messages de validation qu'en production (français).

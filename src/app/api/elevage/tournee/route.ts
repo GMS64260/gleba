@@ -7,11 +7,12 @@ import prisma from '@/lib/prisma'
 import { prochaineOccurrence } from '@/lib/elevage/recurrence-tache'
 import { fuseauDuTerritoire } from '@/lib/capteurs/connecteurs'
 import { Prisma } from '@prisma/client'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const completeSchema = z.object({
   tacheId: z.string().min(1),
-  dateEcheance: z.coerce.date(),
-  dateRealisation: z.coerce.date().optional(),
+  dateEcheance: dateReelle(),
+  dateRealisation: dateReelle().optional(),
   notes: z.string().max(2000).nullable().optional(),
   clientOperationId: z.string().uuid(),
 })
@@ -43,51 +44,53 @@ export async function POST(request: NextRequest) {
   })
   if (existingOperation) return NextResponse.json({ data: existingOperation, duplicate: true })
 
-  // Tâche lue sans filtre `actif` : une tâche ponctuelle déjà réalisée est
-  // inactive, et c'est un « déjà traité » (409, que le navigateur retire de sa
-  // file), pas une tâche introuvable (D92 : l'opération rejouée restait en file).
-  const tache = await prisma.tacheTerrainElevage.findFirst({ where: { id: d.tacheId, userId: session.user.id } })
-  if (!tache) return NextResponse.json({ error: 'Tâche introuvable' }, { status: 404 })
+  const userId = session.user.id
+  // Lire aussi les tâches inactives. Une échéance déjà acquittée peut
+  // disparaître de la file sans erreur. Un report doit être signalé.
+  const relire = () => prisma.tacheTerrainElevage.findFirst({ where: { id: d.tacheId, userId } })
   const dejaTraitee = () =>
-    NextResponse.json({ error: 'Cette occurrence a déjà été traitée ou déplacée', code: 'STALE_OCCURRENCE' }, { status: 409 })
-  if (!tache.actif) {
-    // Inactive parce que réalisée : déjà traité. Inactive parce que supprimée :
-    // refus définitif, que le navigateur annonce au lieu de le compter envoyé.
+    NextResponse.json({ error: 'Cette occurrence a déjà été traitée', code: 'STALE_OCCURRENCE' }, { status: 409 })
+  const conflit = async (actuelle: { actif: boolean } | null) => {
+    if (!actuelle) return NextResponse.json({ error: 'Tâche introuvable' }, { status: 404 })
     const realisee = await prisma.realisationTacheElevage.findFirst({
-      where: { userId: session.user.id, tacheId: tache.id, dateEcheance: d.dateEcheance },
+      where: { userId, tacheId: d.tacheId, dateEcheance: d.dateEcheance },
       select: { id: true },
     })
-    return realisee
-      ? dejaTraitee()
-      : NextResponse.json({ error: 'Cette tâche a été supprimée', code: 'TACHE_RETIREE' }, { status: 410 })
+    if (realisee) return dejaTraitee()
+    if (!actuelle.actif) return NextResponse.json({ error: 'Cette tâche a été supprimée', code: 'TACHE_RETIREE' }, { status: 410 })
+    return NextResponse.json({
+      error: 'Cette échéance a été déplacée ou modifiée. Vérifiez la tournée avant de la cocher à nouveau.',
+      code: 'ECHEANCE_DEPLACEE',
+    }, { status: 409 })
   }
-  if (tache.prochaineEcheance.getTime() !== d.dateEcheance.getTime()) return dejaTraitee()
+  const tache = await relire()
+  if (!tache?.actif || tache.prochaineEcheance.getTime() !== d.dateEcheance.getTime()) return conflit(tache)
 
-  const userId = session.user.id
-  let result
   try {
-    result = await enregistrerRealisation(tache)
-  } catch (e) {
-    // Deux envois simultanés de la même occurrence : l'unicité (tâche,
-    // échéance) ou celle de l'opération refuse le second.
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return dejaTraitee()
-    throw e
-  }
-  return NextResponse.json({ data: result })
-
-  function enregistrerRealisation(tache: { id: string; prochaineEcheance: Date; recurrenceJours: number | null }) {
-   return prisma.$transaction(async (tx) => {
-    const realisation = await tx.realisationTacheElevage.create({
-      data: { userId, tacheId: tache.id, dateEcheance: d.dateEcheance, dateRealisation: d.dateRealisation ?? new Date(), notes: d.notes ?? null, clientOperationId: d.clientOperationId },
+    const data = await prisma.$transaction(async (tx) => {
+      // Si la tâche change après sa lecture, annuler toute la transaction.
+      // L'ancien acquittement ne doit ni écraser ni désactiver la nouvelle échéance.
+      const where = {
+        id: tache.id, userId, actif: true, prochaineEcheance: d.dateEcheance, recurrenceJours: tache.recurrenceJours,
+      }
+      if (tache.recurrenceJours) {
+        const ferme = await tx.exploitation.findUnique({ where: { userId }, select: { territoire: true } })
+        const prochaineEcheance = prochaineOccurrence(tache.prochaineEcheance, tache.recurrenceJours, fuseauDuTerritoire(ferme?.territoire))
+        await tx.tacheTerrainElevage.update({ where, data: { prochaineEcheance } })
+      } else {
+        await tx.tacheTerrainElevage.update({ where, data: { actif: false } })
+      }
+      return tx.realisationTacheElevage.create({
+        data: { userId, tacheId: tache.id, dateEcheance: d.dateEcheance, dateRealisation: d.dateRealisation ?? new Date(), notes: d.notes ?? null, clientOperationId: d.clientOperationId },
+      })
     })
-    if (tache.recurrenceJours) {
-      const ferme = await tx.exploitation.findUnique({ where: { userId }, select: { territoire: true } })
-      const prochaineEcheance = prochaineOccurrence(tache.prochaineEcheance, tache.recurrenceJours, fuseauDuTerritoire(ferme?.territoire))
-      await tx.tacheTerrainElevage.update({ where: { id: tache.id }, data: { prochaineEcheance } })
-    } else {
-      await tx.tacheTerrainElevage.update({ where: { id: tache.id }, data: { actif: false } })
+    return NextResponse.json({ data })
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError) {
+      if (e.code === 'P2025') return conflit(await relire())
+      // Deux envois simultanés de la même occurrence ou de la même opération.
+      if (e.code === 'P2002') return dejaTraitee()
     }
-    return realisation
-   })
+    throw e
   }
 }

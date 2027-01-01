@@ -3,20 +3,21 @@
  */
 
 import { z } from 'zod'
+import { dateReelle } from './jour-reel'
 
 export const recolteSchema = z.object({
   especeId: z.string().min(1, "L'espèce est requise"),
   cultureId: z.number().int().min(1, "La culture est requise"),
-  date: z.coerce.date().default(() => new Date()),
+  date: dateReelle().default(() => new Date()),
   quantite: z.number().min(0, "La quantité doit être positive"),
-  datePeremption: z.coerce.date().nullable().optional(),
+  datePeremption: dateReelle().nullable().optional(),
   notes: z.string().max(5000).nullable().optional(),
 })
 
 export const createRecolteSchema = recolteSchema
 // Le défaut « aujourd'hui » de la création ne vaut pas en modification :
 // `.partial()` le conservait, et un PUT sans date redatait la récolte du jour.
-export const updateRecolteSchema = recolteSchema.extend({ date: z.coerce.date() }).partial()
+export const updateRecolteSchema = recolteSchema.extend({ date: dateReelle() }).partial()
 
 /**
  * BUG-07 — Schéma PATCH pour les transitions de statut (vendu, perte, etc).
@@ -48,7 +49,7 @@ export type StatutSortieLot = StatutSortieRecolte | typeof STATUT_ECART_INVENTAI
 
 export const recoltePatchSchema = z.object({
   statut: statutRecolteEnum.optional(),
-  dateVente: z.coerce.date().nullable().optional(),
+  dateVente: dateReelle().nullable().optional(),
   prixKg: z.number().min(0).nullable().optional(),
   prixTotal: z.number().min(0).nullable().optional(),
   // Vente partielle : quantité réellement vendue (≤ quantité de la récolte).
@@ -56,13 +57,13 @@ export const recoltePatchSchema = z.object({
   quantiteVendue: z.number().positive().nullable().optional(),
   // Sortie partielle hors vente (perte, consommation personnelle, don) et son jour.
   quantiteSortie: z.number().positive().nullable().optional(),
-  dateSortie: z.coerce.date().nullable().optional(),
+  dateSortie: dateReelle().nullable().optional(),
   // Recolte.clientId est un Int en base (FK Client.id) — le front envoie un
   // number. L'ancien z.string() faisait échouer TOUT PATCH de vente avec un
   // client existant sélectionné (400 silencieux).
   clientId: z.number().int().nullable().optional(),
   clientNom: z.string().nullable().optional(),
-  datePeremption: z.coerce.date().nullable().optional(),
+  datePeremption: dateReelle().nullable().optional(),
   notes: z.string().max(5000).nullable().optional(),
   creerFacture: z.boolean().optional(),
 }).superRefine((data, ctx) => {

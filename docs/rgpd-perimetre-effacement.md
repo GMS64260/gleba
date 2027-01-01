@@ -14,7 +14,7 @@
 
 ## Résumé
 
-211 modèles Prisma classés : 84 à effacer, 107 à conserver, 0 à anonymiser, 20 hors périmètre. 45 modèles portent un point à valider par Guillaume.
+211 modèles Prisma classés : 85 à effacer, 107 à conserver, 0 à anonymiser, 19 hors périmètre. 45 modèles portent un point à valider par Guillaume.
 
 Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la reprise des référentiels partagés par « Communauté Gleba » et la signature « Ancien membre » des versions publiées s’appliquent à la suppression du compte (`reprendreReferentielCommunaute`, `src/lib/account-lifecycle.ts`).
 
@@ -110,6 +110,7 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 | `IrrigationPlanifiee` | Effacer | proprietaire | Irrigations planifiées. | — | — | — | — |
 | `Consommation` | Effacer | proprietaire | Sorties de stock internes. | — | — | — | — |
 | `Fertilisation` | Effacer | proprietaire | Apports de fertilisants. | — | — | — | Oui |
+| `Fertilisant` | Effacer | proprietaire | Fertilisants de la ferme (`userId`) ; le catalogue Gleba (`userId` nul) est hors périmètre. Partent en CASCADE avec le compte, après ses fertilisations (clé RESTRICT) ; une intervention conservée qui citait la fiche garde le nom du produit (`intrantNom`) et perd son lien. | — | — | — | — |
 
 ### Verger
 
@@ -313,7 +314,6 @@ Aucune anonymisation n’est proposée pour ce geste, qui garde le compte : la r
 |---|---|---|---|---|---|---|---|
 | `Famille` | Hors périmètre | instance | Familles botaniques. | — | — | — | — |
 | `Destination` | Hors périmètre | instance | Destinations des récoltes. | — | — | — | — |
-| `Fertilisant` | Hors périmètre | instance | Catalogue des fertilisants. | — | — | — | — |
 | `PorteGreffeEspece` | Hors périmètre | instance | Jointure porte-greffes ↔ espèces. | — | — | — | — |
 | `Bioagresseur` | Hors périmètre | instance | Catalogue des bioagresseurs. | — | — | — | — |
 | `BioagresseurEspece` | Hors périmètre | instance | Jointure bioagresseurs ↔ espèces. | — | — | — | — |
@@ -384,6 +384,7 @@ Relations d’un modèle conservé vers un modèle effacé, lues dans le schéma
 | `CompteBancaire.connexionStripe` | `ConnexionStripe` | NoAction | l’effacement serait refusé par la base |
 | `ConsommationAliment.aliment` | `Aliment` | Restrict | l’effacement serait refusé par la base |
 | `DocumentCommercial.commandeClient` | `CommandeClient` | SetNull | la référence serait mise à nul |
+| `Intervention.fertilisant` | `Fertilisant` | SetNull | la référence serait mise à nul |
 | `Intervention.parcelle` | `ParcelleGeo` | SetNull | la référence serait mise à nul |
 | `JustificatifAlimentElevage.aliment` | `Aliment` | SetNull | la référence serait mise à nul |
 | `LigneCommandeBoutique.produit` | `ProduitBoutique` | SetNull | la référence serait mise à nul |

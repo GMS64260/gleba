@@ -9,7 +9,7 @@ import { stockVarieteSchema } from "@/lib/stocks/stock-variete"
 
 type Ligne = Record<string, unknown>
 
-const CHAMPS: Array<{ liste: string; quoi: string; nom: (l: Ligne) => unknown; champs: Record<string, string> }> = [
+const CHAMPS: Array<{ liste: string; quoi: string; nom: (l: Ligne) => unknown; champs: Record<string, string>; administrateur?: true }> = [
   { liste: "planches", quoi: "Planche", nom: (l) => l.nom ?? l.id, champs: { largeur: "largeur", longueur: "longueur", surface: "surface", argile: "part d’argile", limon: "part de limon", sable: "part de sable", phSol: "pH du sol", carboneOrg: "carbone organique" } },
   { liste: "cultures", quoi: "Culture", nom: (l) => l.id ?? l.especeId, champs: { quantite: "quantité", nbRangs: "nombre de rangs", longueur: "longueur", espacement: "espacement" } },
   { liste: "recoltes", quoi: "Récolte", nom: (l) => l.id ?? l.especeId, champs: { quantite: "quantité", prixKg: "prix unitaire", prixTotal: "prix total" } },
@@ -19,6 +19,11 @@ const CHAMPS: Array<{ liste: string; quoi: string; nom: (l: Ligne) => unknown; c
   { liste: "arbres", quoi: "Arbre", nom: (l) => l.nom ?? l.id, champs: {
     prixAchat: "prix d’achat", hauteur: "hauteur", age: "âge", circonferenceCm: "circonférence", envergure: "envergure", envergureAdulte: "envergure adulte",
     rendementMoyen: "rendement", distancePlantation: "distance entre arbres", distanceRang: "distance entre rangs", surfaceCanopee: "surface de canopée", heuresFroidRequis: "heures de froid",
+  } },
+  // Repères de fumure : un repère négatif donnerait un besoin négatif à toutes les fermes. Liste relue
+  // pour un administrateur seulement ; pour une ferme, l'import l'ignore.
+  { liste: "especes", quoi: "Espèce", nom: (l) => l.nom ?? l.id, administrateur: true, champs: {
+    besoinNKgHa: "repère d’azote", besoinP2o5KgHa: "repère de phosphore", besoinK2oKgHa: "repère de potasse", besoinRendementRef: "rendement de référence",
   } },
 ]
 
@@ -33,14 +38,15 @@ function refusNbGrainesVarietes(lignes: unknown): string | null {
   return null
 }
 
-/** Premier refus, en français, ou `null`. Les variétés ne sont contrôlées que si l'import les relit (administrateur). */
+/** Premier refus, en français, ou `null`. Les variétés et les espèces ne sont contrôlées que si l'import les relit (administrateur). */
 export function refusNombresImportes(data: unknown, avecVarietes = false): string | null {
   if (!data || typeof data !== "object") return null
   if (avecVarietes) {
     const refus = refusNbGrainesVarietes((data as Ligne).varietes)
     if (refus) return refus
   }
-  for (const { liste, quoi, nom, champs } of CHAMPS) {
+  for (const { liste, quoi, nom, champs, administrateur } of CHAMPS) {
+    if (administrateur && !avecVarietes) continue
     const lignes = (data as Record<string, unknown>)[liste]
     if (!Array.isArray(lignes)) continue
     for (const ligne of lignes as Ligne[]) {

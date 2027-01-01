@@ -466,7 +466,7 @@ export async function enregistrerArrosageMesure({
   notes,
   dateEffective = new Date(),
 }: EnregistrerArrosageMesureParams): Promise<
-  { ok: true; interventionId: number; cultureIds: number[]; plancheId: string | null } | { ok: false; erreur: string }
+  { ok: true; interventionId: number; version: number; cultureIds: number[]; plancheId: string | null } | { ok: false; erreur: string }
 > {
   if (!(Number.isFinite(litres) && litres > 0)) return { ok: false, erreur: 'Quantité versée invalide' }
   // Jamais de 0 L enregistré : il se relirait comme un volume inconnu, donc
@@ -495,17 +495,33 @@ export async function enregistrerArrosageMesure({
       intrantUnite: 'L',
       notes: notes?.trim().slice(0, 1000) || null,
     },
-    select: { id: true },
+    select: { id: true, version: true },
   })
   irrigationCache.invalidateUser(userId)
-  return { ok: true, interventionId: intervention.id, cultureIds: cultures.map((c) => c.id), plancheId: pilote.plancheId }
+  // `version` : ce que l'annulation rapide renverra, pour ne retirer que le geste resté tel que noté.
+  return { ok: true, interventionId: intervention.id, version: intervention.version, cultureIds: cultures.map((c) => c.id), plancheId: pilote.plancheId }
 }
 
-/** Inverse exact de `enregistrerArrosageMesure` (toast « Annuler »). */
-export async function annulerArrosageMesure({ userId, interventionId }: { userId: string; interventionId: number }) {
+/**
+ * Inverse exact de `enregistrerArrosageMesure` (toast « Annuler »).
+ * `versionLue` : la version de l'intervention quand l'écran l'a créée.
+ * L'annulation rapide ne retire que le geste resté tel que noté : corrigé
+ * ailleurs depuis (15 L au lieu de 12,5, une durée ajoutée), il reste, et
+ * `corrigee` dit ce qu'il porte maintenant. Elle emportait la correction sans
+ * prévenir (fiche du 2026-12-31). Sans `versionLue` (ancien écran), comme avant.
+ */
+export async function annulerArrosageMesure({ userId, interventionId, versionLue }: { userId: string; interventionId: number; versionLue?: number }) {
   const { count } = await prisma.intervention.deleteMany({
-    where: { id: interventionId, userId, type: 'arrosage' },
+    where: { id: interventionId, userId, type: 'arrosage', ...(versionLue === undefined ? {} : { version: versionLue }) },
   })
+  if (count === 0 && versionLue !== undefined) {
+    // Sans filtre sur le type : corrigée jusqu'à devenir un autre geste, la ligne reste et l'écran doit le savoir.
+    const corrigee = await prisma.intervention.findFirst({
+      where: { id: interventionId, userId },
+      select: { intrantQuantite: true, intrantUnite: true },
+    })
+    if (corrigee) return { interventionsSupprimees: 0, corrigee }
+  }
   irrigationCache.invalidateUser(userId)
   return { interventionsSupprimees: count }
 }

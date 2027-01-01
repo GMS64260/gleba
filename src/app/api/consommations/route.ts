@@ -4,7 +4,9 @@
  * POST /api/consommations - Créer une sortie
  */
 
+import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
+import { getActeurId } from '@/lib/exploitation/garde-session'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import prisma from '@/lib/prisma'
 import { requireAuthApi } from '@/lib/auth-utils'
@@ -17,12 +19,17 @@ import { UNITES_QUANTITE, type UniteQuantite } from '@/lib/recolte/projection'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { periodeConsommations } from '@/lib/stocks/periode-consommations'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { MESSAGE_JOUR_INEXISTANT, jourCivilInexistant } from '@/lib/validations/jour-reel'
 
 const JOUR_ISO = /^\d{4}-\d{2}-\d{2}$/
 
 const consommationSchema = z.object({
-  // Jour seul (« 2026-11-24 ») ou instant ISO.
-  date: z.string().refine((v) => JOUR_ISO.test(v) || !Number.isNaN(Date.parse(v)), 'date invalide').optional(),
+  // Jour seul (« 2026-11-24 ») ou instant ISO. Un jour qui n'existe pas est refusé avant tout choix de
+  // lot : « 2026-02-29 », lu comme le 1er mars, prélevait un lot récolté en mars (fiche du 2026-12-31).
+  date: z.string()
+    .refine((v) => JOUR_ISO.test(v) || !Number.isNaN(Date.parse(v)), 'date invalide')
+    .refine((v) => !jourCivilInexistant(v), MESSAGE_JOUR_INEXISTANT)
+    .optional(),
   especeId: z.string().min(1),
   quantite: z.number().positive(),
   // Unité validée contre le stock courant, puis figée sur la sortie.
@@ -32,6 +39,10 @@ const consommationSchema = z.object({
   notes: z.string().max(1000).optional(),
   // Perte d'un lot désigné : ce qu'il reste d'un lot déjà livré en partie.
   recolteId: z.number().int().positive().optional(),
+  // Don ou consommation d'un lot pesé pendant un délai avant récolte : décision confirmée à l'écran.
+  confirmerDar: z.boolean().optional(),
+  // Empreinte des délais montrés avec le refus : la confirmation ne vaut que pour eux.
+  darVu: z.string().max(40).optional(),
 })
 
 // GET /api/consommations
@@ -73,6 +84,9 @@ export async function GET(request: NextRequest) {
 
     // Les anciennes lignes sans unité sont des kg, même si le stock a changé.
     return NextResponse.json({
+      // Portée opaque (personne, ferme) sous laquelle l'écran garde la clé d'une sortie envoyée, le
+      // temps d'en recevoir la réponse : ni identifiant ni quantité ne restent dans le navigateur.
+      porteeSortie: createHash('sha256').update(JSON.stringify(['sortie', getActeurId(session), session!.user.id])).digest('hex'),
       consommations: consommations.map((c) => ({
         ...c,
         unite: uniteConsommation(c),
@@ -92,7 +106,15 @@ export async function GET(request: NextRequest) {
 // POST /api/consommations
 // Une sortie prend les lots libres de l'espèce, du plus ancien au plus récent
 // (`enregistrerSortieConsommation`, même règle que l'assistant et le MCP).
-export const POST = creationRejouable(creer)
+// La sortie gardée sous sa clé peut avoir été annulée depuis (ici ou sur un autre poste, pendant que sa
+// réponse se perdait) : ressaisie, elle était annoncée « déjà enregistrée » alors que rien n'existait
+// plus, et le stock restait surévalué (contre-revue du 2026-12-31). Elle est alors créée de nouveau.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.consommation.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -121,7 +143,10 @@ async function creer(request: NextRequest) {
       date: date ? new Date(JOUR_ISO.test(date) ? `${date}T00:00:00.000Z` : date) : null,
     })
     if (!sortie.ok) {
-      return NextResponse.json({ error: sortie.error, ...(sortie.champ ? { champ: sortie.champ } : {}) }, { status: sortie.status })
+      return NextResponse.json({
+        error: sortie.error, ...(sortie.champ ? { champ: sortie.champ } : {}),
+        ...(sortie.code ? { code: sortie.code, traitements: sortie.traitements ?? [], darVu: sortie.darVu } : {}),
+      }, { status: sortie.status })
     }
 
     const consommation = await prisma.consommation.findUniqueOrThrow({

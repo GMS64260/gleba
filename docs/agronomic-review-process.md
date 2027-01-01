@@ -18,23 +18,20 @@ suivre le processus ci-dessous.
 ## Comment proposer une révision
 
 1. **Branche dédiée** : `feat/agronomic-<scope>` (ex. `feat/agronomic-ail`).
-2. **Source citée** : indiquer dans le message de PR la source
-   bibliographique exacte : MSV, J.-M. Fortier (Le jardinier-maraîcher),
-   INRAE, ITAB, CTIFL, etc. Pas de "source : web" ou "source : ChatGPT".
-3. **Migration SQL séparée** dans `prisma/migrations/<timestamp>_<scope>/`.
+2. **Migration SQL séparée** dans `prisma/migrations/<timestamp>_<scope>/`.
    Renseigner les colonnes :
    - `commentaire_agronome` : entrée datée avec la justification courte.
    - `source_reference`     : nom + édition + page si applicable.
    - `derniere_revision`    : `NOW()`.
-4. **Export CSV avant / après** : exporter le référentiel avant et après la
+3. **Export CSV avant / après** : exporter le référentiel avant et après la
    modification via `npx tsx scripts/export-itp.ts > audit/itp-before-<sujet>-AAAA-MM-JJ.csv`
    (puis `itp-after-<sujet>-AAAA-MM-JJ.csv`) et commiter les deux fichiers,
    comme `audit/itp-before-inrae-2026-07-29.csv`. Ça permet à n'importe qui
    de relire l'impact sans ouvrir la base.
-5. **PR taguée** :
+4. **PR taguée** :
    - `needs-agronomic-review` (obligatoire).
    - Marquer la PR en **draft** tant qu'aucun mainteneur agronome n'a validé.
-6. **Revue** : un mainteneur identifié comme agronome référent doit approuver
+5. **Revue** : un mainteneur identifié comme agronome référent doit approuver
    avant merge. À défaut, deux relecteurs non-agronomes consultent au moins
    deux sources convergentes.
 
@@ -56,7 +53,6 @@ Du plus fiable au moins :
 3. Manuels MSV / agroécologie reconnus (Bourguignon, Coleman, Bonfils…).
 4. Catalogues semenciers (Bingenheimer, Essembio, Kokopelli) pour les
    variétés.
-5. **Jamais** : forums, blogs sans source, IA générative.
 
 ## Champs structurés disponibles
 

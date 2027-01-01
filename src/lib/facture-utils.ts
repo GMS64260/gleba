@@ -55,6 +55,12 @@ export interface CreerFactureParams {
   type: string // 'facture' | 'avoir' | 'acompte'
   clientId?: number | null
   clientNom?: string
+  /**
+   * Exonération du client figée par la vente d'origine (`clientExonereDeLaVente`).
+   * Fournie, elle l'emporte sur la fiche du jour : facturer après coup une vente
+   * ne change pas sa TVA. `null` ou absente : la fiche du client décide.
+   */
+  clientExonere?: boolean | null
   clientAdresse?: string | null
   date?: Date
   dateEcheance?: Date | null
@@ -536,7 +542,7 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
   // facture PAS de TVA (TVA facturée à tort = TVA due, art. 283-3 CGI) ;
   // idem pour un client exonéré. Les lignes sont réécrites à TVA 0 (le TTC
   // saisi devient le HT), quelle que soit la route appelante.
-  const sansTva = emetteurSansTaxe || clientExonere
+  const sansTva = emetteurSansTaxe || (params.clientExonere ?? clientExonere)
   let lignes = params.lignes
   let totalHT = params.totalHT
   let totalTVA = params.totalTVA

@@ -15,6 +15,7 @@
  */
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 /** Quantités reçues d'un client : nombre positif, entier pour les plants. */
 export const stockVarieteSchema = z.object({
@@ -22,7 +23,7 @@ export const stockVarieteSchema = z.object({
   // Nombre de graines comptées : entier, indépendant du poids en grammes.
   stockNbGraines: z.number().int().min(0).max(2147483647, 'Le nombre de graines ne peut pas dépasser 2 147 483 647').nullable().optional(),
   stockPlants: z.number().int().min(0).nullable().optional(),
-  dateStock: z.coerce.date().nullable().optional(),
+  dateStock: dateReelle().nullable().optional(),
 })
 
 export type StockVarieteSaisi = z.infer<typeof stockVarieteSchema>
@@ -87,6 +88,14 @@ export async function enregistrerStockVariete(
       },
     })
   }
+  // Aucune quantité ne change et aucune date n'est donnée : ce n'est pas un comptage. Une correction de
+  // texte renvoyait les mêmes 5 g et redatait l'inventaire à aujourd'hui, l'alerte de stock ancien
+  // disparaissait sans que rien n'ait été recompté (fiche du 2026-12-31). Un recomptage passe par
+  // Stocks, qui date son envoi : même à quantité égale, lui actualise la date.
+  const inchange = (graines === undefined || graines === existant.stockGraines)
+    && (nbGraines === undefined || nbGraines === existant.stockNbGraines)
+    && (plants === undefined || plants === existant.stockPlants)
+  if (inchange && saisie.dateStock === undefined) return existant
   return db.userStockVariete.update({
     where,
     data: {

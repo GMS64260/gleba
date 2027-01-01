@@ -241,6 +241,23 @@ export function getTerritoire(code?: string | null): TerritoireConfig {
   return (code && TERRITOIRES[code]) || TERRITOIRES.METROPOLE
 }
 
+/** Taux réduit de TVA des produits alimentaires en métropole (art. 278-0 bis du CGI). */
+export const TAUX_REDUIT_ALIMENTAIRE = 5.5
+/** Taux réduit en Guadeloupe, en Martinique et à La Réunion (art. 296 du CGI). */
+export const TAUX_REDUIT_ALIMENTAIRE_DOM = 2.1
+const TERRITOIRES_TAUX_REDUIT_DOM: readonly string[] = ['GUADELOUPE', 'MARTINIQUE', 'REUNION']
+
+/**
+ * Taux réduit des produits alimentaires vendus sur un territoire : 2,1 % en
+ * Guadeloupe, en Martinique et à La Réunion, 5,5 % ailleurs. Les fruits vendus
+ * en direct y étaient taxés à 5,5 % partout (revue du 2026-12-31 : 5,32 € de
+ * TVA au lieu de 2,10 € sur 102,10 € d'oranges en Guadeloupe). Les territoires
+ * sans TVA ne collectent rien : leur régime annule déjà le taux.
+ */
+export function tauxReduitAlimentaire(territoire?: string | null): number {
+  return territoire && TERRITOIRES_TAUX_REDUIT_DOM.includes(territoire) ? TAUX_REDUIT_ALIMENTAIRE_DOM : TAUX_REDUIT_ALIMENTAIRE
+}
+
 /** Devise d'un territoire (EUR par défaut). */
 export function deviseDuTerritoire(code?: string | null): Devise {
   return getTerritoire(code).devise

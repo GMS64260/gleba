@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { z } from 'zod'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 // « Reporter de 7 jours » relancé après une réponse perdue décalait deux fois (revue du 2026-12-28).
 export const POST = creationRejouable(reporter)
@@ -23,7 +24,7 @@ const schema = z
   .object({
     ids: z.array(z.coerce.number().int().positive()).min(1).max(500),
     days: z.coerce.number().int().optional(),
-    date: z.coerce.date().optional(),
+    date: dateReelle().optional(),
   })
   .refine((d) => d.days != null || d.date != null, { message: 'days ou date requis' })
 

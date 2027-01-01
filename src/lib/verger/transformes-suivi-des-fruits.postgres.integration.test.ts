@@ -112,4 +112,44 @@ describe.skipIf(!active)("Un produit transformé suit ses fruits, sur PostgreSQL
     expect((await prisma.recolteArbre.findUniqueOrThrow({ where: { id: sain.id } })).stockDisponibleCommercial).toBeNull()
     expect(await prisma.lotTransforme.count({ where: { userId: auth.id } })).toBe(1)
   })
+
+  // Revue du 2026-12-31.
+  it("un numéro saisi à la main sur un produit avance le compteur : le suivant n'est pas bloqué (SÉRIE)", async () => {
+    const a = await fruit()
+    const premier = (await transformer([a.id])).corps
+    expect(premier.numLot).toMatch(/-01$/)
+    const saisi = premier.numLot.replace(/01$/, "02")
+    expect((await transformer([a.id], { numLot: saisi })).status).toBe(201)
+    const troisieme = await transformer([a.id])
+    expect(troisieme.status).toBe(201)
+    expect(troisieme.corps.numLot).toBe(premier.numLot.replace(/01$/, "03"))
+  })
+
+  it("la date limite des fruits ne recule pas avant une fabrication déjà faite (JUS)", async () => {
+    const a = await fruit({ datePeremption: jour(20) })
+    const lot = (await transformer([a.id])).corps
+    const refus = await corriger(a.id, { datePeremption: iso(jour(1)) })
+    expect(refus).toMatchObject({ status: 409, corps: { champ: "datePeremption" } })
+    expect(refus.corps.error).toContain(lot.numLot)
+    expect((await prisma.recolteArbre.findUniqueOrThrow({ where: { id: a.id } })).datePeremption).toEqual(jour(20))
+    // Le jour de la fabrication reste accepté.
+    expect((await corriger(a.id, { datePeremption: iso(jour(2)) })).status).toBe(200)
+  })
+
+  it("un envoi rejoué avec une saisie corrigée est refusé en nommant le premier ; identique, il rend le même lot (REJEU)", async () => {
+    const a = await fruit()
+    const cleIdempotence = randomUUID()
+    const premier = await transformer([a.id], { cleIdempotence })
+    expect(premier.status).toBe(201)
+    const corrige = await transformer([a.id], { cleIdempotence, quantite: 7 })
+    expect(corrige).toMatchObject({ status: 409, corps: { code: "DEJA_ENREGISTRE", premier: { id: premier.corps.id, numLot: premier.corps.numLot } } })
+    const autreSource = await TRANSFORMER(requete("/api/arbres/transformations", "POST", {
+      sources: [{ fruitId: a.id, quantite: 3 }], produit: "Jus fictif", quantite: 6, unite: "bouteille", date: iso(jour(2)), tauxTVA: 5.5, cleIdempotence,
+    }))
+    expect(autreSource.status).toBe(409)
+    const rejoue = await transformer([a.id], { cleIdempotence })
+    expect(rejoue.status).toBe(201)
+    expect(rejoue.corps.id).toBe(premier.corps.id)
+    expect(await prisma.lotTransforme.count({ where: { userId: auth.id } })).toBe(1)
+  })
 })

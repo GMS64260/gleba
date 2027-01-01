@@ -94,8 +94,11 @@ export function TuileSemaine({ meteo, chargement, erreur, rang }: TuileSemainePr
                 <span className="block text-[11px] text-ardoise">{FORMAT_JOUR.format(dateMidiLocal(p.date)).replace(".", "")}</span>
                 <IconeJour p={p} />
                 <b className="block text-[15px] font-semibold tabular-nums">{Math.round(p.tempMax)}°</b>
-                <span className={cn("block min-h-[14px] text-[11px] font-semibold", gel ? "text-argile" : "text-eau")}>
-                  {gel ? "gel" : pluie ? `${Math.round(p.precipitation)} mm` : ""}
+                {/* Gel et pluie se lisent ensemble : le résumé de la page annonce
+                    la pluie du jour même quand il gèle, la case ne doit pas la taire. */}
+                {gel && <span className="block text-[11px] font-semibold text-argile">gel</span>}
+                <span className="block min-h-[14px] text-[11px] font-semibold text-eau">
+                  {pluie ? `${Math.round(p.precipitation)} mm` : ""}
                 </span>
               </li>
             )

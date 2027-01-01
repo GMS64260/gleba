@@ -193,9 +193,14 @@ export async function sortirImmobilisation(userId: string, auteur: string | null
   })
 }
 
-export async function supprimerImmobilisation(userId: string, id: number): Promise<void> {
+/**
+ * `versionLue` : celle de la fiche que la question de suppression montrait. Relue à 1 200 € puis
+ * corrigée à 1 500 € sur un autre poste, la fiche corrigée et sa dotation étaient effacées
+ * (fiche du 2026-12-31).
+ */
+export async function supprimerImmobilisation(userId: string, id: number, versionLue?: number): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    const i = await verrouiller(tx, userId, id)
+    const i = await verrouiller(tx, userId, id, versionLue)
     if (i.cedeLe) throw new ErreurReglement('Ce bien est sorti : ses comptes en dépendent. Annulez d’abord sa sortie.', 409)
     await tx.immobilisation.delete({ where: { id } })
   })

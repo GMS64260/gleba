@@ -29,16 +29,25 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   if (error) return error
   try {
     const { id } = await params
-    const d = actionDocumentSchema.parse(await request.json())
-    return NextResponse.json({ data: await agirSurDocument(session.user.id, id, d.action, d.dateLivraison, { laitEcarte: d.confirmerLaitEcarte === true, stockPromis: d.confirmerStockPromis === true, misDeCote: d.confirmerMisDeCote === true }) })
-  } catch (error) { return erreurCommerciale(error) }
+    const corps = await request.json()
+    // Version du document que l'écran montrait quand la confirmation s'est ouverte ; le schéma de l'action est strict.
+    const lecture = lireVersionLue(corps)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
+    const { versionLue: _versionLue, ...action } = (corps ?? {}) as Record<string, unknown>
+    void _versionLue
+    const d = actionDocumentSchema.parse(action)
+    return NextResponse.json({ data: await agirSurDocument(session.user.id, id, d.action, d.dateLivraison, { laitEcarte: d.confirmerLaitEcarte === true, stockPromis: d.confirmerStockPromis === true, misDeCote: d.confirmerMisDeCote === true, dateRetour: d.dateRetour }, lecture.version) })
+  } catch (error) { return error instanceof FicheModifieeAilleurs ? error.reponse() : erreurCommerciale(error) }
 }
 
 export async function DELETE(request: NextRequest, { params }: Params) {
   const { session, error } = await requireAuthApi(request)
   if (error) return error
   try {
-    await supprimerBrouillon(session.user.id, (await params).id)
+    // La version du brouillon affiché, si l'écran l'envoie : sans corps (ancien écran), rien n'est comparé.
+    const lecture = lireVersionLue(await request.json().catch(() => null))
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
+    await supprimerBrouillon(session.user.id, (await params).id, lecture.version)
     return NextResponse.json({ success: true })
-  } catch (error) { return erreurCommerciale(error) }
+  } catch (error) { return error instanceof FicheModifieeAilleurs ? error.reponse() : erreurCommerciale(error) }
 }

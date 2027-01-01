@@ -1,5 +1,5 @@
-import { CODE_LOT_BLOQUE } from '@/lib/blocage/blocage'
-import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
+import { CODE_LOT_BLOQUE, messageBlocage } from '@/lib/blocage/blocage'
+import { chargerBlocages, refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { CHAMPS_HORS_FICHE, FicheModifieeAilleurs, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -10,7 +10,8 @@ import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-re
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { verdictDarLegume } from '@/lib/recolte/dar'
-import { corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
+import { CODE_DAR_EN_COURS, corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
+import { CODE_DAR_A_CONFIRMER, avecTrace, delaisDuVerdict, messageDarAConfirmer, sansTraceSortie, traceRecolteRedateeSousDar, traceSortieSousDar, vueDelais } from '@/lib/recolte/sortie-sous-dar'
 /**
  * API Routes pour une Récolte spécifique
  * GET /api/recoltes/[id] - Détail d'une recolte
@@ -19,6 +20,7 @@ import { corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { updateRecolteSchema, recoltePatchSchema } from '@/lib/validations'
@@ -42,7 +44,9 @@ import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recol
 import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremption'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies, suivreLesBlocages } from '@/lib/recolte/lignee'
-import { etatVu, etatVuPerime, messageFicheChangee, vueRecolte } from '@/lib/api/etat-vu'
+import { CODE_FICHE_CHANGEE, etatVu, etatVuPerime, messageFicheChangee, vueRecolte, vueVente } from '@/lib/api/etat-vu'
+import { oublierCreationDe } from '@/lib/api/creation-traces'
+import { normaliserNomClient } from '@/lib/comptabilite/rattachement-client'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { snapshotStatutBio } from '@/lib/statut-bio'
@@ -211,6 +215,75 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         const jourVente = jourSortie(lot.dateVente).split('-').reverse().join('/')
         throw new ErreurCommerciale(`Ce lot a été vendu le ${jourVente} : la récolte ne peut pas être datée après ce jour. Corrigez la date, ou annulez d’abord sa vente.`, 400)
       }
+      // Fiche du 2026-12-31 : pesé le 19 pendant un délai avant récolte, la vente
+      // est refusée ; redaté au 20, le lot se vend ; remis au 19, il restait
+      // vendu sans un mot, alors que la même vente refaite était refusée. Le
+      // délai se rejuge au jour corrigé : la vente s'annule d'abord.
+      // Fiche du 2026-12-31 (traçabilité) : 10 kg pesés le 15, 3 kg vendus le 28 et les 7 kg restants
+      // le 18 ; la part de 3 kg redatée au 25, le suivi du lot montrait une récolte du 25 et une vente
+      // du 18, et deux historiques selon la part consultée. Une récolte vendue ou sortie en plusieurs
+      // parts garde un seul jour : le jour corrigé vaut pour toutes ses parts, et il est refusé s'il
+      // dépasse la sortie de l'une d'elles. Rattachée ailleurs, la part redevient une récolte à part.
+      let autresParts: Array<{ id: number; statut: string; notes: string | null }> = []
+      const origineGardee = (data.cultureId === undefined || data.cultureId === lot.cultureId) && (data.especeId === undefined || data.especeId === lot.especeId)
+      if (data.date && jourSortie(data.date) !== jourSortie(lot.date) && origineGardee) {
+        const racine = lot.recolteOrigineId ?? recolteId
+        const parts = await tx.recolte.findMany({
+          where: { userId, id: { not: recolteId }, OR: [{ id: racine }, { recolteOrigineId: racine }] },
+          select: { id: true, quantite: true, unite: true, statut: true, notes: true, dateVente: true, dateSortie: true, datePeremption: true }, orderBy: { id: 'asc' },
+        })
+        const jourFr = (d: Date) => jourSortie(d).split('-').reverse().join('/')
+        for (const part of parts) {
+          const sortie = part.statut === 'vendu' ? part.dateVente : part.dateSortie
+          if (sortie && jourSortie(data.date) > jourSortie(sortie)) {
+            const quantite = `${String(part.quantite).replace('.', ',')} ${part.unite ?? 'kg'}`
+            throw new ErreurCommerciale(`Une autre part de cette récolte (${quantite}) ${part.statut === 'vendu' ? 'a été vendue' : part.statut === 'ecart_inventaire' ? 'a été retirée au comptage' : 'est sortie du stock'} le ${jourFr(sortie)} : la récolte ne peut pas être datée après ce jour. ${part.statut === 'ecart_inventaire' ? 'Corrigez la date : un écart de comptage ne s’annule pas.' : `Corrigez la date, ou annulez d’abord cette ${part.statut === 'vendu' ? 'vente' : 'sortie'}.`}`, 400)
+          }
+          const refusPeremption = refusPeremptionAvantRecolte(data.date, part.datePeremption)
+          if (refusPeremption) throw new ErreurCommerciale(`Une autre part de cette récolte : ${refusPeremption}`, 400)
+          // Liée à un marché, à la boutique ou à un document, une part ne se redate pas : dit ici, plutôt que refusé par la base.
+          try { await verrouillerRecolteLibre(tx, userId, part.id) } catch (e) {
+            if (!(e instanceof ErreurCommerciale)) throw e
+            throw new ErreurCommerciale(`Une autre part de cette récolte (${String(part.quantite).replace('.', ',')} ${part.unite ?? 'kg'}) ne peut pas être redatée. ${e.message}`, 409)
+          }
+        }
+        autresParts = parts
+      }
+      if (data.date && (lot.statut === 'vendu' || autresParts.some((p) => p.statut === 'vendu')) && jourSortie(data.date) !== jourSortie(lot.date)) {
+        const plancheId = lot.culture?.plancheId ?? null
+        const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
+        const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: lot.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: data.date })
+        if (verdict.traitements.length > 0) {
+          return { ok: false as const, response: NextResponse.json({
+            error: lot.statut === 'vendu'
+              ? `Date refusée : ce lot est vendu, et une récolte de ce jour tombe dans un délai avant récolte. ${delaisDuVerdict(verdict).join(' ')} Annulez d’abord sa vente, puis corrigez la date.`
+              : `Date refusée : une autre part de cette récolte est vendue, et une récolte de ce jour tombe dans un délai avant récolte. ${delaisDuVerdict(verdict).join(' ')} Annulez d’abord cette vente, puis corrigez la date.`,
+            champ: 'date', code: CODE_DAR_EN_COURS, traitements: verdict.traitements,
+          }, { status: 409 }) }
+        }
+      }
+      // Donné ou consommé, le lot se redate encore, mais la correction qui le place dans un délai
+      // avant récolte reste écrite : donner hors délai puis corriger la date ne contourne pas la
+      // confirmation demandée au don.
+      // Et la règle vaut pour toute la récolte : 3 kg donnés hors délai, puis les 7 kg restants redatés
+      // vers un jour du délai, le don y passait avec eux sans un mot (contre-relecture du 2027-01-01).
+      let traceRedate: string | null = null
+      let traceDesParts: string | null = null
+      const sorti = (statut: string) => statut === 'don' || statut === 'consomme'
+      if (data.date && (sorti(lot.statut) || autresParts.some((p) => sorti(p.statut))) && jourSortie(data.date) !== jourSortie(lot.date)) {
+        // Rattaché à une autre culture dans le même envoi : c'est sur elle que le délai se juge.
+        const cultureJugee = data.cultureId ?? lot.cultureId
+        const plancheId = cultureJugee === lot.cultureId ? lot.culture?.plancheId ?? null
+          : cultureJugee != null ? (await tx.culture.findFirst({ where: { id: cultureJugee, userId }, select: { plancheId: true } }))?.plancheId ?? null : null
+        const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
+        const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: cultureJugee, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: data.date })
+        if (verdict.traitements.length > 0) {
+          const trace = traceRecolteRedateeSousDar(verdict, new Date())
+          if (sorti(lot.statut)) traceRedate = trace
+          // Les autres parts ne suivent la date que sur la même culture (`origineGardee`) : même délai.
+          traceDesParts = trace
+        }
+      }
       if (lot.statut === 'vendu' && (
         (data.quantite !== undefined && data.quantite !== lot.quantite) ||
         (data.especeId !== undefined && data.especeId !== lot.especeId) ||
@@ -271,6 +344,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         data: {
           ...data,
           ...INCREMENT_VERSION,
+          ...(traceRedate ? { notes: avecTrace(data.notes !== undefined ? data.notes : lot.notes, traceRedate) } : {}),
           ...(statutBioSnapshot !== undefined ? { statutBioSnapshot } : {}),
           // Rattachée à une autre culture ou à une autre espèce, une part n'est
           // plus une part de la récolte d'origine : elle redevient une récolte.
@@ -278,20 +352,54 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         },
         include: { espece: true, culture: true },
       })
-      // Redatée ou rattachée, la récolte peut devenir la première de sa
-      // culture : une récolte faite datée après elle est recalée sur sa date,
-      // même règle que la saisie d'une récolte (`recolte/creation`).
-      if (cultureCible != null && (cultureCible !== lot.cultureId || dateChange)) {
-        const etat = await tx.culture.findFirst({
-          where: { id: cultureCible, userId },
-          select: SELECT_ETAPES,
-        })
-        const recalage = etat?.recolteFaite ? ecrituresPassageAFait(etat, 'recolteFaite', dateCible) : {}
-        if (Object.keys(recalage).length > 0) {
-          const culture = await tx.culture.update({ where: { id: cultureCible }, data: { ...recalage, ...INCREMENT_VERSION } })
-          return { ok: true as const, recolte: { ...recolte, culture } }
+      // Les autres parts de la même récolte prennent le même jour ; leur version avance, une fiche de
+      // reliquat restée ouverte ne ramène pas l'ancien.
+      if (autresParts.length && data.date) {
+        const suite = { date: data.date, ...(statutBioSnapshot !== undefined ? { statutBioSnapshot } : {}), ...INCREMENT_VERSION }
+        // Une part donnée ou consommée qui passe sous un délai garde la trace de cette correction, chacune dans ses notes.
+        const tracees = traceDesParts ? autresParts.filter((p) => sorti(p.statut)) : []
+        for (const part of tracees) {
+          await tx.recolte.updateMany({ where: { userId, id: part.id }, data: { ...suite, notes: avecTrace(part.notes, traceDesParts!) } })
+        }
+        const autres = autresParts.filter((p) => !tracees.includes(p)).map((p) => p.id)
+        if (autres.length) await tx.recolte.updateMany({ where: { userId, id: { in: autres } }, data: suite })
+      }
+      // Redatée ou rattachée, la récolte change ce que sa culture sait de sa
+      // récolte. La culture qui la reçoit suit la règle d'une pesée saisie
+      // (`recolte/creation`) ; celle qu'elle quitte, ou dont elle n'ouvre plus
+      // la récolte, suit celle d'une pesée supprimée (fiches du 2026-12-31).
+      const changeDeCulture = cultureCible !== lot.cultureId
+      const premierePesee = async (cultureId: number) =>
+        (await tx.recolte.findFirst({ where: { userId, cultureId }, orderBy: { date: 'asc' }, select: { date: true } }))?.date ?? null
+      let cultureEcrite: Awaited<ReturnType<typeof tx.culture.update>> | null = null
+      if (cultureCible != null && (changeDeCulture || dateChange)) {
+        const etat = await tx.culture.findFirst({ where: { id: cultureCible, userId }, select: SELECT_ETAPES })
+        if (etat) {
+          // Reçue d'une autre culture : l'étape se coche, comme à la première pesée
+          // saisie. Elle restait « à récolter » avec des kilos déjà rattachés.
+          let ecritures: Prisma.CultureUpdateInput = changeDeCulture
+            ? { ...(etat.recolteFaite ? {} : { recolteFaite: true }), ...ecrituresPassageAFait(etat, 'recolteFaite', dateCible) }
+            : etat.recolteFaite ? ecrituresPassageAFait(etat, 'recolteFaite', dateCible) : {}
+          // Redatée plus tard sur sa culture : si c'est elle qui datait le début
+          // de récolte, il reprend le jour de la première pesée restante, ou le
+          // plan s'il est antérieur. Il restait au jour d'une pesée disparue.
+          if (!changeDeCulture && Object.keys(ecritures).length === 0) {
+            ecritures = ecrituresApresRetraitRecolte(etat, lot.date, await premierePesee(cultureCible))
+          }
+          if (Object.keys(ecritures).length > 0) {
+            cultureEcrite = await tx.culture.update({ where: { id: cultureCible }, data: { ...ecritures, ...INCREMENT_VERSION } })
+          }
         }
       }
+      // Culture quittée : comme après la suppression de cette pesée. S'il ne lui
+      // reste aucune pesée, son étape reste telle quelle (même règle que la
+      // suppression) : rien ne dit qui l'avait cochée, la décocher se fait sur sa fiche.
+      if (changeDeCulture && lot.cultureId != null) {
+        const etat = await tx.culture.findFirst({ where: { id: lot.cultureId, userId }, select: SELECT_ETAPES })
+        const recalage = etat ? ecrituresApresRetraitRecolte(etat, lot.date, await premierePesee(lot.cultureId)) : {}
+        if (Object.keys(recalage).length > 0) await tx.culture.update({ where: { id: lot.cultureId }, data: { ...recalage, ...INCREMENT_VERSION } })
+      }
+      if (cultureEcrite) return { ok: true as const, recolte: { ...recolte, culture: cultureEcrite } }
       return { ok: true as const, recolte }
     }, OPTIONS_TRANSACTION_CULTURE)
     if (!resultat.ok) return resultat.response
@@ -327,6 +435,18 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         ok: false as const, response: NextResponse.json({ error, ...extras }, { status }),
       })
       const statut = body.statut ?? existing.statut
+      // « Annuler cette vente ? » ou « Remettre ce lot en stock ? » restée ouverte
+      // pendant qu'un autre poste annulait la vente et revendait le lot, ou le
+      // notait en perte : la réponse vaut pour l'état affiché, pas pour celui du
+      // moment (fiche du 2026-12-31). Quel que soit le statut du moment : une
+      // vente annulée ailleurs puis un lot noté en perte n'est pas non plus ce
+      // que la question montrait. Sans empreinte (application, ancien écran),
+      // rien ne change.
+      if (body.statut === 'en_stock' && typeof body.vu === 'string'
+        && body.vu !== vueVente({ statut: existing.statut, version: existing.version, clientId: existing.clientId, clientNom: existing.clientNom,
+          dateVente: existing.dateVente, montant: existing.prixTotal, factureId: existing.factureId })) {
+        return refuser(messageFicheChangee(existing.statut === 'vendu' ? 'Cette vente' : 'Ce lot', 'annulé'), 409, { code: CODE_FICHE_CHANGEE })
+      }
       const effectif = {
         ...body, statut,
         ...Object.fromEntries(['prixKg','prixTotal','dateVente','clientId','clientNom'].map(champ => [
@@ -379,8 +499,23 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
       const reliquat = sortie?.ok ? sortie.reliquat
         : statut === 'vendu' && existing.statut === 'en_stock' ? retirerDuStock(existing.quantite, quantiteVendue) : 0
-      if (donnees.clientId != null && !await tx.client.findFirst({ where: { id: donnees.clientId, userId }, select: { id: true } })) {
-        return refuser('Client introuvable', 400, { champ: 'clientId' })
+      // Le nom enregistré sur la vente est celui de la fiche choisie, comme sur
+      // la facture : une fiche renommée pendant la saisie donnait « A » dans la
+      // liste des lots vendus et « B » sur la pièce (fiche du 2026-12-31). Jugé
+      // quand la requête choisit le client d'une vente ; corriger une vente déjà
+      // faite au même client ne rejuge pas son nom.
+      let nomFicheClient: string | null = null
+      if (donnees.clientId != null) {
+        const client = await tx.client.findFirst({ where: { id: donnees.clientId, userId }, select: { id: true, nom: true } })
+        if (!client) return refuser('Client introuvable', 400, { champ: 'clientId' })
+        if (body.clientId != null && !(existing.statut === 'vendu' && existing.clientId === donnees.clientId)) {
+          if (typeof body.clientNom === 'string' && body.clientNom.trim() && normaliserNomClient(body.clientNom) !== normaliserNomClient(client.nom)) {
+            return refuser(`La fiche de ce client s’appelle maintenant « ${client.nom} ». Rien n’est enregistré. Vérifiez l’acheteur, puis validez à nouveau.`,
+              409, { champ: 'clientId', code: 'CLIENT_CHANGE', clientNomActuel: client.nom })
+          }
+          nomFicheClient = client.nom
+          donnees.clientNom = client.nom
+        }
       }
       if (donnees.creerFacture && existing.factureId) return refuser('Cette récolte est déjà facturée', 409, { factureId: existing.factureId })
       // Mise en vente (passage à « vendu ») : refusée tant qu'un délai avant
@@ -396,6 +531,23 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
       const blocage = ['consomme', 'don'].includes(String(statut)) && existing.statut === 'en_stock' ? await refusSortieBloquee(tx, userId, 'recolte', recolteId, sortie?.ok ? sortie.date : null) : null
       if (blocage) return refuser(blocage, 409, { code: CODE_LOT_BLOQUE })
+      // Fiche du 2026-12-31 : la vente d'un lot pesé pendant un délai avant
+      // récolte est refusée, son don passait sans un mot depuis l'écran voisin.
+      // Donner ou consommer reste la décision de la ferme, mais prise en le
+      // sachant : le délai est montré, la sortie ne s'enregistre qu'une fois
+      // confirmée, et la confirmation reste écrite sur le lot. Une perte ou une
+      // destruction se note sans cela.
+      let traceDar: string | null = null
+      if ((statut === 'consomme' || statut === 'don') && existing.statut === 'en_stock') {
+        const plancheId = existing.culture?.plancheId ?? null
+        const planche = plancheId ? await tx.planche.findFirst({ where: { id: plancheId, userId }, select: { parcelleGeoId: true } }) : null
+        const verdict = await verdictDarLegume(tx, userId, { id: recolteId, cultureId: existing.cultureId, plancheId, parcelleId: planche?.parcelleGeoId ?? null, date: existing.date })
+        if (verdict.traitements.length > 0) {
+          // La confirmation vaut pour les délais montrés : un traitement ajouté entre-temps, elle se redemande.
+          if (body.confirmerDar !== true || body.darVu !== vueDelais(verdict)) return refuser(messageDarAConfirmer(statut, verdict), 409, { code: CODE_DAR_A_CONFIRMER, traitements: verdict.traitements, darVu: vueDelais(verdict) })
+          traceDar = traceSortieSousDar(statut, verdict, new Date())
+        }
+      }
       if (body.datePeremption !== undefined && jourCivilStocke(donnees.datePeremption) !== jourCivilStocke(existing.datePeremption)) {
         const refusPeremption = refusPeremptionAvantRecolte(existing.date, donnees.datePeremption)
         if (refusPeremption) return refuser(refusPeremption, 400, { champ: 'datePeremption' })
@@ -406,6 +558,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       // même garde l'instant présent, un autre jour est stocké à minuit UTC.
       // Jugé pour une vente nouvelle ou un jour changé seulement.
       let dateVenteRetenue = donnees.dateVente ?? null
+      /** Vente déjà notée dont le jour change : jugée à son nouveau jour, comme une vente nouvelle. */
+      let venteRedatee = false
       if (statut === 'vendu' && body.dateVente != null && donnees.dateVente) {
         const jourVente = jourSortie(donnees.dateVente)
         if (existing.statut === 'vendu' && existing.dateVente && jourSortie(existing.dateVente) === jourVente) {
@@ -418,13 +572,23 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
             return refuser('Une vente réelle ne peut pas être datée dans le futur.', 400, { champ: 'dateVente' })
           }
           dateVenteRetenue = instantSortie(jourVente)
+          // Vente déjà notée dont on change le jour : le blocage du lot se relit
+          // à sa nouvelle date, comme pour une vente nouvelle. Une vente du 28
+          // ne se redate pas au 30 sous un blocage du 29 ; la ramener avant le
+          // blocage reste permis (fiche du 2026-12-31, même règle qu'au verger).
+          if (existing.statut === 'vendu') {
+            venteRedatee = true
+            const bloque = (await chargerBlocages(tx, userId, 'recolte', [recolteId], { le: dateVenteRetenue })).get(recolteId)
+            if (bloque) return refuser(`Date de vente refusée. ${messageBlocage(bloque)}`, 409, { champ: 'dateVente', code: CODE_LOT_BLOQUE })
+          }
         }
       }
       // Revue du 2026-12-24 : la publication refusait un lot périmé, la vente
       // directe l'acceptait. Comparé au jour de la vente, pas à celui de la
       // saisie. Comme le délai avant récolte, une vente déjà faite n'est pas
-      // rejugée quand on la corrige.
-      if (statut === 'vendu' && existing.statut !== 'vendu') {
+      // rejugée quand on la corrige, sauf si son jour change : périmé le 29, le lot
+      // vendu le 28 ne se redate pas au 30, que la vente directe refuse.
+      if (statut === 'vendu' && (existing.statut !== 'vendu' || venteRedatee)) {
         const peremption = body.datePeremption !== undefined ? donnees.datePeremption : existing.datePeremption
         const refusPerime = refusVentePeremption(peremption, dateVenteRetenue ?? new Date())
         if (refusPerime) return refuser(refusPerime, 409, { champ: 'dateVente', code: CODE_RECOLTE_PERIMEE })
@@ -433,6 +597,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       for (const champ of ['statut','dateVente','prixKg','prixTotal','clientId','clientNom','datePeremption','notes'] as const) {
         if (body[champ] !== undefined) updateData[champ] = donnees[champ]
       }
+      if (nomFicheClient !== null) updateData.clientNom = nomFicheClient
       if (updateData.dateVente !== undefined && statut === 'vendu') updateData.dateVente = dateVenteRetenue
       let prixTotal: number | null = null
       let prixKg: number | null = null
@@ -498,6 +663,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           }],
         })
         updateData.factureId = facture.id
+        // Facturée après coup : la vente prend le nom que porte sa facture (fiche du client renommée depuis).
+        if (donnees.clientId != null && typeof facture.clientNom === 'string') updateData.clientNom = facture.clientNom
       }
       if (sortie?.ok) {
         updateData.dateSortie = sortie.date
@@ -505,9 +672,17 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         if (typeof donnees.notes === 'string' && donnees.notes && existing.notes) {
           updateData.notes = `${existing.notes} · ${donnees.notes}`.slice(0, 5000)
         }
+        // La confirmation d'une sortie sous délai garde sa place : ce sont les notes, si elles débordent, qui cèdent la leur.
+        if (traceDar) updateData.notes = avecTrace(typeof updateData.notes === 'string' ? updateData.notes : existing.notes, traceDar)
       }
       // Remis en stock ou vendu : le jour de sortie ne décrit plus le lot.
       else if (body.statut !== undefined && !estSortieRecolte(statut)) updateData.dateSortie = null
+      // La confirmation d'un don ou d'une consommation sous délai ne décrit plus un lot remis en stock.
+      if (statut === 'en_stock' && (existing.statut === 'don' || existing.statut === 'consomme')) {
+        const notes = typeof updateData.notes === 'string' ? updateData.notes : existing.notes
+        const sans = sansTraceSortie(notes)
+        if (sans !== (notes ?? null)) updateData.notes = sans
+      }
       if (reliquat > 0) {
         updateData.quantite = sortie?.ok ? sortie.quantite : quantiteVendue
         const reste = await tx.recolte.create({ data: {
@@ -584,6 +759,8 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       // Lignée : la part la plus ancienne devient la récolte saisie des autres.
       await cederLaLignee(tx, userId, recolteId, true)
       await tx.recolte.delete({ where: { id: recolteId } })
+      // La pesée n'existe plus : sa clé de création ne doit plus rendre sa réponse.
+      await oublierCreationDe(tx, userId, '/api/recoltes', recolteId)
       // La pesée supprimée datait peut-être le début de récolte de sa culture
       // (saisie par erreur) : la culture reprend le jour de la première pesée
       // restante, ou son plan s'il est antérieur.

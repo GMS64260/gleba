@@ -13,8 +13,10 @@ export async function nomDuLot(tx: Tx, userId: string, { type, id }: RefLot): Pr
   const nombre = { id: Number(id), userId }, texte = { id, userId }
   switch (type) {
     case 'recolte': {
-      const r = await tx.recolte.findFirst({ where: nombre, select: { date: true, espece: { select: { nom: true, id: true } }, culture: { select: { variete: { select: { nom: true } } } } } })
-      return r && `${[r.espece.nom || r.espece.id, r.culture?.variete?.nom].filter(Boolean).join(' ')}, récolte du ${jourAffiche(r.date)}`
+      // Le jour de la récolte d'origine : le suivi d'un lot part de sa racine, son titre aussi, quelle que
+      // soit la part consultée (fiche du 2026-12-31 : le titre disait le 15, le sous-titre le 25).
+      const r = await tx.recolte.findFirst({ where: nombre, select: { date: true, recolteOrigine: { select: { date: true } }, espece: { select: { nom: true, id: true } }, culture: { select: { variete: { select: { nom: true } } } } } })
+      return r && `${[r.espece.nom || r.espece.id, r.culture?.variete?.nom].filter(Boolean).join(' ')}, récolte du ${jourAffiche(r.recolteOrigine?.date ?? r.date)}`
     }
     case 'fruit': {
       const r = await tx.recolteArbre.findFirst({ where: nombre, include: { arbre: { select: { id: true, nom: true, espece: true, variete: true } }, lotArbres: { select: SELECT_LOT_CIBLE } } })

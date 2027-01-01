@@ -4,9 +4,16 @@ import {
   factureSansTaxe,
   mentionFiscale,
   identifiantLegalAffichage,
+  tauxReduitAlimentaire,
 } from "../territoires"
 
 describe("territoires", () => {
+  // Revue du 2026-12-31 : des oranges vendues en Guadeloupe étaient taxées à 5,5 %.
+  it("taux réduit alimentaire : 2,1 % en Guadeloupe, en Martinique et à La Réunion, 5,5 % ailleurs", () => {
+    for (const code of ["GUADELOUPE", "MARTINIQUE", "REUNION"]) expect(tauxReduitAlimentaire(code)).toBe(2.1)
+    for (const code of ["METROPOLE", "GUYANE", "MAYOTTE", "NOUVELLE_CALEDONIE", "INEXISTANT", null, undefined]) expect(tauxReduitAlimentaire(code)).toBe(5.5)
+  })
+
   it("repli sur la métropole pour un code inconnu ou absent", () => {
     expect(getTerritoire(undefined).code).toBe("METROPOLE")
     expect(getTerritoire(null).code).toBe("METROPOLE")

@@ -46,6 +46,9 @@ const facture = (userId: string, date: string, lignes: Array<{ ttc: number; taux
   return prisma.$transaction((tx) => creerFacture(tx, { userId, type: 'facture', clientNom: 'Client fictif', date: jour(date), statut: 'emise', totalHT: somme('montantHT'), totalTVA: somme('montantTVA'), totalTTC: somme('montantTTC'), lignes: l, ...plus }))
 }
 
+/** Fiche de fertilisant d'essai : depuis le 2026-12-31 une fiche porte un nom distinct de sa clé. */
+const ficheNommee = (id: string) => ({ id, nom: id, nomNormalise: id.toLowerCase() })
+
 describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T10:00:00.000Z') }) })
   afterEach(() => { vi.useRealTimers() })
@@ -260,7 +263,7 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
     await creerAliment('Orge', { stock: 40, coutUnitaire: 2 })
     await creerAliment('Donné', { stock: 10, coutUnitaire: 0 })
     await creerAliment('Inconnu', { stock: 10 })
-    await prisma.fertilisant.create({ data: { id: `compost-${userId}`, userStocks: { create: { userId, stock: 20, coutUnitaire: 2 } } } })
+    await prisma.fertilisant.create({ data: { ...ficheNommee(`compost-${userId}`), userStocks: { create: { userId, stock: 20, coutUnitaire: 2 } } } })
     await prisma.lotTransforme.create({ data: { userId, produit: 'Jus fictif', numLot: 'J1', unite: 'L', quantite: 0.5, cleIdempotence: randomUUID(), stockDisponibleCommercial: 0.5, prixUnitaire: 2.01, date: jour('2026-12-01') } })
     const { data } = await computeStocksUnifies(userId)
     const valeur = (nom: string) => data.find((s) => s.nom.startsWith(nom))?.valeur

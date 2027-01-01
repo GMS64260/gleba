@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { dateReelle } from './jour-reel'
 import { isValidIdentifiant, TYPES_IDENTIFIANT, type TypeIdentifiant } from '@/lib/identification-animal'
 import { caseInsensitiveEnum } from './case-insensitive-enum'
 import { normaliserSexe, SEXES_ANIMAL } from '@/lib/elevage/sexe'
@@ -52,8 +53,8 @@ export const animalSchema = z
         }
         return normalise
       }),
-    dateNaissance: z.coerce.date().nullable().optional(),
-    dateArrivee: z.coerce.date().optional(),
+    dateNaissance: dateReelle().nullable().optional(),
+    dateArrivee: dateReelle().optional(),
     provenance: z.string().max(200).nullable().optional(),
     // PROMPT 19A — exploitations origine/destination (registre élevage)
     nExploitationOrigine: z.string().max(50).nullable().optional(),

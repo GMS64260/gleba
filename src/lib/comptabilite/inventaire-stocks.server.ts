@@ -132,8 +132,13 @@ export async function corrigerInventaire(userId: string, auteur: string | null, 
   })
 }
 
-export async function supprimerBrouillon(userId: string, id: number): Promise<void> {
-  await prisma.$transaction(async (tx) => { await brouillon(tx, userId, id); await tx.inventaireStock.delete({ where: { id } }) })
+/**
+ * `versionLue` : la version du comptage que l'écran montrait quand il a demandé
+ * l'abandon. La question restée ouverte sur un poste, le comptage enregistré
+ * entre-temps sur un autre était supprimé sans avoir été vu (fiche du 2026-12-31).
+ */
+export async function supprimerBrouillon(userId: string, id: number, versionLue?: number): Promise<void> {
+  await prisma.$transaction(async (tx) => { await brouillon(tx, userId, id, versionLue); await tx.inventaireStock.delete({ where: { id } }) })
 }
 
 export interface StocksAuxComptes { valeur: number; date: string | null; variation: number; variations: ReturnType<typeof variationsEntre>; /** Premier inventaire de la ferme : il sert d'ouverture, sans variation. */ premier: boolean; devises: string[] }

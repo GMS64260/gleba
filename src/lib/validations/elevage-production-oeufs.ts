@@ -1,9 +1,10 @@
 import { z } from 'zod'
+import { dateReelle } from './jour-reel'
 
 export const productionOeufsSchema = z.object({
   lotId: z.number().int().nullable().optional(),
   animalId: z.number().int().nullable().optional(),
-  date: z.coerce.date().optional(),
+  date: dateReelle().optional(),
   quantite: z.number().int().min(1, 'Quantité ≥ 1'),
   casses: z.number().int().min(0).default(0),
   sales: z.number().int().min(0).default(0),

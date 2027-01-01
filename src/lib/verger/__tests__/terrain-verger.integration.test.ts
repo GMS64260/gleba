@@ -467,7 +467,8 @@ describe.skipIf(!active)('verger : demandes de terrain', () => {
     await enMasse('fait', [ouverte.id])
     // Fait, il est au registre, même s'il n'avait jamais été planifié.
     const registre = await lire(await REGISTRE_DES_INTERVENTIONS(req(`/api/interventions?year=${new Date().getFullYear()}`, 'GET')), 200)
-    expect((registre.data ?? registre).filter((i: { source: string }) => i.source === 'operation_arbre')).toHaveLength(1)
+    // Seulement les travaux faits : en janvier, les travaux prévus du calendrier de l'année y sont aussi.
+    expect((registre.data ?? registre).filter((i: { source: string; fait: boolean }) => i.source === 'operation_arbre' && i.fait)).toHaveLength(1)
     await modifier({ fait: false })
     expect(await etat()).toMatchObject({ fait: false, aConfirmer: true })
     // Chiffré, c'est qu'on compte le faire.
@@ -496,10 +497,13 @@ describe.skipIf(!active)('verger : demandes de terrain', () => {
     expect(await db.lotArbres.findUnique({ where: { id: lot.id }, include: { mouvements: { orderBy: { id: 'asc' } } } })).toMatchObject({ effectif: 5, closLe: null, mouvements: [{ type: 'perte' }, { type: 'correction', quantite: 5 }] })
   })
 
-  it('à côté du reste de son lot, un arbre passé en fiche se duplique, et se remplace quand il meurt', async () => {
+  it('à côté du reste de son lot, un arbre passé en fiche ne se duplique pas, et se remplace quand il meurt', async () => {
     const lot = await lotDe20()
     const { arbres: [arbre] } = await enFiches(lot.id, { nombre: 1, effectifVu: 20, rang: 'B', placeDepart: 4 })
-    await lire(await DUPLIQUER(req(`/api/arbres/${arbre.id}/dupliquer`, 'POST', {}), params(arbre.id)), 201)
+    // Revue du 2026-12-31 (COPIE) : la copie ne vient pas du rang. Elle se juge comme un arbre
+    // ajouté à la main ; acceptée, elle portait le rang à 21 arbres pour 20 plantés.
+    expect((await lire(await DUPLIQUER(req(`/api/arbres/${arbre.id}/dupliquer`, 'POST', {}), params(arbre.id)), 409)).error).toContain('lot agrégé')
+    expect(await db.arbre.count({ where: { userId: auth.id } })).toBe(1)
     await planter({ nom: 'Étranger au lot', espece: 'Poirier' }, 409)
     await db.arbre.update({ where: { id: arbre.id }, data: { etat: 'mort' } })
     const remplacant = await planter({ nom: 'Remplaçant', espece: 'Poirier', rang: 'B', place: 4 })

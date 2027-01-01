@@ -28,8 +28,9 @@ export async function PUT(request: NextRequest, { params }: Contexte) {
   if (error) return error
   try {
     const corps = await request.json()
-    await modifierCommande(getUserId(session), (await params).id, contenuCommandeSchema.parse(corps), versionDemandee(corps))
-    return NextResponse.json({ ok: true })
+    // `liberes` : ce que la commande, réduite, ne garde plus de côté ; l'écran le dit.
+    const { liberes } = await modifierCommande(getUserId(session), (await params).id, contenuCommandeSchema.parse(corps), versionDemandee(corps))
+    return NextResponse.json({ ok: true, data: { liberes } })
   } catch (error) {
     return erreurCommande(error)
   }
@@ -41,9 +42,11 @@ export async function PATCH(request: NextRequest, { params }: Contexte) {
   try {
     const corps = await request.json()
     const suite = suiteCommandeSchema.parse(corps), userId = getUserId(session), { id } = await params
-    if ('statut' in suite) await changerStatutCommande(userId, id, suite.statut, versionDemandee(corps), suite.motif)
-    else await reporterCommande(userId, id, suite.dateLivraison, versionDemandee(corps))
-    return NextResponse.json({ ok: true })
+    // `aReaffecter` : ce qu'une commande rouverte ou reportée n'a pas pu garder de ses caisses.
+    const { aReaffecter } = 'statut' in suite
+      ? await changerStatutCommande(userId, id, suite.statut, versionDemandee(corps), suite.motif)
+      : await reporterCommande(userId, id, suite.dateLivraison, versionDemandee(corps))
+    return NextResponse.json({ ok: true, data: { aReaffecter } })
   } catch (error) {
     return erreurCommande(error)
   }

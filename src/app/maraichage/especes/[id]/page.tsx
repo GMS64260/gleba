@@ -8,6 +8,7 @@ import { jourAffiche } from "@/lib/jour-civil"
 import * as React from "react"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
+import { ReperesFumureChamps } from "@/components/especes/ReperesFumureChamps"
 import { ChampsStockVariete } from "./champsStockVariete"
 import { useDevise } from "@/hooks/use-devise"
 import { symboleDevise } from "@/lib/format-utils"
@@ -320,6 +321,10 @@ export default function EditEspecePage() {
       besoinP: null,
       besoinK: null,
       besoinEau: null,
+      besoinNKgHa: null,
+      besoinP2o5KgHa: null,
+      besoinK2oKgHa: null,
+      besoinRendementRef: null,
       aPlanifier: true,
       couleur: null,
       description: null,
@@ -534,6 +539,10 @@ export default function EditEspecePage() {
           besoinP: especeData.besoinP ?? null,
           besoinK: especeData.besoinK ?? null,
           besoinEau: especeData.besoinEau ?? null,
+          besoinNKgHa: especeData.besoinNKgHa ?? null,
+          besoinP2o5KgHa: especeData.besoinP2o5KgHa ?? null,
+          besoinK2oKgHa: especeData.besoinK2oKgHa ?? null,
+          besoinRendementRef: especeData.besoinRendementRef ?? null,
           aPlanifier: especeData.aPlanifier ?? true,
           couleur: especeData.couleur || null,
           // Ticket QA cmvnu7ad8 — une sentinelle d'import (« NON_TROUVE ») ne
@@ -664,23 +673,38 @@ export default function EditEspecePage() {
   const peutModifierEspece = peutEcrire && (estAdmin || especeAMoi)
   const peutModifierCatalogue = (v: Variete) => estAdmin || (!!v.userId && v.userId === currentUserId)
 
-  const enregistrerStockVariete = async (varieteId: string) => {
-    // Un seul appel pour les deux quantités (écriture atomique côté serveur).
+  /**
+   * Les quantités de stock que la personne a changées dans le formulaire : seules celles-là partent.
+   * Renvoyées intactes avec une simple correction de texte, elles écrasaient un comptage plus récent
+   * fait au téléphone et redataient l'inventaire, dont l'alerte de stock ancien disparaissait sans
+   * recomptage (fiches du 2026-12-31).
+   */
+  const stockModifie = (): { stockGraines?: number | null; stockNbGraines?: number | null; stockPlants?: number | null } => {
+    const saisi = {
+      stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
+      stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
+      stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
+    }
+    const ouvert = { stockGraines: editingVariete?.userStockGraines ?? null, stockNbGraines: editingVariete?.userStockNbGraines ?? null, stockPlants: editingVariete?.userStockPlants ?? null }
+    return Object.fromEntries((Object.keys(saisi) as (keyof typeof saisi)[]).filter((champ) => saisi[champ] !== ouvert[champ]).map((champ) => [champ, saisi[champ]]))
+  }
+
+  /** Rend faux quand rien n'était à envoyer. */
+  const enregistrerStockVariete = async (varieteId: string): Promise<boolean> => {
+    const stock = stockModifie()
+    // Rien de changé : aucun envoi, le comptage en base et sa date restent ce qu'ils sont.
+    if (Object.keys(stock).length === 0) return false
+    // Un seul appel pour les quantités changées (écriture atomique côté serveur).
     const res = await fetch("/api/stocks", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "variete",
-        id: varieteId,
-        stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
-        stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
-        stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
-      }),
+      body: JSON.stringify({ type: "variete", id: varieteId, ...stock }),
     })
     if (!res.ok) {
       const err = await res.json().catch(() => ({}))
       throw new Error(err.error || "Enregistrement du stock impossible")
     }
+    return true
   }
   const catalogueVerrouille = !!editingVariete && !peutModifierCatalogue(editingVariete)
 
@@ -692,9 +716,12 @@ export default function EditEspecePage() {
       if (editingVariete && !peutModifierCatalogue(editingVariete)) {
         // Variété du catalogue : seul MON stock est enregistré (PATCH /api/stocks,
         // la route des stocks par utilisateur), le catalogue reste intact.
-        await enregistrerStockVariete(editingVariete.id)
+        const envoye = await enregistrerStockVariete(editingVariete.id)
         await reloadVarietes()
-        toast({ title: "Stock enregistré", description: "Le même que Planification > Stocks." })
+        // Rien de changé ici : ne pas annoncer un enregistrement, la liste relue montre le stock du moment.
+        toast(envoye
+          ? { title: "Stock enregistré", description: "Le même que Planification > Stocks." }
+          : { title: "Aucun changement", description: "Le stock affiché est celui de Planification > Stocks." })
       } else if (editingVariete) {
         // PUT
         const res = await fetch(`/api/varietes/${encodeURIComponent(editingVariete.id)}`, {
@@ -713,9 +740,8 @@ export default function EditEspecePage() {
             nbGrainesG: varieteForm.nbGrainesG ? parseFloat(varieteForm.nbGrainesG) : null,
             prixGraine: varieteForm.prixGraine ? parseFloat(varieteForm.prixGraine) : null,
             unitePrixGraine: varieteForm.unitePrixGraine || null,
-            stockGraines: varieteForm.stockGraines ? parseFloat(varieteForm.stockGraines) : null,
-            stockNbGraines: varieteForm.stockNbGraines ? parseInt(varieteForm.stockNbGraines) : null,
-            stockPlants: varieteForm.stockPlants ? parseInt(varieteForm.stockPlants) : null,
+            // Le stock ne part que s'il a été changé ici : il se compte aussi ailleurs, et sa version n'est pas celle de la variété.
+            ...stockModifie(),
             description: varieteForm.description || null,
             // Version de la variété ouverte : le serveur refuse si elle a été modifiée ailleurs.
             ...(typeof editingVariete.version === "number" ? { versionLue: editingVariete.version } : {}),
@@ -1338,6 +1364,8 @@ export default function EditEspecePage() {
                         )}
                       />
                     </div>
+
+                    <ReperesFumureChamps control={form.control} />
 
                     <FormField
                       control={form.control}

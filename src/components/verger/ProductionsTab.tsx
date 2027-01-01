@@ -62,18 +62,20 @@ import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/h
 import { AssistantPlantationDialog } from "./AssistantPlantationDialog"
 import { todayLocalISO, formatNombre, symboleDevise } from '@/lib/format-utils'
 import { useDevise } from "@/hooks/use-devise"
+import type { Devise } from "@/lib/territoires"
 import { lectureRatee } from "@/hooks/use-listes-de-choix"
 import { updateDashboardSearchParams } from '@/lib/dashboard-navigation'
 import { estSortieDeCloture, labelStatutRecolteArbre, recolteArbreAVenir, resteLotRecolteArbre } from '@/lib/verger/statut-recolte-arbre'
-import { refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
+import { refusBoisAvantPlantation, refusProductionBoisFuture, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { estTypeArbreFruitier } from '@/lib/verger/types-arbre'
 import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
 import { refusVenteBloquee, repereBlocage, type BlocageActif } from '@/lib/blocage/blocage'
-import { avecEtatVu, vueLot } from '@/lib/api/etat-vu'
+import { avecEtatVu, vueLot, vueVente } from '@/lib/api/etat-vu'
 import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, nombreArbres, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
 import { lireNoterOuverture } from '@/lib/verger/noter-sur-lot'
-import { ArbreChoisi, lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from '@/components/verger/ChoixCible'
+import { ArbreChoisi, effectifLotAu, lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from '@/components/verger/ChoixCible'
+import { ecartIdentiteFruit } from '@/lib/verger/identite-fruit'
 // QA cmsjhmi58 puis cmvnp0dm9 — type et volume d'un lot de bois affichés par
 // la source partagée avec la facture (« Élagage », « 0,2 m³ »), jamais par la
 // valeur technique.
@@ -182,6 +184,12 @@ interface RecolteArbre extends LigneCiblee {
   conditionnement?: string | null
   /** Un arbre, ou un lot d'arbres (`lotArbres`) : l'un des deux. */
   arbre: Arbre | null
+  /** Vente directe facturée : avoirs TTC à déduire, et devise de la pièce ou de l'écriture (`null` : inconnue). */
+  avoirsTTC?: number
+  devise?: string | null
+  /** Espèce et variété notées à la pesée : ce que dit l'étiquette. */
+  especeSnapshot?: string | null
+  varieteSnapshot?: string | null
   /** Lot bloqué à la main : seule une vente faite avant peut se noter. */
   blocage?: BlocageActif | null
   /** Lot en stock : ce qui en limite la vente (`stock-vendable.ts`). */
@@ -250,6 +258,8 @@ interface ProductionBois extends LigneCiblee {
   prixVente: number | null
   /** Avoirs TTC émis sur la facture de la vente directe du lot. */
   avoirsTTC?: number
+  /** Devise de la vente : celle de sa facture ou de son écriture (`null` : inconnue). */
+  devise?: string | null
   clientId: number | null
   clientNom: string | null
   factureId: number | null
@@ -335,6 +345,9 @@ export function ProductionsTab() {
 function RecoltesFruitsSubTab() {
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
+  /** Symbole de la devise d'une vente : la sienne si elle est connue, sinon celle de la ferme. */
+  // `null` : devise de la vente illisible, jamais celle de la ferme. Absente : lot non vendu.
+  const symboleVente = (d?: string | null) => (d ? symboleDevise(d as Devise) : d === null ? "(devise à vérifier)" : symbole)
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [recoltes, setRecoltes] = React.useState<RecolteArbre[]>([])
@@ -365,6 +378,8 @@ function RecoltesFruitsSubTab() {
   })
   // DEV3 #4 — Champs traçabilité AB (audit Marc 2026-05-14)
   const [newRecolte, setNewRecolte] = React.useState(formulaireRecolteVierge)
+  /** Modification : reprendre sur l'étiquette l'espèce et la variété que la fiche de l'arbre porte aujourd'hui. */
+  const [reprendreIdentite, setReprendreIdentite] = React.useState(false)
 
   const [echec, setEchec] = React.useState(false)
   // Listes des formulaires : non lues, elles ne passent pas pour « aucun arbre » ou « aucun client ».
@@ -436,7 +451,8 @@ function RecoltesFruitsSubTab() {
 
   const stock = stockVendable(recoltes, now)
   const venduKg = venduRecoltes.reduce((sum, r) => sum + r.quantite, 0) + livraisonsFruits.reduce((sum, r) => sum + r.vente.quantiteNette, 0)
-  const totalCA = venduRecoltes.reduce((sum, r) => sum + montantVenteFruit(r), 0)
+  // Net des avoirs, dans la devise de chaque vente (les kilos livrés, eux, restent).
+  const ventesDirectes = venduRecoltes.map((r) => ({ montant: montantVenteFruit(r) - (r.avoirsTTC ?? 0), devise: r.devise }))
   const perteKg = perteRecoltes.reduce((sum, r) => sum + r.quantite, 0)
 
   const clientOptions = React.useMemo(() => optionsClients(clients), [clients])
@@ -518,9 +534,16 @@ function RecoltesFruitsSubTab() {
     }
     const lot = lotChoisi(lots, newRecolte.cible)
     const cibleChange = !editingRecolte || valeurRecolte(editingRecolte) !== newRecolte.cible
-    const refusEffectif = lot
-      ? motifRefusEffectifSaisi(newRecolte.effectifConcerne, lot.effectif, cibleChange ? null : editingRecolte?.effectifConcerne)
-      : null
+    // Jugé sur l'effectif du jour de la récolte : une récolte de septembre garde
+    // les arbres de septembre, même si le lot en a perdu depuis.
+    const jourChange = !!editingRecolte && jourCivilStocke(editingRecolte.date) !== dateSoumise
+    const effectifDuJour = lot ? effectifLotAu(lot, dateSoumise) : 0
+    const dejaNote = cibleChange || jourChange ? null : editingRecolte?.effectifConcerne
+    // Même récolte, champ non touché : rien n'est renvoyé, rien n'est à juger.
+    const intouche = !cibleChange && !jourChange && newRecolte.effectifConcerne === null
+    const refusEffectif = !lot ? null
+      : effectifDuJour <= 0 && dejaNote == null && !intouche ? "Ce lot ne comptait aucun arbre ce jour-là. Choisissez un autre jour, ou un autre lot."
+      : motifRefusEffectifSaisi(newRecolte.effectifConcerne, effectifDuJour, dejaNote)
     if (refusEffectif) {
       toast({ title: "Arbres concernés à corriger", description: refusEffectif, variant: "destructive" })
       return
@@ -553,8 +576,9 @@ function RecoltesFruitsSubTab() {
         // Un lot reçoit UNE récolte : le poids est celui de l'ensemble.
         ...(cible.lotArbresId != null
           // En modification, l'effectif affiché part toujours : revenu au lot après
-          // un autre choix, le formulaire montrait 20 et l'ancien 12 restait.
-          ? { lotArbresId: cible.lotArbresId, ...(newRecolte.effectifConcerne ? { effectifConcerne: Number(newRecolte.effectifConcerne) } : modification && lot ? { effectifConcerne: lot.effectif } : {}) }
+          // un autre choix, le formulaire montrait 20 et l'ancien 12 restait. C'est
+          // celui du jour de la récolte, comme à l'affichage, pas celui d'aujourd'hui.
+          ? { lotArbresId: cible.lotArbresId, ...(newRecolte.effectifConcerne ? { effectifConcerne: Number(newRecolte.effectifConcerne) } : modification && lot && effectifDuJour > 0 ? { effectifConcerne: effectifDuJour } : {}) }
           : { arbreId: cible.arbreId }),
         date: dateSoumise,
         quantite,
@@ -568,14 +592,44 @@ function RecoltesFruitsSubTab() {
         categorieCommerciale: newRecolte.categorieCommerciale || null,
         destinationCommerce: newRecolte.destinationCommerce || null,
         conditionnement: newRecolte.conditionnement || null,
+        ...(modification && reprendreIdentite ? { reprendreIdentite: true } : {}),
+      }
+      // Lot d'avant le suivi de l'origine des numéros : le serveur demande si son
+      // numéro, à la forme d'un numéro généré, se renumérote ou se garde.
+      // L'accord donné au reclassement des produits transformés est gardé : la
+      // seconde demande ne le fait pas redemander.
+      let accordReclassement = false
+      const modifier = (numeroLotAncien?: "renumeroter" | "garder") => envoyerAvecReclassement((reclasserTransformes) => {
+        accordReclassement ||= reclasserTransformes
+        return fetch(`/api/arbres/recoltes/${editingRecolte!.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          // En modification la parcelle est envoyée telle quelle (vide = retirée).
+          body: JSON.stringify(avecVersionLigne({ ...corps, parcelleId: newRecolte.parcelleId || null, ...(accordReclassement ? { reclasserTransformes: accordReclassement } : {}), ...(numeroLotAncien ? { numeroLotAncien } : {}) }, editingRecolte!)),
+        })
+      })
+      const modifierEnDemandantLeNumero = async () => {
+        const premiere = await modifier()
+        if (!premiere || premiere.status !== 409) return premiere
+        const refus = await premiere.clone().json().catch(() => null)
+        if (refus?.code !== "NUMERO_LOT_A_CONFIRMER") return premiere
+        if (await confirmDialog(
+          `Le lot porte le numéro « ${refus.numLot} », qui a la forme d’un numéro généré par Gleba. Le remplacer par un numéro à jour de cette correction ?`,
+          { title: "Renuméroter ce lot ?", confirmLabel: "Renuméroter", cancelLabel: "Non", variant: "warning" },
+        )) return modifier("renumeroter")
+        // Fermer une question n'enregistre rien : garder le numéro se confirme.
+        const garder = await confirmDialog(
+          `Enregistrer la correction en gardant le numéro « ${refus.numLot} » ? C’est le bon choix s’il a été saisi à la main (référence d’un client, d’une étiquette) : Gleba ne le renumérotera plus.`,
+          { title: "Garder ce numéro ?", confirmLabel: "Garder ce numéro", cancelLabel: "Ne rien enregistrer", variant: "warning" },
+        )
+        if (!garder) {
+          toast({ title: "Correction non enregistrée", description: "Rien n’a été modifié." })
+          return null
+        }
+        return modifier("garder")
       }
       const res = modification
-        ? await envoyerAvecReclassement((reclasserTransformes) => fetch(`/api/arbres/recoltes/${editingRecolte.id}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            // En modification la parcelle est envoyée telle quelle (vide = retirée).
-            body: JSON.stringify(avecVersionLigne({ ...corps, parcelleId: newRecolte.parcelleId || null, ...(reclasserTransformes ? { reclasserTransformes } : {}) }, editingRecolte)),
-          }))
+        ? await modifierEnDemandantLeNumero()
         : await fetch("/api/arbres/recoltes", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -635,17 +689,20 @@ function RecoltesFruitsSubTab() {
   const fermerDialogue = () => {
     setShowDialog(false)
     setEditingRecolte(null)
+    setReprendreIdentite(false)
     setNewRecolte(formulaireRecolteVierge())
   }
 
   const ouvrirCreation = () => {
     setEditingRecolte(null)
+    setReprendreIdentite(false)
     setNewRecolte(formulaireRecolteVierge())
     setShowDialog(true)
   }
 
   const ouvrirModification = (r: RecolteArbre) => {
     setEditingRecolte(r)
+    setReprendreIdentite(false)
     setNewRecolte({
       cible: valeurRecolte(r),
       effectifConcerne: r.effectifConcerne != null ? String(r.effectifConcerne) : null,
@@ -704,6 +761,9 @@ function RecoltesFruitsSubTab() {
 
   const lotSelectionne = lotChoisi(lots, newRecolte.cible)
   const arbreSelectionne = origineDe(newRecolte.cible)
+  // Même cible qu'à l'enregistrement : l'étiquette et la fiche peuvent avoir divergé.
+  const ecartEtiquette = editingRecolte && valeurRecolte(editingRecolte) === newRecolte.cible && arbreSelectionne
+    ? ecartIdentiteFruit(editingRecolte, arbreSelectionne) : null
   const arbreSansParcelle = Boolean(arbreSelectionne) && !arbreSelectionne?.parcelleGeo && !newRecolte.parcelleId
 
   const handleDelete = async (id: number) => {
@@ -712,7 +772,7 @@ function RecoltesFruitsSubTab() {
     // Revue du 2026-10-29 : un lot sans BL ni facture se supprime avec ses sorties.
     const sorties = lot.mouvementsCommerciaux?.length ?? 0
     // La question peut rester ouverte : la réponse vaut pour ce qui est affiché ici.
-    const vu = vueLot({ statut: lot.statut, reste: resteLotRecolteArbre(lot), sorties })
+    const vu = vueLot({ statut: lot.statut, reste: resteLotRecolteArbre(lot), sorties, version: lot.version })
     if (!(await confirmDialog(`Supprimer la récolte du ${jourAffiche(lot.date)}, ${formatNombre(lot.quantite, 3)} kg de ${cibleDe(lot).nom}${lot.numLot ? ` (lot ${lot.numLot})` : ""} ?${sorties ? " Ses pertes et usages internes enregistrés seront supprimés aussi." : ""}`))) return
     try {
       const res = await fetch(avecEtatVu(`/api/arbres/recoltes/${id}`, vu), { method: "DELETE" })
@@ -762,6 +822,8 @@ function RecoltesFruitsSubTab() {
           confirmerStockPromis: confirmations.stockPromis,
           // La vente porte le lot entier : le serveur refuse si ce poids a changé.
           quantiteLue: selectedRecolte.quantite,
+          // … et s'il a été corrigé depuis l'ouverture (autre fruit, autre parcelle).
+          versionLue: selectedRecolte.version,
           dateVente: venteData.dateVente,
           prixKg,
           prixTotal,
@@ -780,13 +842,25 @@ function RecoltesFruitsSubTab() {
         toast({ title: "Vente enregistrée" })
         fetchData()
       } else {
-        // Lot corrigé entre-temps : la fenêtre prend le poids réel, le total se
-        // recalcule sous les yeux, et la vente se valide à nouveau.
-        const { quantiteActuelle } = json as { quantiteActuelle?: unknown }
-        const corrige = json.code === "LOT_CHANGE" && typeof quantiteActuelle === "number"
-        if (corrige) setSelectedRecolte((lot) => lot && { ...lot, quantite: quantiteActuelle })
-        toast({ title: corrige ? "Poids du lot modifié" : "Échec de la vente", description: json.error || `Erreur ${res.status}`, variant: "destructive", ...(corrige ? { duration: 15_000 } : {}) })
-        if (res.status === 409) void fetchData()
+        // Lot corrigé entre-temps : la fenêtre reprend le lot du moment (fruit,
+        // parcelle, numéro, poids, version), le total se recalcule sous les
+        // yeux, et la vente se valide à nouveau.
+        const corrige = json.code === "LOT_CHANGE"
+        // Fiche client renommée pendant la saisie : la liste est relue avant de
+        // rendre la main, puis le champ prend le nom du moment.
+        const { clientNomActuel } = json as { clientNomActuel?: unknown }
+        const renomme = json.code === "CLIENT_CHANGE" && typeof clientNomActuel === "string"
+        toast({ title: corrige ? "Lot modifié" : renomme ? "Client renommé" : "Échec de la vente", description: json.error || `Erreur ${res.status}`, variant: "destructive", ...(corrige || renomme ? { duration: 15_000 } : {}) })
+        if (corrige) {
+          const lu = await fetch(`/api/arbres/recoltes/${selectedRecolte.id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          // Relecture ratée : on ne valide pas un lot qu'on sait changé.
+          if (lu) setSelectedRecolte((lot) => lot && { ...lot, ...lu })
+          else setShowVenteDialog(false)
+        }
+        if (renomme) {
+          await fetchData()
+          setVenteData((v) => ({ ...v, client: clientNomActuel }))
+        } else if (res.status === 409) void fetchData()
       }
     } catch {
       toast({ title: "Erreur", variant: "destructive" })
@@ -796,13 +870,21 @@ function RecoltesFruitsSubTab() {
   // Revue du 2026-10-29 : une perte ou une consommation se rattrape ; la
   // quantité revient au reliquat (route idempotente, mêmes verrous que la sortie).
   // D414 — même manque que pour le bois : une vente sans facture s'annule ici.
-  const handleAnnulerVente = async (lotId: number) => {
+  const handleAnnulerVente = async (lot: RecolteArbre) => {
     if (sortieEnCours) return
     setSortieEnCours(true)
     try {
-      if (!(await confirmDialog("Annuler cette vente ? Le lot revient en stock et sa recette est retirée de la comptabilité.", { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
-      const res = await fetch(`/api/arbres/recoltes/${lotId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statut: 'en_stock' }) })
-      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
+      // La question peut rester ouverte : la réponse vaut pour la vente affichée ici.
+      const vu = vueVente({ statut: lot.statut, version: lot.version, clientId: lot.clientId, clientNom: lot.clientNom, dateVente: lot.dateVente, montant: lot.prixTotal, factureId: lot.factureId })
+      const quoi = `la vente de ${formatNombre(lot.quantite, 3)} kg de ${cibleDe(lot).nom}${lot.clientNom ? ` à ${lot.clientNom}` : ""}${lot.prixTotal ? `, ${formatNombre(lot.prixTotal, 2)} ${symboleVente(lot.devise)}` : ""}${lot.dateVente ? `, du ${jourAffiche(lot.dateVente)}` : ""}`
+      if (!(await confirmDialog(`Annuler ${quoi} ? Le lot revient en stock et sa recette est retirée de la comptabilité.`, { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
+      const res = await fetch(`/api/arbres/recoltes/${lot.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statut: 'en_stock', vu }) })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        // Vente refaite ou facturée entre-temps : la liste montre l'état du moment.
+        if (res.status === 409 || res.status === 404) void fetchData()
+        throw new Error(data.error || `Erreur ${res.status}`)
+      }
       toast({ title: 'Vente annulée', description: 'Le lot est revenu en stock.' })
       await fetchData()
     } catch (e) { toast({ title: 'Annulation refusée', description: e instanceof Error ? e.message : 'Erreur', variant: 'destructive' }) }
@@ -888,7 +970,7 @@ function RecoltesFruitsSubTab() {
           </CardHeader>
           <CardContent className="pb-3 px-4">
             <p className="text-2xl font-bold">{formatNombre(venduKg, 2)} kg</p>
-            <RevenusProductions direct={totalCA} commercial={livraisonsFruits.map(r => r.vente)} className="text-xs text-muted-foreground" />
+            <RevenusProductions direct={ventesDirectes} commercial={livraisonsFruits.map(r => r.vente)} className="text-xs text-muted-foreground" />
           </CardContent>
         </Card>
         <Card>
@@ -1079,13 +1161,16 @@ function RecoltesFruitsSubTab() {
                       <TableCell>{jourAffiche(r.date)}</TableCell>
                       <TableCell className="font-medium"><NomCible ligne={r} /><NumeroLot lot={r.numLot} id={r.id} />{r.warnings?.map(message => <p key={message} className="mt-1 max-w-sm text-xs text-amber-800">{message}</p>)}</TableCell>
                       <TableCell className="text-right">{formatNombre(r.quantite, 3)} kg</TableCell>
-                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} ${symbole}` : "-"}</TableCell>
-                      <TableCell className="text-right font-bold">{r.prixTotal ? `${formatNombre(r.prixTotal, 2)} ${symbole}` : "-"}</TableCell>
+                      <TableCell className="text-right">{r.prixKg ? `${formatNombre(r.prixKg, 2)} ${symboleVente(r.devise)}` : "-"}</TableCell>
+                      <TableCell className="text-right font-bold">
+                        {r.prixTotal ? `${formatNombre(r.prixTotal, 2)} ${symboleVente(r.devise)}` : "-"}
+                        {(r.avoirsTTC ?? 0) > 0 && <p className="text-xs font-normal text-muted-foreground">Après {formatNombre(r.avoirsTTC!, 2)} {symboleVente(r.devise)} d’avoirs : {formatNombre((r.prixTotal ?? 0) - r.avoirsTTC!, 2)} {symboleVente(r.devise)}</p>}
+                      </TableCell>
                       <TableCell>{r.clientNom || "-"}</TableCell>
                       <TableCell>{r.dateVente ? jourAffiche(r.dateVente) : "-"}</TableCell>
                       <TableCell>
                         {r.factureId ? <><Link className="block text-sm text-primary underline" href={`/comptabilite/factures?id=${r.factureId}`}>Facture</Link><ReglementsDialog type="Facture" id={r.factureId} onChange={fetchData} /></> : r.ecriture ? <ReglementsDialog type="VenteManuelle" id={r.ecriture.id} onChange={fetchData} /> : "-"}
-                        {(!r.factureId || r.factureCouverte) && <Button variant="ghost" size="sm" className="text-red-700" disabled={!peutEcrire || sortieEnCours} onClick={() => handleAnnulerVente(r.id)}>Annuler la vente</Button>}
+                        {(!r.factureId || r.factureCouverte) && <Button variant="ghost" size="sm" className="text-red-700" disabled={!peutEcrire || sortieEnCours} onClick={() => handleAnnulerVente(r)}>Annuler la vente</Button>}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -1185,7 +1270,7 @@ function RecoltesFruitsSubTab() {
                 <option value="" disabled>
                   {lots.length > 0 ? "Sélectionner un arbre ou un lot" : "Sélectionner un arbre"}
                 </option>
-                <OptionsCibles arbres={arbresFruitiers} lots={lots} valeur={newRecolte.cible} />
+                <OptionsCibles arbres={arbresFruitiers} lots={lots} valeur={newRecolte.cible} jour={newRecolte.date} />
                 {/* En modification, l'arbre d'origine reste affiché même s'il
                     n'est plus proposé (type changé) : un select natif sans
                     option correspondante paraîtrait vide. */}
@@ -1194,10 +1279,25 @@ function RecoltesFruitsSubTab() {
                 )}
               </SelectNatif>
               <ArbreChoisi arbres={arbresFruitiers} valeur={newRecolte.cible} />
+              {/* L'étiquette garde le fruit pesé ce jour-là. Si la fiche de l'arbre a
+                  changé depuis, la reprendre est un choix, jamais un effet de bord. */}
+              {ecartEtiquette && (
+                <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800" data-testid="ecart-etiquette">
+                  <p>
+                    Étiquette de ce lot : {[ecartEtiquette.etiquette.espece, ecartEtiquette.etiquette.variete].filter(Boolean).join(" ")}.
+                    {" "}La fiche dit aujourd’hui {[ecartEtiquette.arbre.espece, ecartEtiquette.arbre.variete].filter(Boolean).join(" ") || "ni espèce ni variété"}.
+                  </p>
+                  <label className="mt-1.5 flex min-h-11 items-center gap-2 text-sm">
+                    <input type="checkbox" className="h-4 w-4" checked={reprendreIdentite} onChange={(e) => setReprendreIdentite(e.target.checked)} />
+                    Reprendre la fiche sur l’étiquette de ce lot
+                  </label>
+                </div>
+              )}
             </div>
             {lotSelectionne && (
               <PrecisionLot
                 lot={lotSelectionne}
+                effectif={effectifLotAu(lotSelectionne, newRecolte.date)}
                 valeur={newRecolte.effectifConcerne}
                 dejaNote={editingRecolte && valeurRecolte(editingRecolte) === newRecolte.cible ? editingRecolte.effectifConcerne : null}
                 onChange={(effectifConcerne) => setNewRecolte((courant) => ({ ...courant, effectifConcerne }))}
@@ -1532,6 +1632,9 @@ const productionBoisVierge = () => ({
 function ProductionBoisSubTab() {
   const devise = useDevise()
   const symbole = devise === null ? "—" : symboleDevise(devise)
+  /** Symbole de la devise d'une vente : la sienne si elle est connue, sinon celle de la ferme. */
+  // `null` : devise de la vente illisible, jamais celle de la ferme. Absente : lot non vendu.
+  const symboleVente = (d?: string | null) => (d ? symboleDevise(d as Devise) : d === null ? "(devise à vérifier)" : symbole)
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const [productions, setProductions] = React.useState<ProductionBois[]>([])
@@ -1643,7 +1746,6 @@ function ProductionBoisSubTab() {
     return sum + (initial > 0 ? (lot.volumeM3 ?? 0) * vente.quantiteNette / initial : 0)
   }, 0)
   const venduPoids = venduProductions.reduce((sum, p) => sum + (quantiteBois(p).unite === 'kg' ? p.poidsKg ?? 0 : 0), 0) + livraisonsBois.filter(r => r.vente.unite === 'kg').reduce((sum, r) => sum + r.vente.quantiteNette, 0)
-  const totalVentes = venduProductions.reduce((sum, p) => sum + (p.prixVente || 0) - (p.avoirsTTC || 0), 0)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1688,7 +1790,10 @@ function ProductionBoisSubTab() {
       return
     }
 
-    const refusDate = newProduction.date > todayLocalISO() ? refusProductionBoisFuture(newProduction.date) ?? "Datez la production au plus tard aujourd’hui." : null
+    // Même contrôle qu'au serveur : ni dans le futur, ni avant la plantation connue.
+    const arbreCoupe = lotCoupe ? null : arbres.find((a) => a.id === lireValeurCible(newProduction.cible)?.arbreId)
+    const refusDate = (newProduction.date > todayLocalISO() ? refusProductionBoisFuture(newProduction.date) ?? "Datez la production au plus tard aujourd’hui." : null)
+      ?? (newProduction.date ? refusBoisAvantPlantation(newProduction.date, (lotCoupe ?? arbreCoupe)?.datePlantation, lotCoupe ? "lot" : "arbre") : null)
     if (refusDate) {
       toast({ title: "Date de production à corriger", description: refusDate, variant: "destructive" })
       return
@@ -1767,7 +1872,9 @@ function ProductionBoisSubTab() {
       } else {
         const data = await res.json().catch(() => ({}))
         const corrige = data.code === "LOT_CHANGE"
-        toast({ title: corrige ? "Quantité du lot modifiée" : "Échec de la vente", description: data.error || `Erreur ${res.status}`, variant: "destructive", ...(corrige ? { duration: 15_000 } : {}) })
+        const renomme = data.code === "CLIENT_CHANGE" && typeof data.clientNomActuel === "string"
+        if (renomme) setVenteData((v) => ({ ...v, clientNom: data.clientNomActuel }))
+        toast({ title: corrige ? "Quantité du lot modifiée" : renomme ? "Client renommé" : "Échec de la vente", description: data.error || `Erreur ${res.status}`, variant: "destructive", ...(corrige || renomme ? { duration: 15_000 } : {}) })
         if (corrige) {
           const lu = await fetch(`/api/arbres/bois/${selectedProduction.id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
           // Relecture ratée : on ne valide pas une quantité qu'on sait fausse.
@@ -1800,13 +1907,20 @@ function ProductionBoisSubTab() {
   // D414 — une vente de bois sans facture n'avait ni correction ni annulation
   // à l'écran, alors que Transactions y renvoie. L'annulation remet le lot en
   // stock et retire sa recette ; il se revend ensuite au bon prix.
-  const handleAnnulerVente = async (lotId: number) => {
+  const handleAnnulerVente = async (lot: ProductionBois) => {
     if (isSubmitting) return
     setIsSubmitting(true)
     try {
-      if (!(await confirmDialog("Annuler cette vente ? Le lot revient en stock et sa recette est retirée de la comptabilité.", { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
-      const res = await fetch(`/api/arbres/bois/${lotId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ statut: "en_stock" }) })
-      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
+      // La question peut rester ouverte : la réponse vaut pour la vente affichée ici.
+      const vu = vueVente({ statut: lot.statut, clientId: lot.clientId, clientNom: lot.clientNom, dateVente: lot.dateVente, montant: lot.prixVente, factureId: lot.factureId })
+      const quoi = `la vente de ce lot de bois${lot.clientNom ? ` à ${lot.clientNom}` : ""}${lot.prixVente ? `, ${formatNombre(lot.prixVente, 2)} ${symboleVente(lot.devise)}` : ""}${lot.dateVente ? `, du ${jourAffiche(lot.dateVente)}` : ""}`
+      if (!(await confirmDialog(`Annuler ${quoi} ? Le lot revient en stock et sa recette est retirée de la comptabilité.`, { confirmLabel: "Annuler la vente", cancelLabel: "Conserver la vente", variant: "warning" }))) return
+      const res = await fetch(`/api/arbres/bois/${lot.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ statut: "en_stock", vu }) })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        if (res.status === 409 || res.status === 404) void fetchData()
+        throw new Error(data.error || `Erreur ${res.status}`)
+      }
       toast({ title: "Vente annulée", description: "Le lot est revenu en stock." })
       fetchData()
     } catch (e) {
@@ -1918,7 +2032,7 @@ function ProductionBoisSubTab() {
               <Euro className="h-4 w-4 text-blue-600" />
               <p className="text-sm text-blue-700">CA Ventes</p>
             </div>
-            <RevenusProductions direct={totalVentes} commercial={livraisonsBois.map(r => r.vente)} className="break-words text-2xl font-bold text-blue-800" />
+            <RevenusProductions direct={venduProductions.map((p) => ({ montant: (p.prixVente || 0) - (p.avoirsTTC || 0), devise: p.devise }))} commercial={livraisonsBois.map(r => r.vente)} className="break-words text-2xl font-bold text-blue-800" />
           </CardContent>
         </Card>
       </div>
@@ -2041,7 +2155,7 @@ function ProductionBoisSubTab() {
                       <TableCell className="text-right">{formatNombre(quantiteBois(p).quantite, 4)} {quantiteBois(p).unite}</TableCell>
                       <TableCell>{p.clientNom || "-"}</TableCell>
                       <TableCell className="text-right font-medium text-green-600">
-                        {p.prixVente ? `${formatNombre(p.prixVente, 2)} ${symbole}` : "-"}
+                        {p.prixVente ? `${formatNombre(p.prixVente, 2)} ${symboleVente(p.devise)}` : "-"}
                       </TableCell>
                       <TableCell>
                         {p.factureId ? (
@@ -2054,7 +2168,7 @@ function ProductionBoisSubTab() {
                       </TableCell>
                       <TableCell>
                         {p.factureId ? <ReglementsDialog type="Facture" id={p.factureId} onChange={fetchData} /> : p.ecriture ? <ReglementsDialog type="VenteManuelle" id={p.ecriture.id} onChange={fetchData} /> : "-"}
-                        {(!p.factureId || p.factureCouverte) && <Button variant="ghost" size="sm" className="text-red-700" disabled={!peutEcrire || isSubmitting} onClick={() => handleAnnulerVente(p.id)}>Annuler la vente</Button>}
+                        {(!p.factureId || p.factureCouverte) && <Button variant="ghost" size="sm" className="text-red-700" disabled={!peutEcrire || isSubmitting} onClick={() => handleAnnulerVente(p)}>Annuler la vente</Button>}
                       </TableCell>
                     </TableRow>
                   ))}

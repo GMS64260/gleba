@@ -35,6 +35,7 @@ import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { restituerAuLot } from '@/lib/stocks/milliemes-sql'
 import { retirerDuStock } from '@/lib/stocks/milliemes'
 import { jourSortie } from '@/lib/recolte/sortie-lot'
+import { sansTraceSortie } from '@/lib/recolte/sortie-sous-dar'
 import type { StatutSortieLot } from '@/lib/validations/recolte'
 import type { UniteQuantite } from '@/lib/recolte/projection'
 
@@ -209,10 +210,20 @@ export async function sortirParLots(
  * un lot distinct (comme après une vente partielle annulée).
  */
 export async function rendreLotsConsommation(tx: Tx, userId: string, consommationId: number): Promise<number> {
+  // La confirmation d'un don ou d'une consommation sous délai ne décrit plus un lot rendu au stock :
+  // restée dans ses notes, elle le suivait jusqu'au registre de culture (contre-relecture du 2026-12-31).
+  const tracees = await tx.recolte.findMany({
+    where: { userId, consommationId, statut: { in: ['consomme', 'don'] }, notes: { contains: 'pendant un délai avant récolte' } },
+    select: { id: true, notes: true },
+  })
   const { count } = await tx.recolte.updateMany({
     where: { userId, consommationId, statut: { in: ['perte', 'consomme', 'don'] } },
     data: { statut: 'en_stock', dateSortie: null, consommationId: null },
   })
+  for (const lot of tracees) {
+    const notes = sansTraceSortie(lot.notes)
+    if (notes !== lot.notes) await tx.recolte.update({ where: { id: lot.id }, data: { notes, ...INCREMENT_VERSION } })
+  }
   // Lots liés à un document : le mouvement est retiré, sa quantité revient au reste.
   const mouvements = await tx.mouvementStockCommercial.findMany({
     where: { userId, recolteId: { not: null }, cleIdempotence: { startsWith: `consommation:${consommationId}:lot:` } },

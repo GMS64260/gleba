@@ -104,6 +104,8 @@ export const creationDocumentSchema = z.object({ cle: z.string().uuid(), contenu
 export const actionDocumentSchema = z.object({
   action: z.enum(['emettre', 'accepter', 'refuser', 'livrer', 'annuler', 'retourner']),
   dateLivraison: dateCivileSchema.optional(),
+  /** Jour réel d'un retour en stock, s'il n'est pas d'aujourd'hui (action `retourner`). */
+  dateRetour: dateCivileSchema.optional(),
   confirmerLaitEcarte: z.literal(true).optional(),
   confirmerStockPromis: z.literal(true).optional(),
   confirmerMisDeCote: z.literal(true).optional(),

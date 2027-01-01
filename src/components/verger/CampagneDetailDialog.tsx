@@ -43,6 +43,7 @@ import { nomEssenceCampagne } from "@/lib/verger/essence-campagne"
 import { cibleDe, type ArbreCible, type LotCible } from "@/lib/verger/cible"
 import { libelleVolumeBois } from "@/lib/verger/production-bois"
 import { formatMontantDevise, formatNombre } from "@/lib/format-utils"
+import { envoyerAvecFichesLiees } from "@/lib/verger/demande-fiches-liees"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { jourLocalISO, jourAffiche, jourCivilStocke } from "@/lib/jour-civil"
 import { InventaireCampagne } from "@/components/verger/InventaireCampagne"
@@ -243,7 +244,21 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
   const toggleEtape = async (etape: Etape) => {
     const newFait = !etape.fait
     const corps = { fait: newFait, dateRealisation: newFait ? jourLocalISO(new Date()) : null }
-    if (await ecrire(`/etapes/${etape.id}`, enJson("PUT", corps), "Étape non modifiée")) toast({ title: newFait ? "Étape marquée comme faite" : "Étape rouverte" })
+    try {
+      // Plantation redatée alors que des fiches portent une autre date : la personne tranche d'abord.
+      const res = await envoyerAvecFichesLiees((fichesLiees) => fetch(`/api/arbres/campagnes/${campagneId}/etapes/${etape.id}`, enJson("PUT", { ...corps, fichesLiees })))
+      if (!res) return
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        toast({ title: "Étape non modifiée", description: data?.error, variant: "destructive" })
+        return
+      }
+      load()
+      onUpdate?.()
+      toast({ title: newFait ? "Étape marquée comme faite" : "Étape rouverte" })
+    } catch {
+      toast({ title: "Étape non modifiée", description: "Vérifiez votre connexion, puis réessayez.", variant: "destructive" })
+    }
   }
 
   const deleteEtape = async (etape: Etape) => {
@@ -277,11 +292,12 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
     try {
       const etape = etapesPlantation[0] ?? (await retablirPlantation())
       if (date) {
-        const res = await fetch(`/api/arbres/campagnes/${campagneId}/etapes/${etape.id}`, {
+        const res = await envoyerAvecFichesLiees((fichesLiees) => fetch(`/api/arbres/campagnes/${campagneId}/etapes/${etape.id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fait: true, dateRealisation: date }),
-        })
+          body: JSON.stringify({ fait: true, dateRealisation: date, fichesLiees }),
+        }))
+        if (!res) return
         if (!res.ok) {
           const data = await res.json().catch(() => null)
           throw new Error(data?.error || "La date de plantation n'a pas pu être enregistrée")
@@ -417,7 +433,7 @@ export function CampagneDetailDialog({ campagneId, open, onOpenChange, onUpdate 
                   <Info label="Protection" value={campagne.protectionType || "—"} />
                   <Info label="Objectifs" value={campagne.objectifs || "—"} />
                   <Info label="Budget prévu" value={campagne.budgetPrevu != null ? formatMontant(campagne.budgetPrevu) : "—"} />
-                  <Info label="Coût réel" value={campagne.coutReel != null ? formatMontant(campagne.coutReel) : "—"} />
+                  <CoutReel key={String(campagne.coutReel)} campagne={campagne} affiche={campagne.coutReel != null ? formatMontant(campagne.coutReel) : "—"} modifiable={peutEcrire} onFait={() => { void load(); onUpdate?.() }} />
                   <Info label="Aides perçues" value={campagne.montantAides != null ? formatMontant(campagne.montantAides) : "—"} />
                 </CardContent>
               </Card>
@@ -816,6 +832,53 @@ function NombrePlants({ campagne, modifiable, onFait }: { campagne: { id: number
         <ChampNombre id="campagne-nombre-plants" entier min={0} value={saisie} onChange={(e) => setSaisie(e.target.value)} className="h-9 w-24" />
         <Button type="submit" size="sm" disabled={envoi}>OK</Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => setOuvert(false)} aria-label="Garder le nombre actuel"><X className="h-3 w-3" /></Button>
+      </div>
+    </form>
+  )
+}
+
+/** Le coût réel se saisit ici : c'est lui qui crée la dépense de la campagne en comptabilité. */
+function CoutReel({ campagne, affiche, modifiable, onFait }: { campagne: { id: number; coutReel: number | null }; affiche: string; modifiable: boolean; onFait: () => void }) {
+  const { toast } = useToast()
+  const [ouvert, setOuvert] = React.useState(false)
+  const [saisie, setSaisie] = React.useState(campagne.coutReel === null ? "" : String(campagne.coutReel).replace(".", ","))
+  const [envoi, setEnvoi] = React.useState(false)
+  if (!ouvert) {
+    return (
+      <div className="flex items-end gap-1">
+        <Info label="Coût réel" value={affiche} />
+        {modifiable && <Button variant="ghost" size="sm" onClick={() => setOuvert(true)} aria-label="Corriger le coût réel"><Edit2 className="h-3 w-3" /></Button>}
+      </div>
+    )
+  }
+  const enregistrer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (envoi) return
+    setEnvoi(true)
+    try {
+      const res = await fetch(`/api/arbres/campagnes/${campagne.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ coutReel: saisie.trim() === "" ? null : saisie }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.error || "Le coût réel n’a pas pu être enregistré.")
+      toast({ title: "Coût réel enregistré", description: "La dépense de la campagne suit ce montant." })
+      setOuvert(false)
+      onFait()
+    } catch (e) {
+      toast({ title: "Enregistrement impossible", description: e instanceof TypeError || !(e instanceof Error) ? "Vérifiez votre connexion, puis réessayez." : e.message, variant: "destructive" })
+    } finally {
+      setEnvoi(false)
+    }
+  }
+  return (
+    <form onSubmit={enregistrer} className="space-y-1">
+      <Label htmlFor="campagne-cout-reel" className="text-xs text-muted-foreground">Coût réel</Label>
+      <div className="flex items-center gap-1">
+        <ChampNombre id="campagne-cout-reel" min={0} step="0.01" value={saisie} onChange={(e) => setSaisie(e.target.value)} className="h-9 w-28" />
+        <Button type="submit" size="sm" disabled={envoi}>OK</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setOuvert(false)} aria-label="Garder le coût actuel"><X className="h-3 w-3" /></Button>
       </div>
     </form>
   )

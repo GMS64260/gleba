@@ -39,6 +39,8 @@ function base(recoltes: Ligne[], boutique: { produits?: unknown[]; reservees?: A
     venteProduit: { findMany: async () => [] },
     collecteLait: { findMany: async () => [] },
     blocageLot: { findMany: async () => [] },
+    // Territoire de la ferme : il donne le taux proposé pour les fruits du verger.
+    exploitation: { findUnique: async () => null },
   } as unknown as DbStockCommercial
 }
 

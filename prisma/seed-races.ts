@@ -47,8 +47,11 @@ function categorieDe(esp: {
 }
 
 async function main() {
+  // Profils officiels seulement (`userId` nul) : ce semis tourne à chaque
+  // démarrage et donnait aussi aux profils créés par un éleveur des races sans
+  // propriétaire, donc officielles pour tout le monde (fiche du 2026-12-31).
   const especes = await prisma.especeAnimale.findMany({
-    where: { filiere: 'rente' },
+    where: { filiere: 'rente', userId: null },
     select: { id: true, nom: true, type: true, production: true, categorieReglementaire: true },
   })
 

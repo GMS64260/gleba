@@ -11,8 +11,11 @@ import { CHAMPS_HORS_FICHE, INCREMENT_VERSION, avecVersionSiFiche, lireVersionLu
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import prisma from '@/lib/prisma'
-import { updateCultureSchema, normalizeCultureDateFields, retenirDatesCulture } from '@/lib/validations'
-import { jourCivilStocke } from '@/lib/jour-civil'
+import {
+  MESSAGE_CLOTURE_AVANT_DEBUT, MESSAGE_CLOTURE_FUTURE, MESSAGE_CLOTURE_ILLISIBLE,
+  updateCultureSchema, normalizeCultureDateFields, retenirDatesCulture,
+} from '@/lib/validations'
+import { jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
 import { controlerOccupationModification, verrouillerOccupationExploitation } from '@/lib/cultures/occupation-modification'
 import type { Prisma, Culture } from '@prisma/client'
 import { erreurChronologieCycle, erreurFinRecolte, fenetreRecolteIncoherente, finRecolteApresModification } from '@/lib/cultures/fenetre-recolte'
@@ -47,6 +50,7 @@ import { zoneEffectiveUser } from '@/lib/terroir'
 import { supprimerCulture } from '@/lib/cultures/suppression'
 import { quantiteCultureApresModification } from '@/lib/cultures/quantite-plants'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { MESSAGE_JOUR_INEXISTANT, jourCivilInexistant } from '@/lib/validations/jour-reel'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -265,6 +269,34 @@ export async function PUT(
       // jour civil que la date stockée → instant stocké gardé ; autre jour →
       // minuit UTC de ce jour (règle `dateSoinRetenue` de l'élevage).
       retenirDatesCulture(data, existing)
+
+      // Jour de clôture : la base le pose seule. On ne l'écrit que donné à la main : un autre jour que celui en
+      // base, ou un jour donné avec une nouvelle marque (le formulaire vide le champ quand la marque change).
+      // Vidé, il garde sa valeur.
+      if ('termineeLe' in data) {
+        const saisie = data.termineeLe instanceof Date ? data.termineeLe : null
+        const cloture = saisie ? jourCivilStocke(saisie) : null
+        const marque = data.terminee !== undefined ? data.terminee : existing.terminee
+        const inchange = marque === existing.terminee && cloture === jourCivilStocke(existing.termineeLe)
+        // Inchangé (même une vieille date fausse déjà en base ne doit pas empêcher de corriger une note), vidé,
+        // ou fiche qui reste ouverte : rien à écrire.
+        if (!saisie || !marque || inchange) delete data.termineeLe
+        else {
+          const refus = (error: string) => NextResponse.json({ error, champ: 'termineeLe' }, { status: 400 })
+          const annee = saisie.getUTCFullYear()
+          if (!cloture || annee < 2000 || annee > 2100) return refus(MESSAGE_CLOTURE_ILLISIBLE)
+          // Des jours, pas des instants : un jour saisi est à minuit UTC, donc « futur » jusqu'à 1 h ou 2 h à Paris.
+          if (cloture > jourLocalISO(new Date())) return refus(MESSAGE_CLOTURE_FUTURE)
+          // Une année mal tapée daterait la clôture d'avant la mise en place : la culture sortirait des bilans.
+          const finale = (champ: 'dateSemis' | 'datePlantation') => (data[champ] !== undefined ? data[champ] : existing[champ]) as Date | null
+          // La première des deux : un plant abandonné en pépinière se clôt avant la plantation prévue.
+          const debut = [finale('dateSemis'), finale('datePlantation')].flatMap((d) => jourCivilStocke(d) ?? []).sort()[0]
+          if (debut && cloture < debut) return refus(MESSAGE_CLOTURE_AVANT_DEBUT)
+          // Nouvelle marque, même instant qu'en base : le déclencheur croirait la date oubliée et mettrait
+          // aujourd'hui. Midi plutôt que minuit dit que ce jour a été choisi.
+          if (saisie.getTime() === existing.termineeLe?.getTime()) data.termineeLe = new Date(saisie.getTime() + 12 * 3_600_000)
+        }
+      }
 
       if (data.plancheId) {
         const planche = await tx.planche.findFirst({
@@ -661,6 +693,10 @@ export async function PATCH(
                   { error: `Date invalide pour ${field}` },
                   { status: 400 }
                 )
+              }
+              // « 2026-02-29 » se lit comme le 1er mars : refusé, comme dans les autres saisies datées.
+              if (jourCivilInexistant(body[field])) {
+                return NextResponse.json({ error: MESSAGE_JOUR_INEXISTANT, champ: field }, { status: 400 })
               }
               updateData[field] = parsed
             } else {

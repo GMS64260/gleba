@@ -10,6 +10,7 @@ build
 dist
 
 # Testing
+tests/parcours
 coverage
 
 # Environment

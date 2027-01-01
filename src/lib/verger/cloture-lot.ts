@@ -17,19 +17,22 @@ export function lireClotureLot(valeur: unknown): Date | null | undefined {
  * Un lot ne se clôt ni dans l'avenir, ni avant sa plantation, ni avant ce qui y
  * a déjà été fait. À appeler sous le verrou que prennent aussi ces saisies.
  */
-export async function exigerClotureCoherente(tx: Prisma.TransactionClient, userId: string, lot: { id: number; datePlantation: Date | null }, closLe: Date) {
+export async function exigerClotureCoherente(tx: Prisma.TransactionClient, userId: string, lot: { id: number; datePlantation: Date | null }, closLe: Date, { mouvements = false }: { mouvements?: boolean } = {}) {
   if (apresDemain(closLe)) throw new ErreurVerger('Un lot se clôt au plus tard aujourd’hui : datez la clôture du jour où il a été arraché.', 400, 'closLe')
   const jour = jourCivilStocke(closLe)!
   if (lot.datePlantation && jourCivilStocke(lot.datePlantation)! > jour) {
     throw new ErreurVerger(`Ce lot a été planté le ${formatJourPiece(lot.datePlantation)} : il ne peut pas être clos avant.`, 400, 'closLe')
   }
   const derniere = { where: { userId, lotArbresId: lot.id }, orderBy: { date: 'desc' }, select: { date: true } } as const
-  const [recolte, operation, observation] = await Promise.all([
+  const [recolte, operation, observation, mouvement] = await Promise.all([
     tx.recolteArbre.findFirst(derniere),
     tx.operationArbre.findFirst({ ...derniere, where: { ...derniere.where, fait: true } }),
     tx.observationSante.findFirst(derniere),
+    // Pertes, ajouts et passages en fiches : demandés quand la clôture ou la
+    // plantation change. Une correction porte le jour de sa saisie : elle ne compte pas.
+    mouvements ? tx.mouvementLotArbres.findFirst({ ...derniere, where: { ...derniere.where, type: { not: 'correction' } } }) : null,
   ])
-  const portees = ([['une récolte', recolte], ['un travail', operation], ['une observation', observation]] as const)
+  const portees = ([['une récolte', recolte], ['un travail', operation], ['une observation', observation], ['un mouvement d’effectif', mouvement]] as const)
     .flatMap(([nom, ligne]) => (ligne && jourCivilStocke(ligne.date)! > jour ? [{ nom, date: ligne.date }] : []))
     .sort((a, b) => b.date.getTime() - a.date.getTime())
   if (portees.length) {

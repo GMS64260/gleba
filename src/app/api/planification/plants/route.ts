@@ -45,7 +45,12 @@ export async function GET(request: NextRequest) {
     const totalPlants = besoins.reduce((sum, b) => sum + b.nbPlants, 0)
     const totalCultures = besoins.reduce((sum, b) => sum + b.cultures.length, 0)
     const totalACommander = besoins.reduce((sum, b) => sum + b.aCommander, 0)
-    const besoinsSansStock = besoins.filter(b => b.aCommander > 0)
+    // Une espèce à commander n'est « sans stock » que si aucune de ses lignes n'a reçu de plants :
+    // le stock se répartit dans l'ordre des semaines, la première peut tout prendre. Avec 90 plants
+    // pour 145 à produire, le récapitulatif annonçait « sans stock » (fiche du 2026-12-31).
+    const especesACommander = new Set(besoins.filter(b => b.aCommander > 0).map(b => b.especeId))
+    const especesEnStock = new Set(besoins.filter(b => b.stockActuel > 0).map(b => b.especeId))
+    const especesACompleter = [...especesACommander].filter(id => especesEnStock.has(id)).length
 
     // Grouper par semaine de plantation
     const parSemaine: Record<number, number> = {}
@@ -62,7 +67,8 @@ export async function GET(request: NextRequest) {
         totalPlants,
         totalCultures,
         totalACommander,
-        especesSansStock: new Set(besoinsSansStock.map(b => b.especeId)).size,
+        especesSansStock: especesACommander.size - especesACompleter,
+        especesACompleter,
         parSemaine,
       },
       annee,

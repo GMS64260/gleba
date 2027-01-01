@@ -6,9 +6,8 @@ on:
   pull_request:
     branches: [main]
 
-# Quatre jobs indépendants, chacun requis sur `main` : un lint en échec ne
-# doit plus empêcher les tests et le typage de tourner (rouge du 2026-08-27
-# au 2026-10-31 sans qu'aucun test ne s'exécute sur GitHub).
+# Chaque job tourne indépendamment. Un échec du lint ne doit pas masquer
+# les résultats des tests ou du typage.
 jobs:
   lint:
     name: lint
@@ -50,6 +49,9 @@ jobs:
         env:
           TZ: Europe/Paris
 
+      - name: Vérifier aussi les changements de jour et d’exercice en UTC
+        run: node scripts/test-tz.mjs UTC
+
   typage:
     name: typage
     runs-on: ubuntu-latest
@@ -62,6 +64,30 @@ jobs:
 
       - name: Type check
         run: npx tsc --noEmit
+
+  parcours:
+    name: parcours
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/preparer
+
+      - name: Préparer le navigateur de test et vérifier le banc
+        run: |
+          npm ci --prefix tests/parcours --ignore-scripts
+          node --test tests/parcours/*.test.mjs
+          node node_modules/eslint/bin/eslint.js tests/parcours/*.ts
+          node node_modules/typescript/bin/tsc --noEmit -p tests/parcours/tsconfig.json
+          node tests/parcours/node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
+
+      - name: Récolte sur téléphone simulé, reprise après coupure et FEC sur ordinateur
+        run: node tests/parcours/lancer.mjs rapide
 
   base-neuve:
     name: base-neuve
@@ -124,7 +150,11 @@ jobs:
         run: |
           PGPASSWORD=gleba_test psql -h localhost -U postgres -d gleba_test -c 'CREATE DATABASE gleba_tests'
           DATABASE_URL="$TEST_DATABASE_URL" npx prisma migrate deploy
-          node scripts/tests-integration.mjs
+          node --test scripts/bilan-tests-postgres.test.mjs
+          # Chaque passage part sans résultat antérieur. Ces rapports restent sur le runner.
+          rapports="$(mktemp -d)"
+          echo "GLEBA_RAPPORTS_PG=$rapports" >> "$GITHUB_ENV"
+          node scripts/tests-integration.mjs --reporter=default --reporter=json --outputFile.json="$rapports/commune.json"
         env:
           TEST_DATABASE_URL: "postgresql://postgres:gleba_test@localhost:5432/gleba_tests"
 
@@ -135,7 +165,9 @@ jobs:
         run: |
           PGPASSWORD=gleba_test psql -h localhost -U postgres -d gleba_test -c 'CREATE DATABASE gleba_attente_lait_qa_c1c1c1'
           DATABASE_URL="$GLEBA_ATTENTE_LAIT_QA_DATABASE_URL" npx prisma migrate deploy
-          npx vitest run src/lib/elevage/__tests__/attente-lait.integration.test.ts
+          npx vitest run src/lib/elevage/__tests__/attente-lait.integration.test.ts \
+            --reporter=default --reporter=./scripts/qa/exiger-tests-executes.mjs \
+            --reporter=json --outputFile.json="$GLEBA_RAPPORTS_PG/lait.json"
         env:
           TZ: Europe/Paris
           GLEBA_ATTENTE_LAIT_QA_DATABASE_URL: "postgresql://postgres:gleba_test@localhost:5432/gleba_attente_lait_qa_c1c1c1"

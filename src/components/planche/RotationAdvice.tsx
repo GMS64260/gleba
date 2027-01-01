@@ -6,12 +6,29 @@
 
 import { useState, useEffect } from 'react'
 import { RotationAdvice as RotationAdviceType } from '@/lib/rotation'
-import type { EspeceAdvice } from '@/lib/rotation/types'
+import type { EspeceAdvice, SoilAnalysis } from '@/lib/rotation/types'
 import { RotationBadge, FamilyBadge } from './RotationBadge'
 
 interface RotationAdviceProps {
   plancheId: string
   year?: number
+}
+
+const ELEMENTS_DU_BILAN = [['p', 'le phosphore'], ['k', 'la potasse']] as const
+const ESTIMATION = 'Estimation tirée des cultures des trois dernières années, sans les apports de fertilisants : ils se lisent dans l’onglet Historique.'
+
+/**
+ * D'où vient l'état affiché. Le phosphore et la potasse se lisent sur le bilan
+ * de fumure quand des apports sont notés et que tout est compté ; l'azote reste
+ * une estimation par les cultures, parce qu'il ne s'accumule pas dans le sol.
+ */
+export function origineEtatDuSol(sources: SoilAnalysis['sources']): string {
+  const duBilan = ELEMENTS_DU_BILAN.filter(([cle]) => sources?.[cle] === 'bilan').map(([, nom]) => nom)
+  if (duBilan.length === 0) return ESTIMATION
+  const estimes = ['l’azote', ...ELEMENTS_DU_BILAN.filter(([cle]) => sources?.[cle] !== 'bilan').map(([, nom]) => nom)]
+  const liste = (noms: readonly string[]) => (noms.length > 1 ? `${noms.slice(0, -1).join(', ')} et ${noms[noms.length - 1]}` : noms[0])
+  return `Pour ${liste(duBilan)} : bilan de fumure des trois dernières campagnes (besoins des cultures et apports notés, détail dans l’onglet Historique). `
+    + `Pour ${liste(estimes)} : estimation tirée des cultures. L’azote se raisonne culture par culture, il ne s’accumule pas d’une année à l’autre.`
 }
 
 export function RotationAdvice({ plancheId, year }: RotationAdviceProps) {
@@ -68,6 +85,7 @@ export function RotationAdvice({ plancheId, year }: RotationAdviceProps) {
         {advice.soilStatus.suggestion && (
           <p className="mt-3 text-sm text-slate-600">{advice.soilStatus.suggestion}</p>
         )}
+        <p className="mt-3 text-xs text-slate-600">{origineEtatDuSol(advice.soilStatus.sources)}</p>
         {advice.soilStatus.lastHeavyFeeder && (
           <p className="mt-2 text-sm text-slate-500">
             Dernière culture gourmande : {advice.soilStatus.lastHeavyFeeder.especeNom} en{' '}

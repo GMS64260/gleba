@@ -30,6 +30,8 @@ vi.mock('@/lib/auth-utils', () => ({
 }))
 vi.mock('@/lib/irrigation-cache', () => ({ irrigationCache: { invalidateUser: vi.fn() } }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: etat.invalidateKpi }))
+// Aucune commande n'attend ces lots : le contrôle des pesées mises de côté a ses propres tests.
+vi.mock('@/lib/commandes/lot-reserve', async (original) => ({ ...(await original<typeof import('@/lib/commandes/lot-reserve')>()), commandeQuiAttend: vi.fn(async () => null) }))
 vi.mock('@/lib/prisma', () => {
   const db = {
     $executeRaw: async (morceaux: TemplateStringsArray, ...valeurs: unknown[]) => { etat.verrous.push(String(valeurs[0])); return 0 },

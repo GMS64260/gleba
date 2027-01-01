@@ -93,12 +93,121 @@ describe("Tâches : récolte notée", () => {
     expect(recoltesCreees).toBe(1)
   })
 
+  // Fiche du 2026-12-31 : Entrée ne passe pas par le bouton grisé. Pressée deux fois avant la
+  // première réponse, elle enregistrait deux lots de 2,5 kg.
+  it("deux pressions sur Entrée pendant l'envoi n'enregistrent qu'une récolte", async () => {
+    let terminer!: (reponse: Response) => void
+    const lente = new Promise<Response>((resolve) => { terminer = resolve })
+    lecture = () => Response.json(taches({ recoltes: [tache(9, "recolte", "Tomate")] }))
+    vi.mocked(fetch).mockImplementation((async (url: string) => {
+      if (url.startsWith("/api/taches?")) return lecture()
+      if (url === "/api/recoltes") { recoltesCreees += 1; return lente }
+      if (url.startsWith("/api/cultures/")) return marquer()
+      throw new Error(`Requête inattendue : ${url}`)
+    }) as typeof fetch)
+    render(React.createElement(TachesPage))
+    await screen.findByText("Tomate")
+    await cliquer(/Noter/)
+    const champ = await screen.findByLabelText("Quantité récoltée")
+    fireEvent.change(champ, { target: { value: "2,5" } })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await waitFor(() => expect(recoltesCreees).toBe(1))
+    terminer(Response.json({ id: 1 }, { status: 201 }))
+    await dernierMessage("Récolte enregistrée")
+    expect(recoltesCreees).toBe(1)
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/cultures/"))).toHaveLength(1)
+    // Une autre cagette reste possible par une nouvelle saisie.
+    await cliquer(/Noter/)
+    const suivante = await screen.findByLabelText("Quantité récoltée")
+    fireEvent.change(suivante, { target: { value: "1" } })
+    fireEvent.keyDown(suivante, { key: "Enter" })
+    await waitFor(() => expect(recoltesCreees).toBe(2))
+  })
+
+  it("une touche Entrée maintenue ne valide pas une seconde fois", async () => {
+    lecture = () => Response.json(taches({ recoltes: [tache(9, "recolte", "Tomate")] }))
+    render(React.createElement(TachesPage))
+    await screen.findByText("Tomate")
+    await cliquer(/Noter/)
+    const champ = await screen.findByLabelText("Quantité récoltée")
+    fireEvent.change(champ, { target: { value: "2,5" } })
+    // Le navigateur répète l'événement tant que la touche reste enfoncée.
+    fireEvent.keyDown(champ, { key: "Enter", repeat: true })
+    expect(recoltesCreees).toBe(0)
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await dernierMessage("Récolte enregistrée")
+    expect(recoltesCreees).toBe(1)
+  })
+
+  it("après un refus, la même saisie se renvoie : le verrou est rendu", async () => {
+    creer = panne
+    lecture = () => Response.json(taches({ recoltes: [tache(9, "recolte", "Tomate")] }))
+    render(React.createElement(TachesPage))
+    await screen.findByText("Tomate")
+    await cliquer(/Noter/)
+    const champ = await screen.findByLabelText("Quantité récoltée")
+    fireEvent.change(champ, { target: { value: "2,5" } })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await dernierMessage("Erreur")
+    creer = () => Response.json({ id: 1 }, { status: 201 })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await dernierMessage("Récolte enregistrée")
+    expect(recoltesCreees).toBe(2)
+  })
+
   it("le délai avant récolte reste à l'écran après la confirmation", async () => {
     creer = () => Response.json({ id: 1, warnings: ["Récolte avant la fin du délai."] }, { status: 201 })
     await noterTomate()
 
     await dernierMessage("Délai avant récolte")
     expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Récolte enregistrée" }))
+  })
+})
+
+describe("Tâches : report d'une échéance", () => {
+  const semis = { ...tache(12, "semis", "Radis"), date: "2026-12-31T11:00:00.000Z" }
+  const reports: Array<Record<string, unknown>> = []
+  let repondre: () => Response | Promise<Response>
+  const ouvrir = async () => {
+    reports.length = 0
+    lecture = () => Response.json(taches({ semis: [semis] }))
+    vi.mocked(fetch).mockImplementation((async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/taches?")) return lecture()
+      if (url === "/api/cultures/12/reporter") { reports.push(JSON.parse(String(init?.body))); return repondre() }
+      throw new Error(`Requête inattendue : ${url}`)
+    }) as typeof fetch)
+    render(React.createElement(TachesPage))
+    await screen.findByText("Radis")
+    await cliquer(/Reporter/)
+    const champ = await screen.findByLabelText("Nouvelle date")
+    fireEvent.change(champ, { target: { value: "2027-01-02" } })
+    return champ
+  }
+
+  // Fiche du 2026-12-31 : le report du téléphone, parti de l'échéance du 31, écrasait celui que le bureau venait de valider.
+  it("envoie l'échéance affichée ; déplacée depuis, la fenêtre se ferme et la liste se relit", async () => {
+    repondre = () => Response.json({ error: "Le semis a été déplacé depuis l’ouverture du report : il est maintenant au 09/01/2027. Rien n’est reporté.", code: "FICHE_CHANGEE" }, { status: 409 })
+    const champ = await ouvrir()
+    const lectures = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/taches?")).length
+    const avant = lectures()
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await waitFor(() => expect(m.toast).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Report refusé", description: expect.stringContaining("maintenant au 09/01/2027") })))
+    expect(reports).toEqual([{ etape: "semis", date: "2027-01-02", dateVue: "2026-12-31T11:00:00.000Z" }])
+    await waitFor(() => expect(lectures()).toBeGreaterThan(avant))
+    await waitFor(() => expect(screen.queryByText("Reporter cette échéance")).toBeNull())
+  })
+
+  it("deux pressions sur Entrée pendant l'envoi ne reportent qu'une fois", async () => {
+    let terminer!: (reponse: Response) => void
+    repondre = () => new Promise<Response>((resolve) => { terminer = resolve })
+    const champ = await ouvrir()
+    fireEvent.keyDown(champ, { key: "Enter" })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await waitFor(() => expect(reports).toHaveLength(1))
+    terminer(Response.json({ culture: { id: 12 }, decalages: [{ etape: "Semis", a: "2027-01-02T11:00:00.000Z" }] }))
+    await waitFor(() => expect(m.toast).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Échéance reportée" })))
+    expect(reports).toHaveLength(1)
   })
 })
 

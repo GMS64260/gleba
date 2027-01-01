@@ -1,4 +1,4 @@
-import { messageFicheChangee, vueRecolte } from "@/lib/api/etat-vu"
+import { messageFicheChangee, vueRecolte, vueVente } from "@/lib/api/etat-vu"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 /**
@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   recolteFindMany: vi.fn<(requete: unknown) => Promise<Array<{ id: number }>>>(async () => []),
   recolteUpdateMany: vi.fn<(requete: unknown) => Promise<{ count: number }>>(async () => ({ count: 0 })),
   recolteDelete: vi.fn<(requete: unknown) => Promise<object>>(async () => ({})),
+  clientFindFirst: vi.fn<(requete: unknown) => Promise<{ id: number; nom: string } | null>>(async () => null),
+  traceDeleteMany: vi.fn<(requete: unknown) => Promise<{ count: number }>>(async () => ({ count: 0 })),
   creerFacture: vi.fn(),
 }))
 
@@ -29,6 +31,8 @@ vi.mock("@/lib/prisma", () => {
     // Aucune commande de client n'attend ces lots.
     affectationCommande: { updateMany: vi.fn() },
     commandeClient: { findFirst: vi.fn() },
+    // Fiche du client choisi pour une vente (fiche du 2026-12-31).
+    client: { findFirst: mocks.clientFindFirst },
     caisseLot: { findMany: async () => [] },
     caisseAffectation: { findMany: vi.fn().mockResolvedValue([]) },
     // Recalage de la récolte faite après redatation (contre-revue adverse 2) :
@@ -44,6 +48,8 @@ vi.mock("@/lib/prisma", () => {
     // Verdict DAR de la mise en vente : aucun traitement sur ce lot.
     intervention: { findMany: vi.fn().mockResolvedValue([]) },
     planche: { findFirst: vi.fn().mockResolvedValue(null) },
+    // Trace de création de la pesée (`creation-rejouable.ts`), oubliée avec elle.
+    genericCache: { deleteMany: mocks.traceDeleteMany },
     $queryRaw: vi.fn().mockResolvedValue([]),
     $executeRaw: vi.fn().mockResolvedValue(1),
   }
@@ -666,6 +672,10 @@ describe("lignée d'une récolte scindée", () => {
       { where: { userId: "u1", id: 1151 }, data: { recolteOrigineId: null } },
     ])
     expect(mocks.recolteUpdateMany.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.recolteDelete.mock.invocationCallOrder[0])
+    // Contre-revue du 2026-12-31 : la réponse gardée pour cette pesée ne doit plus être rejouée.
+    expect(mocks.traceDeleteMany).toHaveBeenCalledWith({
+      where: { key: { startsWith: "creation:u1:/api/recoltes:" }, data: { path: ["reponse", "corps", "id"], equals: 1150 } },
+    })
   })
 
   it("vendue depuis : supprimée par une application (prudent) ou par un écran qui ne l'a pas vue vendue, elle reste avec sa vente", async () => {
@@ -714,3 +724,122 @@ describe("lignée d'une récolte scindée", () => {
     expect(mocks.recolteFindMany).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * Fiches du 2026-12-31 (maraîchage) : les trois défauts de confirmation périmée
+ * corrigés au verger existaient aussi sur les récoltes de légumes.
+ */
+describe("récolte de légumes : confirmations périmées et client renommé", () => {
+  const params = { params: Promise.resolve({ id: "1150" }) }
+  const LOT = { ...RECOLTE, quantite: 2, unite: "kg", statut: "en_stock", version: 0, consommationId: null, factureId: null, recolteOrigineId: null,
+    clientId: null, clientNom: null, prixKg: null, prixTotal: null, dateVente: null, datePeremption: null, espece: { id: "Zinnia", nom: "Zinnia" }, culture: { variete: null } }
+  const VENDU_A = { ...LOT, statut: "vendu", clientId: null, clientNom: "A", prixKg: 2, prixTotal: 4, dateVente: new Date("2027-02-20T00:00:00.000Z") }
+  const patch = (body: Record<string, unknown>) => PATCH(new Request("http://localhost/api/recoltes/1150", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) as never, params)
+  const annuler = (vu?: string) => patch({ statut: "en_stock", prixKg: null, prixTotal: null, dateVente: null, clientId: null, clientNom: null, ...(vu === undefined ? {} : { vu }) })
+  const vue = (vente: typeof VENDU_A) => vueVente({ statut: vente.statut, version: vente.version, clientId: vente.clientId, clientNom: vente.clientNom, dateVente: vente.dateVente.toISOString(), montant: vente.prixTotal, factureId: vente.factureId })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "u1" } } })
+    mocks.recolteUpdate.mockImplementation(async ({ data }) => ({ ...LOT, ...data }))
+    mocks.clientFindFirst.mockResolvedValue(null)
+  })
+
+  it("QA-12 : l'annulation confirmée pour la vente à A ne retire pas la vente refaite pour B", async () => {
+    // Entre la question et la réponse : vente à A annulée, lot revendu à B, 3 €/kg.
+    mocks.recolteFindUnique.mockResolvedValue({ ...VENDU_A, clientNom: "B", prixKg: 3, prixTotal: 6 })
+    const res = await annuler(vue(VENDU_A))
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: "FICHE_CHANGEE", error: messageFicheChangee("Cette vente", "annulé") })
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("QA-12 : la vente affichée s'annule ; sans empreinte (application), rien ne change", async () => {
+    mocks.recolteFindUnique.mockResolvedValue(VENDU_A)
+    expect((await annuler(vue(VENDU_A))).status).toBe(200)
+    expect((await annuler()).status).toBe(200)
+    expect(mocks.recolteUpdate).toHaveBeenCalledTimes(2)
+  })
+
+  it("QA-12 : « Remettre en stock » confirmé sur un lot en perte ne retire pas la vente faite depuis", async () => {
+    const enPerte = { ...LOT, statut: "perte" }
+    const vu = vueVente({ statut: "perte", version: 0, clientId: null, clientNom: null, dateVente: null, montant: null, factureId: null })
+    // Ailleurs : lot remis en stock puis vendu à B.
+    mocks.recolteFindUnique.mockResolvedValue({ ...VENDU_A, clientNom: "B", prixKg: 3, prixTotal: 6 })
+    const perime = await patch({ statut: "en_stock", vu })
+    expect([perime.status, (await perime.json()).code]).toEqual([409, "FICHE_CHANGEE"])
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+    // Le lot est toujours celui de la question : il revient en stock.
+    mocks.recolteFindUnique.mockResolvedValue(enPerte)
+    expect((await patch({ statut: "en_stock", vu })).status).toBe(200)
+  })
+
+  it("QA-12 : l'annulation d'une vente à A ne défait pas la perte notée depuis sur ce lot", async () => {
+    // Ailleurs : vente annulée, puis lot noté en perte.
+    mocks.recolteFindUnique.mockResolvedValue({ ...LOT, statut: "perte" })
+    const res = await annuler(vue(VENDU_A))
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: "FICHE_CHANGEE", error: messageFicheChangee("Ce lot", "annulé") })
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+  })
+
+  it("QA-13 : supprimer « la récolte et sa vente à A » n'emporte pas la vente refaite pour B", async () => {
+    const vuA = encodeURIComponent(vueRecolte({ ...VENDU_A, stockDisponibleCommercial: null }))
+    // Ailleurs : vente à A annulée, lot entier revendu à B. Statut, poids et version n'ont pas bougé.
+    mocks.recolteFindUnique.mockResolvedValue({ ...VENDU_A, clientNom: "B", prixKg: 3, prixTotal: 6 })
+    const perimee = await DELETE(new Request(`http://localhost/api/recoltes/1150?vu=${vuA}`, { method: "DELETE" }) as never, params)
+    expect([perimee.status, (await perimee.json()).error]).toEqual([409, messageFicheChangee("Cette récolte")])
+    expect(mocks.recolteDelete).not.toHaveBeenCalled()
+    mocks.recolteFindUnique.mockResolvedValue(VENDU_A)
+    expect((await DELETE(new Request(`http://localhost/api/recoltes/1150?vu=${vuA}`, { method: "DELETE" }) as never, params)).status).toBe(200)
+  })
+
+  it("QA-13 : la suppression confirmée sur l'ancienne fiche n'emporte pas le lot corrigé à poids égal", async () => {
+    // Date et date limite corrigées ailleurs : même statut, même poids, la version a avancé.
+    mocks.recolteFindUnique.mockResolvedValue({ ...LOT, version: 1, datePeremption: new Date("2027-01-03T00:00:00.000Z") })
+    const supprimer = (version: number) => DELETE(new Request(`http://localhost/api/recoltes/1150?vu=${encodeURIComponent(vueRecolte({ ...LOT, stockDisponibleCommercial: null, version }))}`, { method: "DELETE" }) as never, params)
+    const perimee = await supprimer(0)
+    expect([perimee.status, (await perimee.json()).error]).toEqual([409, messageFicheChangee("Cette récolte")])
+    expect(mocks.recolteDelete).not.toHaveBeenCalled()
+    expect((await supprimer(1)).status).toBe(200)
+  })
+
+  it("QA-14 : fiche du client renommée pendant la saisie, rien n'est vendu et le nom du moment est rendu", async () => {
+    mocks.recolteFindUnique.mockResolvedValue(LOT)
+    mocks.clientFindFirst.mockResolvedValue({ id: 901, nom: "B" })
+    const res = await patch({ statut: "vendu", dateVente: "2027-02-20", prixKg: 2, quantiteVendue: 2, clientId: 901, clientNom: "A", creerFacture: true })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: "CLIENT_CHANGE", champ: "clientId", clientNomActuel: "B" })
+    expect(mocks.recolteUpdate).not.toHaveBeenCalled()
+    expect(mocks.creerFacture).not.toHaveBeenCalled()
+  })
+
+  it("QA-14 : le lot vendu et sa facture portent le nom de la fiche, à la casse près", async () => {
+    mocks.recolteFindUnique.mockResolvedValue(LOT)
+    mocks.clientFindFirst.mockResolvedValue({ id: 901, nom: "Camille Martin" })
+    mocks.creerFacture.mockResolvedValue({ id: 77 })
+    const res = await patch({ statut: "vendu", dateVente: "2027-02-20", prixKg: 2, quantiteVendue: 2, clientId: 901, clientNom: "camille martin", creerFacture: true })
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdate.mock.calls[0][0].data).toMatchObject({ clientId: 901, clientNom: "Camille Martin" })
+    expect(mocks.creerFacture.mock.calls[0][1]).toMatchObject({ clientId: 901, clientNom: "Camille Martin" })
+  })
+
+  it("QA-14 : facturée après coup, la vente prend le nom que porte sa facture", async () => {
+    // Vente déjà faite à la fiche 901, alors nommée « A » ; la fiche s'appelle « B » au moment de facturer.
+    mocks.recolteFindUnique.mockResolvedValue({ ...VENDU_A, clientId: 901 })
+    mocks.clientFindFirst.mockResolvedValue({ id: 901, nom: "B" })
+    mocks.creerFacture.mockResolvedValue({ id: 78, clientNom: "B" })
+    const res = await patch({ creerFacture: true })
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdate.mock.calls[0][0].data).toMatchObject({ factureId: 78, clientNom: "B" })
+  })
+
+  it("QA-14 : corriger une note sur une vente dont la fiche a été renommée depuis ne rejuge pas son nom", async () => {
+    mocks.recolteFindUnique.mockResolvedValue({ ...VENDU_A, clientId: 901 })
+    mocks.clientFindFirst.mockResolvedValue({ id: 901, nom: "B" })
+    const res = await patch({ notes: "Livré au marché", clientId: 901, clientNom: "A" })
+    expect(res.status).toBe(200)
+    expect(mocks.recolteUpdate.mock.calls[0][0].data.clientNom).toBe("A")
+  })
+})
+

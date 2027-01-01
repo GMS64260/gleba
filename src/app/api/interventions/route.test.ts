@@ -216,4 +216,19 @@ describe('PATCH : intervention modifiée ailleurs', () => {
     expect((await corriger()).status).toBe(200)
     expect((await corriger('trois')).status).toBe(400)
   })
+
+  // Fiche du 2026-12-31 : « Marquer fait » d'un ancien écran redatait à aujourd'hui un binage fait en mars, et sa dépense avec lui.
+  it('« Marquer fait » sans version ne redate pas une intervention déjà faite un autre jour', async () => {
+    const marquer = (corps: object) => PATCH(requete('PATCH', { id: 113, fait: true, ...corps }))
+    const refus = await marquer({ date: '2026-12-31' })
+    expect(refus.status).toBe(409)
+    expect(await refus.json()).toMatchObject({ code: 'MODIFIE_AILLEURS', versionActuelle: 3 })
+    expect(mocks.update).not.toHaveBeenCalled()
+    // Le même jour, ou avec la version de la ligne affichée, rien n'est refusé.
+    expect((await marquer({ date: '2026-10-05' })).status).toBe(200)
+    expect((await marquer({ date: '2026-12-31', versionLue: 3 })).status).toBe(200)
+    // Une intervention encore à faire se marque faite aujourd'hui, comme avant.
+    mocks.findFirst.mockResolvedValue({ ...stockee, fait: false })
+    expect((await marquer({ date: '2026-12-31' })).status).toBe(200)
+  })
 })

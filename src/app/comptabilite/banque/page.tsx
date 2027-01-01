@@ -123,7 +123,9 @@ export default function BanquePage() {
     [montant, setMontant] = React.useState(''),
     [mode, setMode] = React.useState(''),
     [remboursement, setRemboursement] = React.useState(false),
-    [cleRapprochement, setCleRapprochement] = React.useState('')
+    [cleRapprochement, setCleRapprochement] = React.useState(''),
+    // Ce que la relecture a changé au mouvement ouvert : dit dans le dialogue, à la place de l'erreur d'envoi.
+    [noteRapprochement, setNoteRapprochement] = React.useState<string | null>(null)
   const [virement, setVirement] = React.useState<Operation | null>(null),
     [contrepartie, setContrepartie] = React.useState('')
   const [rechercheVirement, setRechercheVirement] = React.useState('')
@@ -156,20 +158,35 @@ export default function BanquePage() {
     setOperation(null)
     setVirement(null)
   }
+  // Le mouvement du dialogue ouvert et le nombre de lignes affichées, pour la relecture qui suit un geste.
+  const ouvert = React.useRef<{ id: string | null; affichees: number }>({ id: null, affichees: 0 })
   const charger = React.useCallback(
     async (curseur?: string) => {
       setCharge(true)
       try {
-        const r = await fetch(
+        const lire = (depuis?: string) => fetch(
           '/api/comptabilite/banque?' +
             new URLSearchParams({
               ...(compteId ? { compteId } : {}),
-              ...(curseur ? { curseur } : {}),
+              ...(depuis ? { curseur: depuis } : {}),
             }),
         )
-        const d = await r.json()
+        const r = await lire(curseur)
+        let d = await r.json()
         if (compteId !== compteVoulu.current) return
         if (!r.ok) throw new Error(d.error || 'Chargement impossible.')
+        // Une relecture ne rend que la première page. Le mouvement du dialogue ouvert venait peut-être
+        // de « Afficher la suite » : les pages se relisent jusqu'à lui, sans dépasser ce qui était
+        // affiché. Sinon tout refus (montant trop élevé) fermait la fenêtre et perdait la saisie, même
+        // quand rien n'avait changé (contre-relecture du 2027-01-01).
+        const { id: voulu, affichees } = ouvert.current
+        while (!curseur && voulu && d.curseurSuivant && d.operations.length < affichees && !d.operations.some((o: Operation) => o.id === voulu)) {
+          const s = await lire(d.curseurSuivant)
+          const suite = await s.json()
+          if (compteId !== compteVoulu.current) return
+          if (!s.ok) break
+          d = { ...suite, operations: [...d.operations, ...suite.operations] }
+        }
         setDonnees((ancien) =>
           curseur && ancien
             ? { ...d, operations: [...ancien.operations, ...d.operations] }
@@ -187,6 +204,9 @@ export default function BanquePage() {
   React.useEffect(() => {
     void charger()
   }, [charger])
+  React.useEffect(() => {
+    ouvert.current = { id: operation?.id ?? null, affichees: donnees?.operations.length ?? 0 }
+  }, [operation, donnees])
   React.useEffect(() => {
     const url = new URL(window.location.href),
       resultat = url.searchParams.get('connexion')
@@ -278,8 +298,46 @@ export default function BanquePage() {
     setRemboursement(false)
     setRecherche('')
     setErreur(null)
+    setNoteRapprochement(null)
     setCleRapprochement(crypto.randomUUID())
   }
+  // Le dialogue ouvert suit la relecture. La réponse d'un rapprochement perdue, le mouvement relu
+  // était soldé mais le dialogue gardait « Solde disponible : 10,25 € », le même montant et le bouton
+  // actif sous « Pas de connexion au serveur » (fiche du 2026-12-31). Soldé, il se ferme en disant
+  // que le rapprochement est enregistré ; entamé, il montre ce qui reste, et une nouvelle part
+  // porte une nouvelle clé (la précédente a servi).
+  React.useEffect(() => {
+    if (!operation || !donnees) return
+    const relue = donnees.operations.find((o) => o.id === operation.id)
+    if (relue === operation) return
+    if (!relue) {
+      // La relecture ne rend que la première page : un mouvement ouvert depuis « Afficher la suite » n'y
+      // est plus. Le dialogue gardait alors son ancien solde et son bouton actif (contre-revue du 2026-12-31).
+      setOperation(null)
+      setAvertissement('La liste vient d’être relue et ce mouvement n’est plus dans les lignes affichées. Retrouvez-le avec « Afficher la suite » pour voir ce qu’il reste à rapprocher avant de recommencer.')
+      return
+    }
+    const reste = (o: Operation) => (partie === 'frais' ? o.resteFrais : o.restePrincipal)
+    const avant = reste(operation), apres = reste(relue)
+    if (apres === avant && relue.reglements.length === operation.reglements.length) return
+    setErreur(null)
+    if (apres <= 0) {
+      setOperation(null)
+      setMessage(partie === 'frais'
+        ? 'Rapprochement enregistré : les frais de ce mouvement sont soldés, il ne reste rien à rapprocher sur cette part.'
+        : 'Rapprochement enregistré : ce mouvement est soldé, il ne reste rien à rapprocher.')
+      return
+    }
+    setOperation(relue)
+    setCleRapprochement(crypto.randomUUID())
+    setChoix('')
+    setMontant(String(apres))
+    setActualisationCibles((n) => n + 1)
+    setNoteRapprochement(apres < avant
+      ? `Un rapprochement de ${argent(avant - apres, compte(relue.compteId)?.devise)} est déjà enregistré sur ce mouvement. Il reste ${argent(apres, compte(relue.compteId)?.devise)} à rapprocher.`
+      : 'Ce mouvement a changé depuis l’ouverture : le solde disponible vient d’être relu.')
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ne suit que la relecture, pas chaque frappe dans le dialogue
+  }, [donnees])
   const flux = operation ? (partie === 'frais' ? -operation.frais : operation.brut) : 0
   const selection = cibles.find((c) => choix === c.type + ':' + c.id)
   const candidats = cibles.filter(
@@ -967,6 +1025,11 @@ export default function BanquePage() {
           {erreur && (
             <p role="alert" className="text-sm text-red-700">
               {erreur}
+            </p>
+          )}
+          {noteRapprochement && (
+            <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              {noteRapprochement}
             </p>
           )}
           <p className="text-sm">

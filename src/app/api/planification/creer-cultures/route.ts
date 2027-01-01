@@ -23,6 +23,8 @@ const creerCulturesSchema = z.object({
     itpId: z.string().min(1).max(200),
     annee: z.number().int().min(2000).max(2100),
     varieteId: z.string().min(1).max(200).optional(),
+    // La proposition que l'écran montrait (`vueProposition`) ; absente d'un écran d'avant la mise à jour.
+    vue: z.string().max(400).optional(),
   })).max(LOT_MAX),
 })
 

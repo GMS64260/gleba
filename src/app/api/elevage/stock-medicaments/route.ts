@@ -5,13 +5,14 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { convertirQuantitePharmacie } from '@/lib/elevage/unite-pharmacie'
 import { formatNombre } from '@/lib/format-utils'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const schema = z.object({
   produitId: z.string().min(1),
   numeroLot: z.string().trim().min(1, 'Numéro de lot : champ obligatoire.').max(100),
   quantite: z.coerce.number().min(0),
   unite: z.string().trim().min(1, 'Unité : champ obligatoire.').max(30),
-  datePeremption: z.coerce.date().nullable().optional(),
+  datePeremption: dateReelle().nullable().optional(),
   ordonnanceUrl: z.string().url().nullable().optional().or(z.literal('')),
   fournisseur: z.string().max(200).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
@@ -105,7 +106,7 @@ const schemaModification = z.object({
   quantite: z.coerce.number().min(0).optional(),
   /** Quantité affichée à l'ouverture : un soin a pu prélever depuis. */
   quantiteLue: z.coerce.number().min(0).optional(),
-  datePeremption: z.coerce.date().nullable().optional(),
+  datePeremption: dateReelle().nullable().optional(),
   fournisseur: z.string().max(200).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
   /** Mise au rebut : quantité à zéro, note horodatée. Éteint l'alerte du calendrier. */

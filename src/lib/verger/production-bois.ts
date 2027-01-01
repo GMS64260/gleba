@@ -36,6 +36,42 @@ export function refusTypeProductionBois(type: unknown): string | null {
 }
 
 /**
+ * Un élagage ou un abattage se trace jusqu'à son arbre ou son lot d'arbres :
+ * même refus à la création et quand une correction change le type (422,
+ * `ARBRE_REQUIS`). Un branchage peut rester sans origine.
+ */
+export const CODE_ARBRE_REQUIS = "ARBRE_REQUIS"
+export function refusOrigineBois(type: unknown, aUneOrigine: boolean): string | null {
+  if (aUneOrigine || (type !== "elagage" && type !== "abattage")) return null
+  return "Sélectionnez l'arbre ou le lot d'arbres concerné : une production d'élagage ou d'abattage doit rester tracée jusqu'à lui."
+}
+
+/** Champs d'origine d'un lot de bois : fixés à la création, jamais corrigés ensuite. */
+export const CHAMPS_ORIGINE_BOIS = {
+  arbreId: "L’arbre d’origine",
+  lotArbresId: "Le lot d’arbres d’origine",
+  effectifConcerne: "Le nombre d’arbres concernés",
+  parcelleId: "La parcelle d’origine",
+  numLot: "Le numéro de lot",
+  qualiteBois: "La qualité du bois",
+} as const
+
+/**
+ * Une correction qui change un champ d'origine était acceptée (200) sans effet.
+ * Renvoyé tel quel, ou vide là où il est vide, le champ ne gêne pas.
+ */
+export function refusOrigineBoisCorrigee(corps: Record<string, unknown>, enPlace: Record<string, unknown>): { refus: string; champ: keyof typeof CHAMPS_ORIGINE_BOIS } | null {
+  const vide = (v: unknown) => v === null || v === undefined || v === ""
+  for (const champ of Object.keys(CHAMPS_ORIGINE_BOIS) as (keyof typeof CHAMPS_ORIGINE_BOIS)[]) {
+    const envoye = corps[champ]
+    if (envoye === undefined) continue
+    const identique = vide(envoye) || vide(enPlace[champ]) ? vide(envoye) && vide(enPlace[champ]) : String(envoye).trim() === String(enPlace[champ]).trim()
+    if (!identique) return { refus: `${CHAMPS_ORIGINE_BOIS[champ]} d’un lot de bois ne se corrige pas : supprimez ce lot, puis saisissez-le à nouveau.`, champ }
+  }
+  return null
+}
+
+/**
  * Libellé d'un type de production de bois (« elagage » → « Élagage »).
  * Une valeur hors liste (saisie ancienne) est rendue lisible telle quelle,
  * jamais en minuscules techniques ; sans type, « Bois ».

@@ -4,8 +4,9 @@
 
 import { z } from 'zod'
 import { etapeDejaRealisable } from '@/lib/cultures/deja-fait'
-import { dateJourSeul, jourCivilStocke } from '@/lib/jour-civil'
+import { dateJourSeul, jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
 import { normaliserDateApi } from './date-api'
+import { jourCivilInexistant } from './jour-reel'
 import { erreurFinRecolte } from '@/lib/cultures/fenetre-recolte'
 
 // QA cmsbtr0e4 — un Select piloté peut émettre '' pour une référence
@@ -50,7 +51,18 @@ export const cultureSchema = z.object({
 })
 
 export const createCultureSchema = cultureSchema
-export const updateCultureSchema = cultureSchema.partial()
+export const MESSAGE_CLOTURE_FUTURE = 'La date de clôture ne peut pas être dans le futur.'
+export const MESSAGE_CLOTURE_ILLISIBLE = 'Date de clôture illisible : choisissez un jour du calendrier.'
+export const MESSAGE_CLOTURE_AVANT_DEBUT = 'La date de clôture ne peut pas précéder le semis ou la plantation. Pour une culture jamais mise en place, choisissez « Non significative ».'
+/**
+ * Modification : s'y ajoute le jour de clôture (`Culture.termineeLe`). La base
+ * le pose seule à la clôture ; on ne l'envoie que pour le corriger (une fiche
+ * close bien après l'arrachage, ou rouverte puis refermée).
+ */
+const cultureModifiable = cultureSchema.partial().extend({
+  termineeLe: z.union([z.string(), z.date()]).nullable().optional(),
+})
+export const updateCultureSchema = cultureModifiable
 
 // QA cmsfxvbab — l'API refuse déjà récolte < semis (400 explicite), mais côté
 // formulaire ce refus n'apparaissait que dans un toast éphémère : l'utilisateur
@@ -130,7 +142,12 @@ function refineFenetre(data: Pick<CultureInput, 'dateRecolte' | 'finRecolte'>, c
 export function cultureUpdateFormSchemaPour(
   avant?: Pick<CultureInput, 'dateRecolte' | 'finRecolte'> | null,
 ) {
-  return cultureSchema.partial().superRefine(refineChronologie).superRefine((data, ctx) => {
+  return cultureModifiable.superRefine(refineChronologie).superRefine((data, ctx) => {
+    // Seulement pour une fiche terminée : le champ est masqué sinon, et son refus resterait invisible.
+    const cloture = data.terminee === 'x' ? jourCivilStocke(data.termineeLe) : null
+    if (cloture && cloture > jourLocalISO(new Date())) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['termineeLe'], message: MESSAGE_CLOTURE_FUTURE })
+    }
     const finale = {
       dateRecolte: data.dateRecolte !== undefined ? data.dateRecolte : avant?.dateRecolte,
       finRecolte: data.finRecolte !== undefined ? data.finRecolte : avant?.finRecolte,
@@ -158,16 +175,19 @@ export type UpdateCultureInput = z.infer<typeof updateCultureSchema>
  */
 export function normalizeCultureDateFields(
   data: Partial<
-    Record<'dateSemis' | 'datePlantation' | 'dateRecolte' | 'finRecolte', string | Date | null>
+    Record<'dateSemis' | 'datePlantation' | 'dateRecolte' | 'finRecolte' | 'termineeLe', string | Date | null>
   >,
 ): string | null {
-  for (const field of ['dateSemis', 'datePlantation', 'dateRecolte', 'finRecolte'] as const) {
+  for (const field of ['dateSemis', 'datePlantation', 'dateRecolte', 'finRecolte', 'termineeLe'] as const) {
     const value = data[field]
     if (typeof value !== 'string') continue
     if (value.trim() === '') {
       data[field] = null
       continue
     }
+    // Un jour qui n'existe pas (29 février 2026) n'est pas reporté au lendemain : le PUT de la fiche
+    // l'inscrivait au 1er mars (contre-relecture du 2026-12-31).
+    if (jourCivilInexistant(value)) return field
     const parsed = new Date(value)
     if (Number.isNaN(parsed.getTime())) return field
     data[field] = parsed

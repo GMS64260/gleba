@@ -4,7 +4,7 @@
 export const CONDUITES_ARBRE = ["Gobelet", "Axe central", "Palmette", "Espalier", "Libre"] as const
 
 export const AVERTISSEMENT_SUPPRESSION_ARBRE =
-  "Un arbre portant des récoltes, des opérations réalisées ou abandonnées, des écritures comptables ou un achat réglé par des versements doit être conservé : archivez-le. " +
+  "Un arbre portant des récoltes, des greffes, des opérations réalisées ou abandonnées, des écritures comptables ou un achat réglé par des versements doit être conservé : archivez-le. " +
   "Si la suppression est autorisée, sa dépense d’achat sans versement, les opérations encore planifiées sans coût et les observations sans traitement seront supprimées. " +
   "Les traitements phytosanitaires et les lots de bois sont conservés. L’archivage est accessible depuis la liste des arbres."
 

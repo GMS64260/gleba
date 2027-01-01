@@ -113,6 +113,8 @@ function identiteFiche(c: ClientFiche): string {
 }
 
 interface FactureEmise {
+  /** Jour de la livraison ou de la vente, quand il diffère de la date de la pièce. */
+  dateLivraison?: string | null
   id: number
   numero: string
   type: string
@@ -500,8 +502,9 @@ export default function FacturesPage() {
    * main dès l'ouverture du fichier. L'aperçu affiche le document dans la
    * fenêtre et garde le téléchargement à un clic.
    */
-  const apercuFacturePDF = (factureId: number, numero: string) => {
-    ouvrirApercu(`/api/comptabilite/factures/${factureId}/pdf`, `Facture ${numero}`)
+  const apercuFacturePDF = (factureId: number, numero: string, type?: string) => {
+    // Un avoir n'est pas une facture : la fenêtre le nomme comme son PDF (contre-revue du 2026-12-31).
+    ouvrirApercu(`/api/comptabilite/factures/${factureId}/pdf`, `${type === "avoir" ? "Avoir" : "Facture"} ${numero}`)
   }
 
   /** UBL 2.1 (XML) ou Factur-X (PDF/A-3 avec XML CII) : même contrôle de complétude côté serveur (422 détaillé). */
@@ -550,8 +553,9 @@ export default function FacturesPage() {
   }
 
   const annulerFacture = async (f: FactureEmise) => {
-    if (!(await confirmDialog(`Annuler définitivement la facture ${f.numero} ?`))) return
-    updateFactureStatut(f.id, "annulee", "Facture annulée")
+    const avoir = f.type === "avoir"
+    if (!(await confirmDialog(`Annuler définitivement ${avoir ? "l’avoir" : "la facture"} ${f.numero} ?`))) return
+    updateFactureStatut(f.id, "annulee", avoir ? "Avoir annulé" : "Facture annulée")
   }
 
   const ligneVide = (): LigneFacture => (
@@ -588,6 +592,10 @@ export default function FacturesPage() {
   }
 
   const [stocksFacture, setStocksFacture] = React.useState<ArticleStockCommercial[]>([])
+  // Retour en stock d'une facture : sa date se demande. Daté du jour de la saisie,
+  // le retour interdisait de refaire à sa vraie date une vente saisie par erreur.
+  // Dernier état de la page, exprès : un essai de la zone privée lit les états par leur rang.
+  const [retourFacture, setRetourFacture] = React.useState<{ id: number; date: string } | null>(null)
   const ajouterStockFacture = (a: ArticleStockCommercial) => {
     const prix = prixHTDuStock(a, fermeSansTaxe) ?? 0
     const ligne = recalcLigne({ id: crypto.randomUUID(), description: a.nom, quantite: 1, unite: a.unite,
@@ -790,7 +798,7 @@ export default function FacturesPage() {
       })
       void rafraichirFactures()
       // Ouvre le PDF généré côté serveur (mentions légales + snapshot émetteur).
-      ouvrirApercu(`/api/comptabilite/factures/${created.id}/pdf`, `Facture ${created.numero ?? ""}`.trim())
+      ouvrirApercu(`/api/comptabilite/factures/${created.id}/pdf`, `Avoir ${created.numero ?? ""}`.trim())
     } catch (err) {
       toast({
         variant: "destructive",
@@ -1096,13 +1104,24 @@ export default function FacturesPage() {
                             {f.type !== 'avoir' && f.montantRegle != null && <p className="mt-1 text-xs text-muted-foreground">Versements : {formatPiece(f.montantRegle, f.emetteurSnapshot, f.date)}</p>}
                           </TableCell>
                           <TableCell className="text-right">
-                            {peutEcrire && !!f.mouvementsStock?.length && (f.mouvementsStock.filter((m) => m.quantite < 0).length === f.mouvementsStock.filter((m) => m.quantite > 0).length ? <span className="block text-xs text-muted-foreground">Stock retourné</span> : <Button size="sm" variant="outline" onClick={async () => {
-                              if (!await confirmDialog('Toutes les quantités liées à cette facture seront remises en stock. Confirmez leur retour physique. La facture reste inchangée : émettez un avoir si un remboursement est dû.', { title: 'Retour en stock de la facture ?' })) return
-                              const r = await fetch(`/api/comptabilite/factures/${f.id}/stock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'retourner' }) })
-                              const j = await r.json()
-                              if (!r.ok) { toast({ variant: 'destructive', title: 'Retour impossible', description: j.error }); return }
-                              toast({ title: 'Quantités remises en stock' }); fetchFacturesEmises()
-                            }}>Retour en stock</Button>)}
+                            {peutEcrire && !!f.mouvementsStock?.length && (f.mouvementsStock.filter((m) => m.quantite < 0).length === f.mouvementsStock.filter((m) => m.quantite > 0).length ? <span className="block text-xs text-muted-foreground">Stock retourné</span> : retourFacture?.id === f.id ? (
+                              <form className="ml-auto flex max-w-xs flex-col items-end gap-1 text-right" onSubmit={async (e) => {
+                                e.preventDefault()
+                                const r = await fetch(`/api/comptabilite/factures/${f.id}/stock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'retourner', dateRetour: retourFacture.date }) })
+                                const j = await r.json().catch(() => null)
+                                if (!r.ok) { toast({ variant: 'destructive', title: 'Retour impossible', description: j?.error }); return }
+                                setRetourFacture(null)
+                                toast({ title: 'Quantités remises en stock' }); fetchFacturesEmises()
+                              }}>
+                                <Label htmlFor={`retour-facture-${f.id}`} className="text-xs">Revenu en stock le</Label>
+                                <Input id={`retour-facture-${f.id}`} type="date" required className="h-8 w-40" min={dateIsoFacture(f.dateLivraison ?? f.date)} max={dateIsoFacture(new Date())} value={retourFacture.date} onChange={(e) => setRetourFacture({ id: f.id, date: e.target.value })} />
+                                <p className="text-xs text-muted-foreground">Toutes les quantités liées à cette facture reviennent en stock à cette date. Pour une vente saisie par erreur, indiquez le jour de la vente. La facture reste inchangée : émettez un avoir si un remboursement est dû.</p>
+                                <div className="flex gap-1">
+                                  <Button size="sm" type="submit">Remettre en stock</Button>
+                                  <Button size="sm" type="button" variant="ghost" onClick={() => setRetourFacture(null)}>Annuler</Button>
+                                </div>
+                              </form>
+                            ) : <Button size="sm" variant="outline" onClick={() => setRetourFacture({ id: f.id, date: dateIsoFacture(new Date()) })}>Retour en stock</Button>)}
                             <div className="flex flex-wrap items-center justify-end gap-1">
                               {['emise', 'payee'].includes(f.statut) && <EnvoyerDocument type="facture" id={f.id} numero={f.numero} />}
                               {f.type !== 'avoir' && ['emise', 'payee'].includes(f.statut) && <ReglementsDialog type="Facture" id={f.id} onChange={relireApresReglement} />}
@@ -1112,7 +1131,7 @@ export default function FacturesPage() {
                                   <Button
                                     variant="ghost"
                                     size="sm"
-                                    title="Annuler la facture"
+                                    title={f.type === "avoir" ? "Annuler l’avoir" : "Annuler la facture"}
                                     disabled={!peutEcrire}
                                     onClick={() => annulerFacture(f)}
                                   >
@@ -1124,7 +1143,7 @@ export default function FacturesPage() {
                                 variant="outline"
                                 size="sm"
                                 title="Afficher la facture — le téléchargement reste disponible dans l'aperçu"
-                                onClick={() => apercuFacturePDF(f.id, f.numero)}
+                                onClick={() => apercuFacturePDF(f.id, f.numero, f.type)}
                               >
                                 <Eye className="h-4 w-4 mr-1" />
                                 PDF

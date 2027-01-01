@@ -15,7 +15,8 @@ import { lireEntierPositif, lireJour, lireJourFait, lireTexte } from './dates-ve
 import { ErreurVerger } from './erreur'
 import { estArchive } from './calendrier-arbre'
 import { estResultatGreffe } from './greffes'
-import { ajouterMouvement, materielSousVerrou } from './materiel-vegetal.server'
+import { ajouterMouvement, exigerJourDuLot, materielSousVerrou } from './materiel-vegetal.server'
+import { MOTIF_GREFFE_SUR_ARBRE } from './materiel-vegetal'
 
 type Tx = Prisma.TransactionClient
 type Corps = Record<string, unknown>
@@ -60,6 +61,8 @@ export async function creerGreffe(userId: string, corps: Corps) {
     const materiel = corps.materielId ? await materielSousVerrou(tx, userId, Number(corps.materielId)) : null
     if (materiel && materiel.nature !== 'greffon') throw new ErreurVerger('Choisissez un lot de greffons.', 400, 'materielId')
     if (materiel?.closLe) throw new ErreurVerger(`Le lot « ${materiel.nom} » est terminé.`, 409, 'materielId')
+    // Avant tout débit et tout travail : des greffons ne servent pas avant leur prélèvement.
+    if (materiel) exigerJourDuLot(materiel, date)
     const varieteGreffon = lireTexte(corps.varieteGreffon, 'varieteGreffon', 80) ?? materiel?.variete ?? null
     if (!varieteGreffon) throw new ErreurVerger('Indiquez la variété du greffon.', 400, 'varieteGreffon')
     const nombreGreffons = corps.nombreGreffons === undefined || corps.nombreGreffons === '' ? 1 : lireEntierPositif(corps.nombreGreffons, 'nombreGreffons', 'Nombre de greffons', 100)
@@ -95,7 +98,7 @@ export async function creerGreffe(userId: string, corps: Corps) {
       },
       include: INCLUDE_GREFFE,
     })
-    if (materiel) await ajouterMouvement(tx, userId, materiel, { type: 'utilisation', quantite: nombreGreffons, date, motif: `Greffe sur « ${arbre.nom} »`, greffeId: greffe.id })
+    if (materiel) await ajouterMouvement(tx, userId, materiel, { type: 'utilisation', quantite: nombreGreffons, date, motif: `${MOTIF_GREFFE_SUR_ARBRE}${arbre.nom} »`, greffeId: greffe.id })
     return greffe
   })
 }
@@ -120,6 +123,9 @@ export async function modifierGreffe(userId: string, id: number, corps: Corps) {
     const date = corps.date === undefined ? greffe.date : lireJourFait(corps.date, 'date', { date: greffe.arbre.datePlantation, refus: (j) => `Cet arbre a été planté le ${j}.` })
     const controle = lireJour(corps.prochainControle, 'prochainControle')
     if (controle && jourCivilStocke(controle)! < jourCivilStocke(date)!) throw new ErreurVerger('Le contrôle vient après la greffe.', 400, 'prochainControle')
+    // Ce qui RESTERA sur la fiche : une seule date transmise laissait l'autre incohérente.
+    let rappel: Date | null = controle === undefined ? greffe.prochainControle : controle
+    let controleeLeFinal: Date | null = greffe.dateResultat
     const data: Prisma.GreffeUpdateInput = {
       methode: lireTexte(corps.methode, 'methode', 80), emplacement: lireTexte(corps.emplacement, 'emplacement', 120), provenance: lireTexte(corps.provenance, 'provenance'),
       notes: lireTexte(corps.notes, 'notes', 2000), prochainControle: controle,
@@ -130,18 +136,27 @@ export async function modifierGreffe(userId: string, id: number, corps: Corps) {
     if (corps.resultat !== undefined) {
       if (!estResultatGreffe(corps.resultat)) throw new ErreurVerger('Résultat inconnu.', 400, 'resultat')
       data.resultat = corps.resultat
-      if (corps.resultat === 'a_controler') data.dateResultat = null
+      if (corps.resultat === 'a_controler') { data.dateResultat = null; controleeLeFinal = null }
       else {
         const controleeLe = lireJourFait(corps.dateResultat ?? jourCivilStocke(new Date()), 'dateResultat', { date, refus: (j) => `La greffe est du ${j} : son contrôle vient après.` })
         data.dateResultat = controleeLe
+        controleeLeFinal = controleeLe
         // Ce contrôle honore le rendez-vous d'avant : seul un jour qui le suit rappelle encore.
         if (controle && jourCivilStocke(controle)! <= jourCivilStocke(controleeLe)! && !(greffe.prochainControle && memeJour(controle, greffe.prochainControle))) {
           throw new ErreurVerger(`Le prochain contrôle vient après celui du ${formatJourPiece(controleeLe)}.`, 400, 'prochainControle')
         }
-        if (!controle || jourCivilStocke(controle)! <= jourCivilStocke(controleeLe)!) data.prochainControle = null
+        if (!controle || jourCivilStocke(controle)! <= jourCivilStocke(controleeLe)!) { data.prochainControle = null; rappel = null }
       }
     } else if (greffe.dateResultat && jourCivilStocke(greffe.dateResultat)! < jourCivilStocke(date)!) {
       throw new ErreurVerger(`Cette greffe a été contrôlée le ${formatJourPiece(greffe.dateResultat)} : elle ne peut pas être faite après.`, 400, 'date')
+    }
+    if (rappel && (!memeJour(date, greffe.date) || corps.prochainControle !== undefined || corps.resultat !== undefined)) {
+      if (jourCivilStocke(rappel)! < jourCivilStocke(date)!) {
+        throw new ErreurVerger(`Le prochain contrôle est prévu le ${formatJourPiece(rappel)}, avant la greffe : déplacez-le ou effacez-le.`, 400, 'prochainControle')
+      }
+      if (controleeLeFinal && jourCivilStocke(rappel)! <= jourCivilStocke(controleeLeFinal)!) {
+        throw new ErreurVerger(`Le prochain contrôle vient après celui du ${formatJourPiece(controleeLeFinal)} : déplacez-le ou effacez-le.`, 400, 'prochainControle')
+      }
     }
     if (!memeJour(date, greffe.date)) {
       exigerChronologie(date, greffe.precedente, greffe.suivantes[0] ?? null)
@@ -151,7 +166,7 @@ export async function modifierGreffe(userId: string, id: number, corps: Corps) {
         const sortie = lot.mouvements.find((m) => m.greffeId === greffe.id)
         if (sortie) {
           await tx.mouvementMateriel.delete({ where: { id: sortie.id, userId } })
-          if (jourCivilStocke(date)! < jourCivilStocke(lot.datePrelevement)!) throw new ErreurVerger(`Ces greffons ont été prélevés le ${formatJourPiece(lot.datePrelevement)}.`, 400, 'date')
+          // `ajouterMouvement` refuse une date avant le prélèvement ou après la clôture du lot.
           await ajouterMouvement(tx, userId, { ...lot, mouvements: lot.mouvements.filter((m) => m.id !== sortie.id) }, { type: 'utilisation', quantite: sortie.quantite, date, motif: sortie.motif, greffeId: greffe.id })
         }
       }

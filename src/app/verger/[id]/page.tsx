@@ -159,9 +159,29 @@ export default function DetailArbrePage() {
   const [greffer, setGreffer] = React.useState(false)
   const saisieGreffeOuverte = React.useCallback(() => setGreffer(false), [])
   React.useEffect(() => {
-    const demande = window.location.hash.slice(1)
-    if (ONGLETS.includes(demande)) setOnglet(demande)
+    // Le fragment commande l'onglet tant que la fiche reste ouverte : un lien
+    // vers `#recoltes` suivi depuis la fiche, ou les boutons Précédent et
+    // Suivant, laissaient l'ancien onglet affiché (revue du 2026-12-31).
+    const suivre = (retour: boolean) => {
+      const demande = window.location.hash.slice(1)
+      if (ONGLETS.includes(demande)) setOnglet(demande)
+      // Revenu sur l'adresse sans fragment : la fiche. Un fragment inconnu ne change rien.
+      else if (retour && !demande) setOnglet("fiche")
+    }
+    suivre(false)
+    const surChangement = () => suivre(true)
+    window.addEventListener("hashchange", surChangement)
+    window.addEventListener("popstate", surChangement)
+    return () => {
+      window.removeEventListener("hashchange", surChangement)
+      window.removeEventListener("popstate", surChangement)
+    }
   }, [id])
+  /** Onglet choisi à l'écran : l'adresse le porte, pour qu'un même lien redemandé soit bien un changement. */
+  const choisirOnglet = React.useCallback((valeur: string) => {
+    setOnglet(valeur)
+    if (window.location.hash.slice(1) !== valeur) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#${valeur}`)
+  }, [])
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
   const [suggestions, setSuggestions] = React.useState<{especes: string[], fournisseurs: string[], portGreffes: string[]}>({especes: [], fournisseurs: [], portGreffes: []})
@@ -461,7 +481,7 @@ export default function DetailArbrePage() {
           </div>
           {peutEcrire && <div className="flex flex-wrap gap-2">
             {arbre.etat !== "mort" && (
-              <Button variant="outline" onClick={() => { setOnglet("greffes"); setGreffer(true) }}>Greffer</Button>
+              <Button variant="outline" onClick={() => { choisirOnglet("greffes"); setGreffer(true) }}>Greffer</Button>
             )}
             <Button
               variant="outline"
@@ -488,7 +508,7 @@ export default function DetailArbrePage() {
         )}
 
         {/* Contenu */}
-        <Tabs value={onglet} onValueChange={setOnglet}>
+        <Tabs value={onglet} onValueChange={choisirOnglet}>
           <TabsList className="mb-4 h-auto flex-wrap">
             <TabsTrigger value="fiche">Fiche</TabsTrigger>
             <TabsTrigger value="recoltes">Récoltes</TabsTrigger>

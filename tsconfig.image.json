@@ -9,6 +9,7 @@
   },
   "exclude": [
     "node_modules",
+    "tests/parcours",
     "mcp-server",
     "scripts/qa/serie-assistant-*.ts",
     "scripts/banc-essai-assistant.ts",

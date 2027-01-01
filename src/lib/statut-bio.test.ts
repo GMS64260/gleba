@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { snapshotStatutBio, statutBioCourant } from "./statut-bio"
+import { labelMentionAB, ligneJugeeBio, mentionABFacture, snapshotStatutBio, statutBioCourant } from "./statut-bio"
 
 /**
  * MAR-02 (revue Codex du 2026-11-12) : la progression C1 → C2 → C3 → AB se
@@ -67,5 +67,59 @@ describe("statutBioCourant — anniversaire au jour civil", () => {
     expect(statutBioCourant("C2", null, jour("2026-02-01"))).toBe("C2")
     expect(statutBioCourant(null, null)).toBe("Conventionnel")
     expect(statutBioCourant("C1", "pas une date", jour("2026-02-01"))).toBe("C1")
+  })
+})
+
+// Revue du 2026-12-31 (PDF) : la mention globale vaut pour toutes les lignes de produit.
+describe("mentionABFacture : une ligne sans statut compte", () => {
+  it("garde la mention bio d'une pièce entièrement AB", () => {
+    expect(mentionABFacture(["AB", "AB"])).toEqual({ mode: "ab" })
+  })
+
+  it("ne dit plus « bio » quand un produit n'a pas de statut", () => {
+    const mention = mentionABFacture(["AB", null])
+    expect(mention).toMatchObject({ mode: "mixte", nbAb: 1, nbAutre: 1, total: 2 })
+    expect(labelMentionAB(mention)).toBe("Lot mixte : voir statut Bio par ligne ci-dessus")
+  })
+
+  it("ne dit plus « en conversion » quand un produit n'a pas de statut", () => {
+    expect(mentionABFacture(["C2", undefined])).toMatchObject({ mode: "mixte", nbConv2: 1, nbAutre: 1, total: 2 })
+    expect(mentionABFacture(["C2", "C2"])).toEqual({ mode: "conversion", niveau: "C2" })
+  })
+
+  it("ne qualifie pas de mixte une pièce sans rien de bio", () => {
+    expect(labelMentionAB(mentionABFacture(["Conventionnel", "Conventionnel"]))).toBeNull()
+    expect(labelMentionAB(mentionABFacture(["Conventionnel", null]))).toBeNull()
+    expect(mentionABFacture([null, undefined, ""])).toEqual({ mode: "absente" })
+    expect(mentionABFacture([])).toEqual({ mode: "absente" })
+  })
+
+  it("reste mixte entre bio et conventionnel", () => {
+    expect(mentionABFacture(["AB", "Conventionnel"])).toMatchObject({ mode: "mixte", nbAb: 1, nbAutre: 1, total: 2 })
+  })
+})
+
+describe("ligneJugeeBio : quelles lignes d'une facture comptent pour la mention", () => {
+  it("compte une ligne liée à un stock ou portant un statut, quelle que soit son unité", () => {
+    expect(ligneJugeeBio({ articleStockType: "fruit", statutBio: null, unite: "kg" })).toBe(true)
+    expect(ligneJugeeBio({ statutBio: "AB", unite: "forfait" })).toBe(true)
+  })
+
+  it("compte des poires saisies à la main, même laissées à « unité » ; pas un port ni une prestation au forfait", () => {
+    expect(ligneJugeeBio({ statutBio: null, unite: "kg" })).toBe(true)
+    expect(ligneJugeeBio({ statutBio: null, unite: "pièce" })).toBe(true)
+    // « unité » est l'unité par défaut du formulaire : un produit tapé à la main la garde.
+    expect(ligneJugeeBio({ statutBio: null, unite: "unité" })).toBe(true)
+    expect(ligneJugeeBio({})).toBe(true)
+    expect(ligneJugeeBio({ statutBio: null, unite: "forfait" })).toBe(false)
+    expect(ligneJugeeBio({ statutBio: null, unite: "Heure" })).toBe(false)
+    // Les bons laissent l'unité en saisie libre : le pluriel est la même prestation.
+    expect(ligneJugeeBio({ statutBio: null, unite: " heures " })).toBe(false)
+    expect(ligneJugeeBio({ statutBio: null, unite: "jours" })).toBe(false)
+  })
+
+  it("des pommes AB et des poires sans statut, à « unité » : la facture n'est pas « bio »", () => {
+    const lignes = [{ statutBio: "AB", articleStockType: "fruit", unite: "kg" }, { statutBio: null, unite: "unité" }, { statutBio: null, unite: "forfait" }]
+    expect(mentionABFacture(lignes.filter(ligneJugeeBio).map((l) => l.statutBio))).toMatchObject({ mode: "mixte", nbAb: 1, nbAutre: 1, total: 2 })
   })
 })

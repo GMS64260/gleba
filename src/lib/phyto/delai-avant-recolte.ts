@@ -186,7 +186,8 @@ const pluriel = (n: number) => `${n} jour${n > 1 ? 's' : ''}`
 const RIEN: VerdictDar = { niveau: 'rien' }
 // Messages : deux phrases au plus, sans référence de texte (le fondement
 // légal est documenté en tête de ce module, pas à l'écran).
-const SUITE_BLOCAGE = 'La récolte reste enregistrée, mais elle ne peut pas être mise en vente.'
+/** Fin d'un message bloquant : ce qu'il advient de la vente. */
+export const SUITE_BLOCAGE = 'La récolte reste enregistrée, mais elle ne peut pas être mise en vente.'
 
 /**
  * Verdict d'UN traitement sur UNE récolte : la seule règle, appelée par la

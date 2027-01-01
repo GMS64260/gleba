@@ -9,8 +9,11 @@
 // L'URL d'administration ne sert qu'à créer et supprimer les bases listées
 // ci-dessous ; elle doit désigner un PostgreSQL local. Aucune donnée réelle.
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { PrismaClient } from '@prisma/client'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { Prisma, PrismaClient } from '@prisma/client'
+import { bilanPostgres } from './bilan-tests-postgres.mjs'
 
 const MODELE = 'gleba_integration_modele'
 const INTEGRATION = ['--config', 'vitest.integration.config.ts']
@@ -31,13 +34,13 @@ export const SUITES = [
   { nom: 'verger-transformation', base: 'gleba_verger_qa_corrige_20261028_c3c3c3c3', variables: ['GLEBA_VERGER_QA_DATABASE_URL'],
     vitest: [...INTEGRATION, 'src/lib/verger/__tests__/transformation.integration.test.ts'] },
   { nom: 'verger-raccords', base: 'gleba_verger_qa_raccords_c1c1c1c1', variables: ['GLEBA_VERGER_RACCORDS_QA_DATABASE_URL'],
-    vitest: [...INTEGRATION, 'src/lib/verger/__tests__/raccords.integration.test.ts'] },
+    vitest: qa('verger-raccords') },
   { nom: 'verger-commercial', base: 'gleba_verger_bl_qa_20261028_c1c1c1c1', variables: ['GLEBA_VERGER_BL_QA_DATABASE_URL'],
     vitest: [...INTEGRATION, 'src/lib/verger/__tests__/suivi-commercial.integration.test.ts'] },
   { nom: 'agroclimat', base: 'gleba_agroclimat_qa_ci', variables: ['GLEBA_AGROCLIMAT_QA_DATABASE_URL'],
     vitest: [...INTEGRATION, 'src/lib/agroclimat/import-safran.integration.test.ts'] },
-  { nom: 'associations', base: 'gleba_jetable_associations_ci', variables: [],
-    vitest: [...INTEGRATION, 'src/app/api/associations/migration-famille.postgres.test.ts'] },
+  { nom: 'associations', base: 'gleba_jetable_associations_ci', variables: ['GLEBA_ASSOCIATIONS_QA_DATABASE_URL'],
+    vitest: [...INTEGRATION, 'src/app/api/associations/migration-famille.postgres.test.ts', 'src/app/api/associations/migration-desactivation.postgres.test.ts'] },
   { nom: 'parcours-ferme', base: 'gleba_parcours_qa_c1c1c1c1', variables: ['GLEBA_PARCOURS_QA_DATABASE_URL'], vitest: qa('parcours-ferme') },
   { nom: 'parcours-maraichage', base: 'gleba_devis_qa_maraichage_c1c1c1c1', variables: ['GLEBA_COMMERCIAL_QA_DATABASE_URL'], vitest: qa('maraichage') },
   { nom: 'saisies', base: 'gleba_saisies_qa_c1c1c1c1', variables: ['GLEBA_SAISIES_QA_DATABASE_URL'], vitest: qa('saisies') },
@@ -64,10 +67,21 @@ async function main() {
   const admin = urlAdmin()
   const urlDe = (base) => { const u = new URL(admin); u.pathname = '/' + base; return u.toString() }
   const filtre = process.argv[2]
+  const rapports = process.env.GLEBA_RAPPORTS_PG
+  if (rapports && filtre) throw new Error('Un bilan complet nécessite toutes les suites, sans filtre.')
   const suites = SUITES.filter((s) => !filtre || s.nom.includes(filtre))
+  if (!suites.length) throw new Error('Aucune suite dédiée ne correspond au filtre.')
   for (const s of suites) {
-    const fichier = s.vitest.find((a) => a.startsWith('src/'))
-    if (fichier && !existsSync(fichier)) { console.error(`Suite ${s.nom} : ${fichier} introuvable.`); process.exit(1) }
+    // Les configurations QA énumèrent leurs fichiers (deux pour l'élevage).
+    // Si l'un disparaît, le fichier restant peut suffire à satisfaire Vitest.
+    const config = s.vitest[1]
+    const fichiers = config === 'vitest.integration.config.ts'
+      ? s.vitest.slice(2)
+      : (await import(pathToFileURL(config).href)).default.test.include
+    if (!fichiers.length) throw new Error(`Suite ${s.nom} vide.`)
+    for (const fichier of fichiers) {
+      if (!existsSync(fichier)) throw new Error(`Suite ${s.nom} : ${fichier} introuvable.`)
+    }
   }
   const db = new PrismaClient({ datasources: { db: { url: admin.toString() } } })
   // Les noms viennent tous de la liste ci-dessus : aucune base d'utilisateur ne peut être visée.
@@ -77,8 +91,7 @@ async function main() {
     await sql(`DROP DATABASE IF EXISTS "${MODELE}"`)
     await sql(`CREATE DATABASE "${MODELE}"`)
     if (lancer(['node_modules/prisma/build/index.js', 'migrate', 'deploy'], { DATABASE_URL: urlDe(MODELE) }) !== 0) {
-      console.error('Migrations du modèle en échec.')
-      process.exit(1)
+      throw new Error('Migrations du modèle en échec.')
     }
     for (const s of suites) {
       const url = urlDe(s.base)
@@ -86,14 +99,26 @@ async function main() {
       await sql(`CREATE DATABASE "${s.base}" TEMPLATE "${MODELE}"`)
       console.log(`\n=== ${s.nom} (base ${s.base}) ===`)
       const env = { DATABASE_URL: url, TZ: 'Europe/Paris', ...Object.fromEntries(s.variables.map((v) => [v, url])) }
-      if (lancer(['node_modules/vitest/vitest.mjs', 'run', ...s.vitest], env) !== 0) echecs.push(s.nom)
-      await sql(`DROP DATABASE IF EXISTS "${s.base}" WITH (FORCE)`)
+      try {
+        const options = ['--reporter=default', '--reporter=./scripts/qa/exiger-tests-executes.mjs']
+        if (rapports) options.push('--reporter=json', '--outputFile.json=' + join(rapports, s.nom + '.json'))
+        if (lancer(['node_modules/vitest/vitest.mjs', 'run', ...options, ...s.vitest], env) !== 0) echecs.push(s.nom)
+      } finally {
+        await sql(`DROP DATABASE IF EXISTS "${s.base}" WITH (FORCE)`)
+      }
     }
   } finally {
     await sql(`DROP DATABASE IF EXISTS "${MODELE}"`).catch(() => {})
     await db.$disconnect()
   }
   if (echecs.length) { console.error(`\nSuites en échec : ${echecs.join(', ')}`); process.exit(1) }
+  if (rapports) {
+    const lire = (nom) => JSON.parse(readFileSync(join(rapports, nom + '.json'), 'utf8'))
+    const dedies = Object.fromEntries(['lait', ...suites.map(s => s.nom)].map(nom => [nom, lire(nom)]))
+    const contexte = Object.hasOwn(Prisma.VenteManuelleScalarFieldEnum ?? {}, 'contexteFiscal')
+    const bilan = bilanPostgres(lire('commune'), dedies, contexte)
+    console.log(`Base commune : ${bilan.commun} réussis ici, ${bilan.repris} sur une autre base, ${bilan.horsSchema} hors schéma.`)
+  }
   console.log(`\n${suites.length} suite(s) à base dédiée : toutes vertes.`)
 }
 

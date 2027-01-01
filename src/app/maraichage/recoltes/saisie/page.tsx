@@ -4,6 +4,7 @@
  * Page de saisie rapide des recoltes
  */
 
+import { DEJA_ENREGISTRE, type OptionsCreation } from "@/lib/creation-cliente"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
@@ -56,6 +57,8 @@ interface Culture {
   espece: { id: string; nom: string | null; rendement: number | null; uniteRendement: string | null }
   variete: { id: string; nom: string | null } | null
   planche: { id: string; nom?: string; longueur: number | null; largeur: number | null; surface: number | null } | null
+  porteePesee?: string
+  recoltes?: { id: number }[]
   totalRecolte: number
   totalRecolteParUnite?: Partial<Record<UniteQuantite, number>>
 }
@@ -133,6 +136,12 @@ export default function SaisieRecoltePage() {
   // Un refus du serveur (récolte avant la plantation…) reste affiché sous le
   // formulaire : un toast de quelques secondes passait inaperçu (cmsp5927v).
   const [submitError, setSubmitError] = React.useState<string | null>(null)
+  const boutonEnvoi = React.useRef<HTMLButtonElement>(null)
+  React.useEffect(() => {
+    // L’alerte s’insère au-dessus du bouton. Sans ce recalage, sa partie
+    // droite peut passer sous la pastille de l’assistant lors de la reprise.
+    if (submitError) boutonEnvoi.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" })
+  }, [submitError])
   const [recentRecoltes, setRecentRecoltes] = React.useState<{id: number | null; especeId: string; especeNom?: string; cultureId: number; quantite: number; unite: UniteQuantite}[]>([])
 
   // Recherche et pagination côté serveur. La temporisation regroupe la frappe ;
@@ -264,6 +273,7 @@ export default function SaisieRecoltePage() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (isSubmitting) return
     setSubmitError(null)
 
     // QA cmv2r0qua — filet FormData (même règle que la récolte de fruits,
@@ -319,10 +329,38 @@ export default function SaisieRecoltePage() {
     const cultureData = selectedCultureData
     if (!cultureData) return
 
+    const especeNom = cultureData.espece.nom ?? cultureData.especeId
+    const appliquer = (modifier: (c: Culture) => Culture) => {
+      const changer = (c: Culture) => c.id === cultureData.id ? modifier(c) : c
+      setSelectedCultureData((actuelle) => actuelle && changer(actuelle))
+      setCultures((liste) => liste.map(changer))
+    }
+
+    const compterPesee = (lot: { id: number; unite?: string }) => {
+      const unite = lot.unite && (UNITES_QUANTITE as readonly string[]).includes(lot.unite)
+        ? lot.unite as UniteQuantite
+        : uniteQuantiteRecolte(cultureData.espece.uniteRendement)
+      // Après rechargement, la réponse perdue a souvent déjà été comptée
+      // par GET /api/cultures. Vérifier l'identifiant sur chaque copie.
+      appliquer((c) => c.recoltes?.some((r) => r.id === lot.id) ? c : {
+        ...c,
+        recoltes: [...(c.recoltes ?? []), { id: lot.id }],
+        totalRecolteParUnite: ajouterQuantite({ kg: c.totalRecolte, ...c.totalRecolteParUnite }, unite, quantiteLue),
+        totalRecolte: unite === "kg" ? (c.totalRecolte || 0) + quantiteLue : c.totalRecolte,
+      })
+      setRecentRecoltes((prev) => prev.some((r) => r.id === lot.id) ? prev : [
+        { id: lot.id, especeId: cultureData.especeId, especeNom, cultureId: cultureData.id, quantite: quantiteLue, unite },
+        ...prev,
+      ])
+      return unite
+    }
+
     setIsSubmitting(true)
     try {
-      const response = await fetch("/api/recoltes", {
+      const options: OptionsCreation = {
         method: "POST",
+        porteePesee: cultureData.porteePesee,
+        avantSecondePesee: compterPesee,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           especeId: cultureData.especeId,
@@ -333,45 +371,24 @@ export default function SaisieRecoltePage() {
           datePeremption: peremptionSoumise ? new Date(peremptionSoumise) : null,
           notes: notes || null,
         }),
-      })
-
+      }
+      const response = await fetch("/api/recoltes", options)
       if (!response.ok) {
         const error = await response.json().catch(() => null)
-        const message = error?.error || "Erreur lors de l'enregistrement"
-        setSubmitError(message)
-        throw new Error(message)
+        if (error?.code === DEJA_ENREGISTRE) {
+          // La saisie a changé entre les deux essais. Montrer le cumul de
+          // la première sans jamais y ajouter la quantité corrigée refusée.
+          const lue = await fetch(`/api/cultures/${cultureData.id}`, { cache: "no-store" })
+            .then((r) => r.ok ? r.json() : null).catch(() => null)
+          if (lue?.id === cultureData.id) {
+            appliquer((c) => ({ ...c, recoltes: lue.recoltes, totalRecolte: lue.totalRecolte, totalRecolteParUnite: lue.totalRecolteParUnite }))
+          }
+        }
+        throw new Error(error?.error || "Erreur lors de l'enregistrement")
       }
 
-      // Ajouter aux recoltes récentes
-      const especeNom = cultureData.espece.nom ?? cultureData.especeId
-      // L'unité affichée est celle que le serveur a figée sur la récolte.
-      const creee = await response.json().catch(() => null)
-      const uniteEnregistree: UniteQuantite =
-        creee && typeof creee.unite === "string" && (UNITES_QUANTITE as readonly string[]).includes(creee.unite)
-          ? (creee.unite as UniteQuantite)
-          : uniteQuantiteRecolte(cultureData.espece.uniteRendement)
-      const avecLaPesee = (c: Culture): Culture => c.id !== cultureData.id ? c : {
-        ...c,
-        totalRecolteParUnite: ajouterQuantite({ ...(c.totalRecolteParUnite ?? {}) }, uniteEnregistree, quantiteLue),
-        totalRecolte: uniteEnregistree === 'kg' ? (c.totalRecolte || 0) + quantiteLue : c.totalRecolte,
-      }
-      setSelectedCultureData((actuelle) => actuelle && avecLaPesee(actuelle))
-      setCultures((liste) => liste.map(avecLaPesee))
-      setRecentRecoltes((prev) => [
-        {
-          id: typeof creee?.id === "number" ? creee.id : null,
-          especeId: cultureData.especeId,
-          especeNom,
-          cultureId: cultureData.id,
-          quantite: quantiteLue,
-          // L'unité voyage avec la ligne : la session peut enchaîner une carotte
-          // au kilo et un dahlia à la tige.
-          unite: uniteEnregistree,
-        },
-        // Toutes les saisies sont gardées : le total de session et le reste
-        // à récolter les comptent, l'affichage se limite aux dernières.
-        ...prev,
-      ])
+      const creee = await response.json()
+      const uniteEnregistree = compterPesee(creee)
 
       toast({
         title: "Récolte enregistrée",
@@ -387,11 +404,12 @@ export default function SaisieRecoltePage() {
       setDatePeremption("")
       setNotes("")
     } catch (error) {
-      toast({
-        variant: "destructive",
-        title: "Erreur",
-        description: error instanceof Error ? error.message : "Erreur inconnue",
-      })
+      const message = error instanceof Error ? error.message : "Erreur inconnue"
+      // Garder le conseil près du bouton, avec la saisie intacte. La réponse
+      // a pu se perdre après l'écriture et un autre appareil n'a pas la clé.
+      setSubmitError(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")
+        ? `${message} Gardez cette page ouverte et les mêmes valeurs. Si vous changez d’appareil, vérifiez d’abord les récoltes.`
+        : message)
     } finally {
       setIsSubmitting(false)
     }
@@ -580,10 +598,10 @@ export default function SaisieRecoltePage() {
                 </div>
                 {selectedCultureData && (
                   <div className="mt-1 space-y-1">
-                    <p className="text-sm text-muted-foreground">
+                    <div className="text-sm text-muted-foreground">
                       Culture #{selectedCultureData.id}
                       {selectedCultureData.dateRecolte && (
-                        <span>
+                        <>
                           {" — Récolte prévue : "}
                           {format(midiLocalDuJour(selectedCultureData.dateRecolte) ?? new Date(selectedCultureData.dateRecolte), "d MMMM yyyy", { locale: fr })}
                           {estPreteARecolter(selectedCultureData, jourReference) && (
@@ -591,9 +609,9 @@ export default function SaisieRecoltePage() {
                               Prête
                             </Badge>
                           )}
-                        </span>
+                        </>
                       )}
-                    </p>
+                    </div>
                     {estimation && (
                       <div className="text-xs bg-blue-50 border border-blue-200 rounded-md px-3 py-2 space-y-0.5">
                         <p className="font-medium text-blue-700">
@@ -683,15 +701,13 @@ export default function SaisieRecoltePage() {
           </Card>
 
           {submitError && (
-            <p role="alert" className="text-sm text-red-600">{submitError}</p>
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">{submitError}</p>
           )}
 
-          {/* scroll-mb-28 : un scrollIntoView (agent, clavier mobile) ne doit
-              pas caler le bouton sous les pastilles fixed feedback/IA qui
-              occupent la bande basse du viewport (cmsoazhyy). */}
           <Button
+            ref={boutonEnvoi}
             type="submit"
-            className="w-full h-14 text-lg scroll-mb-28"
+            className="w-full h-14 text-lg scroll-mb-[calc(var(--navigation-basse-h,0px)+5rem)]"
             disabled={isSubmitting || !quantite}
           >
             <Save className="h-5 w-5 mr-2" />

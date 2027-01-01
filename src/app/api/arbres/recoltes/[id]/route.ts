@@ -1,18 +1,19 @@
 import { corpsRefusStockPromis } from "@/lib/boutique/stock-promis"
 import { ErreurCommerciale } from '@/lib/commercial/regles'
-import { chargerSourceRecolte, prixFruitApi, dateRecolteApi, statutBioApresModification, type SourceRecolte } from "@/lib/verger/creation-recolte"
-import { cleCible, lireEffectifConcerne, lireRefCible, refCible, SELECT_LOT_CIBLE, type RefCible } from "@/lib/verger/cible"
-import { snapshotStatutBio } from "@/lib/statut-bio"
+import { calculerStatutBioOrigine, chargerSourceRecolte, effectifConcerneDuJour, effectifDuLotAu, exigerStatutBioSaisi, prixFruitApi, dateRecolteApi, statutBioApresModification, type SourceRecolte } from "@/lib/verger/creation-recolte"
+import { cleCible, lireRefCible, refCible, SELECT_LOT_CIBLE, type RefCible } from "@/lib/verger/cible"
 import { avertissementsDarFruit } from "@/lib/verger/dar"
 import { modifierVenteVerger } from "@/lib/verger/vente"
 import { corpsRefusDar } from '@/lib/phyto/refus-dar'
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
-import { TransformesAReclasser, reclasserTransformes } from "@/lib/verger/statut-transformes"
+import { TransformesAReclasser, exigerPeremptionApresFabrications, reclasserTransformes } from "@/lib/verger/statut-transformes"
 import { refusPeremptionAvantRecolte } from '@/lib/recolte/date-coherente'
-import { refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
+import { refusRecolteApresRetrait, refusRecolteArbreFuture, refusRecolteAvantPlantation } from '@/lib/verger/date-recolte-arbre'
 import { jourCivilStocke } from '@/lib/jour-civil'
-import { etatSortiesLotVerger, NATURE_TRANSFORMATION, reliquatApresCorrection } from "@/lib/verger/sortie-stock"
+import { ecartIdentiteFruit } from '@/lib/verger/identite-fruit'
+import { formatJourPiece } from '@/lib/facture-regles'
+import { etatSortiesLotVerger, exigerHorsMarche, NATURE_TRANSFORMATION, reliquatApresCorrection } from "@/lib/verger/sortie-stock"
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -106,7 +107,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       await verrouillerStockCommercial(tx, session!.user.id)
       const existing = await tx.recolteArbre.findUnique({
         where: { id: recolteId, userId },
-        include: { arbre: { select: { espece: true, datePlantation: true } }, lotArbres: { select: { nom: true, closLe: true, espece: true, datePlantation: true, effectif: true } } },
+        include: { arbre: { select: { espece: true, datePlantation: true, dateSuppression: true } }, lotArbres: { select: { nom: true, closLe: true, espece: true, datePlantation: true, effectif: true } } },
       })
 
       if (!existing) {
@@ -143,20 +144,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // QA cmv2ebsdk — l'arbre se corrige comme le reste : la route l'ignorait,
       // le formulaire l'envoyait. L'arbre, ou le lot d'arbres, doit appartenir au
       // compte ; l'espèce suit, et avec elle le numéro de lot automatique.
-      const cibleActuelle = existing.lotArbres ?? existing.arbre
-      const cibleDemandee = lireRefCible(body)
-      let nouvelleCible: { ref: RefCible; source: SourceRecolte } | undefined
-      if (cibleDemandee && cleCible(cibleDemandee) !== cleCible(existing)) {
-        nouvelleCible = { ref: cibleDemandee, source: await chargerSourceRecolte(tx, userId, cibleDemandee) }
-      }
-      const especeLot = nouvelleCible ? nouvelleCible.source.espece : cibleActuelle?.espece ?? null
-      // Arbres du lot concernés : relus sur la nouvelle cible, sinon seulement s'ils sont saisis.
-      const effectifConcerne = nouvelleCible
-        ? nouvelleCible.source.effectif == null ? null : lireEffectifConcerne(body.effectifConcerne, nouvelleCible.source.effectif)
-        : existing.lotArbres && body.effectifConcerne !== undefined
-          ? lireEffectifConcerne(body.effectifConcerne, existing.lotArbres.effectif, existing.effectifConcerne)
-          : undefined
-
+      // La date se lit avant la cible : l'effectif d'un lot est celui du jour de la récolte.
       let nouvelleDate: Date | undefined
       if (body.date !== undefined && body.date !== null && body.date !== "") {
         nouvelleDate = dateRecolteApi(body.date, 'date') ?? undefined
@@ -164,6 +152,33 @@ export async function PUT(request: NextRequest, { params }: Params) {
           return NextResponse.json({ error: "Date de récolte invalide" }, { status: 400 })
         }
       }
+      const jourRecolteChange = nouvelleDate !== undefined && jourCivilStocke(nouvelleDate) !== jourCivilStocke(existing.date)
+      const dateFinale = nouvelleDate ?? existing.date
+      // La base n'accepte que les statuts connus (CHECK) : le dire avant elle, avec le champ.
+      exigerStatutBioSaisi(body.statutBioSnapshot)
+
+      const cibleActuelle = existing.lotArbres ?? existing.arbre
+      const cibleDemandee = lireRefCible(body)
+      let nouvelleCible: { ref: RefCible; source: SourceRecolte } | undefined
+      if (cibleDemandee && cleCible(cibleDemandee) !== cleCible(existing)) {
+        nouvelleCible = { ref: cibleDemandee, source: await chargerSourceRecolte(tx, userId, cibleDemandee, dateFinale) }
+      }
+      const especeLot = nouvelleCible ? nouvelleCible.source.espece : cibleActuelle?.espece ?? null
+      // Arbres du lot concernés : relus sur la nouvelle cible ; sur le même lot,
+      // s'ils sont saisis ou si le jour change. Toujours jugés sur l'effectif du
+      // jour de la récolte : une récolte de septembre garde les vingt arbres de
+      // septembre, redatée après la perte d'octobre elle n'en a plus que quinze.
+      const memeLotAJuger = !nouvelleCible && existing.lotArbres && existing.lotArbresId != null
+        && (body.effectifConcerne !== undefined || (jourRecolteChange && existing.effectifConcerne != null))
+      const effectifConcerne = nouvelleCible
+        ? nouvelleCible.source.effectif == null ? null : effectifConcerneDuJour(body.effectifConcerne, nouvelleCible.source.effectif)
+        : memeLotAJuger
+          ? effectifConcerneDuJour(
+            body.effectifConcerne !== undefined ? body.effectifConcerne : existing.effectifConcerne,
+            await effectifDuLotAu(tx, userId, existing.lotArbresId!, existing.lotArbres!.effectif, dateFinale),
+            jourRecolteChange ? undefined : existing.effectifConcerne,
+          )
+          : undefined
 
       // La péremption ne précède jamais la récolte (même règle qu'au maraîchage).
       // Confrontée à la valeur stockée de l'autre date, en jours civils, et
@@ -173,17 +188,17 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const nouvellePeremption = body.datePeremption !== undefined
         ? dateRecolteApi(body.datePeremption, 'datePeremption')
         : undefined
-      const jourRecolteChange = nouvelleDate !== undefined && jourCivilStocke(nouvelleDate) !== jourCivilStocke(existing.date)
       // FB-EFZIYD / FB-LSBHGO : comme à la création, mais seulement si la date ou
       // l'arbre change ; un ancien lot mal daté reste corrigeable sur le reste.
       if (jourRecolteChange || nouvelleCible) {
-        const dateFinale = nouvelleDate ?? existing.date
         const refusDate = (jourRecolteChange ? refusRecolteArbreFuture(dateFinale) : null)
           ?? refusRecolteAvantPlantation(
             dateFinale,
             nouvelleCible ? nouvelleCible.source.datePlantation : cibleActuelle?.datePlantation,
             nouvelleCible ? nouvelleCible.source.genre : existing.lotArbres ? 'lot' : 'arbre',
           )
+          // Un arbre retiré ne se récolte plus après son retrait, quand la date en est connue.
+          ?? refusRecolteApresRetrait(dateFinale, nouvelleCible ? nouvelleCible.source.dateSuppression : existing.arbre?.dateSuppression)
         if (refusDate) throw new ErreurVerger(refusDate, 400, 'date')
         exigerLotEnPlace(nouvelleCible ? nouvelleCible.source.lot : existing.lotArbres, dateFinale)
       }
@@ -195,12 +210,18 @@ export async function PUT(request: NextRequest, { params }: Params) {
         )
         if (refusPeremption) throw new ErreurVerger(refusPeremption, 400, jourRecolteChange ? 'date' : 'datePeremption')
       }
+      // Une date limite ramenée avant une fabrication déjà faite laisserait un
+      // produit fait de fruits périmés, livrable sans alerte : même règle qu'à la
+      // fabrication, jugée sur la date limite qui sera enregistrée.
+      if (peremptionChange && nouvellePeremption) await exigerPeremptionApresFabrications(tx, userId, recolteId, dateFinale, nouvellePeremption)
 
       // Parcelle d'origine : `null` explicite la retire, `undefined` la laisse.
       let nouvelleParcelleId: string | null | undefined
       let nouvelleParcelleNom: string | null = null
       // Cible changée sans parcelle nommée : la récolte suit celle de la nouvelle cible.
-      const parcelleDemandee = body.parcelleId !== undefined ? body.parcelleId : nouvelleCible?.source.parcelleGeoId ?? undefined
+      // Y compris vers « aucune parcelle » : le lot d'un arbre sans parcelle gardait
+      // la parcelle, le statut bio et le numéro de l'ancien arbre.
+      const parcelleDemandee = body.parcelleId !== undefined ? body.parcelleId : nouvelleCible ? nouvelleCible.source.parcelleGeoId : undefined
       if (parcelleDemandee !== undefined) {
         if (parcelleDemandee === null || parcelleDemandee === "") {
           nouvelleParcelleId = null
@@ -229,18 +250,15 @@ export async function PUT(request: NextRequest, { params }: Params) {
           (nouvelleParcelleId !== undefined && nouvelleParcelleId !== existing.parcelleId)
           || (nouvelleDate !== undefined && nouvelleDate.getTime() !== existing.date.getTime())
           || nouvelleCible !== undefined,
-        calculer: async () => {
-          const parcelleId = nouvelleParcelleId !== undefined ? nouvelleParcelleId : existing.parcelleId
-          const origine = nouvelleCible?.source ?? await chargerSourceRecolte(tx, userId, refCible(existing))
-          const parcelle = parcelleId
-            ? await tx.parcelleGeo.findFirst({ where: { id: parcelleId, userId }, select: { statutBio: true, dateDebutConversion: true } })
-            : null
-          const zone = origine.zoneId && parcelleId === origine.parcelleGeoId
-            ? await tx.zoneVerger.findFirst({ where: { id: origine.zoneId, userId }, select: { statutBio: true, dateDebutConversion: true } })
-            : null
-          const source = zone ?? parcelle
-          return source ? snapshotStatutBio(source.statutBio, source.dateDebutConversion, dateBio) : null
-        },
+        calculer: async () => calculerStatutBioOrigine(tx, userId, {
+          source: nouvelleCible?.source ?? await chargerSourceRecolte(tx, userId, refCible(existing)),
+          parcelleId: nouvelleParcelleId !== undefined ? nouvelleParcelleId : existing.parcelleId,
+          date: dateBio,
+        }),
+        // Ce que l'origine d'avant donnait : un statut stocké plus bas a été choisi à la main.
+        calculerAncien: async () => calculerStatutBioOrigine(tx, userId, {
+          source: await chargerSourceRecolte(tx, userId, refCible(existing)), parcelleId: existing.parcelleId, date: existing.date,
+        }),
       })
 
       // Avant toute écriture : les produits faits avec ces fruits suivent leur statut, une fois confirmés.
@@ -256,6 +274,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // lot stocké n'est pas une saisie, sinon un lot automatique ne suivrait
       // jamais un changement d'arbre, de date ou de parcelle (revue cmv2ebsdk).
       let numLot: string | undefined
+      /** Origine du numéro d'un ancien lot, dite par la personne (`numeroLotAncien`). */
+      let origineNumeroApprise: boolean | undefined
       const lotSaisi = typeof body.numLot === "string" ? body.numLot.trim() : ""
       if (lotSaisi && lotSaisi !== existing.numLot) {
         numLot = lotSaisi
@@ -268,27 +288,49 @@ export async function PUT(request: NextRequest, { params }: Params) {
         // Pommier-77 ») était régénéré au premier changement de date. Un lot
         // n'est automatique que s'il porte le préfixe que Gleba aurait généré
         // pour cette récolte (sa date, sa parcelle, son espèce).
+        /** Parcelle du lot après la correction, pour son numéro. */
+        const parcelleDuNumero = async () => {
+          const parcelleIdLot = nouvelleParcelleId !== undefined ? nouvelleParcelleId : existing.parcelleId
+          if (nouvelleParcelleNom || !parcelleIdLot) return nouvelleParcelleNom
+          return (await tx.parcelleGeo.findFirst({ where: { id: parcelleIdLot, userId }, select: { nom: true } }))?.nom ?? null
+        }
         const lotExistantAuto = async () => {
           if (!existing.numLot) return true
+          // Noté à la pesée depuis le 2026-12-31 : un numéro saisi sous la forme
+          // et le préfixe des numéros générés (« …-Pommier-77 ») était renuméroté.
+          // Un numéro généré qui porte déjà le jour, la parcelle et l'espèce de
+          // la correction reste : la fiche renvoie le jour du lot à une autre
+          // heure, et « -01 » devenait « -02 » sans que rien ait changé.
+          if (existing.numLotAuto === true) {
+            const dejaAJour = genererNumeroLot({ date: nouvelleDate ?? existing.date, parcelleNom: await parcelleDuNumero(), espece: especeLot }).replace(/\d+$/, "")
+            return !existing.numLot.startsWith(dejaAJour)
+          }
+          if (existing.numLotAuto != null) return existing.numLotAuto
           if (!estNumeroLotAuto(existing.numLot)) return false
           const parcelleNomExistante = existing.parcelleId
             ? (await tx.parcelleGeo.findFirst({ where: { id: existing.parcelleId, userId }, select: { nom: true } }))?.nom ?? null
             : null
           const prefixe = genererNumeroLot({ date: existing.date, parcelleNom: parcelleNomExistante, espece: cibleActuelle?.espece ?? null }).replace(/\d+$/, "")
-          return existing.numLot.startsWith(prefixe)
+          if (!existing.numLot.startsWith(prefixe)) return false
+          // Lot d'avant ce suivi, dont le numéro a la forme et le préfixe d'un
+          // numéro généré : rien ne dit s'il a été saisi. Si la correction ne
+          // changerait rien à ce préfixe (même jour, même parcelle, même espèce :
+          // la fiche renvoie toujours la date du lot), le numéro reste et rien
+          // n'est demandé. Sinon la personne tranche une fois, et sa réponse est
+          // notée sur le lot.
+          const prefixeApres = genererNumeroLot({ date: nouvelleDate ?? existing.date, parcelleNom: await parcelleDuNumero(), espece: especeLot }).replace(/\d+$/, "")
+          if (prefixeApres === prefixe) return false
+          if (body.numeroLotAncien === 'garder') { origineNumeroApprise = false; return false }
+          if (body.numeroLotAncien === 'renumeroter') { origineNumeroApprise = true; return true }
+          throw new ErreurVerger(
+            `Le lot porte le numéro « ${existing.numLot} », qui a la forme d’un numéro généré par Gleba. Rien n’est enregistré : indiquez s’il faut le renuméroter avec cette correction, ou le garder s’il a été saisi à la main.`,
+            409, 'numLot', 'NUMERO_LOT_A_CONFIRMER', { numLot: existing.numLot, attendu: { numeroLotAncien: ['renumeroter', 'garder'] } },
+          )
         }
         if ((dateChange || parcelleChange || especeChange) && await lotExistantAuto()) {
-          const dateLot = nouvelleDate ?? existing.date
-          const parcelleIdLot = nouvelleParcelleId !== undefined ? nouvelleParcelleId : existing.parcelleId
-          let parcelleNomLot = nouvelleParcelleNom
-          if (!parcelleNomLot && parcelleIdLot) {
-            parcelleNomLot =
-              (await tx.parcelleGeo.findFirst({ where: { id: parcelleIdLot, userId }, select: { nom: true } }))?.nom ??
-              null
-          }
           numLot = await prochainNumeroLotVerger(tx, userId, {
-            date: dateLot,
-            parcelleNom: parcelleNomLot,
+            date: nouvelleDate ?? existing.date,
+            parcelleNom: await parcelleDuNumero(),
             espece: especeLot,
           })
         }
@@ -301,6 +343,31 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // doit les couvrir, et le reliquat suit la nouvelle quantité.
       const stockDisponibleCommercial = existing.stockDisponibleCommercial == null ? undefined
         : reliquatApresCorrection(sorties, { quantite: body.quantite ?? existing.quantite, unite: 'kg', date: nouvelleDate ?? existing.date })
+      // Une quantité revue à la baisse ne descend pas sous les kilos emportés au marché.
+      if (typeof body.quantite === 'number' && body.quantite < existing.quantite) {
+        await exigerHorsMarche(tx, userId, recolteId, {
+          disponible: existing.stockDisponibleCommercial ?? existing.quantite,
+          resteApres: stockDisponibleCommercial ?? body.quantite,
+        })
+      }
+      // Changer d'arbre détache le travail de récolte de l'ancien : ses kilos lui
+      // restaient attribués, et le bon travail refusait ensuite la pesée.
+      const lienRetire = nouvelleCible !== undefined && existing.operationArbreId != null
+      // Espèce et variété de l'étiquette : celles de la nouvelle cible, ou, sur
+      // demande explicite, celles que la fiche de l'arbre porte aujourd'hui.
+      const identite = nouvelleCible?.source
+        ?? (body.reprendreIdentite === true ? await chargerSourceRecolte(tx, userId, refCible(existing)) : undefined)
+      // Reprise demandée : l'ancienne étiquette reste écrite dans les notes du lot,
+      // elle ne disparaît pas sans trace (les étiquettes déjà imprimées la portent).
+      const etiquetteAvant = body.reprendreIdentite === true && !nouvelleCible && identite ? ecartIdentiteFruit(existing, identite)?.etiquette : null
+      const traceEtiquette = etiquetteAvant
+        ? `Étiquette reprise de la fiche le ${formatJourPiece(new Date())} : elle indiquait « ${[etiquetteAvant.espece, etiquetteAvant.variete].filter(Boolean).join(' · ') || 'rien'} ».`
+        : null
+      const notesSaisies = texteOuNull(body.notes === undefined ? undefined : retirerMarqueSaison(body.notes))
+      // La trace garde sa place : ce sont les notes, si elles débordent, qui cèdent la leur.
+      const notesAvecTrace = traceEtiquette
+        ? [((notesSaisies === undefined ? existing.notes : notesSaisies) ?? '').slice(0, 5000 - traceEtiquette.length - 3), traceEtiquette].filter(Boolean).join(' · ')
+        : notesSaisies
 
       const recolte = await tx.recolteArbre.update({
         where: { id: recolteId },
@@ -313,9 +380,13 @@ export async function PUT(request: NextRequest, { params }: Params) {
           qualite: texteOuNull(body.qualite),
           prixKg: prixFruitApi(body.prixKg, "prixKg"),
           datePeremption: nouvellePeremption,
-          notes: texteOuNull(body.notes === undefined ? undefined : retirerMarqueSaison(body.notes)),
+          notes: notesAvecTrace,
           parcelleId: nouvelleParcelleId,
           numLot,
+          // Régénéré : automatique. Saisi différent : manuel. Inchangé : rien ne bouge.
+          numLotAuto: numLot === undefined ? origineNumeroApprise : !(lotSaisi && lotSaisi !== existing.numLot),
+          ...(identite ? { especeSnapshot: identite.espece, varieteSnapshot: identite.variete } : {}),
+          operationArbreId: lienRetire ? null : undefined,
           categorieCommerciale: texteOuNull(body.categorieCommerciale),
           destinationCommerce: texteOuNull(body.destinationCommerce),
           conditionnement: texteOuNull(body.conditionnement),
@@ -349,6 +420,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
         if (alerte) warnings.push(alerte.message)
       }
 
+      if (lienRetire) warnings.push(`Cette pesée était liée à un travail de récolte de ${existing.lotArbres ? 'l’ancien lot' : 'l’ancien arbre'} : le lien est retiré. Reliez-la au travail du bon arbre depuis ce travail, si besoin.`)
       warnings.push(...await avertissementsDarFruit(tx, userId, refCible(recolte), recolte.parcelleId, recolte.date))
       return NextResponse.json(warnings.length > 0 ? { ...recolte, warnings } : recolte)
     })
@@ -358,9 +430,12 @@ export async function PUT(request: NextRequest, { params }: Params) {
     if (err instanceof FicheModifieeAilleurs) return err.reponse()
     if (err instanceof TransformesAReclasser) return NextResponse.json({ error: err.message, code: err.code, produits: err.produits, champ: err.champ }, { status: err.status })
     if (err instanceof ErreurCommerciale) return NextResponse.json({ error: err.message }, { status: err.status })
-    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    // Le code et ses détails sortent aussi : l'écran s'en sert pour poser sa question (numéro d'un ancien lot).
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, code: err.code, ...err.details }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     if (String(err).includes('STOCK_COMMERCIAL_LIE')) return NextResponse.json({ error: 'Ce lot vient d’être lié à un document commercial. Actualisez les stocks.' }, { status: 409 })
+    const conflitStock = messageConflitStockCaisse(err)
+    if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
     console.error("PUT /api/arbres/recoltes/[id] error:", err)
     return NextResponse.json(
       { error: "Erreur lors de la mise à jour" },
@@ -389,6 +464,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, code: err.code, ...err.details }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     if (String(err).includes('STOCK_COMMERCIAL_LIE')) return NextResponse.json({ error: 'Ce lot est lié à un document commercial. Actualisez les stocks.' }, { status: 409 })
+    const conflitStock = messageConflitStockCaisse(err)
+    if (conflitStock) return NextResponse.json({ error: conflitStock }, { status: 409 })
     console.error('PATCH /api/arbres/recoltes/[id] error:', err)
     return NextResponse.json({ error: 'Erreur lors de la mise à jour' }, { status: 500 })
   }
@@ -430,7 +507,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
       if (courante.statut !== 'en_stock') throw new ErreurReglement(MESSAGE_PLUS_EN_STOCK)
       // Une application annule sa saisie : jamais avec la perte notée à l'écran entre-temps.
       if (new URL(request.url).searchParams.get('prudent') === '1' && sorties.sorties.length) throw new ErreurReglement(MESSAGE_PLUS_EN_STOCK)
-      if (etatVuPerime(request, vueLot({ statut: courante.statut, reste: courante.stockDisponibleCommercial ?? courante.quantite, sorties: sorties.sorties.length }))) {
+      if (etatVuPerime(request, vueLot({ statut: courante.statut, reste: courante.stockDisponibleCommercial ?? courante.quantite, sorties: sorties.sorties.length, version: courante.version }))) {
         throw new ErreurReglement(messageFicheChangee('Cette récolte'))
       }
       if (sorties.sorties.length) await tx.mouvementStockCommercial.deleteMany({ where: { userId: session!.user.id, id: { in: sorties.sorties.map(m => m.id) } } })

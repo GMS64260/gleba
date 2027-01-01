@@ -16,6 +16,7 @@ import { momentDeCloture, ROUVERTURE_IMPOSSIBLE } from "@/lib/verger/mouvements-
 import { INCREMENT_VERSION } from "@/lib/api/version-fiche"
 import { jourCivilStocke, jourLocalISO } from "@/lib/jour-civil"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
+import { figerIdentiteDesRecoltes } from "@/lib/verger/identite-fruit.server"
 
 const include = { parcelleGeo: { select: { id: true, nom: true, usage: true, couches: true } } } as const
 
@@ -43,7 +44,7 @@ export async function GET() {
   const userId = session!.user.id
   const lots = await prisma.lotArbres.findMany({
     where: { userId },
-    include: { ...include, mouvements: { select: { type: true, quantite: true } }, _count: { select: { arbresIssus: true } } },
+    include: { ...include, mouvements: { select: { type: true, quantite: true, date: true } }, _count: { select: { arbresIssus: true } } },
     orderBy: { nom: "asc" },
   })
   // Comme GET /api/arbres : le formulaire de récolte prévient hors saison avec
@@ -51,7 +52,8 @@ export async function GET() {
   const periodes = await chargerPeriodesRecolteVarietes(prisma, userId, lots)
   return NextResponse.json(lots.map((lot) => {
     const { mouvements, _count, ...fiche } = lot
-    return { ...fiche, bilan: bilanLot(lot.effectif, mouvements), arbresIssus: _count.arbresIssus, periodeRecolteVariete: periodes.get(lot) ?? null }
+    // Journal daté : le formulaire de récolte en déduit l'effectif d'un jour passé.
+    return { ...fiche, mouvements, bilan: bilanLot(lot.effectif, mouvements), arbresIssus: _count.arbresIssus, periodeRecolteVariete: periodes.get(lot) ?? null }
   }))
 }
 
@@ -128,13 +130,17 @@ export async function PATCH(request: NextRequest) {
     }
     const datePlantation = merged.datePlantation ? new Date(merged.datePlantation) : null
     await exigerPlantationAvantRecoltes(tx, userId, [existing], datePlantation, 'lot')
-    if (closLe) await exigerClotureCoherente(tx, userId, { id, datePlantation }, closLe)
+    // Les mouvements d'effectif ne se relisent que si la clôture ou la plantation change de jour.
+    const bornesChangees = jourCivilStocke(closLe) !== jourCivilStocke(existing.closLe) || jourCivilStocke(datePlantation) !== jourCivilStocke(existing.datePlantation)
+    if (closLe) await exigerClotureCoherente(tx, userId, { id, datePlantation }, closLe, { mouvements: bornesChangees })
     const effectif = Number(merged.effectif)
     // L'effectif corrigé garde sa trace, comme une perte : datée d'aujourd'hui, ou de la clôture.
     if (effectif !== existing.effectif) {
       const jour = [jourLocalISO(new Date()), ...(closLe ? [jourCivilStocke(closLe)!] : [])].sort()[0]
       await tx.mouvementLotArbres.create({ data: { userId, lotArbresId: id, date: new Date(`${jour}T00:00:00.000Z`), type: "correction", quantite: effectif - existing.effectif, effectifApres: effectif } })
     }
+    // Espèce ou variété corrigée : les anciennes récoltes du rang gardent ce que sa fiche disait.
+    await figerIdentiteDesRecoltes(tx, userId, { lotArbresId: id }, existing, { espece, variete: merged.variete?.trim() || null })
     return NextResponse.json(await tx.lotArbres.update({ where: { id, userId }, data: {
       nom: String(merged.nom).trim(), espece, effectif, parcelleGeoId,
       variete: merged.variete?.trim() || null, datePlantation, closLe,

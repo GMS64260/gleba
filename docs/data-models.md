@@ -7,7 +7,7 @@
 - **ORM** : Prisma 5.22.0
 - **BDD** : PostgreSQL 16 avec PostGIS 3.4
 - **Multi-tenancy** : Par `userId` sur chaque modèle métier
-- **Référentiels globaux** : Espece, Variete, ITP, Famille, Fournisseur (plus les fiches propres à chaque ferme), Destination, Fertilisant, EspeceAnimale, Aliment
+- **Référentiels globaux** : Espece, Variete, ITP, Famille, Fournisseur et Fertilisant (plus les fiches propres à chaque ferme), Destination, EspeceAnimale, Aliment
 - **Stocks per-user** : UserStockVariete, UserStockFertilisant, UserStockAliment, UserStockEspece
 
 ## Migrations
@@ -71,10 +71,11 @@ Destinations de consommation (marché, AMAP, etc.).
 - **Relations** : consommations[], ventesProduits[]
 
 ### Fertilisant (`fertilisants`)
-Amendements et engrais.
-- **PK** : `id` (String)
-- **Champs** : type, N/P/K/Ca/Mg/S (%), densite, prix, stock
-- **Relations** : fertilisations[], userStocks[]
+Amendements et engrais : le catalogue Gleba (`userId` nul, tenu par l'équipe) et les fiches propres à chaque ferme (« mon compost », le sac de la coopérative), visibles d'elle seule. Toute référence reçue passe par `src/lib/fertilisation/fertilisant-accessible.ts`.
+- **PK** : `id` (String). Les fiches d'avant le 2026-12-31 gardent leur ancien nom pour clé ; les nouvelles reçoivent un cuid. Le nom affiché vit dans `nom`, jamais dans la clé
+- **Unicité** : un nom par ferme (`userId`, `nomNormalise`), index partiel posé en SQL ; le catalogue n'en a pas et garde ses doublons historiques, désactivés
+- **Champs** : nom, nomNormalise, userId, type (nature, six identifiants : `src/lib/fertilisation/natures.ts`), N/P/K/Ca/Mg/S (%), densite, nDisponiblePct (part de l'azote disponible l'année de l'apport), actif (faux = retirée des listes de choix, ses apports restent comptés), prix, stock. `n`, `p`, `k` suivent la convention des étiquettes : N, P2O5 et K2O en % du produit brut ; une teneur non renseignée est inconnue, pas nulle. Les kilos d'un apport se calculent à chaque lecture d'après la fiche : corriger une teneur corrige aussi les apports déjà notés avec elle
+- **Relations** : fertilisations[], interventions[], userStocks[]
 
 ---
 
@@ -84,7 +85,8 @@ Amendements et engrais.
 Espèces cultivables (135+).
 - **PK** : `id` (String)
 - **FK** : familleId → Famille
-- **Champs** : type (legume/arbre_fruitier/petit_fruit/aromatique/engrais_vert), nomLatin, rendement (kg/m²), vivace, besoinN/P/K/Eau, irrigation, conservation, prixKg, objectifAnnuel
+- **Champs** : type (legume/arbre_fruitier/petit_fruit/aromatique/engrais_vert), nomLatin, rendement (kg/m²), vivace, besoinN/P/K/Eau (notes de 1 à 5, pour la rotation), irrigation, conservation, prixKg, objectifAnnuel
+- **Repères de fumure** : besoinNKgHa, besoinP2o5KgHa, besoinK2oKgHa (kg/ha de N, P2O5, K2O) et besoinRendementRef (kg/m² pour lesquels ils valent). `null` = inconnu, jamais zéro par défaut ; un engrais vert vaut 0. Ordres de grandeur pour un sol normalement pourvu, lus par le bilan de fumure (`src/lib/fertilisation/bilan.ts`) ; table du catalogue dans `src/lib/fertilisation/reperes-especes.ts`. Une ferme renseigne ceux de ses propres espèces dans leur fiche (bloc « Repères de fumure »)
 - **Relations** : varietes[], cultures[], recoltes[], itps[], arbres[], userStocks[]
 
 ### Variete (`varietes`)
@@ -157,6 +159,7 @@ Instance de culture (semis → récolte).
 - **PK** : `id` (autoincrement)
 - **FK** : userId, especeId, varieteId, itpId, plancheId
 - **Champs** : annee, dateSemis/Plantation/Recolte, semisFait/plantationFaite/recolteFaite, terminee, nbRangs, longueur, espacement, aIrriguer, derniereIrrigation
+- **Clôture** : termineeLe, instant où la fiche a été close ou sa marque changée ; vide tant qu'elle est ouverte. Tenue par le déclencheur `cultures_dater_cloture` de la base (une note corrigée ne la déplace pas ; une fiche importée garde la date du fichier) ; le champ « Terminée le » de la fiche d'une culture permet de donner ce jour à la clôture, ou de le corriger ensuite (`PUT /api/cultures/[id]`, `termineeLe` ; jamais dans le futur). Le bilan de fumure y lit la dernière année d'une vivace arrachée
 - **Index** : [userId, annee], [aIrriguer]
 - **Relations** : recoltes[], irrigationsPlanifiees[]
 
@@ -177,6 +180,7 @@ Consommation de stock (auto-conso, dons).
 Applications d'amendements.
 - **FK** : plancheId → Planche (Cascade), fertilisantId → Fertilisant (Restrict)
 - **Champs** : date, quantite (kg/L)
+- Table des fertilisations importées. Une fertilisation saisie dans l'application est une `Intervention` de type `fertilisation` ; `src/lib/fertilisation/` lit les deux sources et en tire les kilos de N, P2O5 et K2O
 
 ---
 
@@ -300,7 +304,8 @@ Dépenses saisies manuellement.
 
 ### Intervention (`interventions`)
 Opérations terrain avec traçabilité phytosanitaire.
-- **Champs** : type (semis/plantation/desherbage/.../traitement_phyto), cultureId/plancheId/arbreId, dureeMinutes, nbPersonnes, produitPhyto, numAMM, DAR, delaiReentree, doseAppliquee, surfaceTraitee
+- **Champs** : type (semis/plantation/desherbage/.../traitement_phyto), cultureId/plancheId/arbreId, dureeMinutes, nbPersonnes, produitPhyto, numAMM, DAR, delaiReentree, doseAppliquee, surfaceTraitee, intrantNom/intrantQuantite/intrantUnite
+- **FK** : fertilisantId → Fertilisant (SetNull), pour le type `fertilisation` seulement ; `intrantNom` garde le nom noté si la fiche est effacée
 
 ---
 

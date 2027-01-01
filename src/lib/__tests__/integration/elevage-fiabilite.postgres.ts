@@ -107,7 +107,8 @@ describe.skipIf(!active)('Fiabilité élevage sur PostgreSQL', () => {
         type: 'VenteProduit', id: v.id, montant: String(regle === 30 ? 30 : 70),
         date: '2026-10-28', modeReglement: 'Virement', cleIdempotence: randomUUID(),
       })), 201)
-      const liste = await json(await revenus.GET(req('/api/comptabilite/revenus?annee=2026', 'GET')), 200)
+      // La route lit `year` : avec `annee`, qu'elle ignore, l'essai lisait l'année en cours et tombait dès 2027.
+      const liste = await json(await revenus.GET(req('/api/comptabilite/revenus?year=2026', 'GET')), 200)
       const ligne = liste.data.find((r: { source: string }) => r.source === 'VenteProduit')
       expect(ligne.paye).toBe(regle === 100)
       expect(ligne.ecriture.suivi.modeReglement).toBe('Virement')
@@ -278,7 +279,7 @@ describe.skipIf(!active)('Fiabilité élevage sur PostgreSQL', () => {
     const { chargerEncoursCompta } = await import('@/lib/comptabilite/encours')
     for (const paye of [false, true]) {
       await db.venteManuelle.updateMany({ where: { userId: auth.tenant, sourceType: 'abattage', sourceId: a.id }, data: { paye } })
-      const liste = await json(await revenus.GET(req('/api/comptabilite/revenus?annee=2026', 'GET')), 200)
+      const liste = await json(await revenus.GET(req('/api/comptabilite/revenus?year=2026', 'GET')), 200)
       expect(liste.data.find((r: { source: string }) => r.source === 'Abattage').paye).toBe(paye)
       expect((await chargerEncoursCompta(auth.tenant, new Date('2026-01-01'), new Date('2026-12-31T23:59:59Z'))).creances.total).toBe(paye ? 0 : 100)
       const res = await fec.GET(req('/api/comptabilite/export/fec?exercice=2026', 'GET'))

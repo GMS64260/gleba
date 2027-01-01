@@ -5,10 +5,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ConsommationsTab } from "./ConsommationsTab"
 
-const m = vi.hoisted(() => ({ toast: vi.fn(), confirmDialog: vi.fn() }))
+const m = vi.hoisted(() => ({ toast: vi.fn(), confirmDialog: vi.fn(), garder: vi.fn() }))
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: m.toast }) }))
 vi.mock("@/lib/global-dialog", () => ({ confirmDialog: m.confirmDialog }))
+vi.mock("@/lib/creation-cliente", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/creation-cliente")>()), garderSousPortee: m.garder }))
 
 const sortie = {
   id: 4, date: "2026-11-20T00:00:00.000Z", especeId: "carotte", quantite: 3, unite: "kg", prix: null,
@@ -73,5 +74,87 @@ describe("Sorties de stock : l'inventaire affiché ailleurs se relit (FB-Q00ECF)
     annuler = () => Response.json({ success: true })
     fireEvent.click(screen.getByRole("button", { name: "Annuler la sortie" }))
     await waitFor(() => expect(onStockModifie).toHaveBeenCalledTimes(1))
+  })
+})
+
+/**
+ * Fiche du 2026-12-31 : la sortie enregistrée, sa réponse perdue, l'écran disait « Pas de connexion au
+ * serveur. Réessayez. » et la même perte, ressaisie après rechargement, était déduite deux fois.
+ */
+describe("Sorties de stock : réponse perdue", () => {
+  it("dit que la sortie est peut-être enregistrée, relit le journal derrière la saisie et garde la portée de reprise", async () => {
+    const lire = fetch
+    lireSorties = () => Response.json({ consommations: [sortie], stocksNet: {}, porteeSortie: "portee-sortie-fictive" })
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") throw new TypeError("Pas de connexion au serveur. Réessayez.")
+      if (url.startsWith("/api/especes")) return Response.json({ data: [{ id: "carotte", nom: "Carotte", prixKg: null, uniteRendement: "kg" }] })
+      return lire(url, init)
+    }))
+    render(React.createElement(ConsommationsTab))
+    fireEvent.click(await screen.findByRole("button", { name: /Nouvelle sortie/ }))
+    await waitFor(() => expect(screen.getByRole("option", { name: /Carotte/ })).toBeTruthy())
+    fireEvent.change(screen.getByLabelText("Espèce *"), { target: { value: "carotte" } })
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "2,5" } })
+    const lectures = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => url === "/api/consommations" && !init?.method).length
+    const avant = lectures()
+    fireEvent.submit(screen.getByLabelText("Espèce *").closest("form")!)
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Réponse non reçue", description: expect.stringContaining("peut-être enregistrée") })))
+    await waitFor(() => expect(lectures()).toBe(avant + 1))
+    // La portée servie par la lecture est gardée : c'est elle qui fait retrouver la clé après un rechargement.
+    expect(m.garder).toHaveBeenCalledWith("/api/consommations", "portee-sortie-fictive")
+    // La saisie reste ouverte, sans passer par le squelette de chargement.
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2,5")
+  })
+})
+
+/**
+ * Contre-relecture du 2026-12-31 : le don d'un lot pesé pendant un délai avant récolte demandait une
+ * confirmation depuis Récoltes > Stock, et passait sans un mot depuis cet écran.
+ */
+describe("Sorties de stock : don ou consommation d'un lot sous délai avant récolte", () => {
+  const DELAI = "Délai avant récolte en cours sur ce lot. DAR : récolte du 26/03/2026 avant la fin du délai saisi pour Produit fictif. Sa mise en vente serait refusée ; le donner reste votre décision, à confirmer."
+  const envois: Array<Record<string, unknown>> = []
+  const donner = async () => {
+    envois.length = 0
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        const corps = JSON.parse(String(init.body))
+        envois.push(corps)
+        return corps.confirmerDar
+          ? Response.json({ id: 9, lots: [{ id: 41 }] }, { status: 201 })
+          : Response.json({ error: DELAI, code: "DAR_A_CONFIRMER", traitements: [{ produit: "Produit fictif" }], darVu: "1:fictif" }, { status: 409 })
+      }
+      if (url.startsWith("/api/especes")) return Response.json({ data: [{ id: "carotte", nom: "Carotte", prixKg: null, uniteRendement: "kg" }] })
+      if (url.startsWith("/api/destinations")) return Response.json({ data: [{ id: "Don", description: "Don" }] })
+      return lireSorties()
+    }))
+    render(React.createElement(ConsommationsTab))
+    fireEvent.click(await screen.findByRole("button", { name: /Nouvelle sortie/ }))
+    await waitFor(() => expect(screen.getByRole("option", { name: /Carotte/ })).toBeTruthy())
+    fireEvent.change(screen.getByLabelText("Espèce *"), { target: { value: "carotte" } })
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "2" } })
+    // Sans destination choisie, la sortie vaut consommation : même confirmation que pour un don.
+    fireEvent.submit(screen.getByLabelText("Espèce *").closest("form")!)
+  }
+
+  it("le délai est montré avant d'enregistrer ; confirmée, la sortie repart avec la confirmation", async () => {
+    m.confirmDialog.mockResolvedValue(true)
+    await donner()
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Sortie enregistrée" })))
+    expect(m.confirmDialog).toHaveBeenCalledWith(DELAI, expect.objectContaining({ title: "Délai avant récolte en cours", confirmLabel: "Enregistrer la sortie", cancelLabel: "Ne rien enregistrer" }))
+    expect(envois).toEqual([
+      expect.objectContaining({ especeId: "carotte", quantite: 2 }),
+      expect.objectContaining({ especeId: "carotte", quantite: 2, confirmerDar: true, darVu: "1:fictif" }),
+    ])
+    expect(envois[0]).not.toHaveProperty("confirmerDar")
+  })
+
+  it("sans confirmation, rien n'est enregistré et la saisie reste ouverte", async () => {
+    m.confirmDialog.mockResolvedValue(false)
+    await donner()
+    await waitFor(() => expect(m.confirmDialog).toHaveBeenCalled())
+    expect(envois).toHaveLength(1)
+    expect(m.toast).not.toHaveBeenCalled()
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2")
   })
 })

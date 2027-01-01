@@ -1,6 +1,6 @@
 import { prixDuJourAliment } from '@/lib/elevage/cout-consommation'
 import { chargerHistoriqueRegimeTva, collecteTvaAu, datePaieLait } from '@/lib/comptabilite/regime-tva-historique'
-import { clientExonereDeLaVente, tauxTvaVente } from '@/lib/comptabilite/tva-vente'
+import { clientExonereDeLaVente, tauxFruitsVerger, tauxTvaVente } from '@/lib/comptabilite/tva-vente'
 import { arrondiEuros, prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
 import { accorderCredit } from '@/lib/comptabilite/encaissement-vente'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
@@ -30,6 +30,7 @@ import { suiviReglementActif, synchroniserReglementSource, verifierSuppressionSo
 import { selectPrixFertilisant, valeurFertilisation } from '@/lib/comptabilite/valorisation-fertilisation'
 import { depensesIntervention, libelleDepenseIntervention, SOURCES_DEPENSE_INTERVENTION, type CoutsIntervention, type DepenseIntervention } from '@/lib/interventions/couts'
 import { formatNombre } from '@/lib/format-utils'
+import { identiteFruit } from '@/lib/verger/identite-fruit'
 
 // ============================================================
 // HELPERS
@@ -293,6 +294,9 @@ export async function createVenteFromRecolteArbre(
     arbre?: { nom?: string; espece?: string | null } | null
     /** Récolte d'un rang suivi en lot : c'est lui qui nomme la vente. */
     lotArbres?: { nom: string; espece: string | null } | null
+    /** Espèce et variété notées à la pesée : le libellé de l'écriture ne suit pas la fiche de l'arbre. */
+    especeSnapshot?: string | null
+    varieteSnapshot?: string | null
     factureId?: number | null
   },
   tx?: AutoComptaTx,
@@ -312,7 +316,7 @@ export async function createVenteFromRecolteArbre(
   const date = recolteArbre.dateVente ? new Date(recolteArbre.dateVente) : new Date()
   const origine = recolteArbre.lotArbres ?? recolteArbre.arbre
   const arbreNom = origine?.nom || 'Fruits'
-  const especeNom = origine?.espece || ''
+  const especeNom = identiteFruit(recolteArbre, origine ?? {}).espece || ''
 
   return inAutoComptaTransaction(tx, async (tx) => {
     // Scopé au compte, comme la lecture du suivi (revue du 2026-10-20).
@@ -320,7 +324,7 @@ export async function createVenteFromRecolteArbre(
     const ancien = await tx.venteManuelle.findFirst({ where: miroir, select: { paye: true } })
     const suivi = await suiviDuMiroirVente(tx, miroir, montantTTC)
     const clientExonere = await clientExonereDeLaVente(tx, userId, 'recolte_arbre', recolteArbre.id, recolteArbre.clientId)
-    const tauxTVA = await tauxTvaVente(tx, userId, { date, taux: 5.5, clientExonere })
+    const tauxTVA = await tauxTvaVente(tx, userId, { date, taux: await tauxFruitsVerger(tx, userId), clientExonere })
     const { montantHT, montantTVA } = calculTVA(montantTTC, tauxTVA)
     await tx.venteManuelle.deleteMany({ where: miroir })
 
@@ -1195,10 +1199,9 @@ export async function createDepenseFromFertilisation(
     date?: Date | string | null
   }
 ) {
-  // NB : sur Fertilisant, l'id EST le nom (pas de champ nom, contrairement à Aliment)
   const fertilisant = await prisma.fertilisant.findUnique({
     where: { id: fertilisation.fertilisantId },
-    select: selectPrixFertilisant(userId),
+    select: { nom: true, ...selectPrixFertilisant(userId) },
   })
   const montantTTC = arrondiEuros(valeurFertilisation({ quantite: fertilisation.quantite, fertilisant }) ?? 0)
 
@@ -1214,7 +1217,7 @@ export async function createDepenseFromFertilisation(
         userId,
         date: fertilisation.date ? new Date(fertilisation.date) : new Date(),
         categorie: 'intrants',
-        description: `Fertilisation - ${fertilisation.fertilisantId} (${formatNombre(fertilisation.quantite, 3)} kg)`,
+        description: `Fertilisation - ${fertilisant?.nom ?? fertilisation.fertilisantId} (${formatNombre(fertilisation.quantite, 3)} kg)`,
         tauxTVA: 20,
         montantHT,
         montantTVA,

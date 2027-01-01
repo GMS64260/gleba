@@ -19,10 +19,11 @@ import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const schema = z.object({
   animalId: z.coerce.number().int().positive(),
-  date: z.coerce.date(),
+  date: dateReelle(),
   poidsKg: z.coerce.number().positive('Le poids doit être positif'),
   notes: z.string().max(1000).nullable().optional(),
 })

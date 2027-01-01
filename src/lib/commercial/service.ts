@@ -7,8 +7,9 @@ import { creerFacture, emetteurAu, type EmetteurSnapshot } from '@/lib/facture-u
 import { refusIdentiteClient } from '@/lib/validations/client'
 import { jourParisIso } from '@/lib/comptabilite/regime-tva-historique'
 import { formatMontantDevise } from '@/lib/format-utils'
-import { dateIsoFacture } from '@/lib/facture-regles'
+import { dateIsoFacture, formatJourPiece } from '@/lib/facture-regles'
 import { ajusterStatut, lireSuivi, verrouillerCommande } from '@/lib/commandes/livraisons'
+import { recalerCommandeRouverte, verrouillerAffectations } from '@/lib/commandes/service'
 import { controlerMisDeCote } from '@/lib/commandes/mis-de-cote'
 import { formatQuantite } from '@/lib/recolte/quantites'
 import { estAHonorer, toutLivre } from '@/lib/commandes/regles'
@@ -17,6 +18,8 @@ import {
   transitionDocument, verifierSourcesFacturables, type ContenuDocument,
 } from './regles'
 import { sansFactureAnnulee } from './facture-annulee'
+import { lignesAuStatutDuJour, lireEcartsStatutBio, phraseEcartsStatutBio } from './statut-lignes'
+import { exigerStockALaDate } from './solde-date'
 
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial, retournerStockCommercial } from './stock'
 
@@ -146,7 +149,19 @@ export async function creerDocument(userId: string, cle: string, contenu: Conten
     const existant = await tx.documentCommercial.findUnique({ where: { userId_cleCreation: { userId, cleCreation: cle } }, include: relationsDocument })
     // Réponse perdue, puis formulaire corrigé : le brouillon reprend la dernière
     // saisie. Le premier contenu était rendu comme s'il venait d'être enregistré.
-    if (existant) return existant.statut === 'brouillon' && existant.type === contenu.type ? remplacerBrouillon(tx, userId, existant, contenu) : existant
+    // Mais seulement tant que personne ne l'a modifié depuis (`rejeu`).
+    if (existant) {
+      // Le document avant la commande, comme partout ailleurs, et relu sous son verrou : lu sans lui, le
+      // rejeu comparait une version que le PUT d'un autre poste était en train de remplacer, puis
+      // écrasait sa correction (contre-revue du 2026-12-31).
+      await verrouiller(tx, userId, [existant.id])
+      const d = await lire(tx, userId, existant.id)
+      if (d.statut === 'brouillon' && d.type === contenu.type) return remplacerBrouillon(tx, userId, d, contenu, true)
+      // Émis, livré ou annulé depuis le premier envoi : identique, le rejeu le rend ; corrigé entre-temps
+      // sur ce poste, il répondait 201 et la correction se perdait sans un mot.
+      if (memeSaisieBrute(contenu, d)) return d
+      throw new ErreurCommerciale('Votre premier envoi était bien enregistré, et ce document n’est plus un brouillon. Rien n’est remplacé : vérifiez-le dans la liste.')
+    }
     if (commande) await verifierCommandeALivrer(tx, userId, commande, contenu)
     const { lignes, ...data } = await preparer(tx, userId, contenu)
     const cree = await tx.documentCommercial.create({ data: {
@@ -160,11 +175,55 @@ export async function creerDocument(userId: string, cle: string, contenu: Conten
   }, { timeout: 15_000 })
 }
 
-async function remplacerBrouillon(tx: Tx, userId: string, d: DocumentComplet, contenu: ContenuDocument) {
+/**
+ * Le document, qui n'est plus un brouillon, porte-t-il ce que cet envoi répète ? Comparé sur la saisie
+ * elle-même, sans repasser par `preparer` : ses contrôles (stock, fiche client) jugent une création, et
+ * l'émission a pu compléter le document (jour de livraison, adresse). Sa date n'est pas comparée :
+ * l'émission la remplace par son propre instant.
+ */
+function memeSaisieBrute(contenu: ContenuDocument, d: DocumentComplet): boolean {
+  const jour = (v: Date | null | undefined) => v?.toISOString() ?? null
+  if (d.type !== contenu.type || d.clientId !== contenu.clientId) return false
+  if ((d.objet ?? '') !== contenu.objet || (d.notes ?? '') !== (contenu.notes ?? '')) return false
+  // Biens ou services : corrigé entre le premier envoi et le rejeu, ce n'est plus la même saisie.
+  if (contenu.categorieOperation && d.categorieOperation && d.categorieOperation !== contenu.categorieOperation) return false
+  if (contenu.dateLivraison && jour(d.dateLivraison) !== jour(dateCivile(contenu.dateLivraison))) return false
+  if (contenu.type === 'devis' && contenu.dateValidite && jour(d.dateValidite) !== jour(dateCivile(contenu.dateValidite))) return false
+  if (contenu.adresseLivraison && (d.adresseLivraison ?? '') !== contenu.adresseLivraison) return false
+  return d.lignes.length === contenu.lignes.length && contenu.lignes.every((l, i) => {
+    const e = d.lignes[i]
+    return e.description === l.description && e.quantite === l.quantite && e.unite === l.unite && e.prixUnitaire === l.prixUnitaire
+      && (d.clientExonere || e.tauxTVA === 0 || e.tauxTVA === l.tauxTVA)
+      && (e.articleStockType ?? null) === (l.articleStockType ?? null) && (e.articleStockId ?? null) === (l.articleStockId ?? null)
+  })
+}
+
+/** Ce que la personne a saisi, tel qu'il s'enregistre : reconnaît un envoi répété à l'identique. */
+const saisie = (
+  d: { clientId: number | null; date: Date; dateValidite?: Date | null; dateLivraison?: Date | null; objet?: string | null; notes?: string | null; categorieOperation?: string | null; adresseLivraison?: string | null; totalTTC: number },
+  lignes: ReadonlyArray<{ description: string; quantite: number; unite: string; prixUnitaire: number; tauxTVA: number; articleStockType?: string | null; articleStockId?: string | null }>,
+) => JSON.stringify([
+  d.clientId, d.date.toISOString(), d.dateValidite?.toISOString() ?? null, d.dateLivraison?.toISOString() ?? null, d.objet ?? null, d.notes ?? null, d.categorieOperation ?? null, d.adresseLivraison ?? null, d.totalTTC,
+  lignes.map((l) => [l.description, l.quantite, l.unite, l.prixUnitaire, l.tauxTVA, l.articleStockType ?? null, l.articleStockId ?? null]),
+])
+
+/**
+ * `rejeu` : l'envoi de création répété (même clé), après une réponse perdue.
+ * Identique au brouillon, il le rend tel quel. Différent, il ne le remplace que
+ * si personne ne l'a modifié depuis sa création : le formulaire corrigé sur le
+ * même poste. Modifié entre-temps (au bureau, pendant que le téléphone
+ * attendait), le réessai du téléphone ramenait 5 kg à 2 kg sans un mot (fiche
+ * du 2026-12-31) : il est refusé, et la correction se fait sur le brouillon relu.
+ */
+async function remplacerBrouillon(tx: Tx, userId: string, d: DocumentComplet, contenu: ContenuDocument, rejeu = false) {
   // La commande avant le stock, que `preparer` verrouille : même ordre qu'à la livraison d'un bon.
   if (d.commandeId) await verrouillerCommande(tx, userId, d.commandeId)
   verifierClientDeLaCommande(d.commandeClient, contenu.clientId)
   const { lignes, ...data } = await preparer(tx, userId, contenu)
+  if (rejeu) {
+    if (saisie(d, d.lignes) === saisie(data, lignes)) return d
+    if (d.version > 0) throw new ErreurCommerciale('Votre premier envoi était bien enregistré, et ce brouillon a été modifié depuis. Rien n’est remplacé : rouvrez-le depuis la liste pour le vérifier, puis corrigez-le avec « Modifier ».')
+  }
   if (d.commandeId) await noterBonDeCommande(tx, userId, d.commandeId)
   return tx.documentCommercial.update({ where: { id: d.id }, data: { ...data, ...INCREMENT_VERSION, lignes: { deleteMany: {}, create: lignes } }, include: relationsDocument })
 }
@@ -189,18 +248,33 @@ const sertUnAutreClient = (d: DocumentComplet) => !!d.commandeClient?.clientId &
  * (revue du 2026-12-19) ; `stockPromis` : d'un stock promis à la boutique ;
  * `misDeCote` : d'un lot gardé pour une autre commande.
  */
-export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean; misDeCote?: boolean } = {}): Promise<DocumentComplet> {
+export async function agirSurDocument(userId: string, id: string, action: string, livraison?: string, confirmations: { laitEcarte?: boolean; stockPromis?: boolean; misDeCote?: boolean; dateRetour?: string } = {}, versionLue?: VersionLue): Promise<DocumentComplet> {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
+    // La confirmation vaut pour le document affiché : émis sur le téléphone à 6 €, le bon corrigé entre-temps
+    // au bureau partait numéroté à 15 € (fiche du 2026-12-31). Sans version (ancien écran), comme avant.
+    if (versionFichePerimee(versionLue, d)) throw new FicheModifieeAilleurs('Document', d.version)
     const statut = transitionDocument(d, action)
     // Tant qu'un écart de TVA se corrige : avant le numéro, puis avant la sortie de stock.
     if (action === 'emettre' && await tvaChangee(tx, userId, d))
       throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce brouillon. Ouvrez-le avec « Modifier », vérifiez ses taux et enregistrez-le : ses montants seront recalculés. Émettez-le ensuite.')
     if (action === 'livrer' && await tvaChangee(tx, userId, d, livraison ? dateCivile(livraison) : null))
       throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce bon. Annulez-le puis dupliquez-le : le nouveau bon garde vos prix hors taxes, avec la TVA à jour' + (d.commandeClient ? ', et livre la même commande.' : '.'))
+    // Même principe pour le statut bio : un lot déclassé depuis le brouillon ne part pas sous l'ancienne mention.
+    const exigerStatutBioAJour = async () => {
+      const ecarts = await lireEcartsStatutBio(tx, userId, d.lignes)
+      if (ecarts.length) {
+        throw new ErreurCommerciale(action === 'emettre'
+          ? `Le statut bio d’un lot a changé depuis ce brouillon (${phraseEcartsStatutBio(ecarts)}). Ouvrez-le avec « Modifier » et enregistrez-le : il reprendra le statut du lot. Émettez-le ensuite.`
+          : `Le statut bio d’un lot a changé depuis ce bon (${phraseEcartsStatutBio(ecarts)}). Annulez-le puis dupliquez-le : le nouveau bon reprend le statut du lot` + (d.commandeClient ? ', et livre la même commande.' : '.'))
+      }
+    }
+    if (action === 'emettre' || action === 'livrer') await exigerStatutBioAJour()
     const data: Prisma.DocumentCommercialUpdateInput = { statut }
     // La commande avant le stock, comme à la création d'un bon : deux gestes ne s'attendent pas l'un l'autre.
+    // Un retour rend du reste à la commande et recale ses caisses, rouverte ou non : le verrou de la feuille de préparation se prend avant le sien.
+    if (action === 'retourner' && d.commandeId) await verrouillerAffectations(tx, userId)
     const commande = (action === 'livrer' || action === 'retourner') && d.commandeId ? await verrouillerCommande(tx, userId, d.commandeId) : null
     if (action === 'emettre' && await identiteContradictoire(tx, userId, d))
       throw new ErreurCommerciale(`Ce brouillon porte une identité contradictoire pour ${d.clientNom} (SIRET, SIREN ou numéro de TVA). Vérifiez sa fiche client, puis ouvrez ce brouillon avec « Modifier » et enregistrez-le : il reprendra la fiche.`)
@@ -213,9 +287,27 @@ export async function agirSurDocument(userId: string, id: string, action: string
       if (!livraison || livraison > dateIsoFacture(new Date())) throw new ErreurCommerciale('Indiquez la date réelle de livraison, aujourd’hui ou avant', 400)
       data.dateLivraison = dateCivile(livraison)
       await controlerMisDeCote(tx, userId, d.lignes, { sauf: d.commandeId, confirme: confirmations.misDeCote })
+      // Bon antidaté : le lot doit couvrir la quantité à cette date et depuis, pas seulement aujourd'hui.
+      await verrouillerStocksDesLignes(tx, userId, d.lignes.filter((l) => l.articleStockType || l.articleStockId))
+      // Relu sous le verrou des lots : un déclassement validé entre les deux lectures ne part pas en AB.
+      await exigerStatutBioAJour()
+      await exigerStockALaDate(tx, userId, d.lignes, dateCivile(livraison))
       await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     }
-    if (action === 'retourner') await retournerStockCommercial(tx, userId, { documentId: d.id })
+    if (action === 'retourner') {
+      const avantRetour = new Date()
+      await retournerStockCommercial(tx, userId, { documentId: d.id })
+      // Retour d'un autre jour qu'aujourd'hui (bon saisi par erreur, marchandise
+      // revenue la semaine passée) : ses mouvements portent ce jour-là. Daté du
+      // jour de saisie, il interdisait de refaire le bon à sa vraie date (revue
+      // du 2026-12-31, RETOUR).
+      const jourRetour = confirmations.dateRetour, aujourdhui = dateIsoFacture(new Date())
+      if (jourRetour && jourRetour !== aujourdhui) {
+        if (jourRetour > aujourdhui) throw new ErreurCommerciale('Indiquez la date réelle du retour, aujourd’hui ou avant', 400)
+        if (d.dateLivraison && jourRetour < dateIsoFacture(d.dateLivraison)) throw new ErreurCommerciale(`Ce bon a été livré le ${formatJourPiece(d.dateLivraison)} : son retour ne peut pas le précéder.`, 400)
+        await tx.mouvementStockCommercial.updateMany({ where: { userId, documentId: d.id, origineRetourId: { not: null }, createdAt: { gte: avantRetour } }, data: { date: dateCivile(jourRetour) } })
+      }
+    }
     if (action === 'livrer' && sertUnAutreClient(d)) {
       data.commandeClient = { disconnect: true }
       await tx.commandeClient.updateMany({ where: { userId, bonId: id }, data: { bonId: null } })
@@ -225,15 +317,17 @@ export async function agirSurDocument(userId: string, id: string, action: string
     const complete = action === 'retourner' && commande !== null && toutLivre(await lireSuivi(tx, userId, commande))
     const suite = await tx.documentCommercial.update({ where: { id }, data, include: relationsDocument })
     if ((action !== 'livrer' && action !== 'retourner') || !suite.commandeId) return suite
-    await ajusterStatut(tx, userId, suite.commandeId, complete)
+    if (await ajusterStatut(tx, userId, suite.commandeId, complete, action === 'retourner')) await recalerCommandeRouverte(tx, userId, suite.commandeId)
     return lire(tx, userId, id)
   })
 }
 
-export async function supprimerBrouillon(userId: string, id: string) {
+/** `versionLue` : celle du brouillon affiché ; corrigé depuis sur un autre poste, il n'est pas supprimé. */
+export async function supprimerBrouillon(userId: string, id: string, versionLue?: VersionLue) {
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId, [id])
     const d = await lire(tx, userId, id)
+    if (versionFichePerimee(versionLue, d)) throw new FicheModifieeAilleurs('Document', d.version)
     if (d.statut !== 'brouillon' || d.bonLivraison || d.factureId) throw new ErreurCommerciale('Seul un brouillon sans document lié peut être supprimé')
     if (d.commandeId) await noterBonDeCommande(tx, userId, d.commandeId)
     await tx.documentCommercial.delete({ where: { id } })
@@ -247,6 +341,8 @@ export async function convertirEnLivraison(userId: string, id: string) {
     if (d.bonLivraison) return lire(tx, userId, d.bonLivraison.id)
     if (d.type !== 'devis' || d.statut !== 'accepte' || d.factureId || d.categorieOperation !== 'biens') throw new ErreurCommerciale('Choisissez un devis de biens accepté et non facturé')
     if (await tvaChangee(tx, userId, d)) throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce devis. Dupliquez-le pour proposer les montants à jour.')
+    const ecartsBio = await lireEcartsStatutBio(tx, userId, d.lignes)
+    if (ecartsBio.length) throw new ErreurCommerciale(`Le statut bio d’un lot a changé depuis ce devis (${phraseEcartsStatutBio(ecartsBio)}). Dupliquez-le : le nouveau devis reprend le statut du lot.`)
     const numero = await numeroDocument(tx, userId, 'livraison')
     return tx.documentCommercial.create({ data: {
       userId, cleCreation: randomUUID(), numero, type: 'livraison', statut: 'emis', devisOrigineId: d.id,
@@ -329,17 +425,24 @@ export async function facturerDocuments(userId: string, ids: string[], echeance:
     if (!client) throw new ErreurCommerciale('La fiche de ce client n’existe plus. Créez la facture depuis « Nouvelle facture ».')
     const aJour = documentsALaTvaDuJour(docs, fiscaliteActuelle(emetteur, client), confirmations)
     docs = aJour.docs
-    const lignes = docs.flatMap((d) => d.lignes.map((l) => ({
+    const lignesDesDocuments = docs.flatMap((d) => d.lignes.map((l) => ({
       description: `${d.numero}${d.dateLivraison ? ` du ${dateIsoFacture(d.dateLivraison)}` : ''} : ${l.description}`,
       quantite: l.quantite, unite: l.unite, prixUnitaire: l.prixUnitaire, tauxTVA: l.tauxTVA,
       montantHT: l.montantHT, montantTVA: l.montantTVA, montantTTC: l.montantTTC, statutBio: l.statutBio, articleStockType: l.articleStockType, articleStockId: l.articleStockId,
     })))
+    // Un lot déclassé après la livraison : le bon reste, la facture porte le statut du lot et le dit.
+    // Un devis facturé directement n'a rien livré : il se juge plus bas, sous le verrou des lots.
+    const auStatutDuJour = premier.type === 'devis' ? { lignes: lignesDesDocuments, trace: '' } : await lignesAuStatutDuJour(tx, userId, lignesDesDocuments)
+    const lignes = auStatutDuJour.lignes
     if (lignes.length > 300) throw new ErreurCommerciale('Regroupez moins de bons : 300 lignes au plus par facture', 400)
-    const notes = [aJour.trace, ...docs.map((d) => [d.numero, d.adresseLivraison ? `Livraison : ${d.adresseLivraison}` : '', d.notes].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n')
+    const notes = [aJour.trace, auStatutDuJour.trace, ...docs.map((d) => [d.numero, d.adresseLivraison ? `Livraison : ${d.adresseLivraison}` : '', d.notes].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n')
     // Seules les conditions saisies comptent : le numéro ajouté devant bloquait un bon livré, déjà seul (revue du 2026-12-27).
     if (docs.length > 1 && docs.reduce((n, d) => n + (d.notes?.length ?? 0), 0) > 5000) throw new ErreurCommerciale('Les conditions de ces bons dépassent 5 000 caractères ensemble. Facturez-les séparément.', 400)
     if (premier.type === 'devis') {
       await verrouillerStocksDesLignes(tx, userId, lignes)
+      // Même refus qu'à la conversion en bon : le client a accepté ce statut, et rien n'est encore livré.
+      const ecartsBio = await lireEcartsStatutBio(tx, userId, lignes)
+      if (ecartsBio.length) throw new ErreurCommerciale(`Le statut bio d’un lot a changé depuis ce devis (${phraseEcartsStatutBio(ecartsBio)}). Dupliquez-le : le nouveau devis reprend le statut du lot.`)
       await controlerMisDeCote(tx, userId, lignes, { confirme: confirmations.misDeCote })
     }
     const facture = await creerFacture(tx, {

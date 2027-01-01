@@ -52,6 +52,7 @@ import {
   uniteRendementParType,
 } from "@/lib/validations/espece"
 import { ChampNombre } from "@/components/ui/champ-decimal"
+import { ReperesFumureChamps } from "@/components/especes/ReperesFumureChamps"
 
 export default function NewEspecePage() {
   const router = useRouter()
@@ -72,6 +73,10 @@ export default function NewEspecePage() {
       besoinP: null,
       besoinK: null,
       besoinEau: null,
+      besoinNKgHa: null,
+      besoinP2o5KgHa: null,
+      besoinK2oKgHa: null,
+      besoinRendementRef: null,
       aPlanifier: true,
       couleur: null,
       description: null,
@@ -548,6 +553,8 @@ export default function NewEspecePage() {
                     )}
                   />
                 </div>
+
+                <ReperesFumureChamps control={form.control} />
 
                 <FormField
                   control={form.control}

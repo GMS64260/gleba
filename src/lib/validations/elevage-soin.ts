@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { dateReelle } from './jour-reel'
 import { TYPES_SOIN as TYPES_SOIN_ECRAN } from '@/lib/elevage/types-soin'
 
 // Types de soin : liste unique `src/lib/elevage/types-soin.ts` (écran, assistant,
@@ -17,7 +18,7 @@ export const annulationSoinSchema = z.object({
 export const soinFieldsSchema = z.object({
     animalId: z.number().int().positive().nullable().optional(),
     lotId: z.number().int().positive().nullable().optional(),
-    date: z.coerce.date().optional(),
+    date: dateReelle().optional(),
     type: z.string().min(1, 'Type requis'),
     description: z.string().max(500).nullable().optional(),
     produit: z.string().max(200).nullable().optional(),
@@ -32,7 +33,7 @@ export const soinFieldsSchema = z.object({
     unite: z.string().max(50).nullable().optional(),
     cout: z.number().min(0).nullable().optional(),
     veterinaire: z.string().max(200).nullable().optional(),
-    datePrevue: z.coerce.date().nullable().optional(),
+    datePrevue: dateReelle().nullable().optional(),
     fait: z.boolean().default(true),
     notes: z.string().max(5000).nullable().optional(),
     // PROMPT 30 — traitement à plusieurs injections (délai d'attente depuis la dernière)

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   requireAuthApi: vi.fn(), parcelleFindFirst: vi.fn(), arbreFindMany: vi.fn(),
   lotFindFirst: vi.fn(), lotCreate: vi.fn(), lotUpdate: vi.fn(), lotDelete: vi.fn(),
-  recoltes: vi.fn(), operations: vi.fn(), observations: vi.fn(), bois: vi.fn(), mouvements: vi.fn(), fiches: vi.fn(), mouvementCreate: vi.fn(), verrou: vi.fn(), transaction: vi.fn(),
+  recoltes: vi.fn(), recoltesFigees: vi.fn(async () => ({ count: 0 })), operations: vi.fn(), observations: vi.fn(), bois: vi.fn(), mouvements: vi.fn(), fiches: vi.fn(), mouvementCreate: vi.fn(), verrou: vi.fn(), transaction: vi.fn(),
 }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/stocks/verrou-commercial', () => ({ verrouillerStockCommercial: mocks.verrou }))
@@ -16,7 +16,7 @@ const tx = {
   parcelleGeo: { findFirst: mocks.parcelleFindFirst }, arbre: { findMany: mocks.arbreFindMany, count: mocks.fiches },
   mouvementLotArbres: { create: mocks.mouvementCreate, count: mocks.mouvements },
   lotArbres: { findFirst: mocks.lotFindFirst, create: mocks.lotCreate, update: mocks.lotUpdate, delete: mocks.lotDelete },
-  recolteArbre: { count: mocks.recoltes }, operationArbre: { count: mocks.operations },
+  recolteArbre: { count: mocks.recoltes, updateMany: mocks.recoltesFigees }, operationArbre: { count: mocks.operations },
   observationSante: { count: mocks.observations }, productionBois: { count: mocks.bois },
 }
 const request = (body: unknown, method = 'POST') => new NextRequest('http://localhost/api/arbres/lots?id=1', {
@@ -67,6 +67,21 @@ describe('mutations /api/arbres/lots sous le verrou partagé du suivi', () => {
     expect(mocks.lotUpdate).toHaveBeenCalled()
     // La correction laisse sa trace.
     expect(mocks.mouvementCreate.mock.calls[0][0].data).toMatchObject({ type: 'correction', quantite: -2, effectifApres: 18 })
+  })
+
+  // CAISSE (revue du 2026-12-31) : les récoltes d'avant le suivi de l'identité gardent ce que la fiche disait.
+  it('PATCH qui corrige la variété fige les anciennes récoltes du rang sur l’ancienne fiche', async () => {
+    mocks.lotFindFirst.mockResolvedValue({ ...lot, variete: 'Lucques' })
+    expect((await PATCH(request({ ...lot, variete: 'Picholine' }, 'PATCH'))).status).toBe(200)
+    expect(mocks.recoltesFigees).toHaveBeenCalledWith({
+      where: { userId: 'user-1', lotArbresId: 1, especeSnapshot: null, varieteSnapshot: null },
+      data: { especeSnapshot: 'Olivier', varieteSnapshot: 'Lucques' },
+    })
+  })
+
+  it('PATCH qui complète une variété restée vide ne fige rien : les anciennes récoltes en profitent', async () => {
+    expect((await PATCH(request({ ...lot, variete: 'Picholine' }, 'PATCH'))).status).toBe(200)
+    expect(mocks.recoltesFigees).not.toHaveBeenCalled()
   })
 
   it('PATCH refuse un effectif lu avant une perte notée ailleurs', async () => {

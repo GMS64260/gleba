@@ -11,9 +11,11 @@ import { NextRequest } from 'next/server'
 const auth = vi.hoisted(() => ({ tenant: '' }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: vi.fn(async () => ({ error: null, session: { user: { id: auth.tenant } } })), getUserId: (s: { user: { id: string } }) => s.user.id }))
 import db from '@/lib/prisma'
+import { POST as CREER_PARCELLE } from '@/app/api/parcelles/route'
+import { POST as CREER_PLANCHE } from '@/app/api/planches/route'
 import { POST as CREER_CULTURE } from '@/app/api/cultures/route'
 import { PUT as MODIFIER_CULTURE } from '@/app/api/cultures/[id]/route'
-import { POST as RECOLTER } from '@/app/api/recoltes/route'
+import { GET as LISTER_RECOLTES, POST as RECOLTER } from '@/app/api/recoltes/route'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 import { PATCH as VENDRE_RECOLTE } from '@/app/api/recoltes/[id]/route'
 import { POST as INTERVENIR, GET as INTERVENTIONS, PATCH as MODIFIER_INTERVENTION, DELETE as SUPPRIMER_INTERVENTION } from '@/app/api/interventions/route'
@@ -25,7 +27,9 @@ import { getBesoinsSemences, getRecoltesPrevuesDetail } from '@/lib/planificatio
 import { creerDocument, agirSurDocument, facturerDocuments } from '@/lib/commercial/service'
 import { contenuDocumentSchema } from '@/lib/commercial/regles'
 let u: User, autre: User, e: Espece, c: Culture
-const maintenant = new Date()
+// Même campagne pour le semis, la récolte et la vente, y compris au Nouvel An.
+const maintenant = new Date('2026-06-15T10:00:00Z')
+const polygone = JSON.stringify({ type: 'Polygon', coordinates: [[[2, 47], [2.001, 47], [2.001, 47.001], [2, 47]]] })
 const hier = new Date(maintenant.getTime() - 86400000)
 const jour = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(maintenant)
 const annee = maintenant.getFullYear()
@@ -36,6 +40,7 @@ beforeAll(() => {
   if (!/^\/gleba_devis_qa_(?:review_20261027|maraichage)_[0-9a-f]{8}$/.test(new URL(url).pathname) || process.env.GLEBA_COMMERCIAL_QA_DATABASE_URL !== url) throw new Error('Base jetable dédiée obligatoire')
 })
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: maintenant })
   const suffixe = randomUUID()
   u = await db.user.create({ data: { email: `revue-${suffixe}@example.invalid`, emailVerified: true } })
   autre = await db.user.create({ data: { email: `revue-autre-${suffixe}@example.invalid`, emailVerified: true } })
@@ -44,7 +49,7 @@ beforeEach(async () => {
   e = await db.espece.create({ data: { userId: u.id, nom: `Radis revue ${suffixe}`, rendement: 2, uniteRendement: 'kg_m2', modeSemis: 'graine_directe', doseSemis: 2, uniteDose: 'g_m2', tauxGermination: 100, margeSecuritePct: 0 } })
   c = await db.culture.create({ data: { userId: u.id, especeId: e.id, annee } })
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 afterAll(async () => db.$disconnect())
 it('PostgreSQL: refuse les liens inter-comptes et masque les anciennes références invalides', async () => {
   const p = await db.planche.create({ data: { userId: autre.id, nom: 'Planche privee temoin', notes: 'NOTE_PRIVEE_TEMOIN', largeur: 1, longueur: 10 } })
@@ -113,11 +118,7 @@ it('PostgreSQL: un BL de radis facturé sort au 701100 du FEC, plus au 708000', 
   await agirSurDocument(u.id, bl.id, 'livrer', jour)
   const facture = await facturerDocuments(u.id, [bl.id], jour)
   await db.exploitation.update({ where: { userId: u.id }, data: { siren: '000000000' } })
-  // Exercice pris dans le jour civil de Paris, comme les bornes de l'export.
-  const res = await FEC(req(`/api/comptabilite/export/fec?exercice=${Number(jour.slice(0, 4))}`, 'GET'))
-  expect(res.status).toBe(200)
-  const [entete, ...lignes] = (await res.text()).trim().split('\n').map((l) => l.split('\t'))
-  const fec = lignes.map((l) => Object.fromEntries(entete.map((col, i) => [col, l[i]])))
+  const fec = await lireFec()
   const produits = fec.filter((l) => l.PieceRef === facture.numero && l.CompteNum.startsWith('7')).map((l) => [l.CompteNum, l.Credit])
   expect(produits).toEqual([['701100', '12,00']])
 })
@@ -184,40 +185,197 @@ it('PostgreSQL: une ancienne vente sans total reste exportée en TVA et FEC', as
   expect((await fec.json()).nbEcritures).toBe(1)
 })
 
-it('PostgreSQL: du semis à la vente partielle puis à son annulation, les quantités et euros se conservent', async () => {
-  const p = await db.planche.create({ data: { userId: u.id, nom: 'Parcours complet', largeur: 1, longueur: 10, surface: 10 } })
+async function lireFec(exercice = annee) {
+  const res = await FEC(req(`/api/comptabilite/export/fec?exercice=${exercice}`, 'GET'))
+  expect(res.status).toBe(200)
+  const [entete, ...lignes] = (await res.text()).trim().split('\n').map((l) => l.split('\t'))
+  return lignes.map((l) => Object.fromEntries(entete.map((col, i) => [col, l[i]])))
+}
+
+it('PostgreSQL: de la parcelle au FEC, corriger ou annuler une vente préserve le stock et le coût du binage', async () => {
+  await db.exploitation.update({ where: { userId: u.id }, data: { siren: '000000000' } })
+  const champ = await CREER_PARCELLE(req('/api/parcelles', 'POST', {
+    nom: 'Champ des radis', couches: ['MARAICHAGE'],
+    geometry: polygone,
+  }))
+  expect(champ.status).toBe(201)
+  const parcelle = await champ.json()
+  const planche = await CREER_PLANCHE(req('/api/planches', 'POST', {
+    nom: 'Radis', type: 'Plein champ', parcelleGeoId: parcelle.id, largeur: 1, longueur: 10,
+  }))
+  expect(planche.status).toBe(201)
+  const p = await planche.json()
+  expect(p).toMatchObject({ parcelleGeoId: parcelle.id, surface: 10 })
   const cultureRes = await CREER_CULTURE(req('/api/cultures', 'POST', { especeId: e.id, plancheId: p.id,
-    annee, longueur: 10, nbRangs: 2, espacement: 20, dateSemis: hier.toISOString(),
+    annee, longueur: 10, nbRangs: 2, espacement: 20, dateSemis: '2026-05-07',
     semisFait: true, plantationFaite: false, recolteFaite: false }))
   expect(cultureRes.status).toBe(201)
   const culture = await cultureRes.json()
-  expect(culture.quantite).toBe(100)
-  // La culture témoin, sans planche ni variété, garde sa propre ligne « surface manquante ».
-  const besoin = (await getBesoinsSemences(u.id, annee)).find(b => b.varieteId === culture.varieteId)!
-  expect(besoin.grainesNecessaires).toBe(20) // 10 m² × 2 g/m², sans marge
-  const recolteRes = await RECOLTER(req('/api/recoltes', 'POST', { especeId: e.id, cultureId: culture.id,
-    quantite: 10, date: hier.toISOString() }))
+  expect(culture).toMatchObject({ quantite: 100, semisFait: true, plancheId: p.id })
+  const besoin = (await getBesoinsSemences(u.id, annee)).find(b => b.varieteId === culture.varieteId)
+  expect(besoin?.grainesNecessaires).toBe(20) // 10 m² × 2 g/m², sans marge
+  const binage = await INTERVENIR(req('/api/interventions', 'POST', {
+    type: 'binage', date: '2026-06-02', fait: true, cultureId: culture.id,
+    dureeMinutes: 15, coutMainOeuvre: 4,
+  }))
+  expect(binage.status).toBe(201)
+  const travail = await binage.json()
+  const recolteRes = await RECOLTER(req('/api/recoltes', 'POST', {
+    especeId: e.id, cultureId: culture.id, quantite: 10, date: hier.toISOString(),
+  }))
   expect(recolteRes.status).toBe(201)
   const recolte = await recolteRes.json()
-  expect((await calculerStocksNet(u.id, e.id))[e.id].stockNet).toBe(10)
-  const vente = await VENDRE_RECOLTE(req(`/api/recoltes/${recolte.id}`, 'PATCH', { statut: 'vendu',
-    dateVente: maintenant.toISOString(), quantiteVendue: 6, prixKg: 2, clientNom: 'Marché fictif' }), params(recolte.id))
-  expect(vente.status).toBe(200)
-  expect((await vente.json()).prixTotal).toBe(12)
-  expect((await calculerStocksNet(u.id, e.id))[e.id].stockNet).toBe(4)
-  expect((await getKpiCompta(u.id, annee)).revenusYtd).toBe(12)
-  const couts = await computeCoutsProduction(u.id, annee)
-  expect(couts.parCulture.find(c => c.cultureId === culture.id)?.revenus).toBe(12)
-  expect(couts.parModule.potager.revenus).toBe(12)
-  const correction = await VENDRE_RECOLTE(req(`/api/recoltes/${recolte.id}`, 'PATCH', {
-    statut: 'en_stock', dateVente: null, prixKg: null, prixTotal: null, clientNom: null,
-  }), params(recolte.id))
-  expect(correction.status).toBe(200)
-  expect((await calculerStocksNet(u.id, e.id))[e.id].stockNet).toBe(10)
+  const modifier = (corps: Record<string, unknown>) => VENDRE_RECOLTE(
+    req(`/api/recoltes/${recolte.id}`, 'PATCH', corps), params(recolte.id),
+  )
+  const verifier = async (ttc: number, ht: number, tva: number) => {
+    const vendus = ttc > 0 ? 6 : 0
+    expect((await calculerStocksNet(u.id, e.id))[e.id].stockNet).toBe(10 - vendus)
+    expect(await getKpiCompta(u.id, annee)).toMatchObject({ revenusYtd: ttc, depensesYtd: 4 })
+    const couts = await computeCoutsProduction(u.id, annee)
+    expect(couts.parCulture.find(c => c.cultureId === culture.id)).toMatchObject({
+      production: 10, quantiteVendue: vendus, coutTotal: 4, revenus: ttc, margeBrute: ttc - 4,
+    })
+    expect(couts.parModule.potager.revenus).toBe(ttc)
+    expect(await db.depenseManuelle.findMany({ where: { userId: u.id } })).toMatchObject([{
+      sourceType: 'intervention_travail', sourceId: travail.id, categorie: 'main_oeuvre', montant: 4, montantTVA: 0,
+    }])
+    const ventes = await db.venteManuelle.findMany({ where: { userId: u.id } })
+    expect(ventes).toMatchObject(ttc ? [{
+      auto: true, sourceType: 'recolte', sourceId: recolte.id, quantite: 6,
+      montant: ttc, montantHT: ht, montantTVA: tva,
+    }] : [])
+    const declaration = await computeTvaPeriode(u.id, new Date(annee, 0, 1), new Date(annee + 1, 0, 1))
+    expect(declaration.collectee.total).toBe(tva)
+
+    // Le binage reste comptabilisé même quand la vente disparaît.
+    const controle = await FEC(req(`/api/comptabilite/export/fec?exercice=${annee}&check=1`, 'GET'))
+    expect(controle.status).toBe(200)
+    expect(await controle.json()).toMatchObject({
+      nbEcritures: ttc ? 2 : 1,
+      validation: { equilibre: true, totalDebit: ttc + 4, totalCredit: ttc + 4 },
+    })
+    const lignes = (await lireFec()).filter(l => l.PieceRef === `RECOLTE-${recolte.id}`)
+    const euros = (n: number) => n.toFixed(2).replace('.', ',')
+    expect(lignes.map(l => [l.CompteNum, l.Debit, l.Credit]).sort()).toEqual(ttc ? [
+      ['411000', euros(ttc), '0,00'],
+      ['445700', '0,00', euros(tva)],
+      ['701100', '0,00', euros(ht)],
+    ] : [])
+  }
+
+  await verifier(0, 0, 0)
+  const vente = { statut: 'vendu', dateVente: maintenant.toISOString(), quantiteVendue: 6, prixKg: 2, clientNom: 'Marché fictif' }
+  const reponse = await modifier(vente)
+  expect(reponse.status).toBe(200)
+  expect((await reponse.json()).prixTotal).toBe(12)
+  await verifier(12, 11.37, 0.63)
+  expect((await modifier({ prixKg: 3 })).status).toBe(200)
+  await verifier(18, 17.06, 0.94)
+  // Rejeu tardif de l'ancienne saisie : ni second reliquat ni retour à l'ancien prix.
+  expect((await modifier(vente)).status).toBe(409)
+  await verifier(18, 17.06, 0.94)
+  expect(await db.recolte.findMany({ where: { userId: u.id }, orderBy: { id: 'asc' } })).toMatchObject([
+    { id: recolte.id, cultureId: culture.id, quantite: 6, statut: 'vendu', prixTotal: 18 },
+    { recolteOrigineId: recolte.id, cultureId: culture.id, quantite: 4, statut: 'en_stock' },
+  ])
+  const annulation = await modifier({ statut: 'en_stock', dateVente: null, prixKg: null, prixTotal: null, clientNom: null })
+  expect(annulation.status).toBe(200)
+  await verifier(0, 0, 0)
   expect((await db.recolte.aggregate({ where: { userId: u.id }, _sum: { quantite: true } }))._sum.quantite).toBe(10)
-  expect(await db.venteManuelle.count({ where: { userId: u.id } })).toBe(0)
-  expect((await getKpiCompta(u.id, annee)).revenusYtd).toBe(0)
 })
+it('après une coupure au champ, rejouer la saisie garde un seul lot et refuse un changement de poids sous la même clé', async () => {
+  vi.useRealTimers() // L’attente d’un envoi précédent et l’expiration de sa trace restent en temps réel.
+  const cle = randomUUID()
+  const saisir = (quantite: number) => {
+    const requete = req('/api/recoltes', 'POST', { especeId: e.id, cultureId: c.id, date: jour, quantite })
+    requete.headers.set('x-cle-creation', cle)
+    return RECOLTER(requete)
+  }
+  const premiere = await saisir(2.5)
+  expect(premiere.status).toBe(201)
+  const lot = await premiere.json()
+  const reprise = await saisir(2.5)
+  expect(reprise.status).toBe(201)
+  expect(reprise.headers.has('x-creation-deja-faite')).toBe(true)
+  expect(await reprise.json()).toEqual(lot)
+  const conflit = await saisir(3)
+  expect(conflit.status).toBe(409)
+  expect(await conflit.json()).toMatchObject({ code: 'DEJA_ENREGISTRE' })
+  expect(await db.recolte.findMany({ where: { userId: u.id } })).toMatchObject([{ id: lot.id, quantite: 2.5 }])
+  expect((await calculerStocksNet(u.id, e.id))[e.id].stockNet).toBe(2.5)
+})
+
+it('un traitement sur la parcelle bloque la vente du lot récolté trop tôt, même après le délai, sans bloquer celui du jour limite', async () => {
+  const parcelle = await db.parcelleGeo.create({ data: {
+    userId: u.id, nom: 'Champ traité', geometry: polygone, surface: 0.42, usage: 'culture',
+  } })
+  const planche = await db.planche.create({ data: {
+    userId: u.id, nom: 'Radis', largeur: 1, longueur: 10, parcelleGeoId: parcelle.id,
+  } })
+  await db.culture.update({ where: { id: c.id }, data: { plancheId: planche.id } })
+  await db.intervention.create({ data: {
+    userId: u.id, type: 'traitement_phyto', fait: true, parcelleId: parcelle.id,
+    produitPhyto: 'Produit fictif', dar: 3, date: new Date('2026-06-10T12:00:00Z'),
+  } })
+  const recolter = async (date: string) => {
+    const res = await RECOLTER(req('/api/recoltes', 'POST', { especeId: e.id, cultureId: c.id, date, quantite: 5 }))
+    expect(res.status).toBe(201)
+    return res.json()
+  }
+  const vendre = (id: number) => VENDRE_RECOLTE(req(`/api/recoltes/${id}`, 'PATCH', {
+    statut: 'vendu', prixKg: 2, quantiteVendue: 3, dateVente: jour, clientNom: 'Marché fictif', creerFacture: true,
+  }), params(id))
+  const precoce = await recolter('2026-06-12')
+  expect(precoce.warnings).toContainEqual(expect.stringContaining('Produit fictif'))
+  const refus = await vendre(precoce.id)
+  expect(refus.status).toBe(409)
+  expect(await refus.json()).toMatchObject({
+    code: 'DAR_EN_COURS',
+    traitements: [{ produit: 'Produit fictif', dateTraitement: '2026-06-10', finDelai: '2026-06-13' }],
+  })
+  const where = { userId: u.id }
+  expect(await db.recolte.findMany({ where })).toMatchObject([{ id: precoce.id, quantite: 5, statut: 'en_stock' }])
+  expect(await db.facture.count({ where })).toBe(0)
+  expect(await db.venteManuelle.count({ where })).toBe(0)
+  expect((await getKpiCompta(u.id, annee)).revenusYtd).toBe(0)
+  const autorise = await recolter('2026-06-13')
+  expect((await vendre(autorise.id)).status).toBe(200)
+  expect(await db.facture.count({ where })).toBe(1)
+  expect((await getKpiCompta(u.id, annee)).revenusYtd).toBe(6)
+  expect(await db.recolte.findUniqueOrThrow({ where: { id: precoce.id } })).toMatchObject({ quantite: 5, statut: 'en_stock' })
+})
+
+it('une récolte du 31 décembre vendue le 1er janvier ne donne une recette que sur le nouvel exercice', async () => {
+  await db.exploitation.update({ where: { userId: u.id }, data: { siren: '000000000' } })
+  await db.culture.update({ where: { id: c.id }, data: { annee: 2025 } })
+  const creation = await RECOLTER(req('/api/recoltes', 'POST', {
+    especeId: e.id, cultureId: c.id, date: '2025-12-31', quantite: 2.5,
+  }))
+  expect(creation.status).toBe(201)
+  const { id } = await creation.json()
+  const vente = await VENDRE_RECOLTE(req(`/api/recoltes/${id}`, 'PATCH', {
+    statut: 'vendu', prixKg: 4.27, dateVente: '2026-01-01', clientNom: 'Marché fictif',
+  }), params(id))
+  expect(vente.status).toBe(200)
+  expect(await vente.json()).toMatchObject({ prixTotal: 10.68 })
+  const lister = async (exercice: number, sortie: boolean) => {
+    const r = await LISTER_RECOLTES(req(`/api/recoltes?statut=vendu&annee=${exercice}${sortie ? '&anneeSur=sortie' : ''}`, 'GET'))
+    expect(r.status).toBe(200)
+    return (await r.json()).data.map((lot: { id: number }) => lot.id)
+  }
+  expect(await lister(2025, false)).toEqual([id])
+  expect(await lister(2025, true)).toEqual([])
+  expect(await lister(2026, false)).toEqual([])
+  expect(await lister(2026, true)).toEqual([id])
+  expect((await getKpiCompta(u.id, 2025)).revenusYtd).toBe(0)
+  expect((await getKpiCompta(u.id, 2026)).revenusYtd).toBe(10.68)
+  expect(await lireFec(2025)).toEqual([])
+  expect((await lireFec(2026)).filter(l => l.CompteNum === '411000')).toMatchObject([
+    { PieceRef: `RECOLTE-${id}`, EcritureDate: '20260101', Debit: '10,68' },
+  ])
+})
+
 it('PostgreSQL: facturer une vente conserve son suivi non encaissé et son mode', async () => {
   const r = await db.recolte.create({ data: { userId: u.id, especeId: e.id, cultureId: c.id,
     quantite: 10, unite: 'kg', date: hier } })

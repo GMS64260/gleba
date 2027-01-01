@@ -29,6 +29,8 @@ import { refusDatesFiltre } from '@/lib/api/dates-filtre'
 import { createDepenseFromIntervention, deleteAutoEntry } from '@/lib/auto-compta'
 import { createInterventionSchema, updateInterventionSchema } from '@/lib/validations/intervention'
 import { verifierReferencesIntervention } from '@/lib/interventions/references'
+import { apportDIntervention, apportImporte, estFertilisation, poidsApport, SELECT_FERTILISANT_LU, TYPE_FERTILISATION, uniteImportee } from '@/lib/fertilisation/apports'
+import { libelleFertilisant, lienFertilisant } from '@/lib/fertilisation/catalogue'
 import { resoudreOperateurExploitation } from '@/lib/tracabilite/operateur-exploitation'
 import {
   chargerContexteRegistre,
@@ -142,6 +144,8 @@ export async function GET(request: NextRequest) {
     const manualInterventions = await prisma.intervention.findMany({
       where,
       orderBy: { date: 'desc' },
+      // Teneurs du fertilisant choisi : elles donnent les kilos qu'une fertilisation apporte.
+      include: { fertilisant: { select: SELECT_FERTILISANT_LU } },
     })
 
     // Résoudre les noms des cultures et planches liées
@@ -176,8 +180,11 @@ export async function GET(request: NextRequest) {
       const cult = i.cultureId ? cultureMap.get(i.cultureId) : null
       const planche = i.plancheId ? plancheMap.get(i.plancheId) : null
       const arbre = i.arbreId ? arbreMap.get(i.arbreId) : null
+      const { fertilisant, ...ligne } = i
       return {
-        ...i,
+        ...ligne,
+        // Kilos de N, P2O5 et K2O d'une fertilisation, ou la raison de leur absence.
+        apport: estFertilisation(i.type) ? poidsApport(apportDIntervention({ ...ligne, fertilisant: fertilisant ?? null }, null)) : null,
         source: 'intervention' as const,
         sourceLabel: null as string | null,
         cultureNom: cult ? `${cult.espece?.nom ?? cult.espece?.id ?? '?'}${cult.variete ? ' - ' + (cult.variete.nom ?? cult.variete.id) : ''}` : (arbre ? arbre.nom : null),
@@ -361,18 +368,19 @@ export async function GET(request: NextRequest) {
       },
       include: {
         planche: true,
-        fertilisant: { select: { id: true, type: true, ...selectPrixFertilisant(userId) } },
+        fertilisant: { select: { ...SELECT_FERTILISANT_LU, ...selectPrixFertilisant(userId) } },
       },
     })
 
     const fertilisationEntries = fertilisations.map((f) => ({
+      apport: f.fertilisant ? poidsApport(apportImporte(f)) : null,
       id: f.id * 100000 + 20,
       date: f.date,
       type: 'fertilisation',
       cultureId: null,
       plancheId: f.plancheId,
       arbreId: null,
-      description: `${f.fertilisant?.id || 'Fertilisation'} - ${formatNombre(f.quantite, 3)} ${f.fertilisant?.type === 'liquide' ? 'L' : 'kg'} sur ${f.planche?.nom || '?'}`,
+      description: `${f.fertilisant?.nom || 'Fertilisation'} - ${formatNombre(f.quantite, 3)} ${uniteImportee(f.fertilisant?.type)} sur ${f.planche?.nom || '?'}`,
       dureeMinutes: null,
       nbPersonnes: null,
       coutMainOeuvre: null,
@@ -382,9 +390,9 @@ export async function GET(request: NextRequest) {
       produitPhyto: null, numAMM: null, cibleTraitement: null,
       doseAppliquee: null, uniteDose: null, surfaceTraitee: null,
       dar: null, delaiReentree: null, conditionsMeteo: null,
-      intrantNom: f.fertilisant?.id || null,
+      intrantNom: f.fertilisant?.nom || null,
       intrantQuantite: f.quantite,
-      intrantUnite: f.fertilisant?.type === 'liquide' ? 'L' : 'kg',
+      intrantUnite: uniteImportee(f.fertilisant?.type),
       intrantCout: valeurFertilisation(f),
       intrantNumLot: null,
       notes: f.notes,
@@ -600,6 +608,10 @@ async function creer(request: NextRequest) {
     const plancheIdNormalise = references.plancheId ?? null
     const phyto = await verifierChampsPhyto(userId, d)
     if ('refus' in phyto) return NextResponse.json({ error: phyto.refus, champ: phyto.champ }, { status: 400 })
+    // Fertilisant choisi au catalogue : ses teneurs donneront les kg de N, P2O5
+    // et K2O apportés. Il n'accompagne qu'une fertilisation.
+    const lien = await lienFertilisant(prisma, userId, d.type, d.fertilisantId)
+    if ('refus' in lien) return NextResponse.json({ error: lien.refus, champ: 'fertilisantId' }, { status: 400 })
     // Produit choisi au référentiel : son nom, son AMM et son DAR sont COPIÉS
     // sur le traitement au jour de la saisie (revue de conformité du
     // 2026-11-12, C4) ; une mise à jour ultérieure du référentiel ne
@@ -658,11 +670,14 @@ async function creer(request: NextRequest) {
           delaiReentree: d.delaiReentree ?? null,
           conditionsMeteo: d.conditionsMeteo ?? null,
           // Intrant fields
-          intrantNom: d.intrantNom ?? null,
+          // Sans nom saisi, celui du fertilisant choisi : la ligne reste lisible
+          // au registre, et le reste si la fiche disparaît du catalogue.
+          intrantNom: d.intrantNom?.trim() ? d.intrantNom : lien.fertilisant?.libelle ?? d.intrantNom ?? null,
           intrantQuantite: d.intrantQuantite ?? null,
           intrantUnite: d.intrantUnite ?? null,
           intrantCout: d.intrantCout ?? null,
           intrantNumLot: d.intrantNumLot ?? null,
+          fertilisantId: lien.fertilisant?.id ?? null,
           notes: d.notes ?? null,
           // PROMPT 11 LOT B/D — Traçabilité PBI (justification + lien observation)
           justification: d.justification ?? null,
@@ -830,6 +845,15 @@ export async function PATCH(request: NextRequest) {
       const existing = await tx.intervention.findFirst({ where: { id: parseInt(id), userId } })
       if (!existing) throw new RefusModification('Intervention non trouvée', 404)
       if (versionFichePerimee(versionLue, existing)) throw new FicheModifieeAilleurs('Intervention', existing.version)
+      // Sans version lue (écran ouvert avant la mise à jour), « Marquer fait » n'envoie que `fait` et
+      // `date`. Sur une intervention déjà faite un autre jour, il ne ferait que la redater à aujourd'hui,
+      // et sa dépense avec elle (fiche du 2026-12-31) : même refus, l'écran relit.
+      const champsEnvoyes = Object.keys(updates)
+      if (versionLue === undefined && existing.fait && updates.fait === true && typeof updates.date === 'string'
+        && champsEnvoyes.every((champ) => champ === 'fait' || champ === 'date')
+        && updates.date.slice(0, 10) !== jourCivilStocke(existing.date)) {
+        throw new FicheModifieeAilleurs('Intervention', existing.version)
+      }
 
       // Seules les références modifiées sont revalidées : sans clé étrangère, une
       // culture supprimée ou une planche renommée depuis la saisie reste stockée,
@@ -895,6 +919,31 @@ export async function PATCH(request: NextRequest) {
         // Texte vide → null, comme l'ancien `|| null` ; zéro numérique conservé.
         ;(data as Record<string, unknown>)[champ] =
           typeof valeur === 'string' && valeur.trim() === '' ? null : valeur ?? null
+      }
+      // Fiche de fertilisant : elle suit le type final. Une intervention qui
+      // n'est plus une fertilisation perd son lien, le nom noté reste. Un lien
+      // inchangé n'est pas recontrôlé : le formulaire renvoie celui qu'il a lu,
+      // et corriger une note ne redemande rien au catalogue. Un lien nouveau
+      // vers une fiche absente est refusé, même si le formulaire l'avait lue
+      // avant qu'elle disparaisse : mieux vaut le dire que le taire.
+      let lienFinal: string | null = existing.fertilisantId ?? null
+      let nomDeLaFiche: string | null = null
+      if (!estFertilisation(present('type') && v.type ? v.type : existing.type)) {
+        if (existing.fertilisantId != null || present('fertilisantId')) data.fertilisantId = null
+        lienFinal = null
+      } else if (present('fertilisantId') && (v.fertilisantId ?? null) !== (existing.fertilisantId ?? null)) {
+        const lien = await lienFertilisant(tx, userId, TYPE_FERTILISATION, v.fertilisantId)
+        if ('refus' in lien) throw new RefusModification(lien.refus, 400, 'fertilisantId')
+        const fiche = lien.fertilisant
+        data.fertilisantId = lienFinal = fiche?.id ?? null
+        nomDeLaFiche = fiche?.libelle ?? null
+        // Le produit change : son nom remplace l'ancien, sauf nom saisi dans la requête.
+        if (fiche && !(present('intrantNom') && v.intrantNom?.trim())) data.intrantNom = fiche.libelle
+      }
+      // Une fertilisation reliée garde un nom, comme à la création : celui de
+      // sa fiche quand la saisie le vide. Le registre nomme le produit d'après lui.
+      if (lienFinal !== null && present('intrantNom') && !v.intrantNom?.trim()) {
+        data.intrantNom = nomDeLaFiche ?? (await libelleFertilisant(tx, lienFinal))
       }
       // Le total suit les coûts finaux, même si un seul est envoyé (FB-9TU9GV).
       const coutsEnvoyes: CoutsIntervention = {}

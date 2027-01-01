@@ -4,6 +4,8 @@ import type { VenteCommercialeVerger } from './suivi-commercial-types'
 import { chargerVentesCaisseVerger } from '@/lib/caisse/verger-caisse'
 import { repartirAuProrata } from '@/lib/comptabilite/categorie-fec'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
+import { monnaieCommande, monnaieVente, SELECT_CONTEXTE_FISCAL_COMMANDE, SELECT_CONTEXTE_FISCAL_VENTE } from '@/lib/comptabilite/devise-vente'
+import { avecDeviseVersee } from '@/lib/comptabilite/devise-ecritures'
 import { arrondir } from '@/lib/commercial/regles'
 
 type Nature = 'fruit' | 'bois'
@@ -125,12 +127,24 @@ async function ventesBoutique(db: Prisma.TransactionClient, userId: string, ids:
     db.mouvementStockCommercial.findMany({
       where: { ...deCommande, ligneCommandeBoutiqueId: { in: lignes.map(l => l.ligneCommandeBoutiqueId!) } },
       select: { fruitId: true, quantite: true, unite: true, date: true, ligneCommandeBoutiqueId: true, ligneCommandeBoutique: { select: { total: true } },
-        commandeBoutique: { select: { id: true, numero: true, clientNom: true, venteManuelleId: true } } },
+        commandeBoutique: { select: { id: true, numero: true, clientNom: true, venteManuelleId: true, ...SELECT_CONTEXTE_FISCAL_COMMANDE,
+          venteManuelle: { select: { id: true, auto: true, sourceType: true, sourceId: true, sourceRef: true, ...SELECT_CONTEXTE_FISCAL_VENTE } } } } },
       orderBy: { id: 'asc' },
     }),
     db.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }),
   ])
-  const devise = deviseCouranteExploitation(exploitation)
+  // Devise de chaque commande, pas celle du jour : une commande payée en euros
+  // passait en francs quand la ferme changeait de territoire, sans conversion
+  // (revue du 2026-12-31). Ordre : contexte figé de la commande, puis sa recette
+  // (contexte figé, à défaut ses versements), puis la devise courante. Inconnue :
+  // devise vide et recette hors total, comme une facture illisible.
+  const deviseCourante = deviseCouranteExploitation(exploitation)
+  const recettes = new Map((await avecDeviseVersee(userId, mouvements.flatMap(m => (m.commandeBoutique?.venteManuelle ? [m.commandeBoutique.venteManuelle] : [])), deviseCourante, db)).map(r => [r.id, r]))
+  const deviseDe = (commande: NonNullable<(typeof mouvements)[number]['commandeBoutique']>) => {
+    if ((commande as { fiscaliteSnapshot?: unknown }).fiscaliteSnapshot != null) return monnaieCommande(commande, deviseCourante)
+    const recette = commande.venteManuelle ? recettes.get(commande.venteManuelle.id) : null
+    return recette ? monnaieVente(recette, deviseCourante) : deviseCourante
+  }
   const ventes = new Map<string, { lotId: number; vente: VenteCommercialeVerger }>()
   for (const ligneId of new Set(mouvements.map(m => m.ligneCommandeBoutiqueId))) {
     const servis = mouvements.filter(m => m.ligneCommandeBoutiqueId === ligneId && m.quantite > 0)
@@ -140,11 +154,12 @@ async function ventesBoutique(db: Prisma.TransactionClient, userId: string, ids:
       const lotId = m.fruitId, commande = m.commandeBoutique
       if (lotId == null || !commande || !ids.includes(lotId)) return
       const cle = `${lotId}:boutique:${commande.id}`
-      const vente = ventes.get(cle)?.vente ?? { cle, date: m.date.toISOString(), quantiteLivree: 0, quantiteRetournee: 0, quantiteNette: 0, unite: m.unite, devise,
-        montantLivre: 0, revenuTTC: 0, montantAvoirs: 0, documents: [], facture: null, boutique: { numero: commande.numero }, clientNom: commande.clientNom }
+      const devise = deviseDe(commande) ?? ''
+      const vente: VenteCommercialeVerger = ventes.get(cle)?.vente ?? { cle, date: m.date.toISOString(), quantiteLivree: 0, quantiteRetournee: 0, quantiteNette: 0, unite: m.unite, devise,
+        montantLivre: 0, revenuTTC: devise === '' ? null : 0, montantAvoirs: 0, documents: [], facture: null, boutique: { numero: commande.numero }, clientNom: commande.clientNom }
       vente.quantiteLivree += m.quantite
       vente.montantLivre += parts[i]
-      if (commande.venteManuelleId != null) vente.revenuTTC = (vente.revenuTTC ?? 0) + parts[i]
+      if (commande.venteManuelleId != null && vente.revenuTTC != null) vente.revenuTTC += parts[i]
       ventes.set(cle, { lotId, vente })
     })
   }

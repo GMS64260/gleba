@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { URL_FICHIER_JUSTIFICATIF } from "./fichier-justificatif"
+import { dateReelle } from "@/lib/validations/jour-reel"
 
 export { URL_FICHIER_JUSTIFICATIF } from "./fichier-justificatif"
 
@@ -29,7 +30,7 @@ const texteOptionnel = (max: number) =>
 
 export const justificatifAlimentInputSchema = z.object({
   typeDocument: z.enum(TYPES_JUSTIFICATIF_ALIMENT),
-  dateDocument: z.coerce.date(),
+  dateDocument: dateReelle(),
   alimentId: texteOptionnel(200),
   reference: texteOptionnel(200),
   fournisseur: texteOptionnel(200),

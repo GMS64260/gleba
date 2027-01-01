@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Fiche d'un arbre : une saisie en cours et une panne de lecture ne se perdent pas en silence. */
 import { createElement } from "react"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import DetailArbrePage from "./page"
 
@@ -23,7 +23,9 @@ beforeAll(() => {
 })
 beforeEach(() => {
   vi.clearAllMocks()
-  localStorage.clear() // L'onglet ouvert y est mémorisé.
+  // L'onglet ouvert est mémorisé dans l'adresse (#recoltes) : un test ne commence pas sur l'onglet du précédent.
+  window.history.replaceState(null, "", "/verger/71")
+  localStorage.clear()
   etat.session = nouvelleSession()
   panne = null
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -48,8 +50,7 @@ it("revenir sur la page garde la saisie non enregistrée", async () => {
   fireEvent.change(nom, { target: { value: "Pêcher du talus" } })
   // La session relue au retour sur l'onglet est un nouvel objet, pour la même personne.
   etat.session = nouvelleSession()
-  vue.rerender(createElement(DetailArbrePage))
-  await new Promise((r) => setTimeout(r, 50))
+  await act(async () => { vue.rerender(createElement(DetailArbrePage)) })
   expect(screen.queryByDisplayValue("Pêcher du talus")).toBeTruthy()
   expect(lectures("/api/arbres/71")).toBe(1)
 })

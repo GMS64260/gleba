@@ -402,6 +402,12 @@ export const baseEspeceSchema = z.object({
   besoinP: z.number().min(0).max(5).nullable().optional(),
   besoinK: z.number().min(0).max(5).nullable().optional(),
   besoinEau: z.number().min(0).max(5).nullable().optional(),
+  // Repères de fumure, en kg/ha, et le rendement (kg/m²) pour lequel ils valent.
+  // Vides = inconnus : le bilan ne compte alors aucun besoin, plutôt qu'un zéro.
+  besoinNKgHa: z.number().min(0).max(1000, "Azote : 1 000 kg/ha au plus.").nullable().optional(),
+  besoinP2o5KgHa: z.number().min(0).max(1000, "Phosphore : 1 000 kg/ha au plus.").nullable().optional(),
+  besoinK2oKgHa: z.number().min(0).max(1500, "Potasse : 1 500 kg/ha au plus.").nullable().optional(),
+  besoinRendementRef: z.number().gt(0, "Rendement de référence : un nombre positif.").max(100).nullable().optional(),
   // `Espece.inventaire` / `dateInventaire` ne sont plus acceptés : ces colonnes
   // du référentiel PARTAGÉ ne sont lues par rien. Le stock d'un compte vit
   // dans `UserStockEspece` (`PATCH /api/stocks`, type `recolte`), le seul que

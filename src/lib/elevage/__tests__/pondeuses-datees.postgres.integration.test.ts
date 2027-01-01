@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { NextRequest } from 'next/server'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const auth = vi.hoisted(() => ({ id: '' }))
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: async () => ({ error: null, session: { user: { id: auth.id, acteurId: auth.id, name: 'Personne de test', estProprietaireExploitation: true, peutEcrire: true } } }) }))
@@ -19,7 +19,9 @@ import { GET as taches } from '@/app/api/elevage/taches/route'
 
 const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
-const AN = new Date().getFullYear(), HIER = AN - 1
+// Horloge figée : lu le 1er janvier, un lot réformé ce jour-là compte encore, et l'essai tombait ce jour-là.
+const MAINTENANT = new Date('2026-12-29T10:00:00Z')
+const AN = MAINTENANT.getUTCFullYear(), HIER = AN - 1
 const comptes: string[] = [], especes: string[] = []
 const req = (chemin: string, corps?: object) => new NextRequest(`http://localhost/api/elevage/${chemin}`, corps && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corps) })
 const lire = async (res: Response, statut = 200) => { const corps = await res.json(); expect(res.status, JSON.stringify(corps)).toBe(statut); return corps }
@@ -29,6 +31,8 @@ const lot = (plus: object = {}) => db.lotAnimaux.create({ data: { userId: auth.i
 const oeufs = (lotId: number, date: string, quantite: number) => db.productionOeuf.create({ data: { userId: auth.id, lotId, date: new Date(date), quantite } })
 
 describe.skipIf(!active)('élevage : une année passée garde ses chiffres', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: MAINTENANT }) })
+  afterEach(() => { vi.useRealTimers() })
   beforeEach(async () => {
     auth.id = randomUUID(); comptes.push(auth.id)
     await db.user.create({ data: { id: auth.id, email: `${auth.id}@example.invalid`, emailVerified: true } })

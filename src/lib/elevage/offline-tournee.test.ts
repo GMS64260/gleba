@@ -130,14 +130,29 @@ describe('ELEV-03 — file des acquittements', () => {
     expect(await t.lireFile()).toEqual([])
   })
 
-  it('garde une opération refusée, retire une opération déjà enregistrée (409)', async () => {
+  it('signale un report d’échéance sans compter la tâche faite ni la renvoyer en boucle', async () => {
+    const t = await charger()
+    await t.sauverTaches(A, [tache('A')])
+    await t.ajouterOperation(op('A'))
+    const message = 'Cette échéance a été déplacée.'
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 'ECHEANCE_DEPLACEE', error: message }, { status: 409 })))
+    expect(await t.synchroniserOperations()).toEqual({
+      envoyees: 0, restantes: 0, rejetees: 1, refus: [{ clientOperationId: 'A', message }],
+    })
+    expect(await t.lireFile()).toEqual([])
+  })
+
+  it('garde une opération après un 500, retire une opération déjà enregistrée (409)', async () => {
     const t = await charger()
     await t.sauverTaches(A, [tache('A'), tache('B')])
     await t.ajouterOperation(op('A'))
     await t.ajouterOperation(op('A'))
     vi.stubGlobal('fetch', repondre(500))
     expect(await t.synchroniserOperations()).toMatchObject({ envoyees: 0, restantes: 1, rejetees: 0 })
-    vi.stubGlobal('fetch', repondre(409))
+    // Réponse coupée avant le motif. Ne pas perdre un éventuel refus.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{', { status: 409 })))
+    expect(await t.synchroniserOperations()).toMatchObject({ envoyees: 0, restantes: 1, rejetees: 0 })
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 'STALE_OCCURRENCE' }, { status: 409 })))
     expect(await t.synchroniserOperations()).toEqual({ envoyees: 1, restantes: 0, rejetees: 0 })
   })
 })
@@ -278,6 +293,20 @@ describe('SEC-02 — cache propre à une personne et une exploitation', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
     expect(await t.envoyerFileAvantDeconnexion()).toEqual({ restantes: 2, cause: 'refus' })
     expect((await t.lireFile()).length).toBe(2)
+  })
+
+  // Contre-revue du 2026-12-31 : le refus d'une échéance reportée sortait la tâche de la file,
+  // et la déconnexion suivait sans que personne l'apprenne.
+  it('avant la déconnexion, une tâche refusée pour échéance reportée est rendue avec son motif', async () => {
+    const t = await charger()
+    await t.sauverTaches(A, [tache('A')])
+    await t.ajouterOperation(op('A'))
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: { method?: string }) => (init?.method !== 'POST'
+      ? { ok: true, status: 200, json: async () => ({ data: [], portee: A }) }
+      : { ok: false, status: 409, json: async () => ({ code: 'ECHEANCE_DEPLACEE', error: 'L’échéance de cette tâche a été reportée.' }) })))
+    const bilan = await t.envoyerFileAvantDeconnexion()
+    expect(bilan).toMatchObject({ restantes: 0, cause: null, refus: [{ message: 'L’échéance de cette tâche a été reportée.' }] })
+    expect(await t.lireFile()).toEqual([])
   })
 
   it('avant la déconnexion, la portée confirmée pour l’envoi ne reste pas acquise à la page', async () => {

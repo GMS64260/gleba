@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   requireAuthApi: vi.fn(),
@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   lotArbresFindMany: vi.fn(),
   recolteFindMany: vi.fn(),
   recolteFindFirst: vi.fn(async () => null as unknown),
+  recolteUpdateMany: vi.fn<(requete: unknown) => Promise<{ count: number }>>(async () => ({ count: 0 })),
   boisFindMany: vi.fn(),
   interventionFindMany: vi.fn(),
   txVenteDeleteMany: vi.fn(),
@@ -23,6 +24,9 @@ const mocks = vi.hoisted(() => ({
   txDepenseFindFirst: vi.fn(),
   txDepenseDeleteMany: vi.fn(),
   createDepenseFromAchatArbre: vi.fn(),
+  txBoisFindFirst: vi.fn(async () => null as unknown),
+  txGreffeFindFirst: vi.fn(async () => null as unknown),
+  txGreffeCount: vi.fn(async () => 0),
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -47,9 +51,10 @@ vi.mock("@/lib/prisma", () => ({
         $queryRaw: mocks.txQueryRaw,
         depenseManuelle: { deleteMany: mocks.txDepenseDeleteMany, findFirst: mocks.txDepenseFindFirst },
         mouvementStockCommercial: { count: mocks.stockCommercialCount },
-        recolteArbre: { findMany: mocks.recolteFindMany, findFirst: mocks.recolteFindFirst },
+        recolteArbre: { findMany: mocks.recolteFindMany, findFirst: mocks.recolteFindFirst, updateMany: mocks.recolteUpdateMany },
         venteManuelle: { deleteMany: mocks.txVenteDeleteMany },
-        productionBois: { findMany: mocks.boisFindMany, update: mocks.txBoisUpdate },
+        productionBois: { findMany: mocks.boisFindMany, update: mocks.txBoisUpdate, findFirst: mocks.txBoisFindFirst },
+        greffe: { count: mocks.txGreffeCount, findFirst: mocks.txGreffeFindFirst },
         intervention: {
           findMany: mocks.interventionFindMany,
           update: mocks.txInterventionUpdate,
@@ -651,5 +656,95 @@ describe("PUT /api/arbres/[id] — plantation repoussée après une récolte (FB
     for (const datePlantation of ["2025-11-20", "2026-09-10", "2026-01-15"]) {
       expect((await PUT(request({ datePlantation }) as never, params)).status).toBe(200)
     }
+  })
+})
+
+/**
+ * Revue du verger du 2026-12-31 : ce qui a été fait sur l'arbre en place borne
+ * sa date de plantation et sa date de retrait, et une greffe protège sa fiche.
+ */
+describe("PUT et DELETE /api/arbres/[id] — revue du 2026-12-31", () => {
+  const sansTrace = () => {
+    mocks.recolteFindFirst.mockResolvedValue(null)
+    mocks.txBoisFindFirst.mockResolvedValue(null)
+    mocks.txGreffeFindFirst.mockResolvedValue(null)
+    mocks.txGreffeCount.mockResolvedValue(0)
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    sansTrace()
+    mocks.stockCommercialCount.mockResolvedValue(0)
+    mocks.txQueryRaw.mockResolvedValue([])
+    mocks.txDepenseFindFirst.mockResolvedValue(null)
+    mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: "user-1" } } })
+    mocks.arbreFindUnique.mockResolvedValue({ id: 42, userId: "user-1", nom: "Pommier", espece: "Pommier", datePlantation: new Date("2026-01-15T00:00:00Z"), dateSuppression: null })
+    mocks.arbreUpdate.mockResolvedValue({ id: 42, nom: "Pommier" })
+    mocks.recolteFindMany.mockResolvedValue([])
+    mocks.boisFindMany.mockResolvedValue([])
+    mocks.interventionFindMany.mockResolvedValue([])
+    mocks.txObservationFindMany.mockResolvedValue([])
+    mocks.txOperationFindMany.mockResolvedValue([])
+    mocks.txArbreDelete.mockResolvedValue({ id: 42 })
+  })
+  afterAll(sansTrace)
+
+  // CAISSE : les récoltes d'avant le suivi de l'identité gardent ce que la fiche disait.
+  it("variété corrigée : les anciennes récoltes de l'arbre sont figées sur l'ancienne fiche", async () => {
+    mocks.arbreFindUnique.mockResolvedValue({ id: 42, userId: "user-1", nom: "Pommier", espece: "Pommier", variete: "Golden", datePlantation: null, dateSuppression: null })
+    mocks.arbreUpdate.mockResolvedValue({ id: 42, nom: "Pommier", espece: "Pommier", variete: "Gala" })
+    expect((await PUT(request({ variete: "Gala" }) as never, params)).status).toBe(200)
+    expect(mocks.recolteUpdateMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", arbreId: 42, especeSnapshot: null, varieteSnapshot: null },
+      data: { especeSnapshot: "Pommier", varieteSnapshot: "Golden" },
+    })
+  })
+
+  it("sans changement d'espèce ni de variété, aucune récolte n'est touchée", async () => {
+    mocks.arbreUpdate.mockResolvedValue({ id: 42, nom: "Pommier du haut", espece: "Pommier" })
+    expect((await PUT(request({ nom: "Pommier du haut" }) as never, params)).status).toBe(200)
+    expect(mocks.recolteUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it("refuse la plantation repoussée après une production de bois (PLANT)", async () => {
+    mocks.txBoisFindFirst.mockResolvedValue({ date: new Date("2026-03-01T00:00:00Z"), arbre: { id: 42, nom: "Pommier" }, lotArbres: null })
+    const res = await PUT(request({ datePlantation: "2026-06-01" }) as never, params)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ champ: "datePlantation", error: expect.stringContaining("production de bois du 01/03/2026") })
+    expect(mocks.arbreUpdate).not.toHaveBeenCalled()
+  })
+
+  it("refuse la plantation repoussée après une greffe faite sur l’arbre en place (PLANT)", async () => {
+    mocks.txGreffeFindFirst.mockResolvedValue({ date: new Date("2026-03-01T00:00:00Z"), arbre: { nom: "Pommier" } })
+    const res = await PUT(request({ datePlantation: "2026-06-01" }) as never, params)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ champ: "datePlantation", error: expect.stringContaining("greffe du 01/03/2026") })
+  })
+
+  it("laisse repousser la plantation jusqu’au jour de la greffe", async () => {
+    mocks.txGreffeFindFirst.mockResolvedValue({ date: new Date("2026-03-01T00:00:00Z"), arbre: { nom: "Pommier" } })
+    expect((await PUT(request({ datePlantation: "2026-03-01" }) as never, params)).status).toBe(200)
+  })
+
+  it("refuse un retrait daté avant une récolte déjà enregistrée (MORT)", async () => {
+    mocks.recolteFindFirst.mockResolvedValue({ date: new Date("2026-09-10T00:00:00Z"), arbre: { nom: "Pommier" } })
+    const res = await PUT(request({ dateSuppression: "2026-08-01" }) as never, params)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ champ: "dateSuppression", error: expect.stringContaining("10/09/2026") })
+    expect(mocks.arbreUpdate).not.toHaveBeenCalled()
+  })
+
+  it("accepte le retrait au jour de la dernière récolte, et une fiche déjà incohérente reste corrigeable", async () => {
+    mocks.recolteFindFirst.mockResolvedValue({ date: new Date("2026-09-10T00:00:00Z"), arbre: { nom: "Pommier" } })
+    expect((await PUT(request({ dateSuppression: "2026-09-10" }) as never, params)).status).toBe(200)
+    mocks.arbreFindUnique.mockResolvedValue({ id: 42, userId: "user-1", nom: "Pommier", espece: "Pommier", datePlantation: null, dateSuppression: new Date("2026-08-01T00:00:00Z") })
+    expect((await PUT(request({ dateSuppression: "2026-08-01", nom: "Pommier du haut" }) as never, params)).status).toBe(200)
+  })
+
+  it("refuse de supprimer la fiche d’un arbre qui porte des greffes (SUIVI)", async () => {
+    mocks.txGreffeCount.mockResolvedValue(1)
+    const res = await DELETE(new Request("http://localhost/api/arbres/42", { method: "DELETE" }) as never, params)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toContain("porte des greffes")
+    expect(mocks.txArbreDelete).not.toHaveBeenCalled()
   })
 })

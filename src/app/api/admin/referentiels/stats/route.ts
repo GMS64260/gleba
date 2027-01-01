@@ -27,7 +27,7 @@ export async function GET() {
       prisma.espece.count(),
       prisma.variete.count(),
       prisma.iTP.count(),
-      prisma.fertilisant.count(),
+      prisma.fertilisant.count({ where: { userId: null } }),
       prisma.association.count(),
       prisma.rotation.count(),
     ])

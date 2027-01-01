@@ -13,10 +13,26 @@ type Valeur = string | number | boolean | null | undefined
 
 export const CODE_FICHE_CHANGEE = 'FICHE_CHANGEE'
 
-/** « statut=en_stock|reste=12|sorties=0 » : quantités au millième, vide si absent. */
+/** Au-delà, un texte part sous forme de condensé : l'empreinte voyage dans l'adresse de la requête. */
+const TEXTE_EN_CLAIR = 40
+
+/**
+ * Un long texte libre (les notes d'un travail) ne part pas en clair dans
+ * l'adresse : quelques milliers de caractères accentués dépassaient la taille
+ * qu'un serveur accepte, et la suppression devenait impossible. Sa longueur et
+ * un condensé (FNV-1a) suffisent à dire qu'il a changé.
+ */
+function texteVu(texte: string): string {
+  if (texte.length <= TEXTE_EN_CLAIR) return texte
+  let h = 0x811c9dc5
+  for (let i = 0; i < texte.length; i++) { h ^= texte.charCodeAt(i); h = Math.imul(h, 0x01000193) }
+  return `~${texte.length}.${(h >>> 0).toString(36)}`
+}
+
+/** « statut=en_stock|reste=12|sorties=0 » : quantités au millième, vide si absent, long texte condensé. */
 export function empreinteVue(etat: Record<string, Valeur>): string {
   return Object.entries(etat)
-    .map(([cle, v]) => `${cle}=${typeof v === 'number' ? Math.round(v * 1000) / 1000 : v ?? ''}`)
+    .map(([cle, v]) => `${cle}=${typeof v === 'number' ? Math.round(v * 1000) / 1000 : typeof v === 'string' ? texteVu(v) : v ?? ''}`)
     .join('|')
 }
 
@@ -37,27 +53,70 @@ export function etatVuPerime(request: { url: string }, actuel: string): boolean 
 }
 
 /** « Cette récolte a changé depuis… » : rien n'est supprimé, on relit puis on recommence. */
-export const messageFicheChangee = (sujet: string) =>
-  `${sujet} a changé depuis que la question s’est affichée : rien n’a été supprimé. La liste vient d’être relue, vérifiez-la puis recommencez.`
+export const messageFicheChangee = (sujet: string, fait: 'supprimé' | 'annulé' = 'supprimé') =>
+  `${sujet} a changé depuis que la question s’est affichée : rien n’a été ${fait}. La liste vient d’être relue, vérifiez-la puis recommencez.`
 
-/** Récolte de fruits ou lot de bois : statut, reste en stock, sorties notées. */
-export const vueLot = (lot: { statut?: string | null; reste: number; sorties: number }) =>
-  empreinteVue({ statut: lot.statut || 'en_stock', reste: lot.reste, sorties: lot.sorties })
-
-/** Récolte de légumes : elle se vend et sort par parts, la quantité de la ligne est donc son reste. */
-export const vueRecolte = (r: { statut?: string | null; quantite: number; stockDisponibleCommercial?: number | null }) =>
-  vueLot({ statut: r.statut, reste: r.stockDisponibleCommercial ?? r.quantite, sorties: 0 })
+/**
+ * Récolte de fruits ou lot de bois : statut, reste en stock, sorties notées, et
+ * la version de la fiche quand elle en a une. Sans elle, une récolte de 10 kg
+ * d'oranges corrigée en 10 kg de mangues d'une autre parcelle gardait la même
+ * empreinte : la question posée sur les oranges supprimait les mangues.
+ */
+export const vueLot = (lot: { statut?: string | null; reste: number; sorties: number; version?: number | null }) =>
+  empreinteVue({ statut: lot.statut || 'en_stock', reste: lot.reste, sorties: lot.sorties, version: lot.version ?? null })
 
 const jourVu = (date: Date | string | null | undefined) => (date ? new Date(date).toISOString() : null)
 
-/** Opération du verger : prévue ou faite, ses dates, son produit et sa dépense. Un traitement corrigé ailleurs n'est plus celui de la question. */
+/**
+ * Récolte de légumes : elle se vend et sort par parts, la quantité de la ligne
+ * est donc son reste. Avec la version de la fiche : un lot périmé dont on
+ * corrige la date limite garde son statut et son poids, et la suppression
+ * confirmée sur l'ancienne fiche emportait le lot redevenu utilisable (fiche
+ * du 2026-12-31).
+ */
+export const vueRecolte = (r: {
+  statut?: string | null; quantite: number; stockDisponibleCommercial?: number | null; version?: number | null
+  clientId?: number | null; clientNom?: string | null; dateVente?: Date | string | null; prixTotal?: number | null; factureId?: number | null
+}) =>
+  empreinteVue({
+    statut: r.statut || 'en_stock', reste: r.stockDisponibleCommercial ?? r.quantite, sorties: 0, version: r.version ?? null,
+    // Une récolte vendue se supprime avec sa vente : celle que la question montrait, pas celle refaite
+    // entre-temps pour un autre client (ni la vente ni son annulation ne font avancer la version).
+    client: r.clientId ?? null, nom: r.clientNom ?? null, le: jourVu(r.dateVente), montant: r.prixTotal ?? null, facture: r.factureId ?? null,
+  })
+
+
+/**
+ * Opération du verger : prévue ou faite, ses dates, son produit, sa dépense, et
+ * ce dont dépend le droit de vendre les fruits : type, délai avant récolte,
+ * nature du produit. Un délai passé de 2 à 14 jours ailleurs n'est plus le
+ * traitement de la question : le supprimer lèverait un refus de vente jamais vu.
+ */
 export const vueTravail = (travail: {
   fait: boolean; cout?: number | null; date: Date | string; datePrevue?: Date | string | null
   produit?: string | null; quantite?: number | null; description?: string | null
+  type?: string | null; unite?: string | null; dar?: number | null; natureProduit?: string | null; notes?: string | null
 }) =>
   empreinteVue({
     fait: travail.fait, cout: travail.cout ?? null, le: jourVu(travail.date), prevu: jourVu(travail.datePrevue),
     produit: travail.produit ?? null, quantite: travail.quantite ?? null, note: travail.description ?? null,
+    type: travail.type ?? null, unite: travail.unite ?? null, dar: travail.dar ?? null,
+    nature: travail.natureProduit ?? null, notes: travail.notes ?? null,
+  })
+
+/**
+ * Vente d'une récolte de fruits ou d'un lot de bois, telle que la question
+ * « Annuler cette vente ? » la montrait : acheteur, jour, montant, facture.
+ * Une vente annulée puis refaite pour un autre client entre-temps n'est plus
+ * celle-là, et une facture émise depuis ne doit pas partir avec elle.
+ */
+export const vueVente = (vente: {
+  statut?: string | null; version?: number | null; clientId?: number | null; clientNom?: string | null
+  dateVente?: Date | string | null; montant?: number | null; factureId?: number | null
+}) =>
+  empreinteVue({
+    statut: vente.statut || 'en_stock', version: vente.version ?? null, client: vente.clientId ?? null,
+    nom: vente.clientNom ?? null, le: jourVu(vente.dateVente), montant: vente.montant ?? null, facture: vente.factureId ?? null,
   })
 
 /** Fiche à version (`version-fiche.ts`) : toute correction la change. */

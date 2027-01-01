@@ -18,11 +18,11 @@ import type { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { DEJA_ENREGISTRE, ENTETE_CLE_CREATION, ENTETE_CREATION_EN_COURS, ENTETE_DEJA_CREE } from '@/lib/creation-cliente'
 import prisma from '@/lib/prisma'
+import { DUREE_REPRISE_MS } from '@/lib/recolte/reprise-pesee'
 
 import { prefixeCreations } from './creation-traces'
 
 const FORME_CLE = /^[0-9a-z-]{16,64}$/i
-const DUREE_MS = 24 * 60 * 60 * 1000
 /** Attente d'un premier envoi encore en cours, avant de rendre la main. */
 const ATTENTE_MS = 8_000
 /** Au-delà, un envoi sans réponse n'aboutira plus : le serveur s'est arrêté en route. */
@@ -47,7 +47,16 @@ export function empreinteSaisie(corps: string): string {
 const enAttente = (error: string) =>
   NextResponse.json({ error }, { status: 409, headers: { [ENTETE_CREATION_EN_COURS]: '1' } })
 
-export function creationRejouable<R extends Request, A extends unknown[]>(creer: (request: R, ...reste: A) => Promise<Response>) {
+/**
+ * `encoreLa` : ce que la réponse gardée annonce existe-t-il encore ? Supprimé
+ * entre-temps (au bureau, pendant que la réponse se perdait sur le téléphone),
+ * l'essai suivant répondait « déjà enregistré » pour un enregistrement qui
+ * n'existe plus, et l'écran l'annonçait noté sans rien créer. La trace est
+ * alors oubliée et l'envoi traité comme le premier.
+ */
+type OptionsRejeu = { encoreLa?: (corps: Prisma.JsonValue, userId: string) => Promise<boolean> }
+
+export function creationRejouable<R extends Request, A extends unknown[]>(creer: (request: R, ...reste: A) => Promise<Response>, { encoreLa }: OptionsRejeu = {}) {
   return async (request: R, ...reste: A): Promise<Response> => {
     const cle = request.headers?.get(ENTETE_CLE_CREATION)
     if (!cle || !FORME_CLE.test(cle)) return creer(request, ...reste)
@@ -65,7 +74,7 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
 
     for (const limite = Date.now() + ATTENTE_MS; ; await pause(250)) {
       const { count } = await prisma.genericCache.createMany({
-        data: [{ key, data: { empreinte }, expiresAt: new Date(Date.now() + DUREE_MS) }],
+        data: [{ key, data: { empreinte }, expiresAt: new Date(Date.now() + DUREE_REPRISE_MS) }],
         skipDuplicates: true,
       })
       if (count) break
@@ -73,6 +82,11 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
       if (!ligne) continue // refusée entre-temps : la place est libre
       const { empreinte: premiere, reponse, interrompue } = ligne.data as Trace
       if (reponse) {
+        if (encoreLa && reponse.statut < 300 && !(await encoreLa(reponse.corps, session.user.id))) {
+          // Seulement la trace lue : un envoi simultané a pu déjà la remplacer par la sienne.
+          await prisma.genericCache.deleteMany({ where: { key, createdAt: ligne.createdAt } }).catch((e) => console.error('Clé de création non libérée :', e))
+          continue
+        }
         if (premiere === empreinte) return NextResponse.json(reponse.corps, { status: reponse.statut, headers: { [ENTETE_DEJA_CREE]: ligne.createdAt.toISOString() } })
         return NextResponse.json({
           error: 'Votre envoi précédent avait bien été enregistré, même si sa réponse n’est pas arrivée. Celui-ci ne l’est pas : vérifiez ce qui est déjà noté, puis enregistrez de nouveau si besoin.',

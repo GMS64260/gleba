@@ -11,6 +11,7 @@
  * comme par les composants.
  */
 import { z } from 'zod'
+import { dateReelle } from '@/lib/validations/jour-reel'
 import { jourCivilStocke } from '@/lib/jour-civil'
 
 /** Premier exercice proposé par les sélecteurs d'année. */
@@ -35,7 +36,7 @@ export function refusDateHorsExercices(date: Date, maintenant: Date = new Date()
 }
 
 /** Date d'une écriture (vente, dépense) : une date lisible, dans l'horizon des exercices. */
-export const dateEcritureSchema = z.coerce.date().superRefine((date, ctx) => {
+export const dateEcritureSchema = dateReelle().superRefine((date, ctx) => {
   const refus = refusDateHorsExercices(date)
   if (refus) ctx.addIssue({ code: z.ZodIssueCode.custom, message: refus })
 })

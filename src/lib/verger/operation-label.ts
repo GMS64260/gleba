@@ -11,6 +11,26 @@ const OPERATION_LABELS: Record<string, string> = {
   autre: "Autre",
 }
 
+/** Types enregistrés d'une opération du verger, récolte comprise. */
+export const TYPES_OPERATION_ARBRE = Object.keys(OPERATION_LABELS)
+
+/**
+ * Type d'une opération à l'écriture : espaces, casse et accents retirés, puis
+ * liste fermée. Registre phytosanitaire, délai avant récolte et ventilation de
+ * la dépense comparent tous à la chaîne exacte : « traitement » suivi d'un
+ * espace s'affichait « Traitement » mais sortait du registre, levait le refus
+ * de vente et passait des intrants à la main-d'œuvre (revue du 2026-12-31).
+ * Un ancien type hors liste renvoyé tel quel (`enPlace`) reste accepté : la
+ * fiche se corrige sur le reste. Un ancien type seulement mal écrit se répare.
+ */
+export function lireTypeOperation(valeur: unknown, enPlace?: string): { type: string } | { refus: string; champ: "type" } {
+  const code = typeof valeur === "string" ? valeur.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLocaleLowerCase("fr-FR") : ""
+  if (Object.hasOwn(OPERATION_LABELS, code)) return { type: code }
+  if (typeof valeur === "string" && enPlace !== undefined && valeur === enPlace) return { type: valeur }
+  if (!code) return { refus: "Le type d'opération est requis", champ: "type" }
+  return { refus: `Type d’opération inconnu : choisissez ${Object.values(OPERATION_LABELS).join(", ")}.`, champ: "type" }
+}
+
 export function libelleOperationArbre(type: string): string {
   const code = type.trim().toLocaleLowerCase("fr-FR")
   return OPERATION_LABELS[code] ?? type

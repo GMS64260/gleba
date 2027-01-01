@@ -25,4 +25,14 @@ describe("contrôle des nombres d'un fichier d'import (D264)", () => {
     expect(refusNombresImportes({ recoltes: [{ id: 4, quantite: -1 }] })).toContain("Récolte « 4 » : quantité invalide")
     expect(refusNombresImportes({ arbres: [{ nom: "Pommier", posX: -2, posY: -4, gpsLat: -21.1, gpsLng: -0.6, prixAchat: 0 }] })).toBeNull()
   })
+
+  it("refuse un repère de fumure négatif quand un administrateur relit les espèces", () => {
+    const fichier = { especes: [{ id: "Tomate", besoinNKgHa: 110, besoinK2oKgHa: -160 }] }
+    expect(refusNombresImportes(fichier, true))
+      .toBe("Espèce « Tomate » : repère de potasse invalide (-160). Une valeur ne peut pas être négative. Rien n'a été importé.")
+    // Une ferme : sa liste d'espèces n'est pas relue par l'import, elle n'est donc pas contrôlée.
+    expect(refusNombresImportes(fichier)).toBeNull()
+    // Un fichier d'avant les repères, ou un repère à zéro (engrais vert), passe.
+    expect(refusNombresImportes({ especes: [{ id: "Phacélie", besoinNKgHa: 0 }, { id: "Carotte" }] }, true)).toBeNull()
+  })
 })

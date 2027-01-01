@@ -15,6 +15,7 @@ vi.mock("@/lib/prisma", () => ({
     intervention: {
       create: vi.fn(),
       deleteMany: vi.fn(),
+      findFirst: vi.fn(),
     },
     $transaction: vi.fn(),
   },
@@ -376,16 +377,16 @@ describe("enregistrerArrosageCultures", () => {
 describe("enregistrerArrosageMesure", () => {
   const p = prisma as unknown as {
     culture: { findMany: ReturnType<typeof vi.fn>; updateMany: ReturnType<typeof vi.fn> }
-    intervention: { create: ReturnType<typeof vi.fn>; deleteMany: ReturnType<typeof vi.fn> }
+    intervention: { create: ReturnType<typeof vi.fn>; deleteMany: ReturnType<typeof vi.fn>; findFirst: ReturnType<typeof vi.fn> }
     irrigationPlanifiee: { createMany: ReturnType<typeof vi.fn> }
   }
   beforeEach(() => vi.clearAllMocks())
 
   it("crée une intervention « arrosage » avec ses litres, sans remettre le sol plein", async () => {
     p.culture.findMany.mockResolvedValue([{ id: 7, plancheId: "c3" }, { id: 8, plancheId: "c3" }])
-    p.intervention.create.mockResolvedValue({ id: 501 })
+    p.intervention.create.mockResolvedValue({ id: 501, version: 0 })
     const r = await enregistrerArrosageMesure({ userId: "u1", cultureIds: [8, 7], litres: 193.04, dateEffective: DATE_EFFECTIVE })
-    expect(r).toEqual({ ok: true, interventionId: 501, cultureIds: [7, 8], plancheId: "c3" })
+    expect(r).toEqual({ ok: true, interventionId: 501, version: 0, cultureIds: [7, 8], plancheId: "c3" })
     expect(p.intervention.create).toHaveBeenCalledWith({
       data: {
         userId: "u1",
@@ -400,7 +401,7 @@ describe("enregistrerArrosageMesure", () => {
         intrantUnite: "L",
         notes: null,
       },
-      select: { id: true },
+      select: { id: true, version: true },
     })
     // Ni `derniereIrrigation` ni trace « Noter » : tous deux valent un plein.
     expect(p.culture.updateMany).not.toHaveBeenCalled()
@@ -437,5 +438,25 @@ describe("enregistrerArrosageMesure", () => {
     p.intervention.deleteMany.mockResolvedValue({ count: 1 })
     expect(await annulerArrosageMesure({ userId: "u1", interventionId: 501 })).toEqual({ interventionsSupprimees: 1 })
     expect(p.intervention.deleteMany).toHaveBeenCalledWith({ where: { id: 501, userId: "u1", type: "arrosage" } })
+  })
+
+  // Fiche du 2026-12-31 : « Annuler » sur 12,5 L emportait l'intervention corrigée depuis à 15 L et 20 minutes.
+  it("ne retire que le geste resté tel que noté : corrigé depuis, il reste et dit ce qu'il porte", async () => {
+    p.intervention.deleteMany.mockResolvedValue({ count: 0 })
+    p.intervention.findFirst.mockResolvedValue({ intrantQuantite: 15, intrantUnite: "L" })
+    expect(await annulerArrosageMesure({ userId: "u1", interventionId: 501, versionLue: 0 })).toEqual({
+      interventionsSupprimees: 0, corrigee: { intrantQuantite: 15, intrantUnite: "L" },
+    })
+    expect(p.intervention.deleteMany).toHaveBeenCalledWith({ where: { id: 501, userId: "u1", type: "arrosage", version: 0 } })
+    // Rien n'a changé pour le conseil : son cache n'est pas vidé.
+    expect(irrigationCache.invalidateUser).not.toHaveBeenCalled()
+  })
+
+  it("resté intact, il s'annule ; déjà annulé ailleurs, l'annulation ne se plaint pas", async () => {
+    p.intervention.deleteMany.mockResolvedValue({ count: 1 })
+    expect(await annulerArrosageMesure({ userId: "u1", interventionId: 501, versionLue: 0 })).toEqual({ interventionsSupprimees: 1 })
+    p.intervention.deleteMany.mockResolvedValue({ count: 0 })
+    p.intervention.findFirst.mockResolvedValue(null)
+    expect(await annulerArrosageMesure({ userId: "u1", interventionId: 501, versionLue: 0 })).toEqual({ interventionsSupprimees: 0 })
   })
 })

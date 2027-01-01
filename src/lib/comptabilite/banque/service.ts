@@ -62,6 +62,9 @@ export function operationDTO(
       Math.max(0, Math.abs(entierCentimes(o.fraisCentimes)) - utilise('frais')) / 100,
   }
 }
+/** Mise en production de la lecture du sens (« Montant ; Sens ») : seules les lignes importées avant peuvent être à l'envers. */
+const CORRECTION_DU_SENS = new Date('2026-12-29T00:00:00+01:00')
+
 export async function importerReleve(userId: string, compteId: string, texte: string) {
   const lignes = lireReleveCsv(texte)
   return prisma.$transaction(
@@ -81,17 +84,27 @@ export async function importerReleve(userId: string, compteId: string, texte: st
       // Relevé « Montant ; Sens » importé avant le 2026-12-28 : ses achats étaient
       // entrés en recettes. La même ligne, au montant opposé, est redressée ici
       // si elle est libre ; ajoutée à côté, l'erreur serait restée.
+      // Ce redressement ne vaut que pour cet héritage : une ligne importée avant
+      // la correction, relue depuis un fichier qui dit le sens dans une colonne.
+      // Ailleurs, deux montants opposés du même jour sont deux mouvements : un
+      // remboursement de +17,50 € importé à part remplaçait l'achat de −17,50 €
+      // (fiche du 2026-12-31). Sous une autre référence, il faut de plus que les
+      // deux soient calculées par Gleba (`csv:…`, faute de colonne Référence :
+      // elles dépendent du montant, donc de son signe) ; une référence écrite
+      // par la banque désigne son mouvement.
+      const calculee = (reference: string) => reference.startsWith('csv:')
       const refsDuFichier = new Set(lignes.map((l) => l.reference))
       const inversees = await db.operationBancaire.findMany({
-        where: { compteId, userId, famille: 'releve', date: { in: lignes.map((l) => l.date) }, montantCentimes: { in: lignes.map((l) => BigInt(-l.montantCentimes)) } },
+        where: { compteId, userId, famille: 'releve', createdAt: { lt: CORRECTION_DU_SENS }, date: { in: lignes.map((l) => l.date) }, montantCentimes: { in: lignes.map((l) => BigInt(-l.montantCentimes)) } },
         include: { reglements: { where: { userId, annuleLe: null }, select: { id: true } }, virementsSortants: { select: { id: true } }, virementsEntrants: { select: { id: true } } },
       })
       const dejaRedressees = new Set<string>()
       let corrigees = 0
       for (const l of lignes) {
         const ancienne = parRef.get(l.reference)
-        const inversee = inversees.find((o) => !dejaRedressees.has(o.id) && o.montantCentimes === BigInt(-l.montantCentimes) && o.libelle === l.libelle
-          && o.date.getTime() === l.date.getTime() && (o.referenceExterne === l.reference || (!ancienne && !refsDuFichier.has(o.referenceExterne))))
+        const inversee = !l.sensLu ? undefined : inversees.find((o) => !dejaRedressees.has(o.id) && o.montantCentimes === BigInt(-l.montantCentimes) && o.libelle === l.libelle
+          && o.date.getTime() === l.date.getTime()
+          && (o.referenceExterne === l.reference || (!ancienne && !refsDuFichier.has(o.referenceExterne) && calculee(l.reference) && calculee(o.referenceExterne))))
         if (inversee) {
           if (inversee.reglements.length || inversee.virementsSortants.length || inversee.virementsEntrants.length)
             throw new ErreurReglement(`La ligne « ${l.libelle.slice(0, 80)} » du ${formatJourPiece(l.date)} avait été importée dans l’autre sens et elle est rapprochée. Défaites d’abord ce rapprochement, puis relancez l’import : elle sera redressée.`)
@@ -105,7 +118,13 @@ export async function importerReleve(userId: string, compteId: string, texte: st
             ancienne.date.getTime() !== l.date.getTime()
           )
             throw new ErreurReglement(
-              'Une référence existe avec un autre montant, une autre date ou un autre libellé. Aucun remplacement automatique.',
+              // Même ligne, montant opposé : importée jadis dans l'autre sens, elle ne se redresse que depuis un fichier qui dit le sens.
+              ancienne.montantCentimes === BigInt(-l.montantCentimes) && ancienne.libelle === l.libelle && ancienne.date.getTime() === l.date.getTime()
+                ? `La ligne « ${l.libelle.slice(0, 80)} » du ${formatJourPiece(l.date)} existe déjà avec le montant opposé. ` + (!l.sensLu && ancienne.createdAt < CORRECTION_DU_SENS
+                  // Seule une ligne d'avant la correction du sens, relue depuis un fichier qui dit le sens, se redresse.
+                  ? 'Si elle avait été importée dans l’autre sens, réimportez un relevé qui porte une colonne de sens (débit ou crédit) : elle sera redressée. Aucun remplacement automatique.'
+                  : 'Vérifiez le sens (débit ou crédit) de cette ligne dans le fichier. Aucun remplacement automatique.')
+                : 'Une référence existe avec un autre montant, une autre date ou un autre libellé. Aucun remplacement automatique.',
             )
         } else
           nouvelles.push({

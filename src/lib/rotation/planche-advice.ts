@@ -12,6 +12,8 @@
 
 import prisma from '@/lib/prisma'
 import { calculateRotationAdvice } from '@/lib/rotation'
+import { etatDuSol } from '@/lib/fertilisation/bilan'
+import { chargerBilansDePlanche } from '@/lib/fertilisation/charger-bilan'
 import { checkRotationViolation } from '@/lib/rotation-check'
 import { resoudreIdPlanche } from '@/lib/planches/resolution'
 import type { RotationAdvice } from '@/lib/rotation/types'
@@ -101,12 +103,23 @@ export async function conseilRotationPlanche(
     }
   }
 
+  // État du sol en phosphore et en potasse : le bilan de fumure des trois campagnes précédentes,
+  // quand il prouve quelque chose. L'azote reste sur l'estimation par les cultures : il se raisonne
+  // à la culture et ne s'accumule pas (arrière-effet d'un compost, fixation d'une légumineuse).
+  // Une campagne qui n'a pas commencé a des besoins prévus et aucun apport : elle ne compte pas.
+  const derniereCampagne = Math.min(targetYear - 1, new Date().getFullYear())
+  const [bilan] = await chargerBilansDePlanche(prisma, userId, planche.id, [derniereCampagne])
+  const etatsDuBilan = bilan
+    ? { n: null, p2o5: etatDuSol(bilan.cumul.elements.p2o5, bilan.cumul.campagnesSansNote.length), k2o: etatDuSol(bilan.cumul.elements.k2o, bilan.cumul.campagnesSansNote.length) }
+    : undefined
+
   const advice = calculateRotationAdvice({
     plancheId: reference,
     targetYear,
     cultures: culturesData,
     allFamilies: familiesData,
     especeToCheck,
+    etatsDuBilan,
   })
 
   // QA cmsg52uzr — le verdict de conformité au plan vient de la MÊME fonction

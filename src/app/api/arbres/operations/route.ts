@@ -21,6 +21,7 @@ import { lireDelaiEtNatureDeclares } from "@/lib/phyto/delai-avant-recolte"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { lireEffectifConcerne, lireRefCible, SELECT_LOT_CIBLE } from "@/lib/verger/cible"
 import { ErreurVerger } from "@/lib/verger/erreur"
+import { lireTypeOperation } from "@/lib/verger/operation-label"
 import { lireMesures, MESURES_OPERATION } from "@/lib/verger/mesures"
 import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
@@ -137,12 +138,13 @@ async function creer(request: NextRequest) {
       )
     }
 
-    if (!body.type) {
-      return NextResponse.json(
-        { error: "Le type d'opération est requis" },
-        { status: 400 }
-      )
+    // Type normalisé et validé une fois : toute la suite (contexte du registre,
+    // délai avant récolte, écriture) lit cette valeur, jamais le corps brut.
+    const typeLu = lireTypeOperation(body.type)
+    if ("refus" in typeLu) {
+      return NextResponse.json({ error: typeLu.refus, champ: typeLu.champ }, { status: 400 })
     }
+    const type = typeLu.type
 
     // Revue cmvgeltj1 — l'opérateur désigné sort en Applicateur au registre
     // phyto : titulaire ou membre de l'exploitation seulement.
@@ -205,18 +207,18 @@ async function creer(request: NextRequest) {
     // Prévue sur tout le lot : l'effectif se fixe à la réalisation, pas à la planification.
     const effectifConcerne = !fait && effectifSaisi === lot?.effectif ? null : effectifSaisi
     // Traitement réalisé : contexte du registre figé à la saisie (CR-PHY-03).
-    const contexte = await contexteOperationTraitement(tx, userId, { type: body.type, fait, ...cible, effectifConcerne, date })
+    const contexte = await contexteOperationTraitement(tx, userId, { type, fait, ...cible, effectifConcerne, date })
     const operation = await tx.operationArbre.create({
       data: {
         userId,
         ...cible,
         effectifConcerne,
         date,
-        type: body.type,
+        type,
         description: body.description || null,
         produit: body.produit || null,
-        dar: body.type === "traitement" ? delai.dar ?? null : null,
-        natureProduit: body.type === "traitement" ? delai.natureProduit ?? null : null,
+        dar: type === "traitement" ? delai.dar ?? null : null,
+        natureProduit: type === "traitement" ? delai.natureProduit ?? null : null,
         quantite: mesures.quantite ?? null,
         unite: body.unite || null,
         cout: lectureCout.cout ?? null,

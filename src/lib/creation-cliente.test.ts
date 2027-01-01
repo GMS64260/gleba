@@ -1,0 +1,291 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { avecCleDeCreation, ENTETE_CLE_CREATION, garderSousPortee } from './creation-cliente'
+
+afterEach(() => window.localStorage.clear())
+
+/**
+ * Contre-revue du 2026-12-31 : pendant un envoi lent, quitter la saisie puis la
+ * rouvrir et repeser la même cagette tirait une clé neuve, donc un second lot.
+ */
+describe('clé d’une pesée encore sans réponse', () => {
+  const cree = () => Response.json({ id: 7, unite: 'kg' }, { status: 201 })
+  const banc = () => {
+    const cles: string[] = []
+    let terminer!: (reponse: Response) => void
+    const premier = new Promise<Response>((resolve) => { terminer = resolve })
+    const brut = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      return cles.length === 1 ? premier : cree()
+    })
+    return { cles, terminer, envoyer: avecCleDeCreation(brut as typeof fetch) }
+  }
+  const pesee = (quantite: number) => ({ method: 'POST', body: JSON.stringify({ cultureId: 5, quantite }), porteePesee: 'portee-fictive' }) as RequestInit
+
+  it('la même pesée renvoyée pendant l’envoi garde sa clé : le serveur n’en crée qu’une', async () => {
+    const { cles, terminer, envoyer } = banc()
+    const lente = envoyer('/api/recoltes', pesee(2.5))
+    const reprise = envoyer('/api/recoltes', pesee(2.5))
+    await vi.waitFor(() => expect(cles).toHaveLength(2))
+    expect(cles[1]).toBe(cles[0])
+    terminer(cree())
+    expect((await lente).status).toBe(201)
+    expect((await reprise).status).toBe(201)
+  })
+
+  it('une autre pesée pendant cet envoi reste une autre saisie', async () => {
+    const { cles, terminer, envoyer } = banc()
+    const lente = envoyer('/api/recoltes', pesee(2.5))
+    const autre = envoyer('/api/recoltes', pesee(4))
+    await vi.waitFor(() => expect(cles).toHaveLength(2))
+    expect(cles[1]).not.toBe(cles[0])
+    terminer(cree())
+    await Promise.all([lente, autre])
+  })
+})
+
+/**
+ * Fiche du 2026-12-31 (irrigation) : 50 L notés, réponse perdue, page rechargée,
+ * mêmes 50 L ressaisis. Sans clé retrouvée, le registre comptait 100 L.
+ */
+describe('clé d’un arrosage resté sans réponse', () => {
+  const arrosage = (litres: number, portee?: string, cultureIds = [8]) => ({
+    method: 'POST', body: JSON.stringify({ cultureIds, marquerArrosage: true, litres, notes: 'Sous abri' }), ...(portee ? { porteeArrosage: portee } : {}),
+  }) as RequestInit
+  const note = () => Response.json({ success: true, interventionId: 41, version: 0 })
+  const perdue = async (): Promise<Response> => { throw new TypeError('Failed to fetch') }
+  /** Une page : son réseau, et les clés qu'elle a envoyées. */
+  const page = (cles: string[], inits: RequestInit[] = []) => {
+    let repondre = note as () => Promise<Response> | Response
+    const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      inits.push(init!)
+      return repondre()
+    }) as typeof fetch)
+    return { envoyer, reseau: (suite: typeof repondre) => { repondre = suite } }
+  }
+  beforeEach(() => window.localStorage.clear())
+
+  it('la page rechargée reprend la clé du premier envoi, et ne la laisse pas partir sur le réseau', async () => {
+    const cles: string[] = [], inits: RequestInit[] = []
+    // Premier envoi : le serveur enregistre, la réponse se perd.
+    const avant = page(cles, inits)
+    avant.reseau(perdue)
+    await expect(avant.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-c2'))).rejects.toThrow()
+    // Rechargement : une nouvelle page, le même navigateur.
+    const apres = page(cles, inits)
+    expect((await apres.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-c2'))).status).toBe(200)
+    expect(cles).toHaveLength(2)
+    expect(cles[1]).toBe(cles[0])
+    expect(inits[0]).not.toHaveProperty('porteeArrosage')
+    // Réponse reçue : l'arrosage suivant est une autre saisie.
+    await apres.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-c2'))
+    expect(cles[2]).not.toBe(cles[0])
+    expect(window.localStorage.length).toBe(0)
+  })
+
+  // Contre-relecture : rangé par portée, l'envoi d'Irriguer n'était plus repris depuis Tâches, ni depuis
+  // l'autre culture de la même planche. Les mêmes 50 L partaient avec une clé neuve : 100 L.
+  it('sans recharger, l’essai refait depuis un autre écran ou une autre ligne reprend la clé', async () => {
+    const cles: string[] = []
+    const ecran = page(cles)
+    ecran.reseau(perdue)
+    await expect(ecran.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-c2', [7]))).rejects.toThrow()
+    ecran.reseau(note)
+    // Tâches : sans portée, toute la planche.
+    await ecran.envoyer('/api/cultures/irriguer', arrosage(50, undefined, [7, 8]))
+    expect(cles[1]).toBe(cles[0])
+    // La réponse reçue libère aussi la clé gardée dans le navigateur par le premier écran.
+    expect(window.localStorage.length).toBe(0)
+  })
+
+  it('après rechargement, la ligne d’une autre culture de la même planche reprend la clé ; une autre planche non', async () => {
+    const cles: string[] = []
+    const avant = page(cles)
+    avant.reseau(perdue)
+    await expect(avant.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-c2', [7]))).rejects.toThrow()
+    const apres = page(cles)
+    await apres.envoyer('/api/cultures/irriguer', arrosage(30, 'portee-planche-b1', [3]))
+    expect(cles[1]).not.toBe(cles[0])
+    await apres.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-c2', [8]))
+    expect(cles[2]).toBe(cles[0])
+  })
+
+  // Seconde contre-relecture : deux planches sous la même adresse se confondaient.
+  it('deux planches : rechargée, la planche A reprend sa propre clé même si l’envoi de B n’est pas parti', async () => {
+    const cles: string[] = []
+    const avant = page(cles)
+    avant.reseau(perdue)
+    await expect(avant.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))).rejects.toThrow()
+    const apres = page(cles)
+    apres.reseau(perdue)
+    await expect(apres.envoyer('/api/cultures/irriguer', arrosage(30, 'portee-planche-b', [3]))).rejects.toThrow()
+    apres.reseau(note)
+    await apres.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))
+    expect(cles[2]).toBe(cles[0])
+    expect(cles[1]).not.toBe(cles[0])
+  })
+
+  it('deux planches, sans recharger : l’arrosage de B ne reprend pas la clé de A', async () => {
+    const cles: string[] = []
+    const ecran = page(cles)
+    ecran.reseau(perdue)
+    await expect(ecran.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))).rejects.toThrow()
+    ecran.reseau(note)
+    await ecran.envoyer('/api/cultures/irriguer', arrosage(30, 'portee-planche-b', [3]))
+    expect(cles[1]).not.toBe(cles[0])
+    // L'envoi de A reste à reprendre, sous sa clé.
+    await ecran.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))
+    expect(cles[2]).toBe(cles[0])
+  })
+
+  // Contre-relecture du 2026-12-31 : la planche A, rechargée, prenait la clé d'un envoi laissé sans portée pour B.
+  it('deux planches : un envoi sans portée d’un autre contenu ne prête pas sa clé à la planche A', async () => {
+    const cles: string[] = []
+    const irriguer = page(cles)
+    irriguer.reseau(perdue)
+    await expect(irriguer.envoyer('/api/cultures/irriguer', arrosage(50, 'planche-a', [8]))).rejects.toThrow()
+    // Page rechargée ; depuis le plan (sans portée), la planche B part et se perd aussi.
+    const apres = page(cles)
+    apres.reseau(perdue)
+    await expect(apres.envoyer('/api/cultures/irriguer', arrosage(20, undefined, [9]))).rejects.toThrow()
+    apres.reseau(note)
+    await apres.envoyer('/api/cultures/irriguer', arrosage(50, 'planche-a', [8]))
+    expect(cles[2]).toBe(cles[0])
+    expect(cles[1]).not.toBe(cles[0])
+  })
+
+  // Contre-revue du 2027-01-01 : la planche fait le même arrosage, pas le contenu de l'envoi.
+  it('noté depuis le plan pour la planche entière, puis depuis Irriguer pour une de ses cultures : même clé', async () => {
+    const cles: string[] = []
+    const ecran = page(cles)
+    ecran.reseau(perdue)
+    await expect(ecran.envoyer('/api/cultures/irriguer', arrosage(50, undefined, [7, 8]))).rejects.toThrow()
+    ecran.reseau(note)
+    await ecran.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-a', [7]))
+    expect(cles[1]).toBe(cles[0])
+  })
+
+  it('corrigé de 50 à 60 L sur un autre écran avant de réessayer : toujours la même clé', async () => {
+    const cles: string[] = []
+    const ecran = page(cles)
+    ecran.reseau(perdue)
+    await expect(ecran.envoyer('/api/cultures/irriguer', arrosage(50, undefined, [7, 8]))).rejects.toThrow()
+    ecran.reseau(note)
+    await ecran.envoyer('/api/cultures/irriguer', arrosage(60, 'portee-planche-a', [7, 8]))
+    expect(cles[1]).toBe(cles[0])
+  })
+
+  it('deux planches depuis le plan, sans portée : B part avec sa propre clé, et A ressaisie reprend la sienne', async () => {
+    const cles: string[] = []
+    const plan = page(cles)
+    plan.reseau(perdue)
+    await expect(plan.envoyer('/api/cultures/irriguer', arrosage(50, undefined, [7, 8]))).rejects.toThrow()
+    plan.reseau(note)
+    await plan.envoyer('/api/cultures/irriguer', arrosage(20, undefined, [9]))
+    expect(cles[1]).not.toBe(cles[0])
+    await plan.envoyer('/api/cultures/irriguer', arrosage(50, undefined, [7, 8]))
+    expect(cles[2]).toBe(cles[0])
+  })
+
+  it('une réponse sans l’intervention créée ne vaut pas confirmation', async () => {
+    const ecran = page([])
+    ecran.reseau(() => Response.json({ success: true }))
+    await expect(ecran.envoyer('/api/cultures/irriguer', arrosage(50, 'portee-planche-c2'))).rejects.toThrow(/arrosage incomplète/)
+  })
+
+  it('sans portée (conseiller, plan), rien ne reste dans le navigateur', async () => {
+    await page([]).envoyer('/api/cultures/irriguer', arrosage(50))
+    expect(window.localStorage.length).toBe(0)
+  })
+})
+
+/**
+ * Fiche du 2026-12-31 (stocks) : une perte de 2,5 kg enregistrée, sa réponse perdue, le navigateur
+ * rechargé, la même perte ressaisie : sans clé retrouvée, le stock était débité deux fois.
+ */
+describe('clé d’une sortie de stock restée sans réponse, sous la portée reçue avec la lecture', () => {
+  const sortie = (quantite: number) => ({ method: 'POST', body: JSON.stringify({ especeId: 'carotte', quantite, unite: 'kg', destinationId: 'Pertes' }) }) as RequestInit
+  const enregistree = () => Response.json({ id: 9, lots: [] }, { status: 201 })
+  const page = (cles: string[]) => {
+    let repondre: () => Promise<Response> | Response = enregistree
+    const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      return repondre()
+    }) as typeof fetch)
+    return { envoyer, reseau: (suite: typeof repondre) => { repondre = suite } }
+  }
+  beforeEach(() => { window.localStorage.clear(); garderSousPortee('/api/consommations', 'portee-sortie-fictive') })
+  afterEach(() => garderSousPortee('/api/consommations', null))
+
+  it('la page rechargée reprend la clé ; la réponse reçue, la sortie suivante est une autre saisie', async () => {
+    const cles: string[] = []
+    const avant = page(cles)
+    avant.reseau(async () => { throw new TypeError('Failed to fetch') })
+    await expect(avant.envoyer('/api/consommations', sortie(2.5))).rejects.toThrow()
+    const apres = page(cles)
+    expect((await apres.envoyer('/api/consommations', sortie(2.5))).status).toBe(201)
+    expect(cles[1]).toBe(cles[0])
+    await apres.envoyer('/api/consommations', sortie(2.5))
+    expect(cles[2]).not.toBe(cles[0])
+    expect(window.localStorage.length).toBe(0)
+  })
+
+  it('sans portée connue (lecture en échec), la reprise ne vaut que dans la page ouverte', async () => {
+    garderSousPortee('/api/consommations', null)
+    const cles: string[] = []
+    const avant = page(cles)
+    avant.reseau(async () => { throw new TypeError('Failed to fetch') })
+    await expect(avant.envoyer('/api/consommations', sortie(2.5))).rejects.toThrow()
+    expect(window.localStorage.length).toBe(0)
+    avant.reseau(enregistree)
+    await avant.envoyer('/api/consommations', sortie(2.5))
+    expect(cles[1]).toBe(cles[0])
+  })
+
+  it('une réponse sans la sortie créée ne vaut pas confirmation', async () => {
+    const ecran = page([])
+    ecran.reseau(() => Response.json({ ok: true }, { status: 201 }))
+    await expect(ecran.envoyer('/api/consommations', sortie(2.5))).rejects.toThrow(/Confirmation de l’enregistrement incomplète/)
+  })
+})
+
+/**
+ * Contre-relecture du 2026-12-31 (banque) : une même adresse sert plusieurs actions. « Ajouter » resté
+ * sans réponse, l'import suivant partait avec sa clé, sa réponse la libérait, et « Ajouter » repressé
+ * créait un second compte sans question.
+ */
+describe('adresse à plusieurs actions : la clé d’une action ne sert pas à une autre', () => {
+  const corps = (o: object) => ({ method: 'POST', body: JSON.stringify(o) }) as RequestInit
+  it('« Ajouter » sans réponse garde sa clé malgré un import fait entre-temps', async () => {
+    const cles: string[] = []
+    let repondre: () => Promise<Response> | Response = async () => { throw new TypeError('Failed to fetch') }
+    const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      return repondre()
+    }) as typeof fetch)
+    await expect(envoyer('/api/comptabilite/banque', corps({ action: 'compte', nom: 'Compte fictif', devise: 'EUR' }))).rejects.toThrow()
+    repondre = () => Response.json({ data: { importees: 2 } })
+    await envoyer('/api/comptabilite/banque', corps({ action: 'import', compteId: 'c1', texte: 'Date;Libellé;Montant' }))
+    expect(cles[1]).not.toBe(cles[0])
+    // Un envoi de fichier (sans action lisible) ne la prend pas non plus.
+    await envoyer('/api/comptabilite/banque', { method: 'POST', body: new FormData() })
+    expect(cles[2]).not.toBe(cles[0])
+    await envoyer('/api/comptabilite/banque', corps({ action: 'compte', nom: 'Compte fictif', devise: 'EUR' }))
+    expect(cles[3]).toBe(cles[0])
+  })
+
+  it('sans action dans le corps, la saisie corrigée reprend toujours la clé restée sans réponse', async () => {
+    const cles: string[] = []
+    let repondre: () => Promise<Response> | Response = async () => { throw new TypeError('Failed to fetch') }
+    const envoyer = avecCleDeCreation(vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      cles.push(new Headers(init?.headers).get(ENTETE_CLE_CREATION)!)
+      return repondre()
+    }) as typeof fetch)
+    await expect(envoyer('/api/clients', corps({ nom: 'Client fictif' }))).rejects.toThrow()
+    repondre = () => Response.json({ id: 1 }, { status: 201 })
+    await envoyer('/api/clients', corps({ nom: 'Client fictif corrigé' }))
+    expect(cles[1]).toBe(cles[0])
+  })
+})
+

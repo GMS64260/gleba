@@ -311,6 +311,7 @@ export const PERIMETRE_EFFACEMENT = {
   IrrigationPlanifiee: effacer('maraichage', 'Irrigations planifiées.'),
   Consommation: effacer('maraichage', 'Sorties de stock internes.'),
   Fertilisation: effacer('maraichage', 'Apports de fertilisants.', { aValider: 'Zones vulnérables (directive nitrates) : le cahier d’enregistrement des pratiques de fertilisation impose-t-il une conservation à Gleba ? Texte et durée à fournir, sinon effacer.' }),
+  Fertilisant: effacer('maraichage', 'Fertilisants de la ferme (`userId`) ; le catalogue Gleba (`userId` nul) est hors périmètre.', { condition: 'Partent en CASCADE avec le compte, après ses fertilisations (clé RESTRICT) ; une intervention conservée qui citait la fiche garde le nom du produit (`intrantNom`) et perd son lien.' }),
 
   // Verger
   Arbre: effacer('verger', 'Arbres et arbustes.', { condition: '`OperationArbre` et `ObservationSante` partent en CASCADE avec l’arbre : un arbre portant un traitement conservé doit rester.' }),
@@ -484,7 +485,6 @@ export const PERIMETRE_EFFACEMENT = {
   // Référentiels et système (sans tenant)
   Famille: instance('referentiel', 'Familles botaniques.'),
   Destination: instance('referentiel', 'Destinations des récoltes.'),
-  Fertilisant: instance('referentiel', 'Catalogue des fertilisants.'),
   PorteGreffeEspece: instance('referentiel', 'Jointure porte-greffes ↔ espèces.'),
   Bioagresseur: instance('referentiel', 'Catalogue des bioagresseurs.'),
   BioagresseurEspece: instance('referentiel', 'Jointure bioagresseurs ↔ espèces.'),

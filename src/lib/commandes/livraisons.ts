@@ -55,13 +55,20 @@ export async function lireSuivi(tx: Db, userId: string, commande: CommandeAvecBo
  * clôt ; un retour la rouvre, sauf si l'exploitant l'avait close lui-même :
  * `completeAvant` dit si elle l'était par ses seuls bons. Le reste d'une
  * livraison partielle est à préparer de nouveau.
+ * Rend vrai quand des caisses mises de côté redeviennent actives et sont donc à recaler
+ * (`recalerCommandeRouverte`, sous le verrou des affectations pris avant celui de la commande) :
+ * le retour a rouvert la commande, ou (`apresRetour`) il lui rend du reste alors qu'elle n'avait
+ * jamais été close. Un produit livré en entier avec un autre lot rendait sa caisse inactive sans
+ * clore la commande ; le lot, réservé depuis à un autre client, en portait 16 kg pour 10 au retour
+ * du bon (contre-relecture du 2027-01-01).
  */
-export async function ajusterStatut(tx: Prisma.TransactionClient, userId: string, commandeId: string, completeAvant = false): Promise<void> {
+export async function ajusterStatut(tx: Prisma.TransactionClient, userId: string, commandeId: string, completeAvant = false, apresRetour = false): Promise<boolean> {
   const commande = await verrouillerCommande(tx, userId, commandeId)
-  if (!commande) return
+  if (!commande) return false
   const complete = toutLivre(await lireSuivi(tx, userId, commande))
   const statut = complete && estAHonorer(commande.statut) ? 'livree'
     : !complete && completeAvant && commande.statut === 'livree' && !commande.soldeMotif ? 'confirmee' : null
   // Un bon livré ou rendu change les quantités : un écran resté ouvert doit relire.
   await tx.commandeClient.update({ where: { id: commandeId }, data: { ...(statut && { statut }), ...(!complete && { preparation: 'a_preparer' }), ...INCREMENT_VERSION } })
+  return statut === 'confirmee' || (apresRetour && !complete && estAHonorer(commande.statut))
 }

@@ -25,6 +25,7 @@ import { atelierIntervention, depensesIntervention, libelleDepenseIntervention, 
 import type { Devise } from '@/lib/territoires'
 import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
 import { chargerMontantsFigesConsommations, coutConsommation, prixDuJourAliment } from '@/lib/elevage/cout-consommation'
+import { vueEcritureManuelle } from '@/lib/comptabilite/vue-ecriture-manuelle'
 
 /**
  * Miroirs comptables automatiques dont aucune table d'origine n'est relue par
@@ -127,7 +128,7 @@ export async function GET(request: NextRequest) {
         include: {
           // Le nom de la planche : son identifiant est une clé technique.
           planche: { select: { nom: true } },
-          fertilisant: { select: { id: true, ...selectPrixFertilisant(userId) } },
+          fertilisant: { select: { nom: true, ...selectPrixFertilisant(userId) } },
         },
       }),
 
@@ -192,6 +193,10 @@ export async function GET(request: NextRequest) {
           userId,
           date: { gte: startOfYear, lte: endOfYear },
           coutTotal: { not: null },
+          // Un travail encore à faire n'est pas une dépense engagée : un binage prévu ajoutait
+          // 17 € aux coûts analytiques, sans rien dire de son état (fiche du 2026-12-31). Même
+          // règle que les opérations du verger (D430) et que l'écriture miroir (`createDepenseFromIntervention`).
+          NOT: { fait: false },
         },
         orderBy: { date: 'desc' },
         select: {
@@ -282,6 +287,8 @@ export async function GET(request: NextRequest) {
        * l'écran n'ait pas à redéduire la règle.
        */
       corrigeable?: boolean
+      /** Empreinte d'une écriture manuelle (`vue-ecriture-manuelle.ts`), rendue telle quelle à sa suppression. */
+      vu?: string
       /** Miroir comptable listé faute de ligne source sur l'exercice. */
       sourceAbsente?: boolean
       module: string
@@ -390,7 +397,7 @@ export async function GET(request: NextRequest) {
           sourceId: f.id,
           module: 'potager',
           date: f.date.toISOString(),
-          description: `${f.fertilisant.id} sur ${f.planche?.nom ? `planche ${f.planche.nom}` : 'une planche supprimée'}`,
+          description: `${f.fertilisant.nom} sur ${f.planche?.nom ? `planche ${f.planche.nom}` : 'une planche supprimée'}`,
           quantite: f.quantite,
           unite: 'kg',
           // Le montant d'un miroir est figé au prix du jour de sa création.
@@ -518,6 +525,8 @@ export async function GET(request: NextRequest) {
     depensesManuelles.push(...miroirsSansLigne)
 
     // DepenseManuelle -> dépenses
+    // La clé de partage en vigueur entre dans l'empreinte d'une dépense : elle s'écrit à part d'elle.
+    const partages = new Map((await prisma.repartitionCharge.findMany({ where: { userId, remplaceeLe: null }, select: { id: true, depenseId: true } })).map((r) => [r.depenseId, r.id]))
     depensesManuelles.forEach(d => {
       expenses.push({
         id: `depense-${d.id}`,
@@ -526,6 +535,8 @@ export async function GET(request: NextRequest) {
         // Une saisie manuelle se corrige ici ; un miroir automatique (frais
         // de marché) se corrige à sa source, le serveur refuse de le modifier.
         corrigeable: !d.auto,
+        // Ce que l'écriture porte à cette lecture : rendu avec la suppression, pour ne pas emporter sa correction.
+        ...(d.auto ? {} : { vu: vueEcritureManuelle(d, partages.get(d.id) ?? null) }),
         ...(idsSansLigne.has(d.id) ? { sourceAbsente: true } : {}),
         module: d.module || 'autre',
         date: d.date.toISOString(),

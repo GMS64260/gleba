@@ -16,6 +16,8 @@
  *
  * `SessionProvider` l'installe une fois pour tous les écrans.
  */
+import { commencerPesee, terminerPesee } from './recolte/reprise-pesee'
+
 export const ENTETE_CLE_CREATION = 'x-cle-creation'
 /** Posé par le serveur quand la clé attend encore son résultat : l'écran la garde. */
 export const ENTETE_CREATION_EN_COURS = 'x-creation-en-cours'
@@ -24,7 +26,60 @@ export const ENTETE_DEJA_CREE = 'x-creation-deja-faite'
 /** Le premier envoi est enregistré, et celui-ci dit autre chose. */
 export const DEJA_ENREGISTRE = 'DEJA_ENREGISTRE'
 
-type Envoi = { cle: string; corps: unknown; enVol: boolean }
+/** `portee` : celle sous laquelle la clé est gardée dans le navigateur, si elle l'est. */
+type Envoi = { cle: string; corps: unknown; enVol: boolean; expiration?: number; portee?: string }
+
+/** Options locales du formulaire, retirées avant l'envoi au réseau. */
+export type OptionsCreation = RequestInit & {
+  porteePesee?: string
+  /**
+   * Arrosage noté avec ses litres : même reprise que la pesée. Réponse perdue,
+   * page rechargée, mêmes 50 L ressaisis : sans clé retrouvée, le registre en
+   * comptait 100 et le conseil baissait d'un cran (fiche du 2026-12-31).
+   */
+  porteeArrosage?: string
+  avantSecondePesee?: (premiere: { id: number; unite?: string }) => void
+}
+
+/**
+ * Portée sous laquelle garder la clé des créations d'une adresse, pour un écran
+ * qui la reçoit avec sa lecture et n'a pas à la répéter à chaque envoi. Une
+ * sortie de stock dont la réponse se perd, la page rechargée « comme après une
+ * fermeture sur mobile », la même perte ressaisie : sans clé retrouvée, le stock
+ * était débité deux fois (fiche du 2026-12-31).
+ */
+const porteesParAdresse = new Map<string, string>()
+export function garderSousPortee(chemin: string, portee: string | null | undefined): void {
+  if (portee) porteesParAdresse.set(chemin, portee)
+  else porteesParAdresse.delete(chemin)
+}
+
+/**
+ * Action portée par le corps, pour les adresses qui en servent plusieurs (banque : ajouter un compte,
+ * importer un relevé, synchroniser). L'envoi sans réponse d'une action n'est repris que par la même :
+ * « Ajouter » resté sans réponse, l'import suivant partait avec sa clé, sa réponse la libérait, et
+ * « Ajouter » repressé créait un second compte sans question (contre-revue du 2026-12-31).
+ */
+function actionDe(corps: unknown): string | null {
+  if (typeof corps !== 'string' || !corps.includes('"action"')) return null
+  try {
+    const action = (JSON.parse(corps) as { action?: unknown } | null)?.action
+    return typeof action === 'string' ? action : null
+  } catch { return null }
+}
+
+/**
+ * Cultures visées par un envoi d'arrosage. Deux envois qui en partagent une notent la même planche,
+ * quels que soient l'écran, les litres ou le nombre de cultures cochées.
+ */
+function culturesDe(corps: unknown): number[] | null {
+  if (typeof corps !== 'string') return null
+  try {
+    const c = JSON.parse(corps) as { cultureIds?: unknown; cultureId?: unknown } | null
+    const ids = Array.isArray(c?.cultureIds) ? c.cultureIds : typeof c?.cultureId === 'number' ? [c.cultureId] : null
+    return ids?.length && ids.every((id) => typeof id === 'number') ? ids as number[] : null
+  } catch { return null }
+}
 
 export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date) => Promise<boolean> = async () => false): typeof fetch {
   /** Envois sans réponse, par adresse. */
@@ -32,29 +87,91 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
   const envoyer: typeof fetch = async (entree, init) => {
     if (typeof entree !== 'string' || !entree.startsWith('/api/') || entree.startsWith('/api/auth/') || init?.method?.toUpperCase() !== 'POST') return brut(entree, init)
     const chemin = entree.split('?')[0]
-    const envois = sansReponse.get(chemin) ?? []
-    sansReponse.set(chemin, envois)
+    const { porteePesee, porteeArrosage, avantSecondePesee, ...options } = init as OptionsCreation
+    const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : porteesParAdresse.get(chemin)
+    // Un arrosage se note depuis plusieurs écrans (Tâches, Irriguer, calendrier,
+    // conseiller, plan) et, sur Irriguer, depuis chaque culture d'une planche :
+    // en mémoire ses envois sans réponse restent rangés sous la seule adresse,
+    // pour qu'un essai refait ailleurs reprenne la clé et reçoive la question ou
+    // le refus du serveur. Sa portée n'ajoute que la survie au rechargement.
+    const adresse = portee && chemin === '/api/recoltes' ? `${chemin}:${portee}` : chemin
+    const envois = sansReponse.get(adresse) ?? []
+    sansReponse.set(adresse, envois)
+    for (let i = envois.length - 1; i >= 0; i--) {
+      const e = envois[i]
+      if (!e.enVol && e.expiration !== undefined && e.expiration <= Date.now()) envois.splice(i, 1)
+    }
+    // Sous la même adresse, deux planches ne se confondent pas : l'envoi d'une planche ne reprend que les
+    // envois de sa portée, ou ceux qu'un écran sans portée a laissés. Sinon l'arrosage de la planche B
+    // reprenait la clé de la planche A (faux refus), ou celui de A, après rechargement, la clé de B (100 L).
+    // Un envoi laissé sans portée (plan du jardin, conseiller) n'est repris par une planche que s'il vise
+    // une de ses cultures : sinon la planche A, ressaisie après rechargement, prenait la clé d'un envoi de
+    // la planche B au lieu de la sienne, gardée sous sa portée (contre-revue du 2026-12-31).
+    // Et c'est la planche, pas le contenu, qui fait le même arrosage : noté depuis le plan pour la planche
+    // entière puis depuis Irriguer pour une de ses cultures, ou avec d'autres litres, il garde sa clé.
+    // Sans portée non plus, la planche B ne reprend pas la clé de la planche A : elle recevait un refus,
+    // qui libérait la clé de A, et A ressaisie comptait deux fois (contre-revue du 2027-01-01).
+    const action = actionDe(init.body)
+    const cultures = chemin === '/api/cultures/irriguer' ? culturesDe(init.body) : null
+    const memeCible = (e: Envoi) => {
+      const autres = cultures ? culturesDe(e.corps) : null
+      return cultures && autres ? autres.some((id) => cultures.includes(id)) : e.corps === init.body
+    }
+    const parents = (portee ? envois.filter((e) => e.portee === portee || (!e.portee && memeCible(e)))
+      : cultures ? envois.filter(memeCible) : envois)
+      .filter((e) => actionDe(e.corps) === action)
     // Même contenu d'abord ; à défaut, le plus ancien resté sans réponse : corrigé
     // entre-temps, il ne doit pas non plus créer un second enregistrement.
-    const libres = envois.filter((e) => !e.enVol)
+    const libres = parents.filter((e) => !e.enVol)
     let envoi = libres.find((e) => e.corps === init.body) ?? libres[0]
-    if (!envoi) envois.push((envoi = { cle: crypto.randomUUID(), corps: init.body, enVol: true }))
+    if (!envoi) {
+      // La même pesée est déjà partie et attend sa réponse (écran quitté puis
+      // rouvert pendant un envoi lent) : elle garde sa clé, sous une entrée à
+      // part, et le serveur attend le premier envoi. Une clé neuve créait un
+      // second lot (contre-revue du 2026-12-31).
+      const enVol = portee ? parents.find((e) => e.enVol && e.corps === init.body) : undefined
+      const cle = enVol ? { cle: enVol.cle, expiration: enVol.expiration, portee: enVol.portee }
+        : portee && !parents.length ? { ...commencerPesee(portee), portee } : { cle: crypto.randomUUID() }
+      envoi = { ...cle, corps: init.body, enVol: true }
+      envois.push(envoi)
+    }
     Object.assign(envoi, { corps: init.body, enVol: true })
     const headers = new Headers(init.headers)
     headers.set(ENTETE_CLE_CREATION, envoi.cle)
-    let reponse: Response
-    let repondu = false
+    let terminer = false
     try {
-      reponse = await brut(entree, { ...init, headers })
-      // 502, 504 : la passerelle a lâché, la création a pu aboutir derrière elle.
-      repondu = reponse.status < 500 && !reponse.headers.has(ENTETE_CREATION_EN_COURS)
+      const reponse = await brut(entree, { ...options, headers })
+      // Un fetch peut réussir dès les en-têtes puis perdre le corps en route.
+      // Seul le lot effectivement relu confirme la pesée.
+      const lot = portee && reponse.ok ? await reponse.clone().json().catch(() => null) : null
+      // Ce que la réponse doit porter pour valoir confirmation : le lot pesé, ou l'intervention d'arrosage créée.
+      const arrosage = chemin === '/api/cultures/irriguer'
+      if (portee && reponse.ok && !Number.isSafeInteger(arrosage ? lot?.interventionId : lot?.id)) {
+        throw new Error(`Confirmation ${arrosage ? 'de l’arrosage' : chemin === '/api/recoltes' ? 'de la pesée' : 'de l’enregistrement'} incomplète. Réessayez avec les mêmes valeurs.`)
+      }
+      const premier = reponse.headers.get(ENTETE_DEJA_CREE)
+      if (premier && await encoreUne(new Date(premier))) {
+        // La première compte aussi, même si la seconde rencontre une coupure.
+        if (lot) avantSecondePesee?.(lot)
+        terminer = true
+      } else {
+        // Une passerelle, une session expirée ou un envoi encore en cours
+        // ne disent pas si la première tentative a créé le lot.
+        terminer = reponse.status < 500 && !reponse.headers.has(ENTETE_CREATION_EN_COURS)
+          && !(portee && [401, 403, 408, 429].includes(reponse.status))
+        return reponse
+      }
     } finally {
       envoi.enVol = false
-      if (repondu) envois.splice(envois.indexOf(envoi), 1)
+      if (terminer) {
+        envois.splice(envois.indexOf(envoi), 1)
+        if (!envois.length) sansReponse.delete(adresse)
+        // Sous la portée où la clé a été gardée : l'essai qui aboutit peut venir d'un autre écran.
+        const gardee = envoi.portee ?? portee
+        if (gardee) terminerPesee(gardee, envoi.cle)
+      }
     }
-    const premier = reponse.headers.get(ENTETE_DEJA_CREE)
-    // La clé est oubliée : le nouvel envoi en porte une autre.
-    return premier && (await encoreUne(new Date(premier))) ? envoyer(entree, init) : reponse
+    return envoyer(entree, init)
   }
   return envoyer
 }

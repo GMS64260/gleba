@@ -5,6 +5,7 @@ import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { normaliserStock, plafonnerStock, quantiteCanonique, retirerDuStock, stockCouvre } from '@/lib/stocks/milliemes'
 import { restituerAuLot } from '@/lib/stocks/milliemes-sql'
 import { quantiteBois } from '@/lib/commercial/stock-types'
+import { manqueALaDate, quandLeLotManque } from '@/lib/commercial/solde-date'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { dateRecolteApi } from './creation-recolte'
@@ -12,6 +13,7 @@ import { ErreurVerger } from './erreur'
 import { estSortieDeCloture } from './statut-recolte-arbre'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { formatNombre } from '@/lib/format-utils'
+import { quantitesCaisse } from '@/lib/caisse/reservations'
 
 type Lot = RecolteArbre | ProductionBois
 type TypeLot = 'fruit' | 'bois'
@@ -94,6 +96,23 @@ export function reliquatApresCorrection(etat: Awaited<ReturnType<typeof etatSort
   return borner(retirerDuStock(nouvelle.quantite, etat.total), nouvelle.quantite)
 }
 
+/**
+ * Kilos d'un lot de fruits emportés au marché : ils ne se vendent, ne se
+ * transforment et ne sortent pas ailleurs tant que le marché n'est pas clos.
+ * Sans ce contrôle, le refus venait de la base, sans message (erreur 500 ;
+ * revue du 2026-12-31). `resteApres` : ce que le lot gardera après l'écriture.
+ */
+export async function exigerHorsMarche(tx: Tx, userId: string, fruitId: number,
+  { disponible, resteApres, champ = 'quantite' }: { disponible: number; resteApres: number; champ?: string }) {
+  const emporte = (await quantitesCaisse(tx, userId)).get(`fruit:${fruitId}:kg`) ?? 0
+  if (emporte <= 0 || stockCouvre(resteApres, emporte)) return
+  const libre = Math.max(0, normaliserStock(disponible - emporte))
+  throw new ErreurVerger(
+    `${formatNombre(emporte, 3)} kg de ce lot sont emportés au marché : ${libre > 0 ? `seuls ${formatNombre(libre, 3)} kg restent libres` : 'rien n’en reste libre'}. Rendez-les au stock depuis la préparation du marché, ou clôturez le marché.`,
+    409, champ,
+  )
+}
+
 /** Appelé sous les verrous ferme puis lot. La clé protège les reprises réseau. */
 export async function sortirReliquatVerger(tx: Prisma.TransactionClient, userId: string, type: 'fruit' | 'bois',
   lot: Lot, saisie: Record<string, unknown>) {
@@ -124,8 +143,17 @@ export async function sortirReliquatVerger(tx: Prisma.TransactionClient, userId:
   if (dateIsoFacture(date) < dateIsoFacture(lot.date) || dateIsoFacture(date) > dateIsoFacture(new Date())) {
     throw new ErreurVerger('La sortie doit être datée entre la production et aujourd’hui.', 400, 'date')
   }
+  // Sortie antidatée : le lot devait la couvrir à sa date et depuis, pas seulement aujourd'hui.
+  const manque = await manqueALaDate(tx, userId, type, lot.id, disponible, quantite, date)
+  if (manque) {
+    throw new ErreurVerger(
+      `Ce lot n’avait que ${formatNombre(Math.max(0, manque.quantite), 3)} ${q.unite} ${quandLeLotManque(manque, date)} : son stock d’aujourd’hui lui est revenu ensuite, par un retour ou une correction. Datez cette sortie du jour de ce retour, ou d’après.`,
+      409, 'date',
+    )
+  }
   const blocage = nature === 'perte' ? null : await refusSortieBloquee(tx, userId, type, lot.id, date)
   if (blocage) throw new ErreurVerger(blocage, 409)
+  if (type === 'fruit') await exigerHorsMarche(tx, userId, lot.id, { disponible, resteApres: retirerDuStock(disponible, quantite) })
   const notes = saisie.notes ?? saisie.destination ?? null
   if (notes !== null && (typeof notes !== 'string' || notes.length > 2000)) throw new ErreurVerger('Notes invalides.', 400, 'notes')
   const updated = type === 'fruit'

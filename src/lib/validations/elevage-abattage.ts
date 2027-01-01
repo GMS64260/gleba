@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { caseInsensitiveEnum } from './case-insensitive-enum'
+import { dateReelle } from './jour-reel'
 
 export const abattageSchema = z.object({
   animalId: z.number().int().nullable().optional(),
   lotId: z.number().int().nullable().optional(),
-  date: z.coerce.date().optional(),
+  date: dateReelle().optional(),
   quantite: z.number().int().min(1).default(1),
   poidsVif: z.number().min(0).nullable().optional(),
   poidsCarcasse: z.number().min(0).nullable().optional(),

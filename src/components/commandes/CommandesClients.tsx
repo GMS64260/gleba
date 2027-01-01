@@ -26,6 +26,10 @@ import { formatQuantite } from "@/lib/recolte/quantites"
 import { FormulaireCommande } from "./FormulaireCommande"
 import { jourCourt, jourLong, jourAvecOptions as jour, requeteCommandes as requete } from "./commun"
 
+/** Ce que le serveur a rendu au stock libre en recalant les lots mis de côté. */
+type LotsRendus = { produit: string; unite: Parameters<typeof formatQuantite>[1]; quantite: number }[]
+const enListe = (lots: LotsRendus) => lots.map((l) => `${formatQuantite(l.quantite, l.unite)} de ${l.produit}`).join(", ")
+
 const API = "/api/planification/commandes"
 
 const titreSemaine = (lundi: string) => `Semaine du ${jour(lundi, { day: "numeric", month: "long", year: "numeric" })}`
@@ -203,8 +207,11 @@ export function CommandesClients() {
   async function enregistrer(contenu: ContenuCommande & { confirmee: boolean }) {
     if (!saisie) return
     const { cle, commande } = saisie
+    // Ce qu'une commande réduite ne garde plus de côté : dit à l'enregistrement, pour que les caisses soient revues.
+    let liberes: LotsRendus = []
     try {
-      await (commande ? requete(`${API}/${commande.id}`, "PUT", { ...contenu, versionLue: commande.version }) : requete(API, "POST", { ...contenu, cle }))
+      if (commande) liberes = (await requete<{ liberes?: LotsRendus } | undefined>(`${API}/${commande.id}`, "PUT", { ...contenu, versionLue: commande.version }))?.liberes ?? []
+      else await requete(API, "POST", { ...contenu, cle })
       // « Déjà confirmée » se coche à la création seulement : gardée quand la
       // création s'est finie par une correction (réponse du premier envoi perdue).
       if (commande?.statut === "a_confirmer" && contenu.confirmee) await requete(`${API}/${commande.id}`, "PATCH", { statut: "confirmee" })
@@ -228,7 +235,9 @@ export function CommandesClients() {
       throw new Error(`${refus.message} Enregistrez de nouveau pour garder votre saisie, ou fermez cette fenêtre pour voir la commande à jour.`)
     }
     setSaisie(null)
-    toast({ title: "Commande enregistrée" })
+    toast(liberes.length
+      ? { title: "Commande enregistrée, caisses à revoir", description: `${enListe(liberes)} mis de côté ${liberes.length > 1 || liberes[0].quantite > 1 ? "sont libérés" : "est libéré"} : la commande en demande moins, ou ${liberes.length > 1 || liberes[0].quantite > 1 ? "ils ne sont plus libres" : "il n’est plus libre"} à sa nouvelle date. Vérifiez ses caisses dans « Préparer les livraisons ».`, duration: 20_000 }
+      : { title: "Commande enregistrée" })
     actualiser()
   }
 
@@ -237,8 +246,11 @@ export function CommandesClients() {
     if (statut === "annulee" && !await confirmDialog(`La commande de ${c.clientNom} ne comptera plus. Vous pourrez la rouvrir depuis les commandes passées.`, { title: "Annuler cette commande ?", confirmLabel: "Annuler la commande", cancelLabel: "Revenir" })) return
     setEnCours(c.id)
     try {
-      await requete(`${API}/${c.id}`, "PATCH", { statut, versionLue: c.version })
-      toast({ title: `Commande de ${c.clientNom} : ${LIBELLES_STATUT_COMMANDE[statut].toLowerCase()}` })
+      const aReaffecter = (await requete<{ aReaffecter?: LotsRendus } | undefined>(`${API}/${c.id}`, "PATCH", { statut, versionLue: c.version }))?.aReaffecter ?? []
+      // Rouverte, la commande ne reprend de ses anciennes caisses que ce qui est encore libre : le reste se dit.
+      toast(aReaffecter.length
+        ? { title: `Commande de ${c.clientNom} : ${LIBELLES_STATUT_COMMANDE[statut].toLowerCase()}, lots à réaffecter`, description: `${enListe(aReaffecter)} de ses anciennes caisses ${aReaffecter.length > 1 || aReaffecter[0].quantite > 1 ? "ne sont plus libres" : "n’est plus libre"} : réservé depuis pour une autre commande, ou en trop. Choisissez d’autres lots dans « Préparer les livraisons ».`, duration: 20_000 }
+        : { title: `Commande de ${c.clientNom} : ${LIBELLES_STATUT_COMMANDE[statut].toLowerCase()}` })
     } catch (e) {
       toast({ variant: "destructive", title: "Rien n’a été changé", description: e instanceof Error ? e.message : undefined })
     } finally {
@@ -249,14 +261,18 @@ export function CommandesClients() {
 
   /** Suite donnée au reste ; l'erreur s'affiche dans la fenêtre, qui reste ouverte. */
   async function suiteDuReste(c: CommandeVue, corps: object, titre: string) {
+    let aReaffecter: LotsRendus = []
     try {
-      await requete(`${API}/${c.id}`, "PATCH", { ...corps, versionLue: c.version })
+      aReaffecter = (await requete<{ aReaffecter?: LotsRendus } | undefined>(`${API}/${c.id}`, "PATCH", { ...corps, versionLue: c.version }))?.aReaffecter ?? []
     } catch (e) {
       actualiser()
       throw e
     }
     setReste(null)
-    toast({ title: titre })
+    // Reportée à un jour où ses caisses ne sont plus libres (lot réservé depuis, ou qui ne se garde pas jusque-là) : dit ici.
+    toast(aReaffecter.length
+      ? { title: `${titre}, lots à réaffecter`, description: `${enListe(aReaffecter)} de ses caisses ${aReaffecter.length > 1 || aReaffecter[0].quantite > 1 ? "ne sont plus libres" : "n’est plus libre"} à cette date. Choisissez d’autres lots dans « Préparer les livraisons ».`, duration: 20_000 }
+      : { title: titre })
     actualiser()
   }
 

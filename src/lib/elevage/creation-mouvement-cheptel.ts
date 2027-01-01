@@ -1,6 +1,7 @@
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 /** Refus d'un mouvement de cheptel (ressource d'un autre compte, introuvable). */
 export class ErreurMouvementCheptel extends Error {
@@ -13,7 +14,7 @@ export const mouvementSchema = z
     lotId: z.coerce.number().int().positive().nullable().optional(),
     parcelleAvantId: z.string().nullable().optional(),
     parcelleApresId: z.string().nullable().optional(),
-    date: z.coerce.date(),
+    date: dateReelle(),
     motif: z.string().max(200).nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
   })

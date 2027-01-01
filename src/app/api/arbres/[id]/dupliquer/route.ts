@@ -69,7 +69,9 @@ async function creer(
     const { creees, calendriers } = await prisma.$transaction(async tx => {
       await verrouillerStockCommercial(tx, userId)
       // Les copies d'un arbre mort sont vivantes : sur une parcelle replantée en lot, elles compteraient deux fois.
-      if (source.espece) await verifierSuiviIndividuel(tx, userId, source.parcelleGeoId, [source.espece], source.lotOrigineId)
+      // Le lot d'origine de la SOURCE n'exempte pas ses copies : elles naissent
+      // sans lien avec lui et s'ajouteraient à son effectif (revue du 2026-12-31).
+      if (source.espece) await verifierSuiviIndividuel(tx, userId, source.parcelleGeoId, [source.espece])
       // Les noms se lisent SOUS le verrou : lus avant, deux duplications
       // simultanées calculaient les mêmes noms de copie (D163).
       const existants = await tx.arbre.findMany({ where: { userId }, select: { nom: true } })

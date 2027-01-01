@@ -2,8 +2,9 @@
 import type { Prisma } from '@prisma/client'
 import { filtreArbresVivants } from './arbres-vivants'
 import { hrefLotArbres } from './cible'
+import { effectifAu } from './mouvements-lot'
 import { jugerTraitementsFruits, jugerTraitementsSansLieu } from './dar'
-import { LOT_EN_PLACE } from './lot-clos'
+import { refusRecolteAvantPlantation } from './date-recolte-arbre'
 import { ETATS_CUEILLETTE, lireTraitement, resumer, type GroupeCueillette, type PassageCueillette } from './passage-cueillette'
 import { repereCourt } from './repere'
 import { TYPES_ARBRE_FRUITIERS } from './types-arbre'
@@ -11,19 +12,40 @@ import { TYPES_ARBRE_FRUITIERS } from './types-arbre'
 type Db = Pick<Prisma.TransactionClient, 'arbre' | 'lotArbres' | 'observationSante' | 'intervention' | 'operationArbre'>
 
 export async function chargerPassageCueillette(db: Db, userId: string, jour: string): Promise<PassageCueillette> {
-  const [arbres, lots] = await Promise.all([
+  const date = new Date(`${jour}T12:00:00`)
+  // Présents CE jour-là : la tournée du 11 septembre listait des arbres plantés
+  // le 15 novembre, dont la récolte est refusée à cette date (revue du
+  // 2026-12-31). Même règle que la saisie d'une récolte ; sans date de
+  // plantation connue, rien n'est écarté. Un lot clos depuis reste listé pour
+  // les jours où il était en place.
+  const plante = (datePlantation: Date | null) => !refusRecolteAvantPlantation(jour, datePlantation)
+  // Tournée d'un jour passé : ce qui était là ce jour-là, pas ce qui reste aujourd'hui.
+  const passe = jour < new Date().toISOString().slice(0, 10)
+  // Un arbre retiré depuis (le 20 octobre) figurait encore dans la tournée du
+  // 11 septembre : sa récolte de ce jour-là est d'ailleurs acceptée.
+  const presents: Prisma.ArbreWhereInput = passe
+    ? { OR: [filtreArbresVivants(userId), { userId, dateSuppression: { gte: new Date(`${jour}T00:00:00.000Z`) } }] }
+    : filtreArbresVivants(userId)
+  const [tousArbres, tousLots] = await Promise.all([
     db.arbre.findMany({
-      where: { AND: [filtreArbresVivants(userId), { type: { in: [...TYPES_ARBRE_FRUITIERS] } }] },
-      select: { id: true, nom: true, espece: true, variete: true, rang: true, place: true, parcelleGeoId: true, parcelleGeo: { select: { nom: true } } },
+      where: { AND: [presents, { type: { in: [...TYPES_ARBRE_FRUITIERS] } }] },
+      select: { id: true, nom: true, espece: true, variete: true, rang: true, place: true, parcelleGeoId: true, datePlantation: true, parcelleGeo: { select: { nom: true } } },
       orderBy: [{ rang: 'asc' }, { place: 'asc' }, { nom: 'asc' }, { id: 'asc' }],
     }),
     db.lotArbres.findMany({
-      where: { userId, ...LOT_EN_PLACE, effectif: { gt: 0 } },
-      select: { id: true, nom: true, espece: true, variete: true, effectif: true, parcelleGeoId: true, parcelleGeo: { select: { nom: true } } },
+      where: { userId, OR: [{ closLe: null }, { closLe: { gte: new Date(`${jour}T00:00:00.000Z`) } }] },
+      select: { id: true, nom: true, espece: true, variete: true, effectif: true, parcelleGeoId: true, datePlantation: true, parcelleGeo: { select: { nom: true } }, mouvements: { select: { type: true, quantite: true, date: true } } },
       orderBy: [{ nom: 'asc' }, { id: 'asc' }],
     }),
   ])
-  const date = new Date(`${jour}T12:00:00`)
+  const arbres = tousArbres.filter((a) => plante(a.datePlantation))
+  // L'effectif de ce jour-là, pas celui d'aujourd'hui (un rang vidé par une
+  // perte en octobre se cueillait encore en septembre). Les arbres passés en
+  // fiches depuis sont listés un par un : ils ne comptent pas une seconde fois
+  // avec leur lot.
+  const lots = tousLots.filter((l) => plante(l.datePlantation))
+    .map(({ mouvements, ...l }) => ({ ...l, effectif: passe ? effectifAu(l.effectif, mouvements.filter((m) => m.type !== 'individualisation'), jour) : l.effectif }))
+    .filter((l) => l.effectif > 0)
   // Un arbre et un lot peuvent porter le même numéro : les lots sont jugés sous un numéro négatif.
   const [juges, perdus] = await Promise.all([jugerTraitementsFruits(db, userId, [
     ...arbres.map((a) => ({ id: a.id, arbreId: a.id, lotArbresId: null, parcelleId: a.parcelleGeoId, date })),

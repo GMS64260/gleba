@@ -8,6 +8,10 @@
 
 # testing
 /coverage
+/tests/parcours/.banc-*/
+/tests/parcours/node_modules/
+/tests/parcours/test-results/
+/tests/parcours/playwright-report/
 
 # PROMPT 16 LOT A — uploads utilisateurs (photos produits, observations, arbres).
 # Le dossier doit exister dans l'image Docker mais ses contenus ne doivent pas

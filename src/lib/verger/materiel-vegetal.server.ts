@@ -16,7 +16,7 @@ import { especeEtTypeNaissants } from './espece-arbre'
 import { MAX_INDIVIDUALISATION } from './individualiser-lot'
 import { parcelleCompatibleVerger } from './lot-arbres'
 import { horsDeCesLots, plantsDeDepart } from './lignes-campagne'
-import { bilanMateriel, estNatureMateriel, jourDeSoldeNegatif, LIBELLES_MOUVEMENT_MATERIEL, MOTIF_PORTE_GREFFES, MOUVEMENTS_PAR_NATURE, phraseSolde, sortieJumelle, type MouvementMateriel, type NatureMateriel, type TypeMouvementMateriel } from './materiel-vegetal'
+import { bilanMateriel, estNatureMateriel, jourDeSoldeNegatif, LIBELLES_MOUVEMENT_MATERIEL, MOTIF_GREFFE_SUR_ARBRE, MOTIF_PORTE_GREFFES, MOUVEMENTS_PAR_NATURE, phraseSolde, sortieDuPlant, sortieJumelle, type MouvementMateriel, type NatureMateriel, type TypeMouvementMateriel } from './materiel-vegetal'
 import { nomsIndividuels } from './mouvements-lot'
 import { porteGreffeAccessible } from './porte-greffe-accessible'
 import { suiviIndividuelExiste, verifierSuiviIndividuel } from './suivi-individuel'
@@ -32,7 +32,12 @@ async function lireFiche(tx: Tx, userId: string, corps: Corps, existant: Materie
   if (espece === null || (!existant && !espece)) throw new ErreurVerger('Indiquez l’espèce.', 400, 'espece')
   const datePrelevement = corps.datePrelevement === undefined && existant ? undefined : lireJourFait(corps.datePrelevement, 'datePrelevement')
   const prelevement = datePrelevement ?? existant!.datePrelevement
-  const dateMiseEnCulture = corps.dateMiseEnCulture ? lireJourFait(corps.dateMiseEnCulture, 'dateMiseEnCulture', { date: prelevement, refus: (j) => `Le prélèvement est du ${j} : la mise en culture ne peut pas le précéder.` }) : lireJour(corps.dateMiseEnCulture, 'dateMiseEnCulture')
+  // En modification, `modifierMateriel` juge les dates ensemble, et seulement si
+  // l'une change : l'écran renvoie toujours tous les champs, et un ancien lot
+  // incohérent doit rester annotable.
+  const dateMiseEnCulture = corps.dateMiseEnCulture
+    ? lireJourFait(corps.dateMiseEnCulture, 'dateMiseEnCulture', existant ? undefined : { date: prelevement, refus: (j) => `Le prélèvement est du ${j} : la mise en culture ne peut pas le précéder.` })
+    : lireJour(corps.dateMiseEnCulture, 'dateMiseEnCulture')
   let arbreSourceId: number | null | undefined
   if (corps.arbreSourceId !== undefined) {
     arbreSourceId = corps.arbreSourceId === null || corps.arbreSourceId === '' ? null : Number(corps.arbreSourceId)
@@ -59,6 +64,24 @@ export async function materielSousVerrou(tx: Tx, userId: string, id: number) {
 }
 type MaterielLu = Awaited<ReturnType<typeof materielSousVerrou>>
 
+/**
+ * Un geste se date entre le prélèvement du lot et sa clôture. Contrôle commun à
+ * tous les chemins qui débitent un lot (geste, greffe sur un arbre, greffe
+ * redatée, porte-greffes d'une greffe sur table) : la greffe créée depuis la
+ * fiche d'un arbre et le lot de porte-greffes y échappaient (revue du 2026-12-31).
+ */
+export function exigerJourDuLot(lot: Pick<MaterielVegetal, 'nom' | 'nature' | 'datePrelevement' | 'closLe'>, date: Date, champ = 'date') {
+  const jour = jourCivilStocke(date)!
+  if (jour < jourCivilStocke(lot.datePrelevement)!) {
+    throw new ErreurVerger(lot.nature === 'greffon'
+      ? `Les greffons de « ${lot.nom} » ont été prélevés le ${formatJourPiece(lot.datePrelevement)} : ils ne peuvent pas servir avant.`
+      : `« ${lot.nom} » date du ${formatJourPiece(lot.datePrelevement)} : ce geste ne peut pas le précéder.`, 400, champ)
+  }
+  if (lot.closLe && jour > jourCivilStocke(lot.closLe)!) {
+    throw new ErreurVerger(`Le lot « ${lot.nom} » est terminé depuis le ${formatJourPiece(lot.closLe)} : rouvrez-le pour y noter un geste après cette date.`, 409, champ)
+  }
+}
+
 function exigerSolde(lot: Pick<MaterielVegetal, 'nature' | 'nom'>, initiale: number, mouvements: readonly MouvementMateriel[], refus: (jour: string) => string, champ = 'quantite') {
   const jour = jourDeSoldeNegatif(lot.nature, initiale, mouvements)
   if (jour) throw new ErreurVerger(refus(formatJourPiece(jour)), 409, champ)
@@ -81,11 +104,30 @@ export async function modifierMateriel(tx: Tx, userId: string, id: number, corps
   if (quantiteInitiale !== lot.quantiteInitiale) {
     exigerSolde(lot, quantiteInitiale, lot.mouvements, (jour) => `Avec ${quantiteInitiale} au départ, ce lot serait en négatif le ${jour}. Corrigez d’abord ses mouvements.`, 'quantiteInitiale')
   }
-  const premier = lot.mouvements[0]
-  if (fiche.datePrelevement && premier && jourCivilStocke(premier.date)! < jourCivilStocke(fiche.datePrelevement)!) {
-    throw new ErreurVerger(`Ce lot a déjà un mouvement du ${formatJourPiece(premier.date)} : il ne peut pas avoir été prélevé après.`, 409, 'datePrelevement')
+  const closLe = corps.closLe === undefined ? undefined : corps.closLe === null || corps.closLe === '' ? null : lireJourFait(corps.closLe, 'closLe')
+  // Prélèvement, mise en culture, mouvements et clôture se jugent ENSEMBLE, sur
+  // les dates qui resteront : chacune ne se comparait qu'à l'ancienne valeur
+  // d'une autre (revue du 2026-12-31). Seulement si l'une change de jour : un
+  // ancien lot incohérent reste annotable et rouvrable.
+  const J = (d: Date | null | undefined) => jourCivilStocke(d) ?? null
+  const prelevement = fiche.datePrelevement ?? lot.datePrelevement
+  const culture = fiche.dateMiseEnCulture === undefined ? lot.dateMiseEnCulture : fiche.dateMiseEnCulture
+  const cloture = closLe === undefined ? lot.closLe : closLe
+  const bouge = { prelevement: J(prelevement) !== J(lot.datePrelevement), culture: J(culture) !== J(lot.dateMiseEnCulture), cloture: J(cloture) !== J(lot.closLe) }
+  if (bouge.prelevement || bouge.culture || bouge.cloture) {
+    const premier = lot.mouvements[0], dernier = lot.mouvements[lot.mouvements.length - 1]
+    if (culture && J(culture)! < J(prelevement)!) {
+      throw new ErreurVerger(`Le prélèvement est du ${formatJourPiece(prelevement)} : la mise en culture ne peut pas le précéder.`, 400, bouge.culture ? 'dateMiseEnCulture' : 'datePrelevement')
+    }
+    if (premier && J(premier.date)! < J(prelevement)!) {
+      throw new ErreurVerger(`Ce lot a déjà un mouvement du ${formatJourPiece(premier.date)} : il ne peut pas avoir été prélevé après.`, 409, 'datePrelevement')
+    }
+    if (cloture) {
+      if (J(cloture)! < J(prelevement)!) throw new ErreurVerger(`Ce lot date du ${formatJourPiece(prelevement)} : il ne se termine pas avant.`, 400, bouge.cloture ? 'closLe' : 'datePrelevement')
+      if (culture && J(cloture)! < J(culture)!) throw new ErreurVerger(`Ce lot a été mis en culture le ${formatJourPiece(culture)} : il ne se termine pas avant.`, 400, bouge.cloture ? 'closLe' : 'dateMiseEnCulture')
+      if (dernier && J(dernier.date)! > J(cloture)!) throw new ErreurVerger(`Ce lot a un mouvement du ${formatJourPiece(dernier.date)} : terminez-le ce jour-là ou après.`, 409, 'closLe')
+    }
   }
-  const closLe = corps.closLe === undefined ? undefined : corps.closLe === null || corps.closLe === '' ? null : lireJourFait(corps.closLe, 'closLe', { date: lot.datePrelevement, refus: (j) => `Ce lot date du ${j} : il ne se termine pas avant.` })
   return tx.materielVegetal.update({ where: { id, userId }, data: { ...fiche, quantiteInitiale, closLe } })
 }
 
@@ -101,7 +143,8 @@ export async function supprimerMateriel(tx: Tx, userId: string, id: number) {
 interface Geste { type: TypeMouvementMateriel; quantite: number; date: Date; etat?: string | null; motif?: string | null; notes?: string | null; greffeId?: number | null; createdAt?: Date }
 
 /** Ajoute un mouvement à un lot déjà verrouillé. */
-export async function ajouterMouvement(tx: Tx, userId: string, lot: MaterielLu, geste: Geste) {
+export async function ajouterMouvement(tx: Tx, userId: string, lot: MaterielLu, geste: Geste, champ = 'date') {
+  exigerJourDuLot(lot, geste.date, champ)
   const etat = lot.nature === 'bouture' && (geste.type === 'perte' || geste.type === 'correction') ? (geste.etat === 'enracinee' ? 'enracinee' : 'attente') : null
   const mouvement = { ...geste, etat }
   const avant = bilanMateriel(lot.nature, lot.quantiteInitiale, lot.mouvements)
@@ -145,8 +188,9 @@ export async function noterGesteMateriel(userId: string, id: number, corps: Corp
     // Le même instant sur les deux lignes : c'est à lui que l'annulation les réunit.
     const createdAt = new Date()
     await ajouterMouvement(tx, userId, lot, { ...geste, createdAt })
-    if (porteGreffe) await ajouterMouvement(tx, userId, porteGreffe, { type: 'utilisation', quantite: geste.quantite, date: geste.date, motif: `${MOTIF_PORTE_GREFFES}${lot.nom} »`, createdAt })
-    const creation = sortie && corps.creation && typeof corps.creation === 'object' ? await creerDepuisMateriel(tx, userId, lot, porteGreffe, geste, corps.creation as Corps) : null
+    if (porteGreffe) await ajouterMouvement(tx, userId, porteGreffe, { type: 'utilisation', quantite: geste.quantite, date: geste.date, motif: `${MOTIF_PORTE_GREFFES}${lot.nom} »`, createdAt }, 'porteGreffeLotId')
+    // Les plants créés portent l'instant du geste : c'est lui qui les relie à cette sortie.
+    const creation = sortie && corps.creation && typeof corps.creation === 'object' ? await creerDepuisMateriel(tx, userId, lot, porteGreffe, { ...geste, createdAt }, corps.creation as Corps) : null
     if (corps.prochainControle !== undefined) await tx.materielVegetal.update({ where: { id, userId }, data: { prochainControle: lireJour(corps.prochainControle, 'prochainControle') } })
     return { materiel: await materielSousVerrou(tx, userId, id), creation }
   }, { timeout: 60_000 })
@@ -163,7 +207,7 @@ async function creerDepuisMateriel(tx: Tx, userId: string, lot: MaterielLu, port
     if (!parcelle || !parcelleCompatibleVerger({ ...parcelle, couches: parcelle.couches.map(String) })) throw new ErreurVerger('Un lot d’arbres se rattache à une parcelle verger.', 400, 'parcelleGeoId')
     const suivi = await suiviIndividuelExiste(tx, userId, parcelle.id, espece.espece)
     if (suivi) throw new ErreurVerger(`Des arbres de cette espèce ont déjà leur propre fiche sur cette parcelle (« ${suivi.nom} ») : créez plutôt des arbres.`, 409, 'parcelleGeoId')
-    const cree = await tx.lotArbres.create({ data: { userId, nom: base, espece: espece.espece, variete: lot.variete, effectif: geste.quantite, parcelleGeoId: parcelle.id, datePlantation: geste.date, materielOrigineId: lot.id } })
+    const cree = await tx.lotArbres.create({ data: { userId, nom: base, espece: espece.espece, variete: lot.variete, effectif: geste.quantite, parcelleGeoId: parcelle.id, datePlantation: geste.date, materielOrigineId: lot.id, createdAt: geste.createdAt } })
     return { genre: 'lot' as const, id: cree.id, nom: cree.nom, nombre: geste.quantite }
   }
   if (corps.genre !== 'arbres') throw new ErreurVerger('Choisissez de créer des arbres ou un lot.', 400, 'creation')
@@ -179,7 +223,7 @@ async function creerDepuisMateriel(tx: Tx, userId: string, lot: MaterielLu, port
     const arbre = await tx.arbre.create({
       data: {
         userId, nom, type: espece.type, espece: espece.espece, especeId: espece.especeId, variete: lot.variete, parcelleGeoId, datePlantation: geste.date,
-        productif: productifParDefaut(espece.espece, geste.date), posX: Math.round((x0 + i * 2.5) * 10) / 10, posY: y0, envergure: 2, materielOrigineId: lot.id,
+        productif: productifParDefaut(espece.espece, geste.date), posX: Math.round((x0 + i * 2.5) * 10) / 10, posY: y0, envergure: 2, materielOrigineId: lot.id, createdAt: geste.createdAt,
         modeObtention: greffe ? 'greffe' : lot.nature === 'bouture' ? 'bouture' : null,
         ...(greffe ? { dateGreffe: geste.date, porteGreffeId: porteGreffe?.porteGreffeId ?? null, portGreffe: porteGreffe && !porteGreffe.porteGreffeId ? porteGreffe.nom : null } : {}),
         ...(lot.nature === 'porte_greffe' ? { porteGreffeId: lot.porteGreffeId, portGreffe: lot.porteGreffeId ? null : lot.nom } : {}),
@@ -192,13 +236,14 @@ async function creerDepuisMateriel(tx: Tx, userId: string, lot: MaterielLu, port
 }
 
 /** Plants issus de ce lot et déjà au verger. Un arbre passé en fiche depuis un lot compte avec ce lot ; arraché, il a quand même quitté la réserve ; sa fiche supprimée, il ne compte plus. */
-async function plantsAuVerger(tx: Tx, userId: string, materielOrigineId: number): Promise<{ nombre: number; noms: string[] }> {
+async function plantsAuVerger(tx: Tx, userId: string, materielOrigineId: number): Promise<{ nombre: number; noms: string[]; plants: { nom: string | null; createdAt: Date }[] }> {
   const [arbres, lots] = await Promise.all([
-    tx.arbre.findMany({ where: { userId, materielOrigineId }, select: { nom: true, lotOrigineId: true }, orderBy: { id: 'asc' } }),
-    tx.lotArbres.findMany({ where: { userId, materielOrigineId }, select: { id: true, nom: true, effectif: true, mouvements: { select: { type: true, quantite: true } } }, orderBy: { id: 'asc' } }),
+    tx.arbre.findMany({ where: { userId, materielOrigineId }, select: { nom: true, lotOrigineId: true, createdAt: true }, orderBy: { id: 'asc' } }),
+    tx.lotArbres.findMany({ where: { userId, materielOrigineId }, select: { id: true, nom: true, effectif: true, createdAt: true, mouvements: { select: { type: true, quantite: true } } }, orderBy: { id: 'asc' } }),
   ])
   const seuls = horsDeCesLots(arbres, lots)
-  return { nombre: plantsDeDepart({ arbres: seuls.length, lots }), noms: [...lots, ...seuls].map((x) => `« ${x.nom} »`) }
+  const plants = [...lots, ...seuls]
+  return { nombre: plantsDeDepart({ arbres: seuls.length, lots }), noms: plants.map((x) => `« ${x.nom} »`), plants }
 }
 
 /**
@@ -221,8 +266,14 @@ export async function annulerMouvementMateriel(tx: Tx, userId: string, id: numbe
     // Les arbres sont issus des greffons ou des boutures, jamais du lot de porte-greffes sorti avec eux.
     const origine = jumelle && mouvement.motif?.startsWith(MOTIF_PORTE_GREFFES) ? await materielSousVerrou(tx, userId, jumelle.materielId) : lot
     const sorties = origine.mouvements.reduce((s, m) => s + ((m.type === 'repiquage' || m.type === 'utilisation') && m.greffeId === null ? m.quantite : 0), 0)
-    const { nombre, noms } = await plantsAuVerger(tx, userId, origine.id)
-    if (nombre > sorties - mouvement.quantite) {
+    const { nombre, noms: tous, plants } = await plantsAuVerger(tx, userId, origine.id)
+    // Les plants de CE geste : chacun se rattache à la sortie qui l'a créé. Une
+    // sortie de greffons posés sur un arbre, restée après sa greffe, ne crée rien.
+    const gesteOrigine = origine.id === lot.id ? mouvement : jumelle!
+    const creatrices = origine.mouvements.filter((m) => (m.type === 'repiquage' || m.type === 'utilisation') && m.greffeId === null && !m.motif?.startsWith(MOTIF_GREFFE_SUR_ARBRE))
+    const siens = plants.filter((p) => sortieDuPlant(p, creatrices)?.id === gesteOrigine.id)
+    const noms = siens.length ? siens.map((p) => `« ${p.nom} »`) : tous
+    if (siens.length || nombre > sorties - mouvement.quantite) {
       throw new ErreurVerger(`Des plants de ce geste sont au verger : ${noms.slice(0, 3).join(', ')}${noms.length > 3 ? ` et ${noms.length - 3} autre${noms.length > 4 ? 's' : ''}` : ''}. Supprimez-les d’abord : ils compteraient à la fois en réserve et au verger.`, 409)
     }
   }

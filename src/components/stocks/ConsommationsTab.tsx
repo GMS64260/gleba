@@ -41,6 +41,8 @@ import { useToast } from "@/hooks/use-toast"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
+import { garderSousPortee } from "@/lib/creation-cliente"
+import { CODE_DAR_A_CONFIRMER } from "@/lib/recolte/sortie-sous-dar"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { formatQuantite, saisieQuantite } from "@/lib/recolte/quantites"
@@ -131,8 +133,9 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
   const uniteSaisie = formData.especeId ? uniteEspece(formData.especeId) : "kg"
 
   // Charger données
-  const fetchData = React.useCallback(async () => {
-    setIsLoading(true)
+  // `silencieux` : relecture derrière une saisie ouverte, sans remplacer l'écran par son squelette.
+  const fetchData = React.useCallback(async (silencieux: boolean | unknown = false) => {
+    if (silencieux !== true) setIsLoading(true)
     try {
       const [consosRes, especesRes, destsRes] = await Promise.all([
         fetch('/api/consommations'),
@@ -146,6 +149,8 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
         const data = await consosRes.json()
         setConsommations(data.consommations || [])
         setStocksNet(data.stocksNet || {})
+        // La clé d'une sortie envoyée survit à un rechargement, sous cette portée opaque.
+        garderSousPortee('/api/consommations', data.porteeSortie)
       }
 
       if (especesRes.ok) {
@@ -185,10 +190,11 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
 
     setIsSubmitting(true)
     try {
-      const response = await fetch('/api/consommations', {
+      const envoyer = (darVu?: string) => fetch('/api/consommations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(darVu !== undefined ? { confirmerDar: true, darVu } : {}),
           especeId: formData.especeId,
           quantite: parseFloat(formData.quantite),
           // L'unité affichée : la route la confronte à celle du stock.
@@ -202,6 +208,22 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
           date: formData.date && formData.date !== jourLocalISO(new Date()) ? formData.date : undefined,
         }),
       })
+      let response = await envoyer()
+      // Don ou consommation qui prendrait un lot pesé pendant un délai avant récolte : le serveur
+      // montre le délai, et n'enregistre la sortie qu'une fois la décision confirmée.
+      // La confirmation vaut pour le délai montré : un autre lot pris entre-temps, il se remontre (trois fois au plus).
+      for (let essai = 0; essai < 3 && response.status === 409; essai++) {
+        const refus = await response.clone().json().catch(() => null)
+        if (refus?.code !== CODE_DAR_A_CONFIRMER) break
+        const confirme = await confirmDialog(refus.error, {
+          title: "Délai avant récolte en cours",
+          confirmLabel: "Enregistrer la sortie",
+          cancelLabel: "Ne rien enregistrer",
+          variant: "warning",
+        })
+        if (!confirme) return
+        response = await envoyer(typeof refus.darVu === "string" ? refus.darVu : "")
+      }
 
       if (!response.ok) {
         const err = await response.json()
@@ -227,11 +249,18 @@ export function ConsommationsTab({ onStockModifie }: { onStockModifie?: () => vo
       fetchData()
       onStockModifie?.()
     } catch (error) {
+      // Réponse non reçue : la sortie est peut-être enregistrée. « Réessayez » seul poussait à la
+      // ressaisir ; le journal est relu derrière la saisie, et un nouvel essai identique est reconnu.
+      const sansReponse = error instanceof TypeError
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: error instanceof Error ? error.message : "Impossible d'enregistrer",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "La sortie est peut-être enregistrée : le journal se relit, vérifiez-le avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : error instanceof Error ? error.message : "Impossible d'enregistrer",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void fetchData(true)
     } finally {
       setIsSubmitting(false)
     }

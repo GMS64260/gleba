@@ -29,6 +29,8 @@ import { enregistrerTentativeImport } from '@/lib/comptabilite/banque/tentatives
 import { verrouillerReglements } from '@/lib/comptabilite/reglements'
 import { FAMILLE_ESPECES } from '@/lib/comptabilite/banque/familles-virement'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { ENTETE_CLE_CREATION } from '@/lib/creation-cliente'
 const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('annuler-virement'), virementId: z.string().min(1).max(100) }),
   z.object({ action: z.literal('defaire-rapprochement'), operationId: z.string().min(1).max(100), reglementId: z.string().min(1).max(100) }),
@@ -160,7 +162,24 @@ async function importerAvecTrace(
     throw e
   }
 }
+/**
+ * Seule la création d'un compte de relevés se rejoue par sa clé. Sa réponse
+ * perdue, « Ajouter » repressé créait un second compte du même nom, impossible
+ * à distinguer du premier dans la liste d'import (fiche du 2026-12-31). Le même
+ * envoi rend maintenant le compte déjà créé, et l'écran demande s'il en faut un
+ * second. Les autres actions (rapprochement, import, virement) ont leurs
+ * propres gardes : elles ne passent pas par la trace.
+ */
+const creerCompteRejouable = creationRejouable(async (request: NextRequest) => (await traiter(request)) ?? NextResponse.json({ error: 'Action inconnue.' }, { status: 400 }))
 export async function POST(request: NextRequest) {
+  // Un corps d'ajout de compte tient en quelques dizaines d'octets : au-delà, ce n'en est pas un.
+  const action = request.headers.get(ENTETE_CLE_CREATION)
+    ? await lireJsonBorne(request.clone(), 2_000).then((corps) => (corps as { action?: unknown } | null)?.action, () => null)
+    : null
+  return action === 'compte' ? creerCompteRejouable(request) : traiter(request)
+}
+
+async function traiter(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
   if (session.user.peutEcrireExploitation === false || session.user.impersonatedBy)

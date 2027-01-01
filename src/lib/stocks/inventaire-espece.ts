@@ -31,6 +31,7 @@ import { STATUT_ECART_INVENTAIRE } from '@/lib/validations/recolte'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { milliemesDuReste } from '@/lib/stocks/milliemes'
 import type { Prisma } from '@prisma/client'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const EPSILON = 1e-9
 const auMillieme = (q: number) => Math.round(q * 1000) / 1000
@@ -54,7 +55,7 @@ class ComptageNonAlignable extends Error {
 /** Corps reçu d'un client : `stock` null = « plus de comptage manuel ». */
 export const inventaireEspeceSchema = z.object({
   stock: z.number().finite().min(0).nullable(),
-  dateStock: z.coerce.date().optional(),
+  dateStock: dateReelle().optional(),
 })
 
 export type InventaireEspeceSaisi = z.infer<typeof inventaireEspeceSchema>

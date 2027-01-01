@@ -26,6 +26,9 @@ import { computeConseilIrrigation } from '@/lib/irrigation-conseil'
 import { tourneeDuJour } from '@/lib/irrigation/a-arroser'
 import { AccesServiceRefuse } from '@/lib/abonnement/serveur'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { getActeurId } from '@/lib/exploitation/garde-session'
+import { clePlancheArrosee, porteeArrosage } from '@/lib/irrigation/portee-arrosage'
+import { lireVersionLue } from '@/lib/api/version-fiche'
 
 // ── GET ─────────────────────────────────────────────────────
 
@@ -47,8 +50,13 @@ export async function GET(request: NextRequest) {
     // Les regroupements `parIlot` et `parTypeIrrigation` du conseil répètent
     // chaque culture : la page regroupe elle-même `data`, ils ne partent donc
     // pas sur le réseau.
+    // Portée opaque sous laquelle l'écran garde la clé d'un arrosage envoyé (`portee-arrosage.ts`).
+    const acteurId = getActeurId(session)
     return NextResponse.json({
-      data: conseil.data,
+      data: conseil.data.map((culture) => ({
+        ...culture,
+        porteeArrosage: porteeArrosage(acteurId, userId, clePlancheArrosee(culture.planche?.id, culture.id)),
+      })),
       stats: conseil.stats,
       annee: conseil.annee,
       meteo: conseil.meteo,
@@ -101,8 +109,20 @@ export async function PATCH(request: NextRequest) {
       if (!Number.isInteger(interventionId) || interventionId <= 0) {
         return NextResponse.json({ error: 'interventionId invalide' }, { status: 400 })
       }
-      const result = await annulerArrosageMesure({ userId, interventionId })
-      return NextResponse.json({ success: true, ...result })
+      // Lue comme sur les autres fiches : absente (écran d'avant la mise à jour), vide ou nulle, rien n'est comparé.
+      const lecture = lireVersionLue(body)
+      if (!lecture.ok || lecture.version === 'aucune') return NextResponse.json({ error: 'versionLue invalide' }, { status: 400 })
+      const versionLue = lecture.version
+      const result = await annulerArrosageMesure({ userId, interventionId, versionLue })
+      if ('corrigee' in result && result.corrigee) {
+        const { intrantQuantite, intrantUnite } = result.corrigee
+        const note = intrantQuantite != null ? ` (${String(intrantQuantite).replace('.', ',')} ${intrantUnite ?? 'L'} notés)` : ''
+        return NextResponse.json({
+          error: `Cet arrosage a été corrigé depuis${note} : il n’est pas annulé. Relisez-le dans Interventions, d’où il se corrige ou se supprime.`,
+          code: 'ARROSAGE_CORRIGE',
+        }, { status: 409 })
+      }
+      return NextResponse.json({ success: true, interventionsSupprimees: result.interventionsSupprimees })
     }
 
     // Annuler un arrosage noté (inverse exact, revue du 2026-10-10).
@@ -225,7 +245,14 @@ export async function PATCH(request: NextRequest) {
 // ── POST ────────────────────────────────────────────────────
 // Arrosage avec ses litres : il crée une intervention, un second envoi la rend.
 
-export const POST = creationRejouable(PATCH)
+// La réponse gardée d'un arrosage ne vaut que si son intervention existe encore : supprimée
+// depuis (Interventions, annulation rapide), le même envoi le recrée au lieu de l'annoncer noté.
+export const POST = creationRejouable(PATCH, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.interventionId : null
+    return typeof id !== 'number' || (await prisma.intervention.count({ where: { id, userId } })) > 0
+  },
+})
 
 // ── DELETE ──────────────────────────────────────────────────
 // Supprime un arrosage noté (ligne « via Irrigations » du registre).

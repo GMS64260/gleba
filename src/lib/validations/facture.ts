@@ -5,6 +5,7 @@ import { z } from "zod"
 import { quantitePrecise, REFUS_PRECISION_QUANTITE } from "@/lib/commercial/precision-quantite"
 import { champsArticleStock } from "@/lib/commercial/stock-types"
 import { caseInsensitiveEnum } from "./case-insensitive-enum"
+import { dateReelle } from "./jour-reel"
 
 const TAUX_TVA = [0, 2.1, 5.5, 10, 20] as const
 
@@ -20,7 +21,7 @@ export const notesFactureSchema = z.string().max(5000, "Notes : 5 000 caractère
 /** Mentions de la réforme modifiables après émission : elles ne touchent ni montants ni numéro. */
 export const mentionsFactureSchema = z.object({
   categorieOperation: caseInsensitiveEnum(CATEGORIES_OPERATION).optional(),
-  dateLivraison: z.coerce.date().nullable().optional(),
+  dateLivraison: dateReelle().nullable().optional(),
   adresseLivraison: texteCourt(500),
   codePostalLivraison: texteCourt(10),
   villeLivraison: texteCourt(100),
@@ -67,8 +68,8 @@ export const schemaCreationFacture = (devise: string = "EUR") => z
     clientId: z.coerce.number().int().positive().nullable().optional(),
     clientNom: z.string().max(200).optional(),
     clientAdresse: z.string().max(500).nullable().optional(),
-    date: z.coerce.date().optional(),
-    dateEcheance: z.coerce.date().nullable().optional(),
+    date: dateReelle().optional(),
+    dateEcheance: dateReelle().nullable().optional(),
     objet: z.string().max(500).optional().default(""),
     totalHT: z.coerce.number().min(0),
     totalTVA: z.coerce.number().min(0),
@@ -81,7 +82,7 @@ export const schemaCreationFacture = (devise: string = "EUR") => z
     // Facturation électronique, lot 1 : catégorie d'opération (défaut biens,
     // le cas général d'une ferme) et livraison (BT-72, BG-15).
     categorieOperation: caseInsensitiveEnum(CATEGORIES_OPERATION).optional().default("biens"),
-    dateLivraison: z.coerce.date().nullable().optional(),
+    dateLivraison: dateReelle().nullable().optional(),
     adresseLivraison: texteCourt(500),
     codePostalLivraison: texteCourt(10),
     villeLivraison: texteCourt(100),

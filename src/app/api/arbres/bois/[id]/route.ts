@@ -1,6 +1,6 @@
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { dateRecolteApi, prixFruitApi, quantiteLotApi } from "@/lib/verger/creation-recolte"
-import { refusProductionBoisFuture } from "@/lib/verger/date-recolte-arbre"
+import { refusBoisAvantPlantation, refusProductionBoisFuture } from "@/lib/verger/date-recolte-arbre"
 import { jourCivilStocke } from "@/lib/jour-civil"
 import { modifierVenteVerger } from "@/lib/verger/vente"
 import { ErreurVerger } from "@/lib/verger/erreur"
@@ -23,6 +23,7 @@ import { deleteAutoEntry } from "@/lib/auto-compta"
 import { invalidateKpi } from "@/lib/kpi/cache"
 import { annulerFactureLiee } from "@/lib/facture-utils"
 import { m3PleinToStere } from "@/lib/recolte/lot"
+import { CODE_ARBRE_REQUIS, refusOrigineBois, refusOrigineBoisCorrigee } from "@/lib/verger/production-bois"
 import { refusTypeProductionBois } from "@/lib/verger/production-bois"
 import { etatVuPerime, messageFicheChangee, vueLot } from "@/lib/api/etat-vu"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
@@ -98,6 +99,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
           id: productionId,
           userId: session!.user.id,
         },
+        // Plantation de l'arbre ou du lot : borne basse d'une date corrigée.
+        include: { arbre: { select: { datePlantation: true } }, lotArbres: { select: { datePlantation: true } } },
       })
 
       if (!existing) {
@@ -117,6 +120,15 @@ export async function PUT(request: NextRequest, { params }: Params) {
       if (refusType) {
         return NextResponse.json({ error: refusType, champ: "type" }, { status: 400 })
       }
+      // Revue du 2026-12-31 : un branchage sans origine devenait un abattage
+      // sans arbre, et une origine « corrigée » recevait 200 sans effet. La
+      // règle ne joue que si le type CHANGE : un lot dont l'arbre a été supprimé
+      // depuis reste corrigeable sur le reste.
+      const refusOrigine = body.type !== undefined && body.type !== existing.type
+        ? refusOrigineBois(body.type, existing.arbreId != null || existing.lotArbresId != null) : null
+      if (refusOrigine) return NextResponse.json({ error: refusOrigine, code: CODE_ARBRE_REQUIS }, { status: 422 })
+      const origineCorrigee = refusOrigineBoisCorrigee(body, existing)
+      if (origineCorrigee) return NextResponse.json({ error: origineCorrigee.refus, champ: origineCorrigee.champ }, { status: 400 })
 
       // Lot déjà entamé par un usage interne : la production corrigée doit le
       // couvrir dans la même mesure, et le reliquat suit la nouvelle quantité.
@@ -135,7 +147,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
       }
       const date = body.date ? dateRecolteApi(body.date, 'date')! : undefined
       // Un ancien lot déjà daté après aujourd'hui reste corrigeable sur le reste.
-      const refusDate = date && jourCivilStocke(date) !== jourCivilStocke(existing.date) ? refusProductionBoisFuture(date) : null
+      const refusDate = date && jourCivilStocke(date) !== jourCivilStocke(existing.date)
+        ? refusProductionBoisFuture(date) ?? refusBoisAvantPlantation(date, (existing.lotArbres ?? existing.arbre)?.datePlantation, existing.lotArbres ? 'lot' : 'arbre')
+        : null
       if (refusDate) throw new ErreurVerger(refusDate, 400, 'date')
       const stockDisponibleCommercial = existing.stockDisponibleCommercial == null ? undefined
         : reliquatApresCorrection(sorties, {

@@ -43,6 +43,10 @@ export default function ExportPage() {
   const [exercice, setExercice] = React.useState<number>(annees[0])
   const [check, setCheck] = React.useState<ValidationFec | null>(null)
   const [loading, setLoading] = React.useState(false)
+  const transfert = React.useRef<AbortController | null>(null)
+  React.useEffect(() => () => transfert.current?.abort(), [])
+  const [telechargement, setTelechargement] = React.useState(false)
+  const [erreurExport, setErreurExport] = React.useState<string | null>(null)
   const [exploitationOk, setExploitationOk] = React.useState<boolean | null>(null)
   const [tvaEncaissement, setTvaEncaissement] = React.useState(false)
 
@@ -60,6 +64,8 @@ export default function ExportPage() {
   const lancerCheck = async () => {
     setLoading(true)
     setCheck(null)
+    // Le refus d'un téléchargement précédent ne reste pas sous une nouvelle vérification.
+    setErreurExport(null)
     try {
       const res = await fetch(`/api/comptabilite/export/fec?exercice=${exercice}&check=1`)
       const json = await res.json()
@@ -75,9 +81,64 @@ export default function ExportPage() {
     }
   }
 
-  const telecharger = () => {
-    const url = `/api/comptabilite/export/fec?exercice=${exercice}`
-    window.open(url, '_blank')
+  // Dans WebKit, ouvrir une fenêtre peut afficher le texte brut même si
+  // le serveur demande un téléchargement. Garder la page pour les refus
+  // (SIREN, déséquilibre…) et ne proposer que le fichier de cet exercice.
+  const telecharger = async () => {
+    if (transfert.current || loading || !exploitationOk) return
+    const controle = new AbortController()
+    transfert.current = controle
+    // Le délai couvre le calcul du serveur et le transfert : trente secondes coupaient une grosse ferme.
+    let horsDelai = false
+    const delai = window.setTimeout(() => { horsDelai = true; controle.abort() }, 120_000)
+    setTelechargement(true)
+    setErreurExport(null)
+    try {
+      const res = await fetch(`/api/comptabilite/export/fec?exercice=${exercice}`, { cache: 'no-store', signal: controle.signal })
+      if (res.status === 401) {
+        setErreurExport('Votre session a expiré. Reconnectez-vous, puis relancez le téléchargement du FEC.')
+        return
+      }
+      if (!res.ok) {
+        const refus = await res.json().catch(() => null)
+        const message = [refus?.error, refus?.details].filter(v => typeof v === 'string').join(' — ')
+        setErreurExport(message || 'Export FEC impossible. Réessayez dans quelques instants.')
+        return
+      }
+      const nom = res.headers.get('content-disposition')?.match(/filename="(\d{9}FEC\d{8}\.txt)"/i)?.[1]
+      if (!nom?.endsWith(`FEC${exercice}1231.txt`) || res.headers.get('content-type')?.split(';')[0] !== 'text/plain') {
+        setErreurExport('Le fichier reçu ne correspond pas au FEC demandé. Vérifiez votre connexion à Gleba.')
+        return
+      }
+      const fichier = await res.blob()
+      if (controle.signal.aborted) {
+        setErreurExport('Téléchargement interrompu. Relancez le téléchargement du FEC.')
+        return
+      }
+      if (!fichier.size) {
+        setErreurExport('Le fichier FEC reçu est vide. Relancez le téléchargement.')
+        return
+      }
+      const lien = document.createElement('a')
+      lien.download = nom
+      lien.href = URL.createObjectURL(fichier)
+      document.body.appendChild(lien)
+      try {
+        lien.click()
+      } finally {
+        lien.remove()
+        // Laisser au navigateur le temps de prendre en charge le téléchargement.
+        window.setTimeout(() => URL.revokeObjectURL(lien.href), 30_000)
+      }
+    } catch {
+      setErreurExport(horsDelai
+        ? 'Le serveur met trop de temps à préparer le FEC. Réessayez dans quelques minutes ; si cela se répète, signalez-le.'
+        : 'Téléchargement du FEC interrompu. Vérifiez le réseau puis réessayez.')
+    } finally {
+      window.clearTimeout(delai)
+      transfert.current = null
+      setTelechargement(false)
+    }
   }
 
   return (
@@ -140,29 +201,32 @@ export default function ExportPage() {
             )}
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-end gap-3">
+            <div className="flex flex-wrap items-end gap-3">
               <div>
                 <Label htmlFor="exercice">Exercice</Label>
                 <select
                   id="exercice"
                   className="block h-10 rounded-md border border-slate-300 px-3 bg-white mt-1"
                   value={exercice}
-                  onChange={(e) => { setExercice(parseInt(e.target.value)); setCheck(null) }}
+                  disabled={loading || telechargement}
+                  onChange={(e) => { setExercice(parseInt(e.target.value)); setCheck(null); setErreurExport(null) }}
                 >
                   {annees.map((a) => (
                     <option key={a} value={a}>{a}</option>
                   ))}
                 </select>
               </div>
-              <Button onClick={lancerCheck} disabled={loading} variant="outline">
+              <Button onClick={lancerCheck} disabled={loading || telechargement} variant="outline">
                 {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
                 Vérifier l&apos;équilibre
               </Button>
-              <Button onClick={telecharger} disabled={exploitationOk === false}>
+              <Button onClick={telecharger} disabled={!exploitationOk || telechargement || loading}>
                 <Download className="h-4 w-4 mr-2" />
-                Télécharger le FEC
+                {telechargement ? 'Téléchargement…' : 'Télécharger le FEC'}
               </Button>
             </div>
+
+            {erreurExport && <p role="alert" className="text-sm text-destructive">{erreurExport}</p>}
 
             {check && (
               <Card className={check.validation.equilibre ? 'border-green-200 bg-green-50' : 'border-red-200 bg-red-50'}>

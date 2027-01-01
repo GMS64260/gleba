@@ -4,6 +4,7 @@
  */
 
 import { chargerOccupantsPlanches, chargerRealisesParCulture, dateDuReste, resteARecolter, surfacePrevisionCulture, type OccupantPlanche } from '@/lib/recolte/prevision-culture'
+import { vueProposition } from '@/lib/rotation/vue-proposition'
 import prisma from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
 import { differenceInCalendarISOWeeks, getISOWeek, getISOWeekYear, getISOWeeksInYear } from 'date-fns'
@@ -1835,8 +1836,20 @@ async function chargerVoisinesAutresSaisons(userId: string, annee: number): Prom
   })
 }
 
-/** Lignes d'un lot de création, telles que l'écran « Créer les cultures » les envoie. */
-type LigneLot = { plancheId: string; plancheRef?: string | null; itpId: string; annee: number; varieteId?: string }
+/** Les propositions du moment pour les années des lignes qui portent une `vue` ; `null` si aucune n'en porte. */
+async function vuesDesPropositionsActuelles(userId: string, lignes: readonly LigneLot[]): Promise<Set<string> | null> {
+  const annees = [...new Set(lignes.filter((l) => l.vue !== undefined).map((l) => l.annee))]
+  if (!annees.length) return null
+  const vues = new Set<string>()
+  for (const annee of annees) {
+    const { cultures, etapesNonSuivies } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { includeAllCultures: true })
+    for (const l of [...cultures.filter((c) => !c.existante), ...etapesNonSuivies]) vues.add(vueProposition(l))
+  }
+  return vues
+}
+
+/** Lignes d'un lot de création, telles que l'écran « Créer les cultures » les envoie ; `vue` : la proposition affichée. */
+type LigneLot = { plancheId: string; plancheRef?: string | null; itpId: string; annee: number; varieteId?: string; vue?: string }
 
 type ResultatLot = {
   created: number
@@ -1865,10 +1878,13 @@ const DELAI_LOT_MS = 60_000
 export async function creerCulturesBatch(userId: string, cultures: LigneLot[]): Promise<ResultatLot> {
   // Lecture seule, hors transaction : la zone ne dépend pas des cultures.
   const userZone = await zoneEffectiveUser(prisma, userId)
+  // Relues avant toute création : deux itinéraires d'une même étape ne se périment pas l'un l'autre. Et
+  // hors de la transaction : elle ne demande pas d'autres connexions pendant qu'elle tient le verrou.
+  const propositions = await vuesDesPropositionsActuelles(userId, cultures)
   return prisma.$transaction(
     async (tx) => {
       await verrouillerOccupationExploitation(tx, userId)
-      return creerCulturesDuLot(tx, userId, userZone, cultures)
+      return creerCulturesDuLot(tx, userId, userZone, cultures, propositions)
     },
     { timeout: DELAI_LOT_MS, maxWait: DELAI_LOT_MS }
   )
@@ -1878,7 +1894,9 @@ async function creerCulturesDuLot(
   tx: Prisma.TransactionClient,
   userId: string,
   userZone: Awaited<ReturnType<typeof zoneEffectiveUser>>,
-  cultures: LigneLot[]
+  cultures: LigneLot[],
+  /** Propositions du moment (`vuesDesPropositionsActuelles`) ; `null` : aucune ligne ne dit ce que l'écran montrait. */
+  propositions: Set<string> | null = null
 ): Promise<ResultatLot> {
   const results: { id: number; plancheId: string; especeId: string }[] = []
   // Quatre motifs faisaient jusqu'ici disparaître une ligne en silence : la
@@ -2013,6 +2031,18 @@ async function creerCulturesDuLot(
         itpId: culture.itpId,
         // Nom affiché : l'identifiant d'une espèce personnelle est un cuid.
         motif: `déjà une culture de ${itp.espece?.nom ?? itp.especeId} sur cette planche en ${culture.annee}`,
+      })
+      continue
+    }
+
+    // Après le contrôle d'existence : créée entre-temps sur un autre poste, la culture se dit « déjà là ».
+    // La proposition cochée n'est plus celle du plan : rien n'est créé pour elle, la liste relue montre la nouvelle.
+    // Une culture hors plan reste possible, volontairement, par « Nouvelle culture ».
+    if (culture.vue !== undefined && propositions && !propositions.has(culture.vue)) {
+      ignorees.push({
+        plancheId: culture.plancheId,
+        itpId: culture.itpId,
+        motif: "le plan de rotation de cette planche a changé depuis l’affichage : cette proposition n’est plus la sienne",
       })
       continue
     }

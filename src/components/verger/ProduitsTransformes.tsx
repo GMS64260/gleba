@@ -23,6 +23,7 @@ import { FlaskConical, Plus, Trash2, RotateCcw } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
+import { DEJA_ENREGISTRE } from "@/lib/creation-cliente"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { EchecChargement } from "./EchecChargement"
 import { todayLocalISO, formatNombre, symboleDevise } from "@/lib/format-utils"
@@ -30,7 +31,7 @@ import { useDevise } from "@/hooks/use-devise"
 import { recolteArbreAVenir } from "@/lib/verger/statut-recolte-arbre"
 import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { lignesTransformation, nombreSaisi, refusFruitsPerimes } from "@/lib/verger/saisie-transformation"
-import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME } from "@/lib/verger/transformation-options"
+import { UNITES_PRODUIT_TRANSFORME, TAUX_TVA_PRODUIT_TRANSFORME, PRECISION_TAUX_TRANSFORME } from "@/lib/verger/transformation-options"
 import { uniteAccordee } from "@/lib/comptabilite/unites-facture"
 
 interface LotFruit extends LigneCiblee {
@@ -160,8 +161,12 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
     if (!sources.length) return toast({ variant: "destructive", title: "Choisissez au moins un lot de fruits" })
     if (!form.produit.trim() || !(nombre(form.quantite) > 0)) return toast({ variant: "destructive", title: "Indiquez le produit et la quantité obtenue" })
     setEnvoi(true)
+    // « Remplacer » tient en deux requêtes : dès que la première a annulé
+    // l'ancien enregistrement, tout message le dit, quelle que soit la suite.
+    let premierAnnule = false
+    const ANNULE = "Le premier enregistrement a été annulé et ses fruits sont revenus en stock. "
     try {
-      const reponse = await envoyerAvecConfirmationLait((_, confirmations) => fetch("/api/arbres/transformations", {
+      const poster = () => envoyerAvecConfirmationLait((_, confirmations) => fetch("/api/arbres/transformations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -179,8 +184,39 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
           cleIdempotence: cle.current,
         }),
       }), { libelleConfirmerStockPromis: "Transformer quand même" })
+      let reponse = await poster()
       if (!reponse) return
+      if (reponse.res.status === 409 && reponse.json.code === DEJA_ENREGISTRE) {
+        // Après une coupure, le premier envoi était bien enregistré et la saisie
+        // a changé depuis : on le montre avant de corriger, jamais de faux succès.
+        onCree?.()
+        const premier = (reponse.json as { premier?: { id: number } }).premier
+        const remplacer = premier != null && await confirmDialog(
+          `${reponse.json.error} Remplacer ce premier enregistrement par la saisie affichée ?`,
+          { title: "Une transformation est déjà enregistrée", confirmLabel: "Remplacer par cette saisie", cancelLabel: "Garder le premier", variant: "warning" },
+        )
+        if (!remplacer) {
+          toast({ title: "Premier enregistrement conservé", description: "Il figure dans la liste des produits transformés. Pour le changer, annulez-le depuis sa ligne, puis saisissez-le à nouveau." })
+          onOpenChange(false)
+          return
+        }
+        const annule = await fetch(`/api/arbres/transformations/${premier.id}`, { method: "DELETE" })
+        if (!annule.ok) {
+          const refus = await annule.json().catch(() => ({}))
+          throw new Error(refus.error || "Le premier enregistrement n’a pas pu être annulé : annulez-le depuis sa ligne dans la liste des produits transformés, puis saisissez-le à nouveau.")
+        }
+        premierAnnule = true
+        onCree?.()
+        cle.current = crypto.randomUUID()
+        reponse = await poster()
+        if (!reponse) {
+          toast({ variant: "destructive", title: "Nouvelle saisie non enregistrée", description: `${ANNULE}La saisie affichée n’est pas enregistrée : validez-la à nouveau pour la créer.`, duration: 30_000 })
+          return
+        }
+      }
       const { res } = reponse
+      // 502, 503, 504 : la passerelle a lâché, la création a pu aboutir derrière elle.
+      if (res.status >= 502 && res.status <= 504) throw new TypeError(`Erreur ${res.status}`)
       if (!res.ok) throw new Error(reponse.json.error || `Erreur ${res.status}`)
       const data = reponse.json as unknown as Pick<LotTransforme, "produit" | "numLot" | "quantite" | "unite" | "warnings">
       // Un seul message tient à l'écran : le second remplaçait la confirmation.
@@ -191,7 +227,11 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
       onOpenChange(false)
       onCree?.()
     } catch (err) {
-      toast({ variant: "destructive", title: "Transformation refusée", description: err instanceof Error ? err.message : "Erreur" })
+      // Réponse perdue en route : rien ne dit que le serveur a refusé.
+      const annule = premierAnnule ? ANNULE : ""
+      toast(err instanceof TypeError
+        ? { variant: "destructive", title: "Réponse non reçue", description: `${annule}La connexion a été coupée : nous ne savons pas si la ${premierAnnule ? "nouvelle saisie" : "transformation"} est enregistrée. Réessayez : un même envoi ne compte qu’une fois, et une saisie modifiée vous montrera d’abord le premier enregistrement.`, duration: 30_000 }
+        : { variant: "destructive", title: premierAnnule ? "Nouvelle saisie refusée" : "Transformation refusée", description: `${annule}${err instanceof Error ? err.message : "Erreur"}`, ...(premierAnnule ? { duration: 30_000 } : {}) })
     } finally {
       setEnvoi(false)
     }
@@ -277,7 +317,7 @@ export function TransformationDialog({ open, onOpenChange, lotInitialId, onCree 
             <div>
               <Label htmlFor="transfo-tva">TVA à la vente</Label>
               <SelectNatif id="transfo-tva" value={form.tauxTVA} onChange={e => setForm(f => ({ ...f, tauxTVA: e.target.value }))}>
-                {TAUX_TVA_PRODUIT_TRANSFORME.map(t => <option key={t} value={String(t)}>{formatNombre(t, 1)} %{t === 20 ? " (boissons alcoolisées : cidre…)" : ""}</option>)}
+                {TAUX_TVA_PRODUIT_TRANSFORME.map(t => <option key={t} value={String(t)}>{formatNombre(t, 1)} %{PRECISION_TAUX_TRANSFORME[t] ? ` (${PRECISION_TAUX_TRANSFORME[t]})` : ""}</option>)}
               </SelectNatif>
             </div>
           </div>

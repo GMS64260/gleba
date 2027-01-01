@@ -30,7 +30,8 @@ describe.skipIf(!active)('verger : tuile du bois', () => {
   })
   afterAll(() => prisma.$disconnect())
 
-  const lot = (plus: object) => prisma.productionBois.create({ data: { userId, date: new Date(annee, 0, 2), type: 'elagage', ...plus } })
+  // Produit le 1er janvier : daté du 2, le lot n'existait pas encore pour une vente du jour, et l'essai tombait chaque 1er janvier.
+  const lot = (plus: object) => prisma.productionBois.create({ data: { userId, date: new Date(annee, 0, 1), type: 'elagage', ...plus } })
   const patch = async (id: number, corps: object) => {
     const r = await vendreRoute(new NextRequest(`http://localhost/api/arbres/bois/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) }), { params: Promise.resolve({ id: String(id) }) })
     expect(r.status, JSON.stringify(await r.clone().json())).toBe(200)

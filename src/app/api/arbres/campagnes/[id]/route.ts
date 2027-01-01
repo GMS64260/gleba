@@ -5,7 +5,10 @@ import { ErreurVerger } from "@/lib/verger/erreur"
 import { recalerReprise } from "@/lib/verger/chronologie-reprise"
 import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueCampagne } from "@/lib/api/etat-vu"
 import { SELECT_LOT_CIBLE } from "@/lib/verger/cible"
-import { corrigerPlantsDesRangs } from "@/lib/verger/inventaire-campagne"
+import { accorderFichesALaPlantation, corrigerPlantsDesRangs } from "@/lib/verger/inventaire-campagne"
+import { lireJour } from "@/lib/verger/dates-verger"
+import { controlerDatePlantation } from "@/lib/verger/plantation-etape"
+import { jourCivilStocke } from "@/lib/jour-civil"
 import { plantsCorriges } from "@/lib/verger/lignes-campagne"
 import { lireNombresCampagne, valeursSuivantLesPlants } from "@/lib/verger/saisie-campagne"
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -90,6 +93,11 @@ export async function PUT(request: NextRequest, { params }: Params) {
     }
 
     const body = await request.json()
+    // Date réelle corrigée ici plutôt que par l'étape : même contrôle, et l'étape,
+    // les fiches liées, la reprise et la dépense suivent (revue du 2026-12-31).
+    // Renvoyée au même jour, elle ne change rien.
+    const dateReelle = lireJour(body.datePlantationReelle, "datePlantationReelle")
+    if (dateReelle !== undefined && jourCivilStocke(dateReelle) !== jourCivilStocke(existing.datePlantationReelle)) controlerDatePlantation(dateReelle, new Date(), "datePlantationReelle")
     const lus = lireNombresCampagne(body, existing)
     const rangs = lus.nombrePlants === undefined && body.lignes === undefined ? []
       : await prisma.ligneCampagne.findMany({ where: { userId: session!.user.id, campagneId }, select: { id: true, nombrePlants: true } })
@@ -106,13 +114,40 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
     const campagne = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
-      if (plants.voulus.size) {
+      // Plants et plantation se jugent sur la campagne relue sous le verrou : un
+      // autre poste a pu rouvrir l'étape depuis la première lecture, et la date
+      // encore affichée ici répondait alors 200 sans rien écrire.
+      let relue: { datePlantationReelle: Date | null; nombrePlants: number | null; statut: string } | null = null
+      if (plants.voulus.size || nombres.nombrePlants !== undefined || dateReelle !== undefined) {
         await tx.$queryRaw`SELECT id FROM campagnes_plantation WHERE id = ${campagneId} AND user_id = ${session!.user.id} FOR UPDATE`
-        await corrigerPlantsDesRangs(tx, session!.user.id, campagneId, plants.voulus)
+        relue = await tx.campagnePlantation.findFirst({ where: { id: campagneId, userId: session!.user.id }, select: { datePlantationReelle: true, nombrePlants: true, statut: true } })
       }
-      const reprise = nombres.nombrePlants !== undefined && nombres.nombrePlants !== existing.nombrePlants
-        ? await recalerReprise(tx, session!.user.id, campagneId, nombres.nombrePlants)
-        : {}
+      const enPlace = relue ?? existing
+      const plantsChanges = nombres.nombrePlants !== undefined && nombres.nombrePlants !== enPlace.nombrePlants
+      const changeDeJour = dateReelle !== undefined && jourCivilStocke(dateReelle) !== jourCivilStocke(enPlace.datePlantationReelle)
+      if (changeDeJour) controlerDatePlantation(dateReelle, new Date(), "datePlantationReelle")
+      if (plants.voulus.size) await corrigerPlantsDesRangs(tx, session!.user.id, campagneId, plants.voulus)
+      let reprise = {}
+      // Le statut suit la plantation comme par l'étape, sauf s'il est donné.
+      let statutSuivi: string | undefined
+      if (plantsChanges || changeDeJour) {
+        if (changeDeJour) {
+          await accorderFichesALaPlantation(tx, session!.user.id, campagneId, dateReelle, body.fichesLiees, enPlace.datePlantationReelle)
+          if (dateReelle) { if (["planifiee", "prep_sol"].includes(enPlace.statut)) statutSuivi = "plantation" }
+          else if (!["terminee", "echec"].includes(enPlace.statut)) statutSuivi = "planifiee"
+          // L'étape de plantation suit : celle qui portait la date de la campagne, sinon la première.
+          const etapes = await tx.etapeCampagne.findMany({ where: { campagneId, userId: session!.user.id, type: "plantation" }, select: { id: true, dateRealisation: true }, orderBy: [{ ordre: "asc" }, { id: "asc" }] })
+          const ancienne = enPlace.datePlantationReelle?.getTime()
+          const liee = etapes.find((e) => ancienne !== undefined && e.dateRealisation?.getTime() === ancienne) ?? (dateReelle ? etapes[0] : undefined)
+          if (liee) await tx.etapeCampagne.update({ where: { id: liee.id, userId: session!.user.id }, data: dateReelle ? { fait: true, dateRealisation: dateReelle } : { fait: false, dateRealisation: null } })
+        }
+        reprise = await recalerReprise(
+          tx, session!.user.id, campagneId,
+          nombres.nombrePlants !== undefined ? nombres.nombrePlants : enPlace.nombrePlants,
+          changeDeJour ? dateReelle ?? null : enPlace.datePlantationReelle ?? null,
+          { plancher: plantsChanges },
+        )
+      }
       const campagne = await tx.campagnePlantation.update({
       where: { id: campagneId },
       data: {
@@ -146,9 +181,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
         coutReel: nombres.coutReel,
         aidesObtenues: body.aidesObtenues !== undefined ? (body.aidesObtenues || null) : undefined,
         montantAides: nombres.montantAides,
-        statut: body.statut !== undefined ? body.statut : undefined,
+        statut: body.statut !== undefined ? body.statut : statutSuivi,
         datePlantationPrevue: body.datePlantationPrevue !== undefined ? (body.datePlantationPrevue ? new Date(body.datePlantationPrevue) : null) : undefined,
-        datePlantationReelle: body.datePlantationReelle !== undefined ? (body.datePlantationReelle ? new Date(body.datePlantationReelle) : null) : undefined,
+        datePlantationReelle: changeDeJour ? dateReelle : undefined,
         protectionType: body.protectionType !== undefined ? (body.protectionType || null) : undefined,
         objectifs: body.objectifs !== undefined ? (body.objectifs || null) : undefined,
         notes: body.notes !== undefined ? (body.notes || null) : undefined,
@@ -179,7 +214,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
   } catch (err) {
     const clos = refusExerciceClos(err)
     if (clos) return clos
-    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, code: err.code, ...err.details }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("PUT /api/arbres/campagnes/[id] error:", err)
     return NextResponse.json(

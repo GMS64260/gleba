@@ -23,12 +23,13 @@ import {
   verrouillerLotFromage,
 } from '@/lib/elevage/stock-fromage'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
+import { dateReelle } from '@/lib/validations/jour-reel'
 
 const TYPES = ['sortie_vente', 'sortie_perte', 'sortie_don', 'ajustement'] as const
 
 const schema = z.object({
   lotFromageId: z.string().min(1),
-  date: z.coerce.date(),
+  date: dateReelle(),
   type: z.enum(TYPES),
   nbPieces: z.coerce.number().int().min(0).default(0),
   poidsKg: z.coerce.number().min(0).default(0),
