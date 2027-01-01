@@ -19,8 +19,9 @@ import { useAffichageProgressif } from "@/hooks/use-affichage-progressif"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
-import { appliquerHypothese, mois, NATURES_PREVISION, projeter, RYTHMES, semaines, STATUTS_FLUX, type Flux, type NaturePrevision, type Poche, type PrevisionLue, type Rythme, type Tresorerie as Lecture } from "@/lib/comptabilite/tresorerie"
+import { appliquerHypothese, mois, NATURES_PREVISION, projeter, RYTHMES, semaines, STATUTS_FLUX, vueOccurrence, type Flux, type NaturePrevision, type Poche, type PrevisionLue, type Rythme, type Tresorerie as Lecture } from "@/lib/comptabilite/tresorerie"
 import type { CandidatPrevision } from "@/lib/comptabilite/tresorerie.server"
 import { confirmDialog } from "@/lib/global-dialog"
 import { jourAffiche } from "@/lib/jour-civil"
@@ -221,7 +222,16 @@ function Previsions({ t, argent, peutEcrire, ouvrir, onChange }: { t: Lecture; a
       onChange()
     })
   }
-  const retablir = (p: PrevisionLue, occurrence: string) => envoyer(async () => { await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", { geste: "retablir", previsionId: p.id, occurrence }); onChange() })
+  const retablir = (p: PrevisionLue, o: PrevisionLue["occurrences"][number]) => envoyer(async () => {
+    try {
+      // Le rétablissement vaut pour le traitement affiché : reliée à une autre pièce entre-temps, l'échéance garde son lien.
+      await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", { geste: "retablir", previsionId: p.id, occurrence: o.jour, vu: vueOccurrence(o) })
+    } catch (e) {
+      if ((e as { code?: string }).code === CODE_FICHE_CHANGEE) onChange()
+      throw e
+    }
+    onChange()
+  })
   const dit = { reliee: "reliée à sa pièce", abandonnee: "abandonnée", deplacee: "déplacée" }
   return (
     <Card>
@@ -235,7 +245,7 @@ function Previsions({ t, argent, peutEcrire, ouvrir, onChange }: { t: Lecture; a
               <div className="min-w-0"><p className="break-words font-medium">{p.libelle}</p><p className="break-words text-sm text-muted-foreground">{[NATURES_PREVISION[p.nature].libelle, p.rythme === "unique" ? `le ${jourAffiche(p.jour)}` : `${RYTHMES[p.rythme].toLowerCase()} dès le ${jourAffiche(p.jour)}${p.jusquAu ? ` jusqu’au ${jourAffiche(p.jusquAu)}` : ""}`, p.engagee && "engagée", MODULE_COMPTA_LABELS[p.atelier]].filter(Boolean).join(" · ")}</p>{p.notes && <p className="whitespace-pre-wrap break-words text-sm">{p.notes}</p>}</div>
               <p className="shrink-0 font-medium tabular-nums">{p.sens === "entree" ? "+" : "−"}{argent(p.montant)}</p>
             </div>
-            {p.occurrences.length > 0 && <ul className="text-sm text-muted-foreground">{p.occurrences.map((o) => <li key={o.jour}>Échéance du {jourAffiche(o.jour)} {dit[o.etat]}{o.nouveauJour && ` au ${jourAffiche(o.nouveauJour)}`}{o.montant !== null && o.montant !== p.montant && `, ${argent(o.montant)}`} {peutEcrire && <button type="button" disabled={envoi} className="px-1 py-2 text-primary underline underline-offset-2 sm:py-0" aria-label={`Rétablir l’échéance du ${jourAffiche(o.jour)}, ${p.libelle}`} onClick={() => void retablir(p, o.jour)}>Rétablir</button>}</li>)}</ul>}
+            {p.occurrences.length > 0 && <ul className="text-sm text-muted-foreground">{p.occurrences.map((o) => <li key={o.jour}>Échéance du {jourAffiche(o.jour)} {dit[o.etat]}{o.nouveauJour && ` au ${jourAffiche(o.nouveauJour)}`}{o.montant !== null && o.montant !== p.montant && `, ${argent(o.montant)}`} {peutEcrire && <button type="button" disabled={envoi} className="px-1 py-2 text-primary underline underline-offset-2 sm:py-0" aria-label={`Rétablir l’échéance du ${jourAffiche(o.jour)}, ${p.libelle}`} onClick={() => void retablir(p, o)}>Rétablir</button>}</li>)}</ul>}
             {peutEcrire && <p className="flex gap-4 text-sm"><button type="button" className="py-2 text-primary underline underline-offset-2 sm:py-0.5" aria-label={`Modifier ${p.libelle}`} onClick={() => ouvrir({ type: "prevision", prevision: p })}>Modifier</button><button type="button" disabled={envoi} className="py-2 text-primary underline underline-offset-2 sm:py-0.5" aria-label={`Supprimer ${p.libelle}`} onClick={() => void supprimer(p)}>Supprimer</button></p>}
           </li>
         ))}</ul>
@@ -330,8 +340,18 @@ function Traiter({ flux: f, auj, argent, onFait }: { flux: Flux; auj: string; ar
     void envoyer(async () => {
       if (!p) await envoyerSaisie("/api/comptabilite/tresorerie/attendues", "PUT", { ...f.piece, jour })
       else {
-        const [type, reference] = choix.split("|"), base = { previsionId: p.id, occurrence: p.occurrence }
-        await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", geste === "deplacer" ? { ...base, geste, jour, montant: n } : geste === "relier" ? { ...base, geste, type, reference } : { ...base, geste })
+        // Le geste vaut pour le traitement que cette fenêtre montrait : reliée à sa facture sur un autre poste
+        // entre-temps, l'échéance n'est pas détachée par un report resté ouvert.
+        const [type, reference] = choix.split("|"), base = { previsionId: p.id, occurrence: p.occurrence, vu: p.vu }
+        try {
+          await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", geste === "deplacer" ? { ...base, geste, jour, montant: n } : geste === "relier" ? { ...base, geste, type, reference } : { ...base, geste })
+        } catch (e) {
+          if ((e as { code?: string }).code !== CODE_FICHE_CHANGEE) throw e
+          // Rien n'est enregistré : la fenêtre se ferme sur la trésorerie relue, qui montre l'échéance du moment.
+          toast({ variant: "destructive", title: "Échéance traitée ailleurs", description: `${(e as Error).message} La trésorerie vient d’être relue : vérifiez cette échéance avant de recommencer.`, duration: 30_000 })
+          onFait()
+          return
+        }
       }
       toast({ title: geste === "deplacer" ? "Nouveau jour enregistré" : geste === "relier" ? "Pièce reliée" : "Échéance abandonnée", description: f.libelle })
       onFait()

@@ -13,6 +13,7 @@
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { CODE_FICHE_CHANGEE } from '@/lib/api/etat-vu'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { estFamilleVirement, FAMILLE_ESPECES } from './banque/familles-virement'
 import { cleFacture, cleMiroirReglement, cleSourceReglement, pieceDuDossier } from './cle-reglement'
@@ -24,8 +25,8 @@ import { bucketModuleCompta } from './modules'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
 import { collecteTvaFrancaise } from '@/lib/territoires'
 import {
-  joursPrevus, mois, NATURES_PREVISION, plusJours, reporterOccurrences, RYTHMES,
-  type Flux, type GesteOccurrence, type Manque, type MouvementRealise, type NaturePrevision, type Poche, type PrevisionDemandee, type PrevisionLue, type Rythme, type SoldeDemande, type Tresorerie, type TypePieceTresorerie,
+  ditOccurrence, joursPrevus, mois, NATURES_PREVISION, plusJours, reporterOccurrences, RYTHMES, vueOccurrence,
+  type Flux, type GesteOccurrence, type OccurrenceTraitee, type Manque, type MouvementRealise, type NaturePrevision, type Poche, type PrevisionDemandee, type PrevisionLue, type Rythme, type SoldeDemande, type Tresorerie, type TypePieceTresorerie,
 } from './tresorerie'
 
 type Tx = Prisma.TransactionClient
@@ -311,12 +312,12 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
       if (o?.cle) { if (vivantes.has(o.cle)) continue; supprimees++ }
       poser({
         cle: `prevision:${p.id}:${origine}`, jour: o?.nouveauJour ? jourSql(o.nouveauJour) : origine, montant: signe * entierCentimes(o?.montantCentimes ?? p.montantCentimes), statut: p.engagee ? 'engage' : 'prevu',
-        libelle: p.libelle, nature, atelier: bucketModuleCompta(p.atelier), lien: null, prevision: { id: p.id, occurrence: origine }, piece: null,
+        libelle: p.libelle, nature, atelier: bucketModuleCompta(p.atelier), lien: null, prevision: { id: p.id, occurrence: origine, vu: vueOccurrence(o ? occurrenceServie(o) : null) }, piece: null,
       }, true)
     }
     return {
       id: p.id, sens, libelle: p.libelle, nature, montant: entierCentimes(p.montantCentimes), ...base, engagee: p.engagee, atelier: bucketModuleCompta(p.atelier), notes: p.notes, version: p.version,
-      occurrences: p.occurrences.map((o) => ({ jour: jourSql(o.jour), etat: o.abandonnee ? 'abandonnee' as const : o.cle ? 'reliee' as const : 'deplacee' as const, nouveauJour: o.nouveauJour ? jourSql(o.nouveauJour) : null, montant: o.montantCentimes === null ? null : entierCentimes(o.montantCentimes), piece: o.cle })).sort((a, b) => a.jour.localeCompare(b.jour)),
+      occurrences: p.occurrences.map(occurrenceServie).sort((a, b) => a.jour.localeCompare(b.jour)),
     }
   })
   if (supprimees) manques.push({ cle: 'pieces-supprimees', texte: `${supprimees === 1 ? 'Une prévision était reliée' : `${supprimees} prévisions étaient reliées`} à une pièce supprimée depuis : ${supprimees === 1 ? 'elle est de nouveau comptée' : 'elles sont de nouveau comptées'}.`, montant: null, lien: null })
@@ -403,12 +404,30 @@ export async function supprimerPrevision(userId: string, id: string, versionLue?
   })
 }
 
+/** Forme servie d'une échéance traitée : la liste, le flux et la comparaison du geste disent la même chose. */
+const occurrenceServie = (o: { jour: Date; abandonnee: boolean; cle: string | null; nouveauJour: Date | null; montantCentimes: bigint | null }): OccurrenceTraitee => ({
+  jour: jourSql(o.jour), etat: o.abandonnee ? 'abandonnee' : o.cle ? 'reliee' : 'deplacee', nouveauJour: o.nouveauJour ? jourSql(o.nouveauJour) : null,
+  montant: o.montantCentimes === null ? null : entierCentimes(o.montantCentimes), piece: o.cle,
+})
+/** L'échéance n'est plus dans l'état que la fenêtre montrait : l'écran relit la trésorerie. */
+export class EcheanceTraiteeAilleurs extends ErreurReglement {
+  readonly code = CODE_FICHE_CHANGEE
+  constructor(message: string) { super(message, 409); this.name = 'EcheanceTraiteeAilleurs' }
+}
+
 /** Déplacer, relier, abandonner ou rétablir une échéance prévue. Une pièce ne remplace qu'une seule échéance. */
 export async function traiterOccurrence(userId: string, auteur: string | null, g: GesteOccurrence): Promise<void> {
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM previsions_tresorerie WHERE id = ${g.previsionId} AND user_id = ${userId} FOR UPDATE`
     const p = await tx.previsionTresorerie.findFirst({ where: { id: g.previsionId, userId } })
     const cible = { previsionId_jour: { previsionId: g.previsionId, jour: versDate(g.occurrence) } }
+    // Le geste vaut pour le traitement que la fenêtre montrait : reliée à sa facture sur un autre poste
+    // entre-temps, l'échéance n'est pas détachée par un report resté ouvert. Rien n'est écrit.
+    if (p && g.vu !== undefined) {
+      const enBase = await tx.occurrencePrevision.findFirst({ where: { userId, previsionId: g.previsionId, jour: versDate(g.occurrence) } })
+      const servie = enBase ? occurrenceServie(enBase) : null
+      if (g.vu !== vueOccurrence(servie)) throw new EcheanceTraiteeAilleurs(`Cette échéance de « ${p.libelle} » a été traitée depuis l’ouverture de la fenêtre : elle est maintenant ${ditOccurrence(servie)}. Rien n’a été enregistré.`)
+    }
     // Rétablir efface une trace : cela reste possible quand la prévision a changé de date depuis.
     if (p && g.geste === 'retablir') { await tx.occurrencePrevision.deleteMany({ where: { userId, previsionId: g.previsionId, jour: versDate(g.occurrence) } }); return }
     if (!p || !joursPrevus({ jour: jourSql(p.jour), rythme: p.rythme as Rythme, jusquAu: p.jusquAu ? jourSql(p.jusquAu) : null }, g.occurrence, g.occurrence).length) throw new ErreurReglement('Cette échéance n’existe plus. Rechargez la page.', 404)

@@ -219,6 +219,40 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     await expect(geste({ geste: 'relier', previsionId: sortie, occurrence: '2027-02-10', type: 'VenteManuelle', reference: String(vente.id) })).rejects.toThrow(/se relie à une dépense/)
   })
 
+  // Fiche du 2026-12-31 : la fenêtre « Traiter » restée ouverte reportait une échéance qu'un autre poste venait
+  // de relier à sa facture. Détachée, la prévision comptait de nouveau à côté de la dépense : 336,70 € au lieu de 168,35 €.
+  it('un report resté ouvert ne détache pas l’échéance reliée entre-temps à sa pièce, et un rétablissement non plus', async () => {
+    const id = await prevision({ libelle: 'Aliment', nature: 'charges', montant: 168.35, jour: '2027-01-10', engagee: true, atelier: 'elevage' })
+    const flux = async () => (await tresorerie()).flux
+    const ouverte = (await flux()).find((f) => f.prevision?.id === id)!.prevision!
+    expect(ouverte.vu).toBeTruthy()
+    // Sur un autre poste, la dépense arrive et l'échéance lui est reliée.
+    const depense = await depenser({ date: '2027-01-10', montant: 168.35, paye: false, categorie: 'aliments', description: 'Aliment livré', module: 'elevage' })
+    await geste({ geste: 'relier', previsionId: id, occurrence: '2027-01-10', type: 'DepenseManuelle', reference: String(depense.id), vu: ouverte.vu })
+    const sorties = async () => (await flux()).filter((f) => f.montant < 0).map((f) => f.montant)
+    expect(await sorties()).toEqual([-16_835])
+    // Le report de l'ancienne fenêtre : refusé, le lien reste, une seule sortie.
+    await expect(geste({ geste: 'deplacer', previsionId: id, occurrence: '2027-01-10', jour: '2027-01-12', montant: 168.35, vu: ouverte.vu })).rejects.toThrow(/elle est maintenant reliée à une pièce\. Rien n’a été enregistré\.","code":"FICHE_CHANGEE"/)
+    await expect(geste({ geste: 'abandonner', previsionId: id, occurrence: '2027-01-10', vu: ouverte.vu })).rejects.toThrow(/Rien n’a été enregistré/)
+    expect(await prisma.occurrencePrevision.findFirstOrThrow({ where: { userId, previsionId: id } })).toMatchObject({ nouveauJour: null, abandonnee: false, type: 'DepenseManuelle' })
+    expect(await sorties()).toEqual([-16_835])
+    // Rétablir depuis une liste qui montrait « déplacée » : l'échéance, reliée depuis, garde son lien.
+    const autre = await prevision({ libelle: 'Paille', nature: 'charges', montant: 40, jour: '2027-01-20', atelier: 'elevage' })
+    await geste({ geste: 'deplacer', previsionId: autre, occurrence: '2027-01-20', jour: '2027-01-25', montant: 40 })
+    const montree = (await tresorerie()).previsions.find((p) => p.id === autre)!.occurrences[0]
+    const paille = await depenser({ date: '2027-01-25', montant: 40, paye: false, description: 'Paille livrée', module: 'elevage' })
+    await geste({ geste: 'relier', previsionId: autre, occurrence: '2027-01-20', type: 'DepenseManuelle', reference: String(paille.id) })
+    const { vueOccurrence } = await import('@/lib/comptabilite/tresorerie')
+    await expect(geste({ geste: 'retablir', previsionId: autre, occurrence: '2027-01-20', vu: vueOccurrence(montree) })).rejects.toThrow(/reliée à une pièce/)
+    expect(await prisma.occurrencePrevision.count({ where: { userId, previsionId: autre, cle: { not: null } } })).toBe(1)
+    // Sur l'échéance relue, le rétablissement passe ; sans rien dire de ce qu'il voyait, un ancien écran garde le geste d'avant.
+    const relue = (await tresorerie()).previsions.find((p) => p.id === autre)!.occurrences[0]
+    await geste({ geste: 'retablir', previsionId: autre, occurrence: '2027-01-20', vu: vueOccurrence(relue) })
+    expect(await prisma.occurrencePrevision.count({ where: { userId, previsionId: autre } })).toBe(0)
+    await geste({ geste: 'abandonner', previsionId: autre, occurrence: '2027-01-20' })
+    expect(await prisma.occurrencePrevision.count({ where: { userId, previsionId: autre, abandonnee: true } })).toBe(1)
+  })
+
   it('un découvert en banque ne se cache pas derrière la caisse', async () => {
     await solde(-800, '2027-01-05')
     await solde(1000, '2027-01-05', { type: 'caisse' })
