@@ -49,7 +49,7 @@ import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
 import { CODE_RETOUR_A_CONFIRMER, ErreurElevage } from '@/lib/elevage/erreurs'
 import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueVersion } from '@/lib/api/etat-vu'
-import { jourChange } from '@/lib/elevage/chronologie'
+import { jourChange, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { MESSAGE_VENTE_FUTURE, venteTropEnAvance } from '@/lib/interventions/date-realisee'
 import { corpsLaitIndisponible, estVenteEnLitres, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
 import { CODE_FROMAGE_LAIT_ECARTE } from '@/lib/elevage/lait-indisponible'
@@ -379,6 +379,8 @@ async function creer(request: NextRequest) {
         if (!animal || animal.statut !== 'actif') {
           throw new ErreurElevage("Cet animal n'est plus disponible à la vente. Rechargez le cheptel.")
         }
+        // Née et arrivée le 2, une chevrette se vendait le 1er (fiche du 2027-01-01) : même garde que l'abattage.
+        refuserSortieAvantEntree(date || new Date(), animal, { evenement: 'Vente', sujet: "de l'animal" })
       }
       // Œufs, miel ou fromage promis à une commande de la boutique : jugé après
       // la sortie, comme pour un bon de livraison (FB-YZENNB).
@@ -902,6 +904,11 @@ export async function PATCH(request: NextRequest) {
         const alerte = await verifierDisponibiliteLait(tx, userId, controleLait)
         if (alerte) throw new LaitIndisponibleError(alerte)
       }
+      // Seulement si le jour change : une vente ancienne déjà incohérente reste modifiable.
+      if (courante.type === 'animal_vivant' && courante.animalId && updateData.date && jourChange(updateData.date, courante.date)) {
+        const animal = await tx.animal.findFirst({ where: { id: courante.animalId, userId }, select: { dateArrivee: true, dateNaissance: true } })
+        if (animal) refuserSortieAvantEntree(updateData.date, animal, { evenement: 'Vente', sujet: "de l'animal" })
+      }
       // FOOD-01 (revue du 2026-11-11) : corriger le jour d'une vente de fromage
       // repasse la garde de date de la vente directe, sous le verrou du lot.
       // Sans elle, une vente saisie dans les règles pouvait être redatée après
@@ -1079,6 +1086,7 @@ export async function PATCH(request: NextRequest) {
     const refusPromis = corpsRefusStockPromis(error)
     if (refusPromis) return NextResponse.json(refusPromis.corps, { status: refusPromis.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ReglementVenteError) return NextResponse.json({ error: error.message }, { status: 409 })
     if (error instanceof StockOeufsVenteError) {

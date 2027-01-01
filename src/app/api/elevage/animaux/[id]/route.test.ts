@@ -173,6 +173,16 @@ describe('affectation d’un lot via PUT /api/elevage/animaux/[id]', () => {
     mocks.especeFindFirst.mockResolvedValue({ id: 'caprin' })
   })
 
+  it('PUT : ni sortie avant l’entrée, ni entrée corrigée après la sortie (QA-159)', async () => {
+    mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimaleId: 'ovin', statut: 'vendu', dateNaissance: new Date('2026-11-02'), dateArrivee: new Date('2026-11-02'), dateSortie: new Date('2026-11-05') })
+    for (const [corps, champ] of [[{ dateSortie: '2026-11-01' }, 'dateSortie'], [{ dateArrivee: '2026-11-06' }, 'dateArrivee']] as const) {
+      const refus = await callPut(corps)
+      expect(refus.status).toBe(400)
+      expect(await refus.json()).toMatchObject({ champ, error: expect.stringContaining("précède l'arrivée") })
+    }
+    expect(mocks.animalUpdate).not.toHaveBeenCalled()
+  })
+
   it("une date d'arrivée corrigée redate l'entrée dans le premier lot, pas une date inchangée (revue du 2026-11-11)", async () => {
     mocks.animalFindFirst.mockResolvedValue({ id: 7, especeAnimaleId: 'ovin', dateArrivee: new Date('2026-11-10') })
     mocks.animalUpdate.mockImplementation(async ({ data }) => ({ id: 7, lotId: 42, prixAchat: null, dateArrivee: data.dateArrivee ?? new Date('2026-11-10') }))

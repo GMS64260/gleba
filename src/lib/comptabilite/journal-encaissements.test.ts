@@ -100,6 +100,13 @@ describe('avoirs d’une pièce', () => {
     expect([par(parts, 'potager'), par(parts, 'elevage')]).toEqual([0, -2400])
   })
 
+  it('un centime d’arrondi attend le versement suivant au lieu de faire une ligne', () => {
+    const facture = piece({ ttc: 3508, taxe: 183, ateliers: [{ module: 'potager', montant: 3508 }] }), remise = avoir('2027-01-10', 1002, 52, [['potager', 1002]])
+    expect(taxes(suivre(facture, [remise], [recu('2027-01-01', 2000)]))).toEqual([[2000, 104]])
+    const soldee = suivre(facture, [remise], [recu('2027-01-01', 2000), recu('2027-01-20', 506)])
+    expect([soldee.length, somme(soldee.map((p) => p.taxe))]).toEqual([2, 131])
+  })
+
   it('en francs CFP, l’avoir ne coupe pas un franc', () => {
     const francs = piece({ ttc: 10000, taxe: 500, unite: 100, ateliers: [{ module: 'potager', montant: 5000 }, { module: 'verger', montant: 5000 }] })
     const parts = suivre(francs, [avoir('2027-01-02', 3300, 200, [['potager', 1650], ['verger', 1650]])], [recu('2027-01-01', 5000), recu('2027-01-03', 1700)])

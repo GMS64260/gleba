@@ -64,7 +64,7 @@ const venteInitiale = () => ({
 })
 let courante: ReturnType<typeof venteInitiale>
 let autreVenteActive: { id: number } | null
-let animal: { id: number; statut: string; dateSortie?: Date | null; causeSortie?: string | null }
+let animal: { id: number; statut: string; dateSortie?: Date | null; causeSortie?: string | null; dateNaissance?: Date | null; dateArrivee?: Date | null }
 let creees: Record<string, unknown>[]
 let tail: Promise<unknown>
 
@@ -251,6 +251,34 @@ describe('Fiabilité des ventes élevage', () => {
     expect((await DELETE(request('DELETE', undefined, '?id=11'))).status).toBe(200)
     expect(courante.annule).toBe(true)
     expect(animal.statut).toBe('vendu')
+  })
+
+  it.each([
+    ['née et arrivée ce jour-là', { dateNaissance: new Date('2026-10-20T00:00:00Z'), dateArrivee: new Date('2026-10-20T00:00:00Z') }, "l'arrivée"],
+    ['née avant, arrivée ce jour-là', { dateNaissance: new Date('2026-08-01T00:00:00Z'), dateArrivee: new Date('2026-10-20T00:00:00Z') }, "l'arrivée"],
+    ['née ici, sans arrivée', { dateNaissance: new Date('2026-10-20T00:00:00Z'), dateArrivee: null }, 'la naissance'],
+  ])('un animal ne se vend pas avant d’être là, à la saisie comme à la correction : %s (QA-159)', async (_, dates, origine) => {
+    Object.assign(animal, dates)
+    const vendre = (date: string) => POST(request('POST', { date, type: 'animal_vivant', animalId: 501, quantite: 1, unite: 'unite', prixUnitaire: 42.75, paye: false, client: 'Client test', validationVente: true }))
+    const refus = await vendre('2026-10-19')
+    expect(refus.status).toBe(422)
+    expect((await refus.json()).error).toBe(`Vente du 19/10/2026 : cette date précède ${origine} de l'animal (20/10/2026). Corrigez l'une des deux dates.`)
+    expect([creees.length, animal.statut, m.miroir.mock.calls.length]).toEqual([0, 'actif', 0])
+    // Le jour même est permis.
+    expect((await vendre('2026-10-20')).status).toBe(201)
+    Object.assign(courante, { type: 'animal_vivant', quantite: 1, animalId: 501, date: new Date('2026-10-20T00:00:00Z') })
+    const correction = await PATCH(request('PATCH', { id: 11, date: '2026-10-19' }))
+    expect(correction.status).toBe(422)
+    expect((await correction.json()).error).toContain('Vente du 19/10/2026')
+    expect(courante.date).toEqual(new Date('2026-10-20T00:00:00Z'))
+    expect((await PATCH(request('PATCH', { id: 11, date: '2026-10-21' }))).status).toBe(200)
+  })
+
+  it('une vente ancienne déjà datée avant l’arrivée reste modifiable sur le reste', async () => {
+    Object.assign(animal, { statut: 'vendu', causeSortie: 'Vente', dateArrivee: new Date('2026-10-20T00:00:00Z') })
+    Object.assign(courante, { type: 'animal_vivant', quantite: 1, animalId: 501, date: new Date('2026-10-03T00:00:00Z') })
+    expect((await PATCH(request('PATCH', { id: 11, date: '2026-10-03', client: 'Nom corrigé' }))).status).toBe(200)
+    expect(courante.client).toBe('Nom corrigé')
   })
 
   it('P1 : une seule de deux ventes du même animal réussit', async () => {

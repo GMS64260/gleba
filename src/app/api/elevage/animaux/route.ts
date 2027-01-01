@@ -1,4 +1,4 @@
-import { jourChange, motifArriveeAvantNaissance, motifSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { jourChange, motifArriveeAvantNaissance, refusDatesFiche } from '@/lib/elevage/chronologie'
 import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
 import { MESSAGE_ARRIVEE_VIDEE, refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -658,29 +658,12 @@ export async function PATCH(request: NextRequest) {
       }
       updateData[field] = d
     }
-    // La comparaison ne joue que si l'une des deux dates CHANGE : l'écran les
-    // renvoie toujours, et une fiche ancienne déjà incohérente doit rester
-    // modifiable sur ses autres champs.
-    if (
-      ('dateNaissance' in updateData && jourChange(updateData.dateNaissance as Date | null, existing.dateNaissance))
-      || ('dateArrivee' in updateData && jourChange(updateData.dateArrivee as Date | null, existing.dateArrivee))
-    ) {
-      const refusChronologie = motifArriveeAvantNaissance({
-        dateNaissance: 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : existing.dateNaissance,
-        dateArrivee: 'dateArrivee' in updateData ? (updateData.dateArrivee as Date | null) : existing.dateArrivee,
-      })
-      if (refusChronologie) {
-        return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
-      }
-      // Même règle que la déclaration de décès : une arrivée corrigée ne passe
-      // pas après la sortie déjà enregistrée (équipe debug, D278).
-      const sortieFinale = 'dateSortie' in updateData ? (updateData.dateSortie as Date | null) : existing.dateSortie
-      const refusSortie = sortieFinale ? motifSortieAvantEntree(sortieFinale, {
-        dateNaissance: 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : existing.dateNaissance,
-        dateArrivee: 'dateArrivee' in updateData ? (updateData.dateArrivee as Date | null) : existing.dateArrivee,
-      }, { evenement: 'Sortie', sujet: "de l'animal" }) : null
-      if (refusSortie) return NextResponse.json({ error: refusSortie, champ: 'dateArrivee' }, { status: 400 })
-    }
+    // La comparaison ne joue que si l'une des dates CHANGE : l'écran les renvoie toujours, et une fiche ancienne déjà
+    // incohérente doit rester modifiable sur ses autres champs. Une entrée corrigée ne passe pas après la sortie déjà
+    // enregistrée (équipe debug, D278), ni une sortie corrigée avant l'entrée (fiche du 2027-01-01).
+    const finale = (champ: 'dateNaissance' | 'dateArrivee' | 'dateSortie') => (champ in updateData ? (updateData[champ] as Date | null) : existing[champ])
+    const refusDates = refusDatesFiche(existing, { dateNaissance: finale('dateNaissance'), dateArrivee: finale('dateArrivee'), dateSortie: statut === 'actif' ? null : finale('dateSortie') })
+    if (refusDates) return NextResponse.json(refusDates, { status: 400 })
     // Ses petits, ses mises bas, ses saillies et ses pesées gardent leurs dates.
     const naissanceCorrigee = 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : null
     if (naissanceCorrigee && jourChange(naissanceCorrigee, existing.dateNaissance)) {

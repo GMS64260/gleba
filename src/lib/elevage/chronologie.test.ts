@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { debutPresence, motifArriveeAvantNaissance, motifSortieAvantEntree, refuserSortieAvantEntree } from './chronologie'
+import { debutPresence, motifArriveeAvantNaissance, motifSortieAvantEntree, refusDatesFiche, refuserSortieAvantEntree } from './chronologie'
 
 const libelles = { evenement: 'Abattage', sujet: 'du lot' }
 
@@ -67,5 +67,21 @@ describe('saillie et naissance des reproducteurs (D347)', () => {
     const { motifSaillieAvantNaissance } = await import('./chronologie')
     expect(motifSaillieAvantNaissance('2026-02-28', { dateNaissance: null }, 'femelle')).toBeNull()
     expect(motifSaillieAvantNaissance('2026-02-28', null, 'mâle')).toBeNull()
+  })
+})
+
+describe('dates d’une fiche animal (QA-159)', () => {
+  const j = (d: string) => new Date(`2027-01-${d}T00:00:00Z`)
+  const vendue = { dateNaissance: j('02'), dateArrivee: j('02'), dateSortie: j('05') }
+  it('refuse une sortie corrigée avant l’entrée, et une entrée corrigée après la sortie', () => {
+    expect(refusDatesFiche(vendue, { ...vendue, dateSortie: j('01') })).toMatchObject({ champ: 'dateSortie', error: expect.stringContaining('Sortie du 01/01/2027') })
+    expect(refusDatesFiche(vendue, { ...vendue, dateArrivee: j('06') })).toMatchObject({ champ: 'dateArrivee', error: expect.stringContaining("précède l'arrivée") })
+    expect(refusDatesFiche({ ...vendue, dateArrivee: null }, { ...vendue, dateArrivee: null, dateNaissance: j('06') })).toMatchObject({ champ: 'dateArrivee', error: expect.stringContaining('précède la naissance') })
+    expect(refusDatesFiche(vendue, { ...vendue, dateSortie: j('02') })).toBeNull()
+  })
+  it('laisse modifier le reste d’une fiche déjà incohérente, et remettre un animal actif', () => {
+    const ancienne = { ...vendue, dateSortie: j('01') }
+    expect(refusDatesFiche(ancienne, { ...ancienne })).toBeNull()
+    expect(refusDatesFiche(ancienne, { ...ancienne, dateSortie: null })).toBeNull()
   })
 })

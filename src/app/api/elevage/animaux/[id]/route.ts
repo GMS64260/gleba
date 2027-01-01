@@ -1,4 +1,4 @@
-import { jourChange, motifArriveeAvantNaissance, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { jourChange, refusDatesFiche, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
 import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
@@ -461,15 +461,12 @@ export async function PUT(
       }
     }
 
-    if ((dateNaissance && jourChange(dateNaissance, existing.dateNaissance)) || (dateArrivee && jourChange(dateArrivee, existing.dateArrivee))) {
-      const refusChronologie = motifArriveeAvantNaissance({
-        dateNaissance: dateNaissance ? new Date(dateNaissance) : existing.dateNaissance,
-        dateArrivee: dateArrivee ? new Date(dateArrivee) : existing.dateArrivee,
-      })
-      if (refusChronologie) {
-        return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
-      }
-    }
+    const refusDates = refusDatesFiche(existing, {
+      dateNaissance: dateNaissance ? new Date(dateNaissance) : existing.dateNaissance,
+      dateArrivee: dateArrivee ? new Date(dateArrivee) : existing.dateArrivee,
+      dateSortie: statut === 'actif' ? null : dateSortie ? new Date(dateSortie) : existing.dateSortie,
+    })
+    if (refusDates) return NextResponse.json(refusDates, { status: 400 })
     if (dateNaissance && jourChange(dateNaissance, existing.dateNaissance)) {
       const contredite = await motifNaissanceContredite(prisma, session.user.id, existing.id, new Date(dateNaissance))
       if (contredite) return NextResponse.json({ error: contredite, champ: 'dateNaissance' }, { status: 422 })

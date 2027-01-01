@@ -66,6 +66,21 @@ export function jourChange(envoyee: Date | string | null | undefined, enBase: Da
   return jour !== jourCivilStocke(enBase) && jour !== enBase.toISOString().slice(0, 10)
 }
 
+type Dates = { dateNaissance?: Date | null; dateArrivee?: Date | null; dateSortie?: Date | null }
+
+/**
+ * Refus d'une fiche dont les dates finales se contredisent : arrivée avant la naissance, sortie avant l'entrée.
+ * Seulement si l'une des trois change de jour. `champ` : celle que la saisie vient de changer.
+ */
+export function refusDatesFiche(avant: Dates, finales: Dates): { error: string; champ: 'dateArrivee' | 'dateSortie' } | null {
+  const entreeChange = jourChange(finales.dateNaissance, avant.dateNaissance) || jourChange(finales.dateArrivee, avant.dateArrivee)
+  const arrivee = entreeChange ? motifArriveeAvantNaissance(finales) : null
+  if (arrivee) return { error: arrivee, champ: 'dateArrivee' }
+  if (!finales.dateSortie || !(entreeChange || jourChange(finales.dateSortie, avant.dateSortie))) return null
+  const sortie = motifSortieAvantEntree(finales.dateSortie, finales, { evenement: 'Sortie', sujet: "de l'animal" })
+  return sortie ? { error: sortie, champ: entreeChange ? 'dateArrivee' : 'dateSortie' } : null
+}
+
 /** Message de refus si la mise-bas précède la saillie à laquelle on la rattache (D106), sinon `null`. */
 export function motifMiseBasAvantSaillie(dateMiseBas: Date | string, dateSaillie: Date | string): string | null {
   const miseBas = jourCivilStocke(dateMiseBas)

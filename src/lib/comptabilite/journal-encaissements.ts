@@ -155,8 +155,11 @@ export function repartirMouvements(piece: PieceReglee, montants: readonly number
   return montants.map((ttc, rang) => {
     recu += ttc
     const avant = apres
-    apres = etat(recu, (deduits[rang] ?? []).map(blocAvoir))
-    const ecart = plus(apres, avant, -1)
+    const avoirs = deduits[rang] ?? []
+    apres = etat(recu, avoirs.map(blocAvoir))
+    let ecart = plus(apres, avant, -1)
+    // Un centime d'arrondi sur une pièce pas encore soldée attend le versement suivant : il ne vaut pas une ligne.
+    if (ttc === 0 && recu < avoirs.reduce((n, a) => n - a.ttc, piece.ttc) && [ecart.taxe, ...ecart.ttcs, ...ecart.taxes].every((v) => Math.abs(v) <= unite)) { ecart = plus(avant, avant, -1); apres = avant }
     return {
       taxe: sansTaxe ? null : ecart.taxe,
       ateliers: parts.map((p, i) => ({ module: p.module, ttc: ecart.ttcs[i], taxe: sansTaxe ? null : ecart.taxes[i] })).filter((p) => p.ttc !== 0 || !!p.taxe || parts.length === 1),
