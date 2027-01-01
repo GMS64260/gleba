@@ -193,7 +193,8 @@ export async function chargerFecReglements(userId: string, debut: Date, fin: Dat
   // Saisie annulée dans une autre devise (FB-UNVER4) : elle n'est jamais entrée
   // dans ce journal, son annulation non plus.
   const reglements = reglementsLus.filter(
-    (r) => !(r.dossier.historiqueDeclarePaye && r.dossier._count?.cibles === 0)
+    // Annulés pour erreur de saisie et détachés d'une pièce disparue (`detacherVersementsAnnules`) : de même.
+    (r) => !((r.dossier.historiqueDeclarePaye || (r.annuleLe && r.natureAnnulation !== 'rejet')) && r.dossier._count?.cibles === 0)
       && !(r.annuleLe && r.dossier.devise !== deviseComptable),
   )
   const idsFactures = [

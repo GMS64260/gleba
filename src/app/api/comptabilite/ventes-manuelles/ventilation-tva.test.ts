@@ -57,8 +57,7 @@ vi.mock('@/lib/auth-utils', () => ({
 }))
 vi.mock('@/lib/kpi', () => ({ invalidateKpi: vi.fn() }))
 vi.mock('@/lib/comptabilite/suivi-reglement-source', () => ({
-  refuserMiseAZeroApresExtourne: async () => {},
-  annulationsSurDeuxExercices: async () => 0,
+  detacherVersementsAnnules: async () => true,
   verifierPointageDetaille: async () => ({}),
   suiviReglementActif: async () => null,
 }))

@@ -19,30 +19,39 @@ export async function suiviReglementParCle(db: Db, userId: string, cle: string) 
     : null
 }
 /**
- * Versements de cette pièce annulés dans un autre exercice que celui de leur date. Le journal garde leur
- * écriture l'année du versement et leur extourne l'année de l'annulation (`fec.ts`) : la pièce supprimée,
- * plus rien ne justifiait ces lignes. Une vente de 2025, ses deux virements annulés en 2027 puis la vente
- * supprimée : 105,50 € restaient au crédit du client dans un exercice au bilan vide (fiche du 2026-12-31).
- * Même année que le journal : l'année civile de la date, lue comme lui.
+ * La pièce disparaît (supprimée, annulée, ramenée à zéro) alors que ses versements ont tous été annulés, et
+ * l'un d'eux une autre année que celle de sa date.
+ *
+ * Le journal gardait le versement l'année de sa date et son extourne l'année de l'annulation : sans la pièce,
+ * plus rien ne les justifiait. Une vente de 2025, ses deux virements annulés en 2027 puis la vente supprimée :
+ * 105,50 € restaient au crédit du client dans un exercice au bilan vide (fiche du 2026-12-31).
+ *
+ * Un versement annulé pour erreur de saisie n'a jamais existé : la TVA ne le compte à aucune date. Son dossier
+ * est donc détaché de la pièce, comme celui d'un paiement déclaré payé dont le détail est annulé
+ * (`annulerReglement`) : le journal n'exporte plus ni le versement ni son extourne, et la saisie annulée reste
+ * lisible dans le journal des encaissements. Annulées la même année, les deux lignes se compensent déjà :
+ * rien à faire. Une facture du même dossier continue de les justifier : rien non plus.
+ *
+ * Rend `false` quand ce n'est pas possible : un paiement rejeté a bien eu lieu et reste au journal, et un
+ * exercice clos ne se réécrit pas. L'appelant refuse alors la suppression, ou la laisse passer comme avant.
  */
-export async function annulationsSurDeuxExercices(db: Db, userId: string, cle: string): Promise<number> {
+export async function detacherVersementsAnnules(db: Db, userId: string, cle: string): Promise<boolean> {
   const suivi = await suiviReglementParCle(db, userId, cle)
-  if (!suivi) return 0
-  const annules = await db.reglement.findMany({ where: { userId, dossierId: suivi.dossierId, annuleLe: { not: null } }, select: { date: true, annuleLe: true } })
-  return annules.filter((r) => r.annuleLe!.getFullYear() !== r.date.getFullYear()).length
+  if (!suivi || suivi.actifs > 0) return true
+  const versements = await db.reglement.findMany({ where: { userId, dossierId: suivi.dossierId }, select: { date: true, annuleLe: true, natureAnnulation: true } })
+  // Même lecture de l'année que le journal (`fec.ts`).
+  if (!versements.some((r) => r.annuleLe && r.annuleLe.getFullYear() !== r.date.getFullYear())) return true
+  const facture = await db.cibleReglement.findFirst({ where: { userId, dossierId: suivi.dossierId, type: 'Facture', cle: { not: cle } }, select: { id: true } })
+  if (facture) return true
+  if (versements.some((r) => r.natureAnnulation === 'rejet')) return false
+  const premiere = new Date(Math.min(...versements.map((r) => r.date.getTime())))
+  if (await db.clotureExercice.findFirst({ where: { userId, statut: { in: ['close', 'en_cours'] }, fin: { gte: premiere } }, select: { id: true } })) return false
+  await db.cibleReglement.deleteMany({ where: { userId, dossierId: suivi.dossierId } })
+  return true
 }
-/**
- * Correction à la main qui ramène une pièce à zéro : elle ne justifierait plus le versement et son extourne,
- * comme supprimée. Une écriture automatique suit sa source et n'est pas jugée ici : la refuser ferait
- * échouer toute modification de la source (contre-relecture du 2027-01-01).
- */
-export async function refuserMiseAZeroApresExtourne(db: Db, userId: string, cle: string, actuel: number, voulu: number, piece: string): Promise<void> {
-  if (voulu > 0 || !(actuel > 0)) return
-  if (await annulationsSurDeuxExercices(db, userId, cle)) throw new ErreurReglement(refusSuppressionApresExtourne(piece))
-}
-/** Refus de supprimer une pièce dont le journal garde un versement et son extourne dans deux exercices. */
-export const refusSuppressionApresExtourne = (piece: string) =>
-  `Un versement de ${piece} a été annulé une autre année que celle où il était daté : son écriture et son extourne restent au journal de ces deux années, et cette pièce les justifie. Elle ne peut être ni supprimée ni ramenée à zéro. Gleba ne propose pas encore d’écriture de régularisation pour l’annuler : conservez-la, et voyez avec votre comptable la façon de la solder.`
+/** Refus quand le détachement est impossible (`detacherVersementsAnnules`). */
+export const refusSansJustification = (piece: string) =>
+  `Un versement de ${piece} a été rejeté une autre année, ou daté d’un exercice clos : son écriture reste au journal, et cette pièce la justifie. Elle ne peut être ni supprimée ni ramenée à zéro : conservez-la, et voyez avec votre comptable la façon de la solder.`
 
 /**
  * Revue du 2026-10-29 : un dossier dont tous les versements sont annulés ne
@@ -86,7 +95,10 @@ export async function synchroniserReglementSource(
  */
 export async function verifierSuppressionSourceReglee(db: Db, userId: string, cle: string, { remboursementConfirme = false } = {}) {
   const suivi = await suiviReglementActif(db, userId, cle)
-  if (!suivi || (remboursementConfirme && suivi.regle === 0)) return
+  // Tous ses versements sont annulés : la source disparaît, ils ne restent pas seuls au journal. Un rejet ou un
+  // exercice clos n'empêche pas de modifier la source, comme avant.
+  if (!suivi) { await detacherVersementsAnnules(db, userId, cle); return }
+  if (remboursementConfirme && suivi.regle === 0) return
   // Une facture remplace la source au moment de la facturation ; le journal
   // de paiement reste sur le même dossier, sans dépendre du miroir supprimé.
   const facture = await db.cibleReglement.findFirst({

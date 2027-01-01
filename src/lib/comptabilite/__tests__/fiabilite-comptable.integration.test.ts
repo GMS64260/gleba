@@ -9,7 +9,8 @@ vi.mock('@/lib/auth-utils', async () => (await import('./fixtures/ferme-comptabl
 vi.mock('@/lib/abonnement/serveur', () => ({ serviceAutorise: async () => true }))
 
 import prisma from '@/lib/prisma'
-import { POST as avoirRoute } from '@/app/api/comptabilite/factures/route'
+import { PATCH as changerFacture, POST as avoirRoute } from '@/app/api/comptabilite/factures/route'
+import { chargerJournalEncaissements } from '@/lib/comptabilite/journal-encaissements.server'
 import { GET as bilanRoute } from '@/app/api/comptabilite/bilan/route'
 import { GET as sourcesRoute } from '@/app/api/comptabilite/depenses/route'
 import { DELETE as supprimerVente, PATCH as corrigerVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
@@ -95,32 +96,50 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
 
   // Fiche du 2026-12-31 : une vente de 2025, ses deux virements annulés en 2027, puis la vente supprimée :
   // 105,50 € restaient au crédit du client dans le journal de 2025, dont le bilan était vide.
-  it('une pièce dont un versement a été annulé dans un autre exercice ne se supprime plus ; annulé la même année, si', async () => {
-    const userId = await creerFerme()
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-01T10:00:00Z') })
-    try {
-      const vente = (date: string) => appeler(creerVente, 'comptabilite/ventes-manuelles', 'POST', { date, categorie: 'fruits', description: 'Pommes', quantite: 10, unite: 'kg', prixUnitaire: 10.55, montant: 105.5, module: 'verger', paye: false, tauxTVA: 0 })
-      const supprimer = (id: number) => appeler(supprimerVente, `comptabilite/ventes-manuelles?id=${id}`, 'DELETE')
-      const ancienne = await vente('2025-06-10')
-      const juin = await regler(userId, 'VenteManuelle', ancienne.id, 21.1, '2025-06-20'), juillet = await regler(userId, 'VenteManuelle', ancienne.id, 84.4, '2025-07-05')
-      expect((await soldesFec(2025))['411000'] ?? 0).toBe(0)
-      // Dans l'exercice 2027, les deux virements sont annulés : écritures en 2025, extournes en 2027.
-      await annulerReglement(userId, userId, juin.id, 'Erreur de saisie')
-      await annulerReglement(userId, userId, juillet.id, 'Erreur de saisie')
-      await expect(supprimer(ancienne.id)).rejects.toThrow(/Un versement de cette vente a été annulé une autre année.*Elle ne peut être ni supprimée ni ramenée à zéro/)
-      expect(await prisma.venteManuelle.count({ where: { id: ancienne.id } })).toBe(1)
-      // La ramener à zéro laisserait le même trou : refusé de la même façon.
-      await expect(appeler(corrigerVente, 'comptabilite/ventes-manuelles', 'PATCH', { id: ancienne.id, montant: 0 })).rejects.toThrow(/Un versement de cette vente a été annulé une autre année/)
-      expect((await prisma.venteManuelle.findUniqueOrThrow({ where: { id: ancienne.id } })).montant).toBe(105.5)
-      // La pièce gardée, le journal de 2025 reste justifié : la vente et ses deux virements se soldent.
-      expect((await soldesFec(2025))['411000'] ?? 0).toBe(0)
-      // Versement saisi et annulé la même année : la pièce se supprime comme avant.
-      const recente = await vente('2027-01-01')
-      const verse = await regler(userId, 'VenteManuelle', recente.id, 105.5, '2027-01-01')
-      await annulerReglement(userId, userId, verse.id, 'Erreur de saisie')
-      await supprimer(recente.id)
-      expect(await prisma.venteManuelle.count({ where: { id: recente.id } })).toBe(0)
-    } finally { vi.useRealTimers() }
+  describe('versements annulés une autre année, puis pièce disparue', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-01T10:00:00Z') }) })
+    afterEach(() => { vi.useRealTimers() })
+    const vente = (date: string) => appeler(creerVente, 'comptabilite/ventes-manuelles', 'POST', { date, categorie: 'fruits', description: 'Pommes', quantite: 10, unite: 'kg', prixUnitaire: 10.55, montant: 105.5, module: 'verger', paye: false, tauxTVA: 0 })
+    const supprimer = (id: number) => appeler(supprimerVente, `comptabilite/ventes-manuelles?id=${id}`, 'DELETE')
+    const annulees = async (userId: string, nature: 'erreur' | 'rejet' = 'erreur') => {
+      const v = await vente('2025-06-10')
+      for (const [montant, date] of [[21.1, '2025-06-20'], [84.4, '2025-07-05']] as const)
+        await annulerReglement(userId, userId, (await regler(userId, 'VenteManuelle', v.id, montant, date)).id, 'Erreur de saisie', nature)
+      return v.id as number
+    }
+
+    it('la vente se supprime, et ni 2025 ni 2027 ne gardent une ligne que rien ne justifie', async () => {
+      const userId = await creerFerme(), id = await annulees(userId)
+      // Tant que la vente existe, ses versements et leurs extournes restent au journal.
+      expect([(await soldesFec(2025))['411000'] ?? 0, (await soldesFec(2027))['411000'] ?? 0]).toEqual([0, 105.5])
+      await supprimer(id)
+      expect([await soldesFec(2025), await soldesFec(2027)]).toEqual([{}, {}])
+      const b = await bilan(2025)
+      expect([b.passif.avancesClients, b.actif.creances]).toEqual([0, 0])
+      // La trace des saisies annulées reste, en base et au journal des encaissements.
+      expect(await prisma.reglement.count({ where: { userId, annuleLe: { not: null } } })).toBe(2)
+      expect((await chargerJournalEncaissements(userId, ...an(2025))).annulees.map((a) => a.montant).sort()).toEqual([2110, 8440])
+    })
+
+    it('ramenée à zéro, la pièce ne laisse pas non plus ses versements seuls', async () => {
+      const userId = await creerFerme(), id = await annulees(userId)
+      await appeler(corrigerVente, 'comptabilite/ventes-manuelles', 'PATCH', { id, montant: 0 })
+      expect([(await soldesFec(2025))['411000'] ?? 0, (await soldesFec(2027))['411000'] ?? 0]).toEqual([0, 0])
+    })
+
+    it('un chèque rejeté a bien existé : la pièce est gardée', async () => {
+      const userId = await creerFerme(), id = await annulees(userId, 'rejet')
+      await expect(supprimer(id)).rejects.toThrow(/Un versement de cette vente a été rejeté une autre année/)
+      expect(await prisma.venteManuelle.count({ where: { id } })).toBe(1)
+    })
+
+    it('une facture annulée ne laisse pas davantage son versement seul au journal', async () => {
+      const userId = await creerFerme()
+      const f = await facture(userId, '2025-06-10', [{ ttc: 105.5 }])
+      await annulerReglement(userId, userId, (await regler(userId, 'Facture', f.id, 105.5, '2025-06-20')).id, 'Erreur de saisie')
+      await appeler(changerFacture, 'comptabilite/factures', 'PATCH', { id: f.id, statut: 'annulee' })
+      expect([(await soldesFec(2025))['411000'] ?? 0, (await soldesFec(2027))['411000'] ?? 0]).toEqual([0, 0])
+    })
   })
 
   // Fiche du 2026-12-31 : la conciliation des récoltes gardait « en stock » le kilo déjà vendu en boutique,

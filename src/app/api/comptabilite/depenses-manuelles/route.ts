@@ -12,7 +12,7 @@ import { refuserSiBienLie, suivreAchatDuBien } from '@/lib/comptabilite/immobili
 import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
 import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
-import { verifierPointageDetaille, suiviReglementActif, annulationsSurDeuxExercices, refuserMiseAZeroApresExtourne, refusSuppressionApresExtourne } from '@/lib/comptabilite/suivi-reglement-source'
+import { verifierPointageDetaille, suiviReglementActif, detacherVersementsAnnules, refusSansJustification } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { categoriesDepenseFiltrees } from '@/lib/comptabilite/plan-comptable-agricole'
 import { Prisma } from '@prisma/client'
@@ -253,8 +253,9 @@ export async function PATCH(request: NextRequest) {
       if (!courante) throw new ErreurReglement('Écriture introuvable. Actualisez les transactions.', 404)
       await suivreAchatDuBien(db, session.user.id, id, { categorie: updates.categorie, date: updates.date })
       const retenu = accorderCredit(updateData, courante)
-      await refuserMiseAZeroApresExtourne(db, session.user.id, cleMiroirReglement('depense', courante), courante.montant, updateData.montant ?? courante.montant, 'cette dépense')
       const projection = await verifierPointageDetaille(db, session.user.id, cleMiroirReglement('depense', courante), updateData.montant ?? courante.montant, typeof retenu.paye === 'boolean' ? retenu.paye : undefined, { voulu: retenu.modeReglement as string | null | undefined, actuel: courante.modeReglement })
+      // Ramenée à zéro, la pièce ne justifie plus ses versements annulés une autre année, comme supprimée.
+      if (courante.montant > 0 && (updateData.montant ?? courante.montant) <= 0 && !await detacherVersementsAnnules(db, session.user.id, cleMiroirReglement('depense', courante))) throw new ErreurReglement(refusSansJustification('cette dépense'))
       // COM-03 (revue Codex du 2026-11-12) : HT et TVA se recalculent sur
       // l'écriture relue sous le verrou ; ventilation fournie contrôlée ici (COM-02).
       const ventilation = ventilationSousVerrou(courante, envoyes, updateData, updates, 20)
@@ -320,9 +321,9 @@ export async function DELETE(request: NextRequest) {
       if (etatVuPerime(request, vueEcritureManuelle(actuelle, partage?.id ?? null))) throw new EcritureChangee(messageFicheChangee('Cette dépense'))
       // Un dossier dont tous les versements sont annulés ne bloque plus la suppression.
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('depense', existing))
-      // Sauf s'ils l'ont été dans un autre exercice : le journal garde le versement et son extourne.
-      if (!suivi && await annulationsSurDeuxExercices(db, session.user.id, cleMiroirReglement('depense', existing))) throw new ErreurReglement(refusSuppressionApresExtourne('cette dépense'))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
+      // Annulés une autre année, ils ne restent pas seuls au journal.
+      if (!await detacherVersementsAnnules(db, session.user.id, cleMiroirReglement('depense', existing))) throw new ErreurReglement(refusSansJustification('cette dépense'))
       await refuserSiBienLie(db, session.user.id, { depenseId: existing.id })
       await db.depenseManuelle.delete({ where: { id: existing.id, userId: session.user.id } })
     })

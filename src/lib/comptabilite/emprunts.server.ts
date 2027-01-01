@@ -15,6 +15,7 @@ import { invalidateKpi } from '@/lib/kpi'
 import { lirePartsAteliers, type PartsAteliers } from './amortissements'
 import { pieceEmprunt } from './cibles-emprunt'
 import { cleEcheanceEmprunt, cleEmprunt, cleSourceReglement } from './cle-reglement'
+import { detacherVersementsAnnules, refusSansJustification } from './suivi-reglement-source'
 import { deviseCouranteExploitation } from './devise-reglement'
 import { totalEcheance, type EmpruntDemande } from './emprunts'
 import { chargerSoldesReglements } from './lecture-reglements'
@@ -282,6 +283,10 @@ export async function supprimerEmprunt(userId: string, id: number, versionLue?: 
     const e = await verrouillerEmprunt(tx, userId, id, versionLue), etats = await lireEtats(tx, userId, e.echeances)
     const verse = (await chargerSoldesReglements(userId, [cleEmprunt(id)], tx)).get(cleEmprunt(id))?.regleCentimes ?? 0
     if (verse !== 0 || [...etats.values()].some((x) => totalEcheance(x.regle) > 0)) throw new ErreurReglement('Cet emprunt a déjà des paiements. Annulez-les d’abord, ou gardez-le : terminé, il ne pèse plus rien.', 409)
+    // Paiements tous annulés, dont un une autre année : ils ne restent pas seuls au journal (prêt et charges).
+    const cles = [cleEmprunt(id), ...e.echeances.flatMap((x) => [cleEcheanceEmprunt(x.id), ...CHARGES_EMPRUNT.map((c) => cleSourceReglement('depense', c.sourceType, x.id))])]
+    for (const { cle } of await tx.cibleReglement.findMany({ where: { userId, cle: { in: cles } }, select: { cle: true } }))
+      if (!await detacherVersementsAnnules(tx, userId, cle)) throw new ErreurReglement(refusSansJustification('cet emprunt'))
     await tx.depenseManuelle.deleteMany({ where: { userId, auto: true, sourceType: { in: CHARGES_EMPRUNT.map((c) => c.sourceType) }, sourceId: { in: e.echeances.map((x) => x.id) } } })
     await tx.emprunt.delete({ where: { id } })
   })

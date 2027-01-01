@@ -30,7 +30,7 @@ import { libererDocumentsFactures } from '@/lib/commercial/facture-annulee'
 import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
 import { lireVersementsActifs } from '@/lib/comptabilite/versement-qui-solde'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
-import { suiviReglementActif, suiviReglementParCle } from '@/lib/comptabilite/suivi-reglement-source'
+import { suiviReglementActif, suiviReglementParCle, detacherVersementsAnnules, refusSansJustification } from '@/lib/comptabilite/suivi-reglement-source'
 import { projeterFactureCorrigee } from '@/lib/comptabilite/facture-corrigee'
 import { enCentimes } from '@/lib/comptabilite/monnaie'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
@@ -72,6 +72,8 @@ async function verifierAnnulationFacture(db: Prisma.TransactionClient, userId: s
   if (await nombreVentesLiees(db, userId, facture.id)) throw new ErreurCommerciale('Cette facture porte une vente. Annulez la vente depuis son atelier ou émettez un avoir pour conserver les revenus et les stocks cohérents.')
   if (await db.mouvementStockCommercial.count({ where: { userId, factureId: facture.id } })) throw new ErreurCommerciale('Cette facture correspond à une livraison de stock. Conservez-la et émettez un avoir pour la régulariser. Le retour physique se déclare avec Retour en stock.')
   if (facture.type === 'avoir' && facture.factureOrigineId) await garderAvoirSansVente(db, userId, facture.factureOrigineId)
+  // Annulée, la facture sort du journal : ses versements annulés une autre année n'y restent pas seuls.
+  if (!await detacherVersementsAnnules(db, userId, cleFacture(facture.id))) throw new ErreurCommerciale(refusSansJustification('cette facture'))
 }
 
 async function verrouillerOrigineAvoir(tx: Prisma.TransactionClient, userId: string, id: number) {
