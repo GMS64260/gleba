@@ -82,6 +82,7 @@ describe.skipIf(!active)('travaux du verger sur deux appareils', () => {
     const [statut, refus] = await modifier(id, { fait: true, date: jour() })
     expect([statut, refus.champ, refus.dernierJour]).toEqual([409, 'date', jour(-1)])
     expect(refus.error).toMatch(/« Poirier fictif » a été retiré le/)
+    expect(refus.motif).toMatch(/^« Poirier fictif » a été retiré le \d\d\/\d\d\/\d{4}\.$/)
     const [enMasse, motif] = await lire(await OPERER_EN_MASSE(req('POST', { ids: [id, autre], action: 'fait', jour: jour() })))
     expect([enMasse, motif.error]).toEqual([409, refus.error])
     expect(await depenses()).toEqual([])

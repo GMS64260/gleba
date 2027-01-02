@@ -120,11 +120,11 @@ it.each([[true, 2], [false, 1]])("« Fait » après l'arrachage : le dernier jou
   const bouton = (await screen.findAllByRole("button", { name: /^Fait : Greffe/ }))[0]
   confirmer.mockResolvedValue(accepte)
   reponses = [
-    Response.json({ error: "« Pommier fictif » a été retiré le 01/01/2027.", champ: "date", dernierJour: "2027-01-01" }, { status: 409 }),
+    Response.json({ error: "« Pommier fictif » a été retiré le 01/01/2027.", champ: "date", motif: "« Pommier fictif » a été retiré le 01/01/2027.", dernierJour: "2027-01-01" }, { status: 409 }),
     Response.json(taille({ type: "greffe", cout: 8.75 })),
   ]
   fireEvent.click(bouton)
-  await waitFor(() => expect(confirmer).toHaveBeenCalledWith(expect.stringContaining("il peut être noté au 01/01/2027"), expect.objectContaining({ variant: "default" })))
+  await waitFor(() => expect(confirmer).toHaveBeenCalledWith(expect.stringMatching(/^« Pommier fictif » a été retiré le 01\/01\/2027\. Si le travail a été fait avant/), expect.objectContaining({ title: "Noter ce travail au 01/01/2027 ?", variant: "default" })))
   await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
   expect(envois()).toHaveLength(nb)
   expect(envois()[nb - 1]).toMatchObject({ fait: true, ...(accepte ? { date: "2027-01-01" } : {}) })

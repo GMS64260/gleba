@@ -61,9 +61,9 @@ export function refusArbreRetire(arbre: ArbreRetirable | null | undefined, date:
 /** Ce que lit `exigerCibleEnPlace` d'un arbre. */
 export const SELECT_ARBRE_RETIRABLE = { nom: true, etat: true, dateSuppression: true } as const
 
-/** L'arbre, ou le lot, est encore en place ce jour-là. Le refus dit aussi son dernier jour, que l'écran peut proposer. */
+/** L'arbre, ou le lot, est encore en place ce jour-là. Le refus porte aussi son dernier jour et le motif seul, pour l'écran qui propose ce jour-là. */
 export function exigerCibleEnPlace(cible: { arbre?: ArbreRetirable | null; lotArbres?: LotCloturable | null }, date: Date | string, prevu = false) {
   const refus = refusLotClos(cible.lotArbres, date) ?? refusArbreRetire(cible.arbre, date, prevu)
   const dernierJour = jourCivilStocke(cible.lotArbres?.closLe ?? cible.arbre?.dateSuppression)
-  if (refus) throw new ErreurVerger(refus, 409, 'date', undefined, dernierJour ? { dernierJour } : undefined)
+  if (refus) throw new ErreurVerger(refus, 409, 'date', undefined, dernierJour ? { dernierJour, motif: refus.split(' Datez cette saisie')[0] } : undefined)
 }

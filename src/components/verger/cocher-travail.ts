@@ -15,11 +15,11 @@ export async function cocherTravail(id: number, corps: { fait: boolean; date?: s
   })
   const res = await envoyer(corps.date)
   if (res.status !== 409 || !corps.fait) return res
-  const refus = await res.clone().json().catch(() => null) as { error?: string; dernierJour?: string } | null
+  const refus = await res.clone().json().catch(() => null) as { motif?: string; dernierJour?: string } | null
   if (!refus?.dernierJour) return res
   const jour = jourAffiche(refus.dernierJour)
   const accord = await confirmDialog(
-    `${refus.error ?? ""} S’il a été fait avant, il peut être noté au ${jour}, dernier jour en place. Sa date se corrige ensuite dans Détails.`.trim(),
+    `${refus.motif ?? ""} Si le travail a été fait avant, il peut être noté à ce dernier jour en place ; sa date se corrige ensuite.`.trim(),
     { title: `Noter ce travail au ${jour} ?`, confirmLabel: `Noter au ${jour}`, variant: "default" },
   )
   return accord ? envoyer(refus.dernierJour) : res
