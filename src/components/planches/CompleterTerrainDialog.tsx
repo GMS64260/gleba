@@ -79,10 +79,10 @@ function ChoixValeur({ ecart, saisie, garder }: { ecart: Ecart | undefined; sais
   if (!ecart) return null
   const bouton = "min-h-9 w-full rounded border border-amber-500 bg-white px-2 py-1 text-left text-xs hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
   return (
-    <div className="mt-1 space-y-1 rounded border border-amber-300 bg-amber-50 p-1.5 text-xs text-amber-950">
-      <p>Modifié ailleurs : <strong>{ecart.valeur ?? "vide"}</strong></p>
-      <button type="button" className={bouton} onClick={() => garder("enregistree")}>Garder {ecart.valeur ? `« ${ecart.valeur} »` : "la cellule vide"}</button>
-      <button type="button" className={bouton} onClick={() => garder("saisie")}>{saisie ? `Mettre « ${saisie} »` : "Vider la cellule"}</button>
+    <div className="mt-1 min-w-36 space-y-1 rounded border border-amber-300 bg-amber-50 p-1.5 text-xs text-amber-950">
+      <p>Modifié ailleurs&nbsp;: <strong>{ecart.valeur ?? "vide"}</strong></p>
+      <button type="button" className={bouton} onClick={() => garder("enregistree")}>Garder {ecart.valeur ? `«\u00a0${ecart.valeur}\u00a0»` : "la cellule vide"}</button>
+      <button type="button" className={bouton} onClick={() => garder("saisie")}>{saisie ? `Mettre «\u00a0${saisie}\u00a0»` : "Vider la cellule"}</button>
     </div>
   )
 }
@@ -271,7 +271,7 @@ export function CompleterTerrainDialog({
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.id} className="border-t hover:bg-slate-50">
+                <tr key={row.id} className={`border-t hover:bg-slate-50 ${ecarts.some((e) => e.id === row.id) ? "align-top" : ""}`}>
                   <td className="px-2 py-1.5 font-medium">{row.nom}</td>
                   <td className="px-2 py-1.5">
                     <select
@@ -356,7 +356,7 @@ export function CompleterTerrainDialog({
           </Button>
           <Button onClick={handleSave} disabled={isSaving || ecarts.length > 0}>
             <Save className="h-4 w-4 mr-2" />
-            {isSaving ? "Enregistrement…" : `Enregistrer (${rows.length} planches)`}
+            {isSaving ? "Enregistrement…" : `Enregistrer (${rows.length} ${rows.length > 1 ? "planches" : "planche"})`}
           </Button>
         </DialogFooter>
       </DialogContent>
