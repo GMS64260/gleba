@@ -184,7 +184,7 @@ describe.skipIf(!BASE_JETABLE)('créations rejouées : une seule fois, et la por
     // Le même poids, ou le poids corrigé au champ : les deux attendent que l'on ait lu le message.
     for (const quantite of [2.125, 1.875]) {
       const refus = await envoyer(peser, '/api/recoltes', { ...pesee, quantite }, cle)
-      expect([refus.status, await refus.json()]).toEqual([409, { code: 'ENVOI_ANNULE', error: expect.stringMatching(/retirée en partie : il en reste 0,25\s*kg \(perte\)\. Elle n’est pas refaite/) }])
+      expect([refus.status, await refus.json()]).toEqual([409, { code: 'ENVOI_ANNULE', error: expect.stringMatching(/^La pesée de 2,125\s*kg de Radis fictif .+ avait bien été enregistrée, puis elle a été retirée en partie : il en reste 0,25\s*kg \(perte\)\. Elle n’est pas refaite/) }])
       expect(await lots()).toEqual([{ quantite: 0.25, statut: 'perte' }])
     }
     expect(rejouee(await envoyer(peser, '/api/recoltes', { ...pesee, quantite: 1.875 }, randomUUID()))).toEqual([201, false])

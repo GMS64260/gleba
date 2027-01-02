@@ -961,6 +961,14 @@ describe.skipIf(!active)('commandes des clients', () => {
     expect(await mettreDeCote(id, [{ recolteId: lot.id, quantite: 5 }], { preparation: 'prete' })).toMatchObject({ status: 200 })
     await prisma.intervention.create({ data: { userId, type: 'traitement_phyto', fait: true, date: new Date(`${jourDans(-1)}T12:00:00Z`), produitPhyto: 'Produit fictif', dar: 14, cultureId: lot.cultureId } })
     expect((await preparation()).commandes).toMatchObject([{ preparation: 'a_preparer', lots: [], retenus: [], bloques: [{ recolteId: lot.id, motif: 'Récolté avant la fin d’un délai avant récolte' }] }])
+
+    // Réduite, la commande garde la caisse saine en entier : rien ne lèvera ce délai, sa caisse à lui cède la place.
+    const sain = await lotDe(8)
+    await prisma.affectationCommande.updateMany({ where: { commandeId: id }, data: { quantite: 2.375 } })
+    await prisma.affectationCommande.create({ data: { commandeId: id, recolteId: sain.id, quantite: 2.625, caisse: 'Caisse 2' } })
+    const { version } = await prisma.commandeClient.findUniqueOrThrow({ where: { id } })
+    expect((await modifier(appel('PUT', { ...contenu({ dateLivraison: jourDans(0), lignes: [{ especeId, produit: '', quantite: 3, unite: 'kg' }] }), versionLue: version }), de(id))).status).toBe(200)
+    expect(await prisma.affectationCommande.findMany({ where: { commandeId: id }, orderBy: { createdAt: 'asc' }, select: { recolteId: true, quantite: true } })).toEqual([{ recolteId: lot.id, quantite: 0.375 }, { recolteId: sain.id, quantite: 2.625 }])
   })
 
   // Revue du 2026-12-28 : le retour par la facture laissait ses commandes « Livrée ».

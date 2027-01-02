@@ -12,7 +12,7 @@ import { creerRecoltes } from '@/lib/recolte/creation'
 import { createRecolteSchema } from '@/lib/validations/recolte'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
-import { type UniteQuantite } from '@/lib/recolte/projection'
+import { lireUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { ajouterQuantite, arrondirQuantitesPesees, formatQuantite, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { posteDuLot } from '@/lib/recolte/sorties-a-part'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
@@ -279,7 +279,11 @@ export const POST = creationRejouable(creer, {
     const parts = typeof pesee.createdAt === 'string'
       ? await prisma.recolte.findMany({ where: { userId, createdAt: new Date(pesee.createdAt) }, orderBy: { id: 'asc' }, select: { quantite: true, unite: true, statut: true } }) : []
     if (!parts.length) return false
-    return { reste: `Votre pesée avait bien été enregistrée, puis elle a été retirée en partie : il en reste ${parts.map((p) => `${formatQuantite(p.quantite, (p.unite ?? 'kg') as UniteQuantite)} (${posteDuLot(p.statut)})`).join(' et ')}. Elle n’est pas refaite. Vérifiez les lots de cette culture dans Récoltes, puis corrigez le poids si besoin : un nouvel appui l’ajoute.` }
+    // Nommée : sur un écran qui pèse plusieurs cultures, l'envoi resté sans réponse n'est pas toujours celui qu'on a sous les yeux.
+    const espece = pesee.espece && typeof pesee.espece === 'object' && !Array.isArray(pesee.espece) ? pesee.espece : null
+    const nom = typeof espece?.nom === 'string' ? espece.nom : typeof pesee.especeId === 'string' ? pesee.especeId : 'légumes'
+    const poids = typeof pesee.quantite === 'number' ? `${formatQuantite(pesee.quantite, lireUniteQuantite(pesee.unite) ?? 'kg')} de ${nom}` : nom
+    return { reste: `La pesée de ${poids} avait bien été enregistrée, puis elle a été retirée en partie : il en reste ${parts.map((p) => `${formatQuantite(p.quantite, (p.unite ?? 'kg') as UniteQuantite)} (${posteDuLot(p.statut)})`).join(' et ')}. Elle n’est pas refaite. Vérifiez ses lots dans Récoltes, puis corrigez le poids si besoin : un nouvel appui enregistre ce qui est saisi.` }
   },
 })
 

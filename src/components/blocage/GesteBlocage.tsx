@@ -39,9 +39,9 @@ export function GesteBlocage({ geste, nom, onClose, onFait }: { geste: Geste; no
       })
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "L’enregistrement a été refusé.")
       const reduites: unknown = (await res.json().catch(() => null))?.caissesReduites
-      // Commande réduite pendant le blocage : sa caisse ne reprend que ce qu'il lui reste à recevoir.
+      // Commande réduite, ou livrée en partie, pendant le blocage : sa caisse ne reprend que ce qu'il reste à livrer.
       toast(Array.isArray(reduites) && reduites.length
-        ? { title: "Blocage levé, caisses à revoir", description: `${nom}. ${reduites.join(", ")} : commande réduite pendant le blocage, la caisse ne garde que ce qu’il reste à livrer. Vérifiez-la dans « Préparer les livraisons ».`, duration: 20_000 }
+        ? { title: "Blocage levé, caisses à revoir", description: `${nom}. ${reduites.join(", ")} : la commande en demande moins qu’avant le blocage, la caisse ne garde que ce qu’il reste à livrer. Vérifiez-la dans « Préparer les livraisons ».`, duration: 20_000 }
         : { title: bloquer ? "Lot bloqué" : "Blocage levé", description: nom })
       onFait()
       onClose()
