@@ -19,7 +19,11 @@ import { Herbe } from "./Herbe"
 import { SolsVivants } from "./TerreEau"
 import { Abri, animationsReduites, Ouvrage, Touche, type Gestes } from "./Structures"
 import { raccorder, type Raccord } from "./bati/raccords"
-import { usageBatiment } from "./bati/mobilier"
+import type { Allure } from "@/lib/elevage/allures"
+import { useAnimaux3D } from "./animaux/catalogue"
+import { usageHabite } from "./animaux/placement"
+import { CatalogueAnimaux } from "./animaux/Troupeau"
+import type { Emprise } from "./bati/atelier"
 import { Ressource } from "./Ressource"
 import { labelTypeObjet, typeObjet } from "@/lib/jardin/objets-plan"
 import { hashId, implantation, budgetPlants } from "./implantation"
@@ -27,7 +31,7 @@ import { grandeurNature } from "./grandeur"
 import { Contacts } from "./Contacts"
 import { Etiquettes } from "./Etiquettes"
 import { adoucir, reculEcranEtroit, reculVueBasse } from "./cadrage"
-import { cleObjet, clePlanche, designer, entrer, entreVues, estOuvrable, lieux, ouvragesDe, typeOuvrage, vueSur, type Cible, type Visite, type Vue, type Zone } from "./visite"
+import { cleObjet, clePlanche, designer, entrer, entreVues, estOuvrable, lieux, ouvragesDe, planchesSous, typeOuvrage, vueSur, type Cible, type Visite, type Vue, type Zone } from "./visite"
 import { Mare } from "./Mare"
 import { Paysage } from "./Paysage"
 import { saisonArbre } from "./saisons"
@@ -200,18 +204,21 @@ interface ObjetProps {
   /** Montré en coupe. */
   ouvert: boolean
   survole: boolean
+  betes?: readonly Allure[]
+  planches?: readonly Emprise[]
+  onCompte?: (id: number, dessinees: number) => void
   /** Absent quand rien n'est prévu pour l'ouvrir. */
   gestes?: Gestes
 }
 
-function Objet({ o, semaine, raccord, ouvert, survole, gestes }: ObjetProps) {
+function Objet({ o, semaine, raccord, ouvert, survole, betes, planches, onCompte, gestes }: ObjetProps) {
   const l = Math.max(0.01, o.largeur), p = Math.max(0.01, o.longueur), type = typeOuvrage(o)
   const cible = React.useMemo(() => estOuvrable(o) ? { ouvrage: o.id } : undefined, [o])
   let node: React.ReactNode
   if (o.type === "allee" || o.type === "passage") node = <Allee l={l} p={p} couleur={o.couleur || OBJET_COLORS[o.type]} />
   else if (o.type === "eau") node = <Mare l={l} p={p} semaine={semaine} />
   else if (o.type === "haie") node = <Haie largeur={l} longueur={p} hauteur={typeObjet(o.type).hauteur3D} nom={o.nom} />
-  else node = <Ouvrage type={type} id={o.id} l={l} p={p} couleur={o.couleur} raccord={raccord} ouvert={ouvert} usage={usageBatiment(o.nom)} cible={cible} gestes={gestes} />
+  else node = <Ouvrage type={type} id={o.id} l={l} p={p} couleur={o.couleur} raccord={raccord} ouvert={ouvert} usage={usageHabite(o.nom, betes)} betes={betes} planches={planches} onCompte={onCompte} cible={cible} gestes={gestes} />
   return (
     <group position={[o.posX + o.largeur / 2, 0, o.posY + o.longueur / 2]} rotation={[0, -(o.rotation2D * Math.PI) / 180, 0]}>
       {node}
@@ -281,6 +288,10 @@ export interface Garden3DSceneProps {
   visite?: Visite | null
   /** Clic sur une serre, un tunnel ou un bâtiment, ailleurs que sur ses planches. */
   onVisite?: (objet: Objet3D) => void
+  /** Bêtes logées dans chaque ouvrage (`Objet3D.id`), visibles quand il est ouvert. */
+  betes?: ReadonlyMap<number, readonly Allure[]>
+  /** Combien de ces bêtes la scène dessine : la place peut manquer. */
+  onCompte?: (id: number, dessinees: number) => void
   /** Ce que les panneaux posés sur la scène en laissent voir, lu quand la caméra part. */
   zoneLibre?: () => Zone
   /** Hauteur (px) des bandeaux posés en haut et en bas de la scène. */
@@ -401,7 +412,7 @@ const FERMES: Visite = { objet: null, trajet: false }
 export default function Garden3DScene({
   data, eau, fond, autoRotate = false, showLabels = false, selectedPlancheId = null, reperees, direPlancheNue, onSelectPlanche,
   catalogue: fourni, chargeCatalogue = true, children, apercu, paysage = false, heureSolaire = 14, voirContacts = false, cadrage, onReady, bandeaux = 0,
-  visite = null, onVisite, zoneLibre,
+  visite = null, onVisite, betes, onCompte, zoneLibre,
 }: Garden3DSceneProps) {
   const { cx, cz, size } = React.useMemo(() => computeLayout(data, fond), [data, fond])
   const distant = useCatalogue3D(chargeCatalogue)
@@ -436,6 +447,10 @@ export default function Garden3DScene({
   /** Lieu que la vue ouvre en y entrant ; il se referme quand elle en sort. */
   const [entree, setEntree] = React.useState<string | null>(null)
   const ouvert = visite ?? FERMES, survolId = survol?.planche ?? null
+  // Leur catalogue n'est lu qu'à la première visite d'un bâtiment habité.
+  const [animauxVus, setAnimauxVus] = React.useState(false)
+  if (!animauxVus && data.objets.some(o => (ouvert.objet === o.id || entree === cleObjet(o.id)) && betes?.get(o.id)?.length)) setAnimauxVus(true)
+  const animaux = useAnimaux3D(animauxVus)
   const main = survolId !== null || survol?.ouvrage !== undefined && survol.ouvrage !== ouvert.objet && entree !== cleObjet(survol.ouvrage)
   React.useEffect(() => {
     if (!main) return
@@ -445,6 +460,7 @@ export default function Garden3DScene({
   const budget = budgetPlants(data.planches)
   const semaine = data.semaine ?? 35
   const raccords = React.useMemo(() => raccorder(data.objets), [data.objets])
+  const planchesHabitees = React.useMemo(() => new Map(data.objets.filter(o => betes?.has(o.id)).map(o => [o.id, planchesSous(o, data.planches)])), [data.objets, data.planches, betes])
   const { saison } = saisonArbre(semaine)
   const [est, haut, sud] = directionSoleil(semaine, heureSolaire, 46.5, data.jourAnnee)
 
@@ -485,12 +501,15 @@ export default function Garden3DScene({
           {(showLabels || eau || reperees) && (
             <Etiquettes planches={data.planches} eau={eau} reperees={reperees} noms={showLabels} cx={cx} cz={cz} survolId={survolId} selectionId={selectedPlancheId} />
           )}
+          <CatalogueAnimaux.Provider value={animaux}>
           {data.objets.map((o) => (
             <Objet
               key={cleObjet(o.id)} o={o} semaine={semaine} raccord={raccords.get(o.id)} gestes={onVisite && gestes}
               ouvert={ouvert.objet === o.id || entree === cleObjet(o.id)} survole={survol?.ouvrage === o.id}
+              betes={betes?.get(o.id)} planches={planchesHabitees.get(o.id)} onCompte={onCompte}
             />
           ))}
+          </CatalogueAnimaux.Provider>
           <Verger arbres={data.arbres} semaine={semaine} catalogue={catalogue} />
         </group>
       </Pepiniere>

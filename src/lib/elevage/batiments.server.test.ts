@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const base = vi.hoisted(() => ({ objets: [] as object[], lots: [] as object[], betes: [] as { id: number; lotId: number | null }[], horsLot: 0, soins: [] as object[], attentes: [] as object[], tetes: new Map<number, { effectifCalcule: number }>() }))
-const mocks = vi.hoisted(() => ({ soins: vi.fn(), attentes: vi.fn(), betes: vi.fn(), lotLu: vi.fn(), objetLu: vi.fn(), noter: vi.fn() }))
+const base = vi.hoisted(() => ({ objets: [] as object[], lots: [] as object[], betes: [] as { id: number; lotId: number | null }[], horsLot: 0, naissances: [] as object[], soins: [] as object[], attentes: [] as object[], tetes: new Map<number, { effectifCalcule: number }>() }))
+const mocks = vi.hoisted(() => ({ soins: vi.fn(), attentes: vi.fn(), betes: vi.fn(), naissances: vi.fn(), lotLu: vi.fn(), objetLu: vi.fn(), noter: vi.fn() }))
 vi.mock("@/lib/prisma", () => ({ default: {
   objetJardin: { findMany: vi.fn(async () => base.objets), findFirst: mocks.objetLu },
   lotAnimaux: { findMany: vi.fn(async () => base.lots), findFirst: mocks.lotLu, updateMany: mocks.noter },
   parcelleGeo: { findMany: vi.fn(async () => []) },
   animal: { count: vi.fn(async () => base.horsLot), findMany: mocks.betes },
+  naissanceAnimale: { findMany: mocks.naissances },
 } }))
 vi.mock("@/lib/elevage/agenda.server", () => ({ chargerSoinsAttendus: mocks.soins }))
 vi.mock("@/lib/elevage/attentes-query", () => ({ chargerAttentesConsolidees: mocks.attentes }))
@@ -28,10 +29,11 @@ const attente = (key: string, cible: object, fins: object = {}) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
-  Object.assign(base, { objets: [objet(1, "batiment", "Chèvrerie")], lots: [], betes: [], horsLot: 0, soins: [], attentes: [], tetes: new Map() })
+  Object.assign(base, { objets: [objet(1, "batiment", "Chèvrerie")], lots: [], betes: [], horsLot: 0, naissances: [], soins: [], attentes: [], tetes: new Map() })
   mocks.soins.mockImplementation(async () => base.soins)
   mocks.attentes.mockImplementation(async () => base.attentes)
   mocks.betes.mockImplementation(async () => base.betes)
+  mocks.naissances.mockImplementation(async () => base.naissances)
 })
 
 describe("élevage des bâtiments", () => {
@@ -95,6 +97,39 @@ describe("élevage des bâtiments", () => {
   it("un chenil n'a pas de délai d'attente, ce que l'écran ne doit pas dire « aucun »", async () => {
     base.lots = [lot(10, "Chiots", 1, { id: "chien", nom: "Chien", production: "compagnie", filiere: "compagnie" })]
     expect((await lire()).batiments[0].lots[0].attentes).toBeNull()
+  })
+
+  it("dit à quoi ressemblent les bêtes logées, sans rien qui les nomme", async () => {
+    base.lots = [lot(10, "Laitières", 1), lot(11, "Au pré", null)]
+    base.tetes = new Map([[10, { effectifCalcule: 3 }], [11, { effectifCalcule: 5 }]])
+    base.betes = [{ id: 100, lotId: 10, nom: "Cannelle", especeAnimaleId: "chevre_alpine", race: null, raceAnimale: { nom: "Saanen" }, sexe: "femelle", dateNaissance: null, couleur: null } as never]
+    const { batiments, sansBatiment } = await lire()
+    expect(batiments[0].lots[0].allures).toEqual([{ modele: "chevre/alpine", stature: "femelle", nombre: 2 }, { modele: "chevre/saanen", stature: "femelle", nombre: 1 }])
+    expect(sansBatiment[0]).not.toHaveProperty("allures")
+    // Seules les bêtes présentes des lots logés de la ferme sont lues, sans leur nom ni leur numéro.
+    const demande = mocks.betes.mock.calls.map(([d]) => d).find((d) => d.where.lotId)
+    expect(demande.where).toEqual({ userId: "ferme-fictive", statut: "actif", lotId: { in: [10] } })
+    expect(Object.keys(demande.select).sort()).toEqual(["couleur", "dateNaissance", "especeAnimaleId", "lotId", "race", "raceAnimale", "sexe"])
+  })
+
+  it("compte à part les petits nés dans le lot et pas encore enregistrés", async () => {
+    base.lots = [lot(10, "Laitières", 1)]
+    base.tetes = new Map([[10, { effectifCalcule: 15 }]])
+    base.naissances = [{ lotId: 10, date: new Date("2026-12-20T00:00:00Z"), nombreVivants: 5, _count: { petits: 2 } }]
+    expect((await lire()).batiments[0].lots[0].allures).toEqual([{ modele: "chevre/alpine", stature: "femelle", nombre: 12 }, { modele: "chevre/alpine", stature: "petit", nombre: 3 }])
+    // Dix chèvres à l'arrivée, dix têtes aujourd'hui : les chevreaux sont partis.
+    base.tetes = new Map([[10, { effectifCalcule: 10 }]])
+    expect((await lire()).batiments[0].lots[0].allures).toEqual([{ modele: "chevre/alpine", stature: "femelle", nombre: 10 }])
+    // Les naissances d'il y a plus d'une enfance ne changent plus rien au dessin : on ne les lit pas.
+    const [{ where }] = mocks.naissances.mock.calls[0]
+    expect(where).toEqual({ userId: "ferme-fictive", lotId: { in: [10] }, date: { gte: new Date("2026-05-04T09:00:00Z") } })
+  })
+
+  it("aucun lot logé : aucune bête n'est lue", async () => {
+    base.lots = [lot(10, "Au pré", null)]
+    await lire()
+    expect(mocks.betes).not.toHaveBeenCalled()
+    expect(mocks.naissances).not.toHaveBeenCalled()
   })
 
   it("un bâtiment devenu une haie reste listé tant qu'un lot y est noté", async () => {

@@ -3,7 +3,8 @@ import { portCulture } from "./gltf-map"
 import { saisonArbre } from "./saisons"
 import type { Arbre3D, Culture3D } from "./types"
 
-const dossier = "/dl/plan-3d/modeles/"
+/** Dossier servi des modèles de plantes ; ceux des animaux ont le leur (`animaux/catalogue.ts`). */
+const PLANTES = "/dl/plan-3d/modeles/"
 type Stade = [fichier: string, diametre: number, hauteur: number, loin?: string]
 interface Fiche {
   espece: string
@@ -48,9 +49,12 @@ const VIDE: Catalogue3D = new Map()
 /** Une coupure passagère ne doit pas priver la visite de ses modèles (ms avant chaque nouvel essai). */
 const REPRISES = [1500, 4000]
 
-/** `undefined` tant que l'index est attendu ; vide s'il n'est pas demandé ou ne vient pas. */
-export function useCatalogue3D(actif: boolean): Catalogue3D | undefined {
-  const [catalogue, definir] = useState<Catalogue3D>()
+/**
+ * L'index d'un dossier de modèles, lu par `lire` : `undefined` tant qu'il est attendu,
+ * `vide` s'il n'est pas demandé ou ne vient pas. `lire` et `vide` ne changent jamais.
+ */
+export function useIndex3D<T>(dossier: string, actif: boolean, lire: (json: never) => T, vide: T): T | undefined {
+  const [index, definir] = useState<T>()
   useEffect(() => {
     if (!actif) return
     const ctrl = new AbortController()
@@ -59,12 +63,12 @@ export function useCatalogue3D(actif: boolean): Catalogue3D | undefined {
       fetch(dossier + "catalogue.json", { signal: ctrl.signal, credentials: "omit" })
         .then(async r => {
           if (!r.ok) throw new Error("Catalogue 3D indisponible")
-          return indexer(await r.json())
+          return lire(await r.json() as never)
         })
-        .then(c => { if (!ctrl.signal.aborted) definir(c) }, () => {
+        .then(c => { if (!ctrl.signal.aborted) definir(() => c) }, () => {
           if (ctrl.signal.aborted) return
           if (essai < REPRISES.length) minuterie = setTimeout(charger, REPRISES[essai], essai + 1)
-          else definir(VIDE)
+          else definir(() => vide)
         })
     }
     charger(0)
@@ -72,9 +76,11 @@ export function useCatalogue3D(actif: boolean): Catalogue3D | undefined {
       ctrl.abort()
       clearTimeout(minuterie)
     }
-  }, [actif])
-  return actif ? catalogue : VIDE
+  }, [actif, dossier, lire, vide])
+  return actif ? index : vide
 }
+
+export const useCatalogue3D = (actif: boolean) => useIndex3D(PLANTES, actif, indexer, VIDE)
 
 export function varietes3D(catalogue: Catalogue3D | undefined, id: string) {
   return [...(catalogue?.get(id)?.varietes.keys() ?? [])].sort((a, b) => a.localeCompare(b, "fr"))
@@ -108,7 +114,7 @@ export interface Modele3D {
 export const fichierLibre = (url: string): Modele3D => ({ url, diametre: 0, hauteur: 0, reference: 0 })
 
 const nomFichier = /^[0-9a-f]{24}\.glb$/
-const adresse = (fichier: unknown) => typeof fichier === "string" && nomFichier.test(fichier) ? dossier + fichier : undefined
+export const adresse = (fichier: unknown, dossier = PLANTES) => typeof fichier === "string" && nomFichier.test(fichier) ? dossier + fichier : undefined
 
 function chercher(f: Famille, variete: string | null | undefined, ...stades: string[]): Modele3D | undefined {
   const propre = variete ? f.varietes.get(variete) : undefined

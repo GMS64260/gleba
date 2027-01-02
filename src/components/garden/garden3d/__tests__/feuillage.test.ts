@@ -59,6 +59,17 @@ describe("matière des limbes", () => {
     }
   })
 
+  it("adoucit le bord des crins et des plumes, sans les laisser traverser par la lumière", () => {
+    for (const nom of ["Franges", "Plumes"]) {
+      const m = matiere(nom), feuille = matiere("Limbes • essai")
+      preparerMateriau(m)
+      preparerMateriau(feuille)
+      expect([m.side, m.alphaToCoverage, m.blending, m.blendDst]).toEqual([feuille.side, feuille.alphaToCoverage, feuille.blending, feuille.blendDst])
+      expect(m.alphaToCoverage).toBe(true)
+      expect(compiler(m).pixels).not.toContain("traverseLimbe")
+    }
+  })
+
   it("garde ses réglages d’arbre dans une copie, sauf demande contraire", () => {
     const m = matiere("Limbes • essai")
     preparerMateriau(m, true)

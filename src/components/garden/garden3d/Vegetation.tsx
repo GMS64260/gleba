@@ -120,7 +120,7 @@ export function useGarnie(): () => boolean {
 }
 
 /** Un lot suit son plan sur place : ses objets survivent aux changements de date. */
-function LotPlante({ plan }: { plan: Plantation }) {
+export function LotPlante({ plan }: { plan: Plantation }) {
   const { regie } = React.useContext(Contexte)!
   const [lot] = React.useState(() => new Lot())
   React.useLayoutEffect(() => lot.definir(plan), [lot, plan])

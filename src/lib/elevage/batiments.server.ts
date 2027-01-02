@@ -5,6 +5,7 @@
  */
 import prisma from '@/lib/prisma'
 import { chargerSoinsAttendus } from '@/lib/elevage/agenda.server'
+import { allures, ENFANCE_MAX, type BeteLue, type NaissanceLue } from '@/lib/elevage/allures'
 import { remiseVente } from '@/lib/elevage/attentes'
 import { chargerAttentesConsolidees } from '@/lib/elevage/attentes-query'
 import type { AttenteLot, ElevageDesBatiments, SoinLot } from '@/lib/elevage/batiments'
@@ -103,6 +104,31 @@ export const suiviSelonFiliere = (suivi: Suivi | undefined, filiere: string) => 
 export const decrireBatiment = (o: { id: number; nom: string | null; type: string; largeur: number; longueur: number }) =>
   ({ id: o.id, nom: nommerOuvrage(o), type: typeOuvrage(o), largeur: o.largeur, longueur: o.longueur, ouvrable: estOuvrable(o) })
 
+interface Habitants { betes: BeteLue[]; naissances: NaissanceLue[] }
+
+/** De quoi dessiner les bêtes de ces lots, sans rien qui les nomme. */
+async function chargerHabitants(userId: string, lots: readonly { id: number }[], maintenant: Date): Promise<Map<number, Habitants>> {
+  const parLot = new Map(lots.map((l): [number, Habitants] => [l.id, { betes: [], naissances: [] }]))
+  if (parLot.size === 0) return parLot
+  const deCesLots = { userId, lotId: { in: [...parLot.keys()] } }
+  const [betes, naissances] = await Promise.all([
+    prisma.animal.findMany({
+      where: { ...deCesLots, statut: STATUT_ACTIF },
+      select: { lotId: true, especeAnimaleId: true, race: true, raceAnimale: { select: { nom: true } }, sexe: true, dateNaissance: true, couleur: true },
+      orderBy: { id: 'asc' },
+    }),
+    // Comme pour les pondeuses : les petits d'une naissance qui n'ont pas encore leur fiche.
+    prisma.naissanceAnimale.findMany({
+      where: { ...deCesLots, date: { gte: new Date(maintenant.getTime() - ENFANCE_MAX) } },
+      select: { lotId: true, date: true, nombreVivants: true, _count: { select: { petits: { where: { animalId: { not: null } } } } } },
+      orderBy: { date: 'desc' },
+    }),
+  ])
+  for (const { lotId, ...bete } of betes) if (lotId != null) parLot.get(lotId)?.betes.push(bete)
+  for (const { lotId, date, nombreVivants, _count } of naissances) if (lotId != null) parLot.get(lotId)?.naissances.push({ date, nombre: nombreVivants - _count.petits })
+  return parLot
+}
+
 export async function chargerElevageDesBatiments(userId: string, maintenant = new Date()): Promise<ElevageDesBatiments> {
   const [objets, lotsLus, animauxHorsLot, parcelles] = await Promise.all([
     prisma.objetJardin.findMany({ where: { userId }, select: { id: true, nom: true, type: true, largeur: true, longueur: true } }),
@@ -117,12 +143,19 @@ export async function chargerElevageDesBatiments(userId: string, maintenant = ne
   ])
   // Des ruches se posent sur une parcelle (Pâturage), pas dans un bâtiment.
   const lots = lotsLus.filter((l) => !estLotApicole(l))
-  const [effectifs, suivis] = await Promise.all([
+  const auBatiment = lots.filter((l) => l.batimentId != null)
+  const [effectifs, suivis, habitants] = await Promise.all([
     reconstituerEffectifsLots(userId, lots),
-    lots.some((l) => l.batimentId != null) ? chargerSuivi(userId, maintenant).then((s) => s.lots) : new Map<number, Suivi>(),
+    auBatiment.length > 0 ? chargerSuivi(userId, maintenant).then((s) => s.lots) : new Map<number, Suivi>(),
+    chargerHabitants(userId, auBatiment, maintenant),
   ])
-  const loges = (batimentId: number) => lots.filter((l) => l.batimentId === batimentId)
-    .map((l) => ({ ...resumerLot(l, effectifs), ...suiviSelonFiliere(suivis.get(l.id), l.especeAnimale.filiere) }))
+  const loges = (batimentId: number) => auBatiment.filter((l) => l.batimentId === batimentId).map((l) => {
+    const resume = resumerLot(l, effectifs), { betes = [], naissances } = habitants.get(l.id) ?? {}
+    return {
+      ...resume, ...suiviSelonFiliere(suivis.get(l.id), l.especeAnimale.filiere),
+      allures: allures({ espece: l.especeAnimale, tetes: resume.tetes, arrivees: l.quantiteInitiale, naissances }, betes, maintenant),
+    }
+  })
   return {
     batiments: objets
       .map((o) => ({ ...decrireBatiment(o), lots: loges(o.id) }))

@@ -9,6 +9,8 @@ export interface GltfInstance {
   /** Position dans le repère du parent, en mètres. */
   x: number
   z: number
+  /** Hauteur au-dessus du sol du lot : une poule sur son perchoir. */
+  y?: number
   /** Diamètre de la plante, ou envergure en pleine feuille de l'arbre. */
   size: number
   rotY: number

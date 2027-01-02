@@ -9,6 +9,7 @@
 import dynamic from "next/dynamic"
 import * as React from "react"
 
+import type { Allure } from "@/lib/elevage/allures"
 import type { EauPlanche } from "@/lib/jardin/arrosage-plan"
 import type { Garden3DData, Garden3DFond, Objet3D, Planche3D } from "./types"
 import type { Visite, Zone } from "./visite"
@@ -47,6 +48,10 @@ export interface Garden3DViewProps {
   visite?: Visite | null
   /** Clic sur une serre, un tunnel ou un bâtiment, ailleurs que sur ses planches. */
   onVisite?: (objet: Objet3D) => void
+  /** Bêtes logées dans chaque ouvrage (`Objet3D.id`), visibles quand il est ouvert. */
+  betes?: ReadonlyMap<number, readonly Allure[]>
+  /** Combien de ces bêtes la scène dessine : la place peut manquer. */
+  onCompte?: (id: number, dessinees: number) => void
   /** Ce que les panneaux posés sur la scène en laissent voir, lu quand la caméra part. */
   zoneLibre?: () => Zone
   bandeaux?: number

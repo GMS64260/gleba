@@ -272,6 +272,11 @@ describe("pose d’un pied", () => {
     expect([min.x, max.x, min.y, max.y, min.z].map(v => +v.toFixed(6))).toEqual([2.75, 3.25, 0.1, 1.1, -2.25])
   })
 
+  it("tient à la hauteur demandée au-dessus du sol du lot", () => {
+    const { min, max } = boite({ x: 0, y: 0.7, z: 0, size: 0.5, rotY: 0 }, true)
+    expect([min.y, max.y].map(v => +v.toFixed(6))).toEqual([0.8, 1.8])
+  })
+
   it("incline chaque pied de trois degrés au plus, autour du collet", () => {
     const penches = Array.from({ length: 200 }, (_, i) => {
       const m = poserPied({ x: i * 0.37, z: i * 0.11, size: 1, rotY: i }, source, 0, false, new THREE.Matrix4())

@@ -58,6 +58,8 @@ function teinter(nature: string, p: GltfInstance, locale: boolean): [number, num
     return [0.84 + v * 0.32, 0.87 + rnd(p.rotY) * 0.25, 0.74 + v * 0.42]
   }
   const clarte = 2 * hasard(p, 1) - 1, chaleur = 2 * hasard(p, 2) - 1
+  // Deux bêtes d'une même race se ressemblent plus que deux salades.
+  if (/^(Corps|Franges|Plumes)/.test(nature)) return [1 + 0.04 * clarte + 0.015 * chaleur, 1 + 0.04 * clarte, 1 + 0.04 * clarte - 0.015 * chaleur]
   if (/^(Bois|Axes|Tiges)/.test(nature)) return [1 + 0.08 * clarte, 1 + 0.08 * clarte, 1 + 0.08 * clarte]
   if (/^(Fruits|Baies)/.test(nature)) return [1 + 0.05 * clarte, 1 + 0.03 * chaleur, 1 + 0.03 * clarte]
   return [1 + 0.07 * clarte + 0.06 * chaleur, 1 + 0.07 * clarte + 0.01 * chaleur, 1 + 0.06 * clarte - 0.07 * chaleur]
@@ -75,7 +77,7 @@ export function poserPied(p: GltfInstance, { unite, bas, haut }: Pick<Source, "u
     const vers = hasard(p, 4) * Math.PI * 2
     tour.premultiply(penche.setFromAxisAngle(axe.set(Math.cos(vers), 0, Math.sin(vers)), Math.sqrt(hasard(p, 5)) * 3 * DEGRE))
   }
-  return sortie.compose(place.set(p.x, baseY - bas * sy, p.z), tour, taille.set(s, sy, s))
+  return sortie.compose(place.set(p.x, baseY + (p.y ?? 0) - bas * sy, p.z), tour, taille.set(s, sy, s))
 }
 
 /** Les pieds d'un lot dessinés avec une même source : un appel de dessin par matière. */
@@ -229,9 +231,9 @@ export class Lot {
     }
     this.plan = plan
     this.boite.makeEmpty()
-    for (const { x, z, size } of plan.instances) {
-      this.boite.expandByPoint(centre.set(x - size / 2, plan.baseY, z - size / 2))
-      this.boite.expandByPoint(centre.set(x + size / 2, plan.baseY + size * this.elancement, z + size / 2))
+    for (const { x, y = 0, z, size } of plan.instances) {
+      this.boite.expandByPoint(centre.set(x - size / 2, plan.baseY + y, z - size / 2))
+      this.boite.expandByPoint(centre.set(x + size / 2, plan.baseY + y + size * this.elancement, z + size / 2))
     }
     this.aComposer = true
     this.regie?.demander()
@@ -296,7 +298,7 @@ export class Lot {
     let meilleur = 0
     plan.instances.forEach((p, i) => {
       const h = p.size * elancement, rayon = Math.max(p.size, h) / 2
-      centre.set(p.x, plan.baseY + h / 2, p.z)
+      centre.set(p.x, plan.baseY + (p.y ?? 0) + h / 2, p.z)
       const distance = centre.distanceTo(oeil)
       // Un peu au-delà du cadre : le détail est en place quand la vue tourne. Et il
       // reste à ceux qui en sortent, tant qu'ils sont proches.
@@ -376,7 +378,7 @@ export class Lot {
       if (rang?.nombre !== n) {
         rang?.liberer()
         this.rangs.set(source.cle, rang = new Rang(source, n))
-        this.groupe.add(...rang.pieces.map(p => p.mesh))
+        for (const { mesh } of rang.pieces) this.groupe.add(mesh)
       }
       rang.poser(plan)
       return rang

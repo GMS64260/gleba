@@ -138,6 +138,12 @@ export class Coupe {
     this.menes = [EST, OUEST, SUD, NORD, ...volume.toits.flatMap((_, i) => [versant(1, i), versant(-1, i)])]
   }
 
+  /** Un meuble haut de `haut`, posé contre ce mur, est-il encore là ? Le même compte que dans `decouper`. */
+  tient(pan: number, haut: number) {
+    const sommet = depart(this.volume)
+    return !pan || sommet - haut >= this.etat[pan] * (sommet - this.volume.arase)
+  }
+
   /** Tout est en place, et rien ne le presse. */
   get fermee() { return this.ouverture === 0 && this.etat.every(t => t === 0) }
 

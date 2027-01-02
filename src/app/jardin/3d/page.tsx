@@ -221,6 +221,10 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse, batimentAdresse }
   const { visite, ouvrages, ouvert: ouvrageOuvert, entrer, montrer, refermer } = useVisite3D(data?.objets, batimentDemande)
   const { elevage, echec: elevageEnEchec, enAttente: elevageAttendu, relire: relireElevage } = useElevageBatiments(ouvrages.length > 0, jourLocalISO(today))
   const batimentOuvert = elevage?.batiments.find(b => b.id === ouvrageOuvert?.id)
+  /** Les bêtes que la scène montre dans chaque bâtiment ouvert, et combien elle en a dessiné. */
+  const betes = React.useMemo(() => new Map(elevage?.batiments.map(b => [b.id, b.lots.flatMap(l => l.allures ?? [])])), [elevage])
+  const [dessinees, setDessinees] = React.useState<ReadonlyMap<number, number>>(new Map())
+  const compterBetes = React.useCallback((id: number, nombre: number) => setDessinees(d => d.get(id) === nombre ? d : new Map(d).set(id, nombre)), [])
   /** Le bâtiment ouvert, quand des lots y logent. Leur fiche s'efface devant celle d'une planche choisie. */
   const batimentHabite = !selectedPlanche && batimentOuvert?.lots.length ? batimentOuvert : null
   const ficheOuverte = !!selectedPlanche || !!batimentHabite
@@ -622,6 +626,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse, batimentAdresse }
               selectedPlancheId={selectedPlancheId} onSelectPlanche={planche => choisirPlanche(planche.id, false, true)}
               // Demandé par l'adresse, un bâtiment attend ses lots : la caméra se cadre à côté de leur fiche.
               visite={elevageAttendu && batimentDemande !== null && visite?.objet === batimentDemande ? null : visite} onVisite={visiter} zoneLibre={lireZone}
+              betes={betes} onCompte={compterBetes}
               reperees={reperees} direPlancheNue={direPlancheNue}
               eau={eau} bandeaux={BANDEAUX_PLAN} onIndisponible={() => setSans3D(true)}
             />
@@ -679,7 +684,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse, batimentAdresse }
             )}
             {batimentHabite && (
               <FicheBatiment
-                key={batimentHabite.id} batiment={batimentHabite} titreRef={titreFicheRef}
+                key={batimentHabite.id} batiment={batimentHabite} dessinees={dessinees.get(batimentHabite.id)} titreRef={titreFicheRef}
                 autreJour={estAujourdhui ? null : jourAffiche} effacee={reglagesOuverts} onFermer={refermer}
               />
             )}
