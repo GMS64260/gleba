@@ -20,7 +20,7 @@ import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
 import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
-import { CODE_ENVOI_ANNULE } from "@/lib/creation-cliente"
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE } from "@/lib/creation-cliente"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
 import { appliquerHypothese, mois, NATURES_PREVISION, projeter, RYTHMES, semaines, STATUTS_FLUX, vueOccurrence, type Flux, type NaturePrevision, type Poche, type PrevisionLue, type Rythme, type Tresorerie as Lecture } from "@/lib/comptabilite/tresorerie"
 import type { CandidatPrevision } from "@/lib/comptabilite/tresorerie.server"
@@ -263,6 +263,8 @@ function Solde({ poche, poches, auj, onFait, onPerime }: { poche: Poche | null; 
   // Ce que l'écran montrait à l'ouverture, puis ce qu'un refus vient de dire : seul un relevé déjà lu se remplace.
   const [affiches] = React.useState(() => new Map<string, string | null>(poches.flatMap((p) => (p.solde ? [[`${p.id ?? "caisse"}|${p.solde.jour}`, p.solde.id] as const] : []))))
   const lus = React.useRef(new Map<string, string | null>())
+  // Le compte « nouveau » qu'un envoi sans réponse avait créé : la fenêtre le vise, au lieu d'en créer un second.
+  const [cree, setCree] = React.useState<{ id: string; nom: string } | null>(null)
   const enregistrer = () => {
     const n = lireNombreSaisi(montant)
     if (n === null || !Number.isFinite(n)) return setErreur("Indiquez le montant du solde.")
@@ -273,8 +275,13 @@ function Solde({ poche, poches, auj, onFait, onPerime }: { poche: Poche | null; 
       try {
         await envoyerSaisie("/api/comptabilite/tresorerie/soldes", "POST", { poche: cible === "caisse" ? { type: "caisse" } : cible === "nouveau" ? { type: "nouveau", nom: nom.trim() } : { type: "banque", id: cible }, jour, montant: n, vu })
       } catch (e) {
-        const { code, actuel } = e as { code?: string; actuel?: { id?: string } }
-        if (code === CODE_FICHE_CHANGEE || code === CODE_ENVOI_ANNULE) { lus.current.set(soir, actuel?.id ?? null); onPerime() }
+        const { code, actuel } = e as { code?: string; actuel?: { id: string | null; compte?: { id: string; nom: string } } }
+        if (code === CODE_FICHE_CHANGEE || code === CODE_ENVOI_ANNULE) {
+          const compte = cible === "nouveau" ? actuel?.compte : undefined
+          lus.current.set(compte ? `${compte.id}|${jour}` : soir, actuel?.id ?? null)
+          if (compte) { setCree(compte); setCible(compte.id) }
+        }
+        if (code === CODE_FICHE_CHANGEE || code === CODE_ENVOI_ANNULE || code === DEJA_ENREGISTRE) onPerime()
         throw e
       }
       toast({ title: "Solde relevé" })
@@ -285,7 +292,7 @@ function Solde({ poche, poches, auj, onFait, onPerime }: { poche: Poche | null; 
     <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
       <DialogHeader><DialogTitle>Relever un solde</DialogTitle><DialogDescription>Le montant écrit par la banque, ou compté en caisse, en fin de journée. Gleba ajoute ce qui a bougé depuis.</DialogDescription></DialogHeader>
       <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
-        <Champ id={`${id}-ou`} label="Où"><SelectNatif id={`${id}-ou`} value={cible} onChange={(e) => setCible(e.target.value)}>{banques.map((p) => <option key={p.id} value={p.id!}>{p.nom}</option>)}<option value="nouveau">Un autre compte bancaire</option><option value="caisse">La caisse, en espèces</option></SelectNatif></Champ>
+        <Champ id={`${id}-ou`} label="Où"><SelectNatif id={`${id}-ou`} value={cible} onChange={(e) => setCible(e.target.value)}>{banques.map((p) => <option key={p.id} value={p.id!}>{p.nom}</option>)}{cree && !banques.some((p) => p.id === cree.id) && <option value={cree.id}>{cree.nom}</option>}<option value="nouveau">Un autre compte bancaire</option><option value="caisse">La caisse, en espèces</option></SelectNatif></Champ>
         {cible === "nouveau" && <Champ id={`${id}-nom`} label="Nom du compte"><Input id={`${id}-nom`} required maxLength={100} value={nom} onChange={(e) => setNom(e.target.value)} /></Champ>}
         <div className="grid grid-cols-2 gap-3">
           <Champ id={`${id}-montant`} label="Solde" aide="Avec un moins si le compte est à découvert."><ChampDecimal id={`${id}-montant`} negatif required aria-describedby={`${id}-montant-aide`} value={montant} onValeur={setMontant} /></Champ>

@@ -94,6 +94,12 @@ describe('une création dont la réponse se perd (fiche du 2026-12-27)', () => {
     const sortie = '{"especeId":"carotte","quantite":1.625,"destinationId":"Don"}'
     expect(empreinteSaisie('{"especeId":"carotte","quantite":1.625,"destinationId":"Don","confirmerDar":true,"darVu":"empreinte-fictive"}')).toBe(empreinteSaisie(sortie))
     expect(empreinteSaisie('{"darVu":"empreinte-fictive","especeId":"carotte","quantite":1.625,"confirmerDar":true,"destinationId":"Don"}')).toBe(empreinteSaisie(sortie))
+    // Ce que l'écran montrait, relu après la coupure : même relevé, mais pas un autre montant.
+    const releve = '{"poche":{"type":"caisse"},"jour":"2027-01-02","montant":50}'
+    expect(empreinteSaisie('{"poche":{"type":"caisse"},"jour":"2027-01-02","montant":50,"vu":null}')).toBe(empreinteSaisie(releve))
+    expect(empreinteSaisie('{"vu":"a1","poche":{"type":"caisse"},"jour":"2027-01-02","montant":50}')).toBe(empreinteSaisie(releve))
+    expect(empreinteSaisie('{"poche":{"type":"caisse"},"jour":"2027-01-02","montant":52,"vu":"a1"}')).not.toBe(empreinteSaisie(releve))
+    expect(empreinteSaisie('{"poche":{"type":"caisse"},"jour":"2027-01-02","montant":50,"prevu":"a1"}')).not.toBe(empreinteSaisie(releve))
     // Un champ dont le nom commence autrement reste compté.
     expect(empreinteSaisie('{"especeId":"radis","plancheId":"p1","nbRangs":2,"confirmationEmail":true}')).not.toBe(empreinteSaisie(semis))
   })

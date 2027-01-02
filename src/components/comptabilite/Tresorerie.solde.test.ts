@@ -68,3 +68,23 @@ it("un refus ordinaire ne change pas ce que la fenêtre a lu", async () => {
   await enregistrer(2)
   expect(envois[1]).toMatchObject({ vu: "a" })
 })
+
+// Contre-relecture du 2027-01-02 : la réponse perdue, « enregistrez de nouveau » créait un second compte.
+it("un compte neuf qu'un envoi perdu avait créé : la fenêtre le vise ensuite, sans en créer un second", async () => {
+  await ouvrir("72,86")
+  fireEvent.change(screen.getByLabelText("Où"), { target: { value: "nouveau" } })
+  reponses = [Response.json({ error: "Le compte « Compte courant » existe déjà, avec 52,86 €.", code: "FICHE_CHANGEE", actuel: { id: "b", compte: { id: "c1", nom: "Compte courant" } } }, { status: 409 }), fait()]
+  await enregistrer(1)
+  await screen.findByRole("alert")
+  const ou = screen.getByLabelText("Où") as HTMLSelectElement
+  expect([ou.value, ou.selectedOptions[0].textContent, screen.queryByLabelText("Nom du compte")]).toEqual(["c1", "Compte courant", null])
+  await enregistrer(2)
+  expect(envois.map((e) => [e.poche, e.vu])).toEqual([[{ type: "nouveau", nom: "Compte courant" }, null], [{ type: "banque", id: "c1" }, "b"]])
+})
+
+it("un envoi précédent abouti sous un autre montant : la page derrière se relit pour le montrer", async () => {
+  await ouvrir("50")
+  reponses = [Response.json({ error: "Votre envoi précédent avait bien été enregistré.", code: "DEJA_ENREGISTRE" }, { status: 409 })]
+  await enregistrer(1)
+  await waitFor(() => expect(lectures).toBe(2))
+})

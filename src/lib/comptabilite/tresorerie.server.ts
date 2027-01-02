@@ -344,14 +344,17 @@ const verrouiller = (tx: Tx, userId: string) => tx.$executeRaw`SELECT pg_advisor
 const enDevise = (centimes: number, devise: string) => (devise === 'EUR' || devise === 'XPF' ? formatMontantDevise(centimes / 100, devise) : `${formatNombre(centimes / 100, 2)} ${devise}`)
 const releve = (s: { montantCentimes: bigint; devise: string; jour: Date }) => `${enDevise(Number(s.montantCentimes), s.devise)} au soir du ${jourAffiche(jourSql(s.jour))}`
 
+/** Ce qui est enregistré à la place ; `compte` nomme celui d'une banque, que la fenêtre vise alors. */
+type Releve = { id: string | null; compte?: { id: string; nom: string } }
+
 /**
  * Un autre relevé de la même poche, au même soir, que la fenêtre ne montrait pas : 72,86 € saisis au téléphone
  * remplaçaient les 52,86 € recomptés au bureau, sans le dire (fiche du 2027-01-02). La personne le lit, puis décide.
  */
 export class SoldeReleveAilleurs extends ErreurReglement {
   readonly code = CODE_FICHE_CHANGEE
-  constructor(quoi: string, readonly actuel: { id: string }) {
-    super(`Un solde est déjà relevé, que cette fenêtre ne montrait pas : ${quoi}. Rien n’a été enregistré. S’il est faux, enregistrez de nouveau pour le remplacer.`, 409)
+  constructor(message: string, readonly actuel: Releve) {
+    super(message, 409)
     this.name = 'SoldeReleveAilleurs'
   }
 }
@@ -361,7 +364,18 @@ export async function enregistrerSolde(userId: string, auteur: string | null, d:
   return prisma.$transaction(async (tx) => {
     await verrouiller(tx, userId)
     let compteId: string | null = null, devise: string = await deviseDe(tx, userId)
-    if (d.poche.type === 'nouveau') compteId = (await tx.compteBancaire.create({ data: { userId, nom: d.poche.nom, devise } })).id
+    const enPlace = () => tx.soldeTresorerie.findFirst({ where: { userId, compteId, jour: versDate(d.jour), remplaceLe: null }, orderBy: { createdAt: 'desc' } })
+    if (d.poche.type === 'nouveau') {
+      // Deux comptes de même nom s'additionneraient : le premier a pu être créé par un envoi dont la réponse s'est perdue.
+      const nom = d.poche.nom.toLocaleLowerCase('fr')
+      const ouvert = (await tx.compteBancaire.findMany({ where: { userId, archive: false }, select: { id: true, nom: true }, orderBy: { createdAt: 'asc' } })).find((c) => c.nom.trim().toLocaleLowerCase('fr') === nom)
+      if (ouvert) {
+        compteId = ouvert.id
+        const s = await enPlace()
+        throw new SoldeReleveAilleurs(`Le compte « ${ouvert.nom} » existe déjà${s ? `, avec ${releve(s)}` : ''}. Rien n’a été enregistré. Enregistrez de nouveau pour ${s ? 'remplacer ce solde' : 'y noter ce solde'}, ou donnez un autre nom au nouveau compte.`, { id: s?.id ?? null, compte: ouvert })
+      }
+      compteId = (await tx.compteBancaire.create({ data: { userId, nom: d.poche.nom, devise } })).id
+    }
     else if (d.poche.type === 'banque') {
       const compte = await tx.compteBancaire.findFirst({ where: { id: d.poche.id, userId, archive: false } })
       if (!compte) throw new ErreurReglement('Ce compte n’existe plus. Rechargez la page.', 404)
@@ -370,8 +384,8 @@ export async function enregistrerSolde(userId: string, auteur: string | null, d:
     }
     const montantCentimes = BigInt(enCentimes(d.montant))
     if (d.vu !== undefined) {
-      const enPlace = await tx.soldeTresorerie.findFirst({ where: { userId, compteId, jour: versDate(d.jour), remplaceLe: null }, orderBy: { createdAt: 'desc' } })
-      if (enPlace && enPlace.id !== d.vu && enPlace.montantCentimes !== montantCentimes) throw new SoldeReleveAilleurs(releve(enPlace), { id: enPlace.id })
+      const s = await enPlace()
+      if (s && s.id !== d.vu && s.montantCentimes !== montantCentimes) throw new SoldeReleveAilleurs(`Un solde est déjà relevé, que cette fenêtre ne montrait pas : ${releve(s)}. Rien n’a été enregistré. S’il est faux, enregistrez de nouveau pour le remplacer.`, { id: s.id })
     }
     // Un solde corrigé garde l'ancien, daté de son remplacement.
     await tx.soldeTresorerie.updateMany({ where: { userId, compteId, jour: versDate(d.jour), remplaceLe: null }, data: { remplaceLe: new Date() } })
@@ -383,16 +397,16 @@ export async function enregistrerSolde(userId: string, auteur: string | null, d:
  * Relevé renvoyé après une coupure : compte-t-il encore ? Remplacé depuis, l'annoncer « relevé » cachait le
  * montant qui a pris sa place.
  */
-export async function soldeEncoreLa(corps: unknown, userId: string): Promise<boolean | { reste: string; actuel: { id: string } }> {
+export async function soldeEncoreLa(corps: unknown, userId: string): Promise<boolean | { reste: string; actuel: Releve }> {
   const id = (corps as { data?: { id?: unknown } } | null)?.data?.id
-  const s = typeof id === 'string' ? await prisma.soldeTresorerie.findFirst({ where: { id, userId } }) : null
+  const s = typeof id === 'string' ? await prisma.soldeTresorerie.findFirst({ where: { id, userId }, include: { compte: { select: { id: true, nom: true } } } }) : null
   if (!s) return false
   if (!s.remplaceLe) return true
   const autre = await prisma.soldeTresorerie.findFirst({ where: { userId, compteId: s.compteId, jour: s.jour, remplaceLe: null }, orderBy: { createdAt: 'desc' } })
   if (!autre) return false
   return autre.montantCentimes === s.montantCentimes || {
     reste: `Votre relevé de ${enDevise(Number(s.montantCentimes), s.devise)} avait bien été enregistré, puis il a été remplacé : ${releve(autre)}. Rien n’a été changé. Si ce solde est faux, enregistrez de nouveau pour le remplacer.`,
-    actuel: { id: autre.id },
+    actuel: { id: autre.id, ...(s.compte ? { compte: s.compte } : {}) },
   }
 }
 

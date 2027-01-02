@@ -324,7 +324,31 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     expect(await actifs()).toEqual([])
   })
 
-  it('le jour attendu d’une facture, changé ailleurs, ne se remplace pas depuis une fenêtre ouverte avant', async () => {
+  it('renvoyé après relecture de la page, le même relevé est reconnu, et non dit différent', async () => {
+    const cle = randomUUID(), [, { data: { id } }] = await envoi(relever, caisse(50, { vu: null }), cle)
+    expect(await envoi(relever, caisse(50, { vu: id }), cle)).toEqual([201, { data: { id } }])
+  })
+
+  it('un compte neuf créé par un envoi sans réponse n’est pas créé une seconde fois', async () => {
+    const neuf = (montant: number, nom = 'Compte courant') => ({ poche: { type: 'nouveau', nom }, jour: '2027-01-05', montant, vu: null })
+    const cle = randomUUID(), [, { data: { id } }] = await envoi(relever, neuf(72.86), cle)
+    const compte = await prisma.compteBancaire.findFirstOrThrow({ where: { userId } }), designe = { id: compte.id, nom: 'Compte courant' }
+    const [, { data: { id: corrige } }] = await envoi(relever, { ...neuf(52.86), poche: { type: 'banque', id: compte.id }, vu: id })
+    expect(await envoi(relever, neuf(72.86), cle)).toEqual([409, expect.objectContaining({ code: 'ENVOI_ANNULE', actuel: { id: corrige, compte: designe } })])
+    // Clé neuve, ou réponse oubliée : le nom suffit à reconnaître le compte, avec ou sans relevé ce soir-là.
+    const [statut, refus] = await envoi(relever, neuf(72.86, ' compte COURANT '))
+    expect([statut, refus.code, refus.actuel]).toEqual([409, 'FICHE_CHANGEE', { id: corrige, compte: designe }])
+    expect(refus.error).toMatch(/^Le compte « Compte courant » existe déjà, avec 52,86\s*€ au soir du 05\/01\/2027\. Rien n’a été enregistré\./)
+    expect((await envoi(relever, { ...neuf(40), jour: '2027-01-04' }))[1].actuel).toEqual({ id: null, compte: designe })
+    expect((await envoi(relever, { ...neuf(72.86), poche: { type: 'banque', id: compte.id }, vu: corrige }))[0]).toBe(201)
+    expect([await prisma.compteBancaire.count({ where: { userId } }), (await tresorerie()).depart.total]).toEqual([1, 7286])
+    // Un autre nom, ou un compte archivé du même nom : c'est bien un nouveau compte.
+    expect((await envoi(relever, neuf(10, 'Livret')))[0]).toBe(201)
+    await prisma.compteBancaire.update({ where: { id: compte.id }, data: { archive: true } })
+    expect((await envoi(relever, neuf(20)))[0]).toBe(201)
+  })
+
+  it('le jour attendu d’une dépense, changé ailleurs, ne se remplace pas depuis une fenêtre ouverte avant', async () => {
     const { id } = await depenser({ paye: false, modeReglement: null })
     const piece = async () => (await tresorerie()).flux.find((f) => f.piece?.id === id)!.piece!
     const reporter = async (jour: string, attendueLe: string | null) => {

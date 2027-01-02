@@ -153,6 +153,17 @@ describe.skipIf(!active)('charges partagées entre ateliers', () => {
     expect((await calculerStatsExercice(userId, 2025)).stats.depenses).toBe(40)
   })
 
+  it('la valeur d’une heure changée ailleurs se lit avant d’être remplacée', async () => {
+    const valoriser = async (corps: object) => { const r = await valoriserTemps(requete('PATCH', corps)); return [r.status, await r.json()] as const }
+    expect((await valoriser({ tauxHoraireFamilial: 15, vu: null }))[0]).toBe(200)
+    const [statut, refus] = await valoriser({ tauxHoraireFamilial: 12, vu: null })
+    expect([statut, refus.code, refus.actuel]).toEqual([409, 'FICHE_CHANGEE', { tauxHoraireFamilial: 15 }])
+    expect(refus.error).toMatch(/elle est maintenant de 15,00\s*€/)
+    // La même valeur des deux côtés ne demande rien ; lue, elle se remplace ; sans `vu`, rien n'est comparé.
+    for (const corps of [{ tauxHoraireFamilial: 15, vu: null }, { tauxHoraireFamilial: 12, vu: 15 }, { tauxHoraireFamilial: null, vu: 12 }, { tauxHoraireFamilial: 18 }]) expect((await valoriser(corps))[0]).toBe(200)
+    expect(await prisma.exploitation.findUniqueOrThrow({ where: { userId } })).toMatchObject({ tauxHoraireFamilial: 18 })
+  })
+
   it('détaille chaque atelier jusqu’à ses pièces, dont la somme est son coût', async () => {
     const commune = await depenser(600, { numeroPiece: 'F-12' })
     await repartir(commune.id, { parts: trois(50, 30, 15) })

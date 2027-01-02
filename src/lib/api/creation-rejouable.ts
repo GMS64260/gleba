@@ -42,12 +42,13 @@ const pause = (ms: number) => new Promise((suite) => setTimeout(suite, ms))
  * « différente », elle recevait un refus qui libérait la clé, et l'essai suivant la créait une seconde
  * fois (contre-relecture du 2027-01-01). Elle est reconnue, et l'écran demande si c'est la même. Il en va de
  * même de `confirmRotation` (culture), et de `darVu` et `peremptionVue`, l'empreinte du délai avant récolte
- * ou des lots hors date que l'accord cite.
+ * ou des lots hors date que l'accord cite, et de `vu` : ce que l'écran montrait, relu après une coupure, ne
+ * change pas ce que la personne a saisi (relevé de trésorerie, contre-relecture du 2027-01-02).
  */
 export function empreinteSaisie(corps: string): string {
   const stable = corps
-    .replace(/,"(?:confirm(?:er)?[A-Z][A-Za-z]*":(?:true|false)|(?:darVu|peremptionVue)":"[^"]*")(?=[,}])/g, '')
-    .replace(/"(?:confirm(?:er)?[A-Z][A-Za-z]*":(?:true|false)|(?:darVu|peremptionVue)":"[^"]*"),?/g, '')
+    .replace(/,"(?:confirm(?:er)?[A-Z][A-Za-z]*":(?:true|false)|(?:darVu|peremptionVue)":"[^"]*"|vu":(?:null|"[^"]*"))(?=[,}])/g, '')
+    .replace(/"(?:confirm(?:er)?[A-Z][A-Za-z]*":(?:true|false)|(?:darVu|peremptionVue)":"[^"]*"|vu":(?:null|"[^"]*")),?/g, '')
     .replace(/"(cleIdempotence|cleCreationStock)":"[^"]*",?/g, '')
     .replace(/(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '$1')
   return createHash('sha256').update(stable).digest('hex')
