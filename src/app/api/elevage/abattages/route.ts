@@ -582,7 +582,7 @@ export async function PATCH(request: NextRequest) {
       // une date ou un abattoir corrigés ici y sont reportés, comme à la création.
       if (updated.animal) {
         await tx.animal.updateMany({
-          where: { id: updated.animal.id, userId, statut: 'abattu', causeSortie: 'Abattage' },
+          where: { id: updated.animal.id, userId, statut: 'abattu' },
           data: {
             dateSortie: updated.date,
             // Le numéro n'est reporté que s'il change ici : le formulaire le

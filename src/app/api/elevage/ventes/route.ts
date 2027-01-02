@@ -998,11 +998,11 @@ export async function PATCH(request: NextRequest) {
       // sortie (POST) ; corriger la date de la vente la laissait à l'ancienne,
       // et le registre d'élevage, la déclaration de sortie et l'inventaire
       // gardaient une sortie fausse. La sortie suit la vente, tant que
-      // l'animal est bien sorti par elle.
+      // l'animal est bien sorti par elle ; la cause, texte libre de la fiche, n'en décide pas.
       if (updated.type === 'animal_vivant' && updated.animalId && updateData.date
         && updateData.date.getTime() !== existing.date.getTime()) {
         await tx.animal.updateMany({
-          where: { id: updated.animalId, userId, statut: 'vendu', causeSortie: 'Vente' },
+          where: { id: updated.animalId, userId, statut: 'vendu' },
           data: { dateSortie: updateData.date },
         })
       }

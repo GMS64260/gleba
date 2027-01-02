@@ -321,4 +321,45 @@ describe.skipIf(!active)('fiche animal : l’attente viande ne se contourne pas 
       expect(espions.creerMouvementCheptel).not.toHaveBeenCalled()
     })
   })
+
+  // QA-160 (2027-01-01) : une fenêtre de décès ouverte avant la vente la remplaçait au registre.
+  it.each(['PUT /api/elevage/animaux/[id]', 'PATCH /api/elevage/animaux', 'PATCH /api/elevage/animaux/[id]'] as const)(
+    '%s : un décès ne remplace pas une vente toujours active ; vente et décès simultanés laissent une seule sortie', async (route) => {
+      const { POST: vendre, DELETE: annulerVente } = await import('../ventes/route')
+      const ferme = await elevage('2026-11-01')
+      const vente = () => vendre(new NextRequest('http://localhost/api/elevage/ventes', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ date: '2026-12-02', type: 'animal_vivant', animalId: ferme.animal.id, quantite: 1, unite: 'unite', prixUnitaire: 42.75, paye: false, client: 'Client synthétique', validationVente: true }),
+      }))
+      const deces = { statut: 'mort', dateSortie: '2026-12-02', causeSortie: 'Maladie' }
+      const [vendu, mort] = await Promise.all([vente(), ferme.routes[route](deces)])
+      const gagnant = vendu.status === 201 ? 'vendu' : 'mort'
+      if (gagnant === 'vendu') expect(mort.status).toBe(409)
+      else {
+        // La vente lit l'animal avant puis sous verrou : l'un ou l'autre contrôle la refuse.
+        expect(mort.status).toBe(200)
+        expect([400, 409]).toContain(vendu.status)
+      }
+      expect(await ferme.fiche()).toMatchObject({ statut: gagnant })
+      expect(await prisma.venteProduit.count({ where: { userId: ferme.userId, annule: false } })).toBe(gagnant === 'vendu' ? 1 : 0)
+      if (gagnant === 'mort') {
+        await ferme.routes[route]({ statut: 'actif' })
+        expect((await vente()).status).toBe(201)
+      }
+      const refus = await ferme.routes[route](deces)
+      expect(refus).toMatchObject({ status: 409, corps: { code: 'SORTIE_ACTIVE', error: expect.stringContaining('déjà sorti le 02/12/2026 par une vente') } })
+      expect(await ferme.fiche()).toMatchObject({ statut: 'vendu', causeSortie: 'Vente', dateSortie: jour('2026-12-02') })
+      // La vente annulée, l'animal redevient actif et son décès se note.
+      const active = await prisma.venteProduit.findFirstOrThrow({ where: { userId: ferme.userId, annule: false } })
+      expect((await annulerVente(new NextRequest(`http://localhost/api/elevage/ventes?id=${active.id}`, { method: 'DELETE' }))).status).toBe(200)
+      expect((await ferme.routes[route](deces)).status).toBe(200)
+      expect(await ferme.fiche()).toMatchObject({ statut: 'mort', causeSortie: 'Maladie' })
+      // Le formulaire de décès dit l'état qu'il montrait : il n'écrase pas ce décès par un autre jour, et le même passe.
+      if (route === 'PATCH /api/elevage/animaux/[id]') {
+        const autre = await ferme.routes[route]({ ...deces, statutLu: 'actif', dateSortie: '2026-12-05' })
+        expect(autre).toMatchObject({ status: 409, corps: { code: 'SORTIE_DEJA_ENREGISTREE', error: expect.stringContaining('« mort » le 02/12/2026') } })
+        expect((await ferme.routes[route]({ ...deces, statutLu: 'actif' })).status).toBe(200)
+        expect(await ferme.fiche()).toMatchObject({ dateSortie: jour('2026-12-02') })
+      }
+    })
 })

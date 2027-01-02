@@ -154,11 +154,12 @@ describe('Fiabilité des ventes élevage', () => {
 
   it('corriger la date de vente d’un animal corrige sa date de sortie au registre (revue du 2026-11-04)', async () => {
     Object.assign(courante, { type: 'animal_vivant', quantite: 1, animalId: 501, date: new Date('2026-10-03T00:00:00.000Z') })
-    Object.assign(animal, { statut: 'vendu', causeSortie: 'Vente', dateSortie: new Date('2026-10-03T00:00:00.000Z') })
+    // La cause est un texte libre de la fiche : réécrite, elle ne détache pas la sortie de sa vente.
+    Object.assign(animal, { statut: 'vendu', causeSortie: 'Cédée à un voisin', dateSortie: new Date('2026-10-03T00:00:00.000Z') })
     const res = await PATCH(request('PATCH', { id: 11, date: '2026-09-30' }))
     expect(res.status).toBe(200)
     expect(m.animalUpdateMany).toHaveBeenCalledWith({
-      where: { id: 501, userId: 'review', statut: 'vendu', causeSortie: 'Vente' },
+      where: { id: 501, userId: 'review', statut: 'vendu' },
       data: { dateSortie: new Date('2026-09-30') },
     })
     expect(animal.dateSortie).toEqual(new Date('2026-09-30'))

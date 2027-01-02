@@ -1,7 +1,10 @@
 import type { Animal, Prisma } from '@prisma/client'
 import { MESSAGE_RUCHE_NON_ABATTABLE, estAbattable } from '@/lib/elevage/abattage-regles'
 import { verifierAttenteViande } from '@/lib/elevage/attente-viande'
+import { jourChange } from '@/lib/elevage/chronologie'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { STATUT_ACTIF } from '@/lib/elevage/sortie-animal'
+import { jourCivilStocke } from '@/lib/jour-civil'
 
 type Db = Pick<Prisma.TransactionClient, 'venteProduit' | 'abattage'>
 
@@ -30,6 +33,22 @@ export async function refusRemiseActif(db: Db, userId: string, animalId: number)
   return null
 }
 
+const ACTE_DE_SORTIE = {
+  vendu: { nom: 'une vente', corriger: 'corrigez ou annulez la vente dans Élevage > Production > Ventes' },
+  abattu: { nom: 'un abattage', corriger: 'corrigez ou annulez l’abattage dans Élevage > Production > Abattages' },
+} as const
+
+/** La vente ou l'abattage non annulé qui a fait sortir l'animal : le statut et le jour que sa fiche doit porter. */
+async function acteDeSortie(db: Db, userId: string, animalId: number): Promise<{ statut: keyof typeof ACTE_DE_SORTIE; date: Date } | null> {
+  const [vente, abattage] = await Promise.all([
+    db.venteProduit.findFirst({ where: { userId, animalId, type: 'animal_vivant', annule: { not: true } }, select: { date: true }, orderBy: { date: 'desc' } }),
+    db.abattage.findFirst({ where: { userId, animalId, annule: false }, select: { date: true }, orderBy: { date: 'desc' } }),
+  ])
+  return vente ? { statut: 'vendu', date: vente.date } : abattage ? { statut: 'abattu', date: abattage.date } : null
+}
+
+const jourFr = (date: Date) => jourCivilStocke(date)?.split('-').reverse().join('/')
+
 /**
  * La fiche de référence d'une modification : relue DANS la transaction, ligne
  * verrouillée (`FOR UPDATE`), donc après toute requête concurrente déjà validée
@@ -52,19 +71,45 @@ export async function lireFicheSousVerrou(tx: Prisma.TransactionClient, userId: 
 }
 
 /**
- * `refusRemiseActif` rejoué dans la transaction sur la fiche lue sous verrou :
+ * La sortie d'un animal, jugée dans la transaction sur la fiche lue sous verrou :
  * le contrôle fait avant la transaction ne voit pas une vente ou un abattage
  * enregistré entre-temps (fiche lue « active », donc aucun contrôle).
+ *
+ * - Remise à « actif » : `refusRemiseActif`.
+ * - Autre statut ou autre jour de sortie (QA-160, 2027-01-01) : refusé s'il contredit
+ *   la vente ou l'abattage toujours actif. Un décès confirmé depuis une fenêtre
+ *   ouverte avant la vente la remplaçait au registre, la recette restant en place.
+ *   Une fiche déjà contredite peut, elle, reprendre le statut et le jour de l'acte.
+ * - `statutLu: 'actif'` (formulaire de décès) : une sortie notée à la main depuis
+ *   l'ouverture ne s'écrase pas non plus. Le même décès renvoyé passe.
  */
 export async function garantirRemiseActifPossible(
   tx: Prisma.TransactionClient,
   userId: string,
-  avant: Pick<Animal, 'id' | 'statut'>,
+  avant: Pick<Animal, 'id' | 'statut'> & Partial<Pick<Animal, 'dateSortie'>>,
   statutDemande: unknown,
+  { dateSortie, statutLu }: { dateSortie?: Date | null; statutLu?: unknown } = {},
 ): Promise<void> {
-  if (statutDemande !== 'actif' || avant.statut === 'actif') return
-  const refus = await refusRemiseActif(tx, userId, avant.id)
-  if (refus) throw new ErreurElevage(refus, 409, 'SORTIE_ACTIVE')
+  if (avant.statut === STATUT_ACTIF) return
+  if (statutDemande === STATUT_ACTIF) {
+    const refus = await refusRemiseActif(tx, userId, avant.id)
+    if (refus) throw new ErreurElevage(refus, 409, 'SORTIE_ACTIVE')
+    return
+  }
+  const autreStatut = statutDemande !== undefined && statutDemande !== avant.statut
+  const autreJour = dateSortie !== undefined && jourChange(dateSortie, avant.dateSortie)
+  if (!autreStatut && !autreJour) return
+  const acte = await acteDeSortie(tx, userId, avant.id)
+  if (acte && ((autreStatut && statutDemande !== acte.statut) || (autreJour && jourChange(dateSortie, acte.date)))) {
+    const { nom, corriger } = ACTE_DE_SORTIE[acte.statut]
+    throw new ErreurElevage(`Cet animal est déjà sorti le ${jourFr(acte.date)} par ${nom}. Si c'est une erreur, ${corriger}.`, 409, 'SORTIE_ACTIVE')
+  }
+  if (statutLu === STATUT_ACTIF) {
+    throw new ErreurElevage(
+      `Cet animal est déjà noté « ${avant.statut} »${avant.dateSortie ? ` le ${jourFr(avant.dateSortie)}` : ''}. Cette sortie a été enregistrée depuis l'ouverture de la fenêtre : relisez sa fiche.`,
+      409, 'SORTIE_DEJA_ENREGISTREE',
+    )
+  }
 }
 
 /**

@@ -906,12 +906,18 @@ function AnimauxSubTab({ year }: { year: number }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           statut: 'mort',
+          // L'état affiché à l'ouverture : vendu ou mort ailleurs depuis, l'animal garde cette sortie (QA-160).
+          statutLu: mortDialog.statut,
           dateSortie: mortForm.date,
           causeSortie: mortForm.cause || 'Mort',
           ...(noteSortie !== undefined ? { noteSortie } : {}),
         }),
       })
-      if (!res.ok) throw new Error(await motifRefus(res, "Impossible d'enregistrer le décès"))
+      if (!res.ok) {
+        // Déjà sorti : la liste se relit derrière la fenêtre, qui garde la saisie.
+        if (res.status === 409) fetchData()
+        throw new Error(await motifRefus(res, "Impossible d'enregistrer le décès"))
+      }
       toast({ title: "Décès enregistré", description: `${mortDialog.nom || mortDialog.identifiant || ''} marqué comme mort` })
       setMortDialog(null)
       setMortForm({ date: todayLocalISO(), cause: "", notes: "" })

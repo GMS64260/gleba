@@ -209,7 +209,7 @@ export async function PATCH(
       // État de référence relu sous verrou : `existing`, lu avant la
       // transaction, peut dater d'avant une requête concurrente.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
-      await garantirRemiseActifPossible(tx, session.user.id, avant, body.statut)
+      await garantirRemiseActifPossible(tx, session.user.id, avant, body.statut, { dateSortie: data.dateSortie as Date | null | undefined, statutLu: body.statutLu })
       // Un décès (ou toute sortie) ne se date pas avant l'arrivée de l'animal :
       // le registre l'inscrivait mort avant son entrée (équipe debug, D278).
       // Seulement quand le jour change, pour qu'une fiche ancienne reste modifiable.
@@ -479,7 +479,7 @@ export async function PUT(
       // transaction, peut dater d'avant une requête concurrente. Le redatage,
       // le changement de lot, le déplacement et la garde partent de `avant`.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
-      await garantirRemiseActifPossible(tx, session.user.id, avant, statut)
+      await garantirRemiseActifPossible(tx, session.user.id, avant, statut, { dateSortie: dateSortie ? new Date(dateSortie) : undefined })
       const updated = await tx.animal.update({
         where: { id: parseInt(id) },
         data: {
