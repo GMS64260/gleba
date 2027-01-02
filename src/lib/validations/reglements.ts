@@ -22,6 +22,8 @@ export const nouveauReglementSchema = cibleReglementSchema.extend({
   cleIdempotence: z.string().min(16).max(100),
   remboursement: z.boolean().optional(),
   regularisationHistorique: z.boolean().optional(),
+  /** Pièce que la fenêtre montrait (`etatPiece` de la lecture) ; absent (ancien écran), rien n'est comparé. */
+  etatVu: z.string().max(1000).optional(),
 })
 export const annulerReglementSchema = z.object({
   id: z.string().min(1).max(100),

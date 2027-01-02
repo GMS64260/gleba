@@ -407,6 +407,17 @@ export async function PATCH(request: NextRequest) {
       if (!a) return NextResponse.json({ error: 'Animal introuvable' }, { status: 404 })
     }
 
+    // Seulement si le jour, le lot ou l'animal change : une collecte ancienne, notée avant l'arrivée, reste
+    // corrigeable sur ses autres champs. Avant le plafond (forcer un nombre ne lèverait pas ce refus), puis
+    // rejoué à l'écriture.
+    const verifierEntree = async (db: Prisma.TransactionClient, avant: { date: Date; lotId: number | null; animalId: number | null }) => {
+      const cible = { lotId: updateData.lotId !== undefined ? updateData.lotId : avant.lotId, animalId: updateData.animalId !== undefined ? updateData.animalId : avant.animalId }
+      if (cible.lotId !== avant.lotId || cible.animalId !== avant.animalId || (updateData.date && jourChange(updateData.date, avant.date))) {
+        await refuserAvantEntree(db, session.user.id, cible, updateData.date ?? avant.date, COLLECTE)
+      }
+    }
+    await verifierEntree(prisma, existing)
+
     // Revue 2026-10-20 — même plafond de ponte que le POST (`COLLECTE_OVER_SEUIL`,
     // levé par `overrideCoherence`) dès que la quantité ou le lot change. Une
     // modification qui ne touche ni l'un ni l'autre (notes, calibre, date) n'est
@@ -443,12 +454,7 @@ export async function PATCH(request: NextRequest) {
       })
       if (!courante) throw new CollecteIntrouvableError()
       if (courante && versionFichePerimee(lecture.version, courante)) throw new FicheModifieeAilleurs('Collecte', courante.version)
-      // Seulement si le jour, le lot ou l'animal change : une collecte ancienne, notée avant l'arrivée,
-      // reste corrigeable sur ses autres champs.
-      const cible = { lotId: updateData.lotId !== undefined ? updateData.lotId : courante.lotId, animalId: updateData.animalId !== undefined ? updateData.animalId : courante.animalId }
-      if (cible.lotId !== courante.lotId || cible.animalId !== courante.animalId || (updateData.date && jourChange(updateData.date, courante.date))) {
-        await refuserAvantEntree(tx, session!.user.id, cible, updateData.date ?? courante.date, COLLECTE)
-      }
+      await verifierEntree(tx, courante)
       // Seulement si l'un des trois nombres change : une collecte ancienne déjà
       // incohérente reste corrigeable sur ses autres champs.
       if (updateData.quantite !== undefined || updateData.casses !== undefined || updateData.sales !== undefined) {

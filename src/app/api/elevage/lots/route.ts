@@ -1,7 +1,7 @@
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { vueFicheElevage } from '@/lib/api/etat-vu'
 import { FicheChangee, exigerVue } from '@/lib/api/suppression-vue'
-import { surveillerSolde } from '@/lib/elevage/effectif-au-jour.server'
+import { surveillerSolde, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
 import { refuserEntreeApresProductions } from '@/lib/elevage/avant-entree.server'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
@@ -319,38 +319,7 @@ export async function PATCH(request: NextRequest) {
       }
       updateData.quantiteActuelle = q
     }
-    // Ticket cms1vdxcj — clôturer un lot (terminé/réformé) sans avoir tracé la
-    // sortie des animaux (vente, abattage, mortalité, transfert) laisse un
-    // registre incohérent : les têtes « disparaissent » sans mouvement. On
-    // refuse (409) tant que l'effectif reconstitué est > 0. Le body peut
-    // porter `forcerCloture: true` pour outrepasser explicitement (parcours
-    // historiques / régularisation d'un lot dont les sorties ne seront jamais
-    // saisies) — dans ce cas la clôture passe telle quelle.
-    if (
-      statut !== undefined &&
-      (statut === 'termine' || statut === 'reforme') &&
-      statut !== existing.statut &&
-      body.forcerCloture !== true
-    ) {
-      const effectifs = await reconstituerEffectifsLots(session.user.id, [{
-        id: existing.id,
-        // Si le même PATCH remet les quantités à jour, on clôture sur ces
-        // valeurs finales plutôt que sur l'état stocké.
-        quantiteInitiale: updateData.quantiteInitiale ?? existing.quantiteInitiale,
-        quantiteActuelle: updateData.quantiteActuelle ?? existing.quantiteActuelle,
-      }])
-      const effectifRestant = effectifs.get(existing.id)?.effectifCalcule ?? existing.quantiteActuelle
-      if (effectifRestant > 0) {
-        return NextResponse.json(
-          {
-            error: `Le lot compte encore ${effectifRestant} tête${effectifRestant > 1 ? 's' : ''} : enregistrez d'abord leurs sorties (vente, abattage, mortalité ou transfert) pour un registre cohérent.`,
-            code: 'LOT_NON_SOLDE',
-            effectifRestant,
-          },
-          { status: 409 }
-        )
-      }
-    }
+    const cloture = statut === 'termine' || statut === 'reforme'
     if (statut !== undefined) updateData.statut = statut
     if (dateReforme !== undefined) updateData.dateReforme = dateReforme ? new Date(dateReforme) : null
     if (provenance !== undefined) updateData.provenance = provenance || null
@@ -378,23 +347,52 @@ export async function PATCH(request: NextRequest) {
     const lot = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       await controlerVersionFiche(tx, 'lots_animaux', existing.id, lecture.version, 'Lot')
-      // Œufs, lait, miel et abattages déjà notés : le lot était arrivé.
-      if (updateData.dateArrivee instanceof Date) await refuserEntreeApresProductions(tx, session.user.id, { lotId: existing.id }, existing, { dateArrivee: updateData.dateArrivee })
+      // Relu sous verrou : un abattage, une naissance ou une collecte validés entre-temps comptent.
+      const arrivee = updateData.dateArrivee instanceof Date ? updateData.dateArrivee : null
+      const courant = cloture || corrigeQuantiteInitiale || arrivee
+        ? (await verrouillerLots(tx, session.user.id, [existing.id]), await tx.lotAnimaux.findUniqueOrThrow({
+            where: { id: existing.id },
+            select: { quantiteInitiale: true, quantiteActuelle: true, statut: true, dateArrivee: true },
+          }))
+        : existing
+      // Œufs, lait, miel, aliments et abattages déjà notés : le lot était arrivé.
+      if (arrivee) await refuserEntreeApresProductions(tx, session.user.id, { lotId: existing.id }, courant, { dateArrivee: arrivee })
       // Douze têtes ramenées à six après huit pertes : le lot en aurait perdu plus qu'il n'en a reçu.
       const exigerSolde = updateData.quantiteInitiale !== undefined && updateData.quantiteInitiale !== existing.quantiteInitiale
         ? await surveillerSolde(tx, session.user.id, [existing.id], { champ: 'quantiteInitiale', compteurFourni: !corrigeQuantiteInitiale })
         : null
       if (corrigeQuantiteInitiale && updateData.quantiteInitiale !== undefined) {
-        // Relu sous le mutex : un abattage ou une naissance validés entre-temps
-        // ont déjà déplacé le compteur, l'écart s'applique à sa valeur courante.
-        const courant = await tx.lotAnimaux.findUniqueOrThrow({
-          where: { id: existing.id },
-          select: { quantiteInitiale: true, quantiteActuelle: true },
-        })
+        // Un abattage ou une naissance validés entre-temps ont déjà déplacé le
+        // compteur : l'écart s'applique à sa valeur courante.
         updateData.quantiteActuelle = Math.max(
           0,
           courant.quantiteActuelle + (updateData.quantiteInitiale - courant.quantiteInitiale),
         )
+      }
+      // Ticket cms1vdxcj — clôturer un lot (terminé/réformé) sans avoir tracé la
+      // sortie des animaux (vente, abattage, mortalité, transfert) laisse un
+      // registre incohérent : les têtes « disparaissent » sans mouvement. On
+      // refuse (409) tant que l'effectif reconstitué est > 0. `forcerCloture: true`
+      // passe outre (lot dont les sorties ne seront jamais saisies), pour les têtes
+      // que la personne a lues : `effectifConfirme`. Un accord donné pour douze en
+      // sortait dix-sept, le lot ayant été corrigé entre-temps (fiche du 2027-01-02).
+      const confirme: unknown = body.effectifConfirme
+      if (cloture && statut !== courant.statut && (body.forcerCloture !== true || typeof confirme === 'number')) {
+        const effectif = (await reconstituerEffectifsLots(session.user.id, [{
+          id: existing.id,
+          // Si le même PATCH remet les quantités à jour, on clôture sur ces
+          // valeurs finales plutôt que sur l'état stocké.
+          quantiteInitiale: updateData.quantiteInitiale ?? courant.quantiteInitiale,
+          quantiteActuelle: updateData.quantiteActuelle ?? courant.quantiteActuelle,
+        }], tx)).get(existing.id)
+        const effectifRestant = effectif?.effectifCalcule ?? courant.quantiteActuelle, nominatifsActifs = effectif?.nominatifsActifs ?? 0
+        // Un animal encore présent sous sa fiche a sa sortie à lui : l'accord ne l'emporte pas.
+        if (effectifRestant > 0 && (body.forcerCloture !== true || confirme !== effectifRestant || nominatifsActifs > 0)) {
+          throw new ErreurElevage(
+            `Le lot compte encore ${effectifRestant} tête${effectifRestant > 1 ? 's' : ''} : enregistrez d'abord leurs sorties (vente, abattage, mortalité ou transfert) pour un registre cohérent.`,
+            409, 'LOT_NON_SOLDE', { effectifRestant, nominatifsActifs },
+          )
+        }
       }
       const updated = await tx.lotAnimaux.update({
         where: { id: parseInt(id) },

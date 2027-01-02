@@ -56,7 +56,7 @@ vi.mock('@/lib/prisma', () => ({
       venteProduit: { findFirst: vi.fn().mockResolvedValue(null) },
       abattage: { findFirst: vi.fn().mockResolvedValue(null) },
       // Productions notées avant une arrivée repoussée : aucune ici.
-      productionOeuf: { findMany: async () => [] }, collecteLait: { findMany: async () => [] }, productionRuche: { findMany: async () => [] },
+      productionOeuf: { findMany: async () => [] }, collecteLait: { findMany: async () => [] }, productionRuche: { findMany: async () => [] }, consommationAliment: { findMany: async () => [] },
     }),
     especeAnimale: { findUnique: mocks.especeFindUnique, findFirst: mocks.especeFindFirst },
     raceAnimale: { findFirst: mocks.raceFindFirst },

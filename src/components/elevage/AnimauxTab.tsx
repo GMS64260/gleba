@@ -2202,7 +2202,7 @@ function LotsSubTab() {
   // Le lot se ferme alors sur confirmation, daté : le registre porte leur sortie.
   const fermerLot = async (
     lot: Lot,
-    corps: { statut: 'reforme' | 'termine'; dateReforme?: string; forcerCloture?: true },
+    corps: { statut: 'reforme' | 'termine'; dateReforme?: string; forcerCloture?: true; effectifConfirme?: number },
     textes: { fait: string; echec: string; bouton: string },
   ) => {
     try {
@@ -2217,13 +2217,15 @@ function LotsSubTab() {
         return
       }
       const p = await res.json().catch(() => null)
-      if (p?.code === 'LOT_NON_SOLDE' && !corps.forcerCloture && !lot.nominatifsActifs) {
-        const n = Number(p.effectifRestant)
+      if (p?.code === 'LOT_NON_SOLDE' && !(p.nominatifsActifs ?? lot.nominatifsActifs)) {
+        const n = Number(p.effectifRestant), avant = corps.effectifConfirme
+        // Le lot a été corrigé ailleurs pendant la question : l'accord valait pour l'autre nombre.
+        if (avant !== undefined) fetchData()
         const accord = await confirmDialog(
-          `Le lot ${lot.nom || `#${lot.id}`} compte encore ${n} tête${n > 1 ? 's' : ''} sans sortie enregistrée (perte, vente…). Si vous continuez, ${n > 1 ? 'elles sortent' : 'elle sort'} du registre avec le lot, à la date d’aujourd’hui.`,
+          `${avant !== undefined ? `L’effectif a changé pendant votre réponse : vous aviez confirmé pour ${avant} tête${avant > 1 ? 's' : ''}. ` : ''}Le lot ${lot.nom || `#${lot.id}`} compte encore ${n} tête${n > 1 ? 's' : ''} sans sortie enregistrée (perte, vente…). Si vous continuez, ${n > 1 ? 'elles sortent' : 'elle sort'} du registre avec le lot, à la date d’aujourd’hui.`,
           { title: "Il reste des animaux dans ce lot", confirmLabel: textes.bouton, variant: "warning" },
         )
-        if (accord) await fermerLot(lot, { ...corps, dateReforme: todayLocalISO(), forcerCloture: true }, textes)
+        if (accord) await fermerLot(lot, { ...corps, dateReforme: todayLocalISO(), forcerCloture: true, effectifConfirme: n }, textes)
         return
       }
       toast({ variant: "destructive", title: "Erreur", description: p?.error || textes.echec })

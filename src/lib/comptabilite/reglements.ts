@@ -14,6 +14,7 @@ import {
   type CibleResolue,
 } from './cibles-reglement'
 import { nomDevise } from './devise-reglement'
+import { CODE_FICHE_CHANGEE, empreinteVue } from '@/lib/api/etat-vu'
 import { entierCentimes, ErreurReglement, lireMontant, soldeReglement } from './monnaie'
 import { controlerAnnulationDemandee, type DemandeAnnulation } from './annulation-reglement'
 
@@ -93,6 +94,14 @@ export function reglementDTO(r: Reglement) {
     motifAnnulation: r.motifAnnulation,
   }
 }
+/**
+ * La pièce telle que la fenêtre « Règlements » la montre. Sa réponse la renvoie : 26,85 € préparés sur une
+ * facture déclarée payée devenaient un virement sur la même ligne, corrigée entre-temps en 36,85 € à payer
+ * sous une autre référence (fiche du 2027-01-02).
+ */
+const vuePiece = (cible: CibleResolue, regle: number) =>
+  empreinteVue({ piece: cible.piece, libelle: cible.libelle, tiers: cible.tiers, sens: cible.sens, total: cible.total, brut: cible.brut, devise: cible.devise, paye: cible.historiquePaye, regle })
+
 export async function lireReglements(
   userId: string,
   demande: CibleDeReglement,
@@ -115,6 +124,9 @@ export async function lireReglements(
     // Le journal a sa devise ; vide, la pièce reprend la sienne (`assurerDossier`).
     devise: dossier && reglements.some((r) => !r.annuleLe) ? dossier.devise : cible.devise,
     libelle: cible.libelle,
+    piece: cible.piece,
+    tiers: cible.tiers,
+    etatPiece: vuePiece(cible, regle),
     montantPieceAvantAvoirs: cible.brut / 100,
     historiqueDeclarePaye: dossier?.historiqueDeclarePaye ?? cible.historiquePaye,
     historiquePaye: cible.historiquePaye,
@@ -219,6 +231,9 @@ export async function ajouterReglementTx(
     return precedent
   }
   const dejaRegle = await montantRegleDossier(db, userId, dossier.id)
+  // Après la reprise d'un envoi déjà enregistré, qui a lui-même changé la pièce.
+  if (entree.etatVu !== undefined && entree.etatVu !== vuePiece(cible, dejaRegle))
+    throw new ErreurReglement('Cette pièce a changé depuis l’ouverture de la fenêtre : rien n’a été enregistré. Vérifiez sa référence, son montant et ce qui reste à payer, puis recommencez.', 409, CODE_FICHE_CHANGEE)
   const plafond =
     entree.regularisationHistorique && dossier.historiqueDeclarePaye ? cible.brut : cible.total
   if (montant > 0 && dejaRegle + montant > plafond)

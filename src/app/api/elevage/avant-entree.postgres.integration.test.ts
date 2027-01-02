@@ -18,6 +18,7 @@ import { BASE_JETABLE, creerFerme } from '@/lib/comptabilite/__tests__/fixtures/
 import { PATCH as corrigerAbattage } from './abattages/route'
 import { DELETE as supprimerAnimal, PUT as corrigerAnimal } from './animaux/[id]/route'
 import { POST as traire } from './collectes-lait/route'
+import { PATCH as corrigerDistribution, POST as distribuer } from './consommations-aliments/route'
 import { DELETE as supprimerLot, PATCH as corrigerLot } from './lots/route'
 import { DELETE as supprimerNaissance, PATCH as corrigerNaissance } from './naissances/route'
 import { PATCH as corrigerPonte, POST as ramasser } from './production-oeufs/route'
@@ -119,6 +120,26 @@ describe.skipIf(!BASE_JETABLE)('élevage : avant l’entrée, au-delà de l’ef
       expect([await db.collecteLait.count({ where: { userId } }), await db.productionRuche.count({ where: { userId } })]).toEqual([1, 1])
     })
 
+    it('aucun aliment ne sort pour un lot absent : ni distribution, ni stock, ni charge', async () => {
+      const { id: lotId } = await lot()
+      const alimentId = `granules-${randomUUID()}`
+      await db.aliment.create({ data: { id: alimentId, nom: 'Granulés fictifs', ownerUserId: userId, origine: 'prive', prix: 0.62 } })
+      await db.userStockAliment.create({ data: { userId, alimentId, stock: 8.5, prix: 0.62 } })
+      const etat = async () => [(await db.userStockAliment.findFirstOrThrow({ where: { userId } })).stock, (await db.consommationAliment.findMany({ where: { userId } })).map((c) => c.date.toISOString().slice(0, 10)), (await db.depenseManuelle.findMany({ where: { userId } })).map((d) => d.montant)]
+      const repas = { alimentId, lotId, date: iso(-11), quantite: 1.5 }
+      for (const force of [{}, { overrideStock: true }]) expect(await lire(await distribuer(env('POST', { ...repas, ...force })), 422)).toMatchObject(refus)
+      expect(await etat()).toEqual([8.5, [], []])
+      const { data } = await lire(await distribuer(env('POST', { ...repas, date: iso(-10) })), 201)
+      expect(await lire(await corrigerDistribution(env('PATCH', { ...repas, id: data.id })), 422)).toMatchObject(refus)
+      expect(await etat()).toEqual([7, [iso(-10)], [0.93]])
+      // Le lot ne peut plus être arrivé après ce repas ; sans lot, la même date passe.
+      expect((await lire(await corrigerLot(env('PATCH', { id: lotId, dateArrivee: iso(-9) })), 422)).error).toContain('Une distribution d’aliment est notée')
+      await lire(await corrigerDistribution(env('PATCH', { ...repas, id: data.id, lotId: null })), 200)
+      await lire(await corrigerDistribution(env('PATCH', { ...repas, id: data.id, lotId })), 422)
+      await db.consommationAliment.deleteMany({ where: { alimentId } })
+      await db.aliment.delete({ where: { id: alimentId } })
+    })
+
     it('l’arrivée ne se repousse pas après une ponte notée, mais s’avance et se repousse jusqu’à elle', async () => {
       const { id } = await lot()
       await lire(await ramasser(env('POST', { lotId: id, date: iso(-8), quantite: 5 })), 201)
@@ -136,6 +157,31 @@ describe.skipIf(!BASE_JETABLE)('élevage : avant l’entrée, au-delà de l’ef
         const [{ dateArrivee }, pontes] = [await db.lotAnimaux.findUniqueOrThrow({ where: { id: lotId } }), await db.productionOeuf.findMany({ where: { lotId } })]
         expect(pontes.every((p) => p.date >= dateArrivee!), JSON.stringify(statuts)).toBe(true)
         expect([[201, 422], [422, 200]], JSON.stringify(statuts)).toContainEqual(statuts)
+      }
+    })
+  })
+
+  describe('clôture confirmée pour un autre effectif', () => {
+    const fermer = (id: number, plus: Corps = {}) => corrigerLot(env('PATCH', { id, statut: 'termine', ...plus }))
+    const accord = (effectifConfirme: number) => ({ dateReforme: iso(0), forcerCloture: true, effectifConfirme })
+
+    it('accordée pour douze têtes, elle n’en sort pas dix-sept', async () => {
+      const { id } = await lot()
+      expect(await lire(await fermer(id), 409)).toMatchObject({ code: 'LOT_NON_SOLDE', effectifRestant: 12 })
+      await lire(await corrigerLot(env('PATCH', { id, quantiteInitiale: 17 })), 200)
+      expect(await lire(await fermer(id, accord(12)), 409)).toMatchObject({ code: 'LOT_NON_SOLDE', effectifRestant: 17 })
+      expect(await db.lotAnimaux.findUniqueOrThrow({ where: { id } })).toMatchObject({ statut: 'actif', dateReforme: null })
+      await lire(await fermer(id, accord(17)), 200)
+      expect((await db.lotAnimaux.findUniqueOrThrow({ where: { id } })).statut).toBe('termine')
+    })
+
+    it('corrigé au même instant, le lot ne se ferme jamais sur un nombre non confirmé', async () => {
+      for (let i = 0; i < 6; i++) {
+        const { id } = await lot()
+        const [cloture, correction] = await Promise.all([fermer(id, accord(12)), corrigerLot(env('PATCH', { id, quantiteInitiale: 17 }))])
+        expect(correction.status).toBe(200)
+        // Fermé d'abord, à douze ; ou corrigé d'abord, et la clôture se confirme de nouveau.
+        expect([(await db.lotAnimaux.findUniqueOrThrow({ where: { id } })).statut, cloture.status]).toEqual(cloture.status === 200 ? ['termine', 200] : ['actif', 409])
       }
     })
   })

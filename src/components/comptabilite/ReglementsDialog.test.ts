@@ -106,6 +106,33 @@ describe('Versement interrompu', () => {
     expect(screen.queryByRole('button', { name: nom })).not.toBeNull()
   })
 
+  // Fiche du 2027-01-02 : 26,85 € préparés sur une pièce déclarée payée partaient en virement sur la même
+  // ligne, corrigée ailleurs en 36,85 € à payer sous une autre référence.
+  it('pièce corrigée ailleurs : rien ne part, la pièce est relue et le mode se choisit de nouveau', async () => {
+    const envois: Array<Record<string, unknown>> = []
+    const lue = (piece: string, resteAPayer: number) => Response.json({
+      cible: { type: 'Facture', id: 12 }, libelle: 'Graines de fève', piece, tiers: null, etatPiece: `etat-${piece}`, devise: 'EUR',
+      montantPieceAvantAvoirs: 36.85, montantTotal: 36.85, resteAPayer, montantRegle: 0, historiquePaye: false, historiqueDeclarePaye: false, detaille: false, tropPercu: 0, reglements: [],
+    })
+    await saisir(async (_, init) => {
+      if (init?.method !== 'POST') return envois.length ? lue('FEVES-86', 36.85) : lue('FEVES-68', 26.85)
+      envois.push(JSON.parse(String(init.body)))
+      return envois.length > 1 ? accepte() : Response.json({ error: 'Cette pièce a changé', code: 'FICHE_CHANGEE' }, { status: 409 })
+    })
+    expect(screen.getByText('Graines de fève · pièce FEVES-68')).toBeTruthy()
+    envoyer()
+    expect((await screen.findByRole('alert')).textContent).toBe('Cette pièce a changé')
+    expect(screen.getByText('Graines de fève · pièce FEVES-86')).toBeTruthy()
+    expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('36.85')
+    expect((screen.getByRole('button', { name: nom }) as HTMLButtonElement).disabled).toBe(true)
+    // La référence et la note saisies restent ; l'envoi suivant porte sur la pièce relue.
+    expect((screen.getByLabelText('Référence du règlement') as HTMLInputElement).value).toBe('ACOMPTE')
+    fireEvent.change(screen.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(2))
+    expect(envois.map((e) => e.etatVu)).toEqual(['etat-FEVES-68', 'etat-FEVES-86'])
+  })
+
   it.each(['POST', 'PATCH', 'DELETE'])(
     'le retour tardif d’une écriture %s ne rouvre pas la facture précédente',
     async methode => {

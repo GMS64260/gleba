@@ -1,8 +1,9 @@
 /**
- * Un lot, ou un animal, ne produit rien avant d'être là.
+ * Un lot, ou un animal, ne produit rien et ne mange rien avant d'être là.
  *
  * Sept œufs datés de la veille de l'arrivée des poules entraient au stock vendable,
- * alors que la perte d'une poule le même jour était refusée (fiche du 2027-01-02).
+ * alors que la perte d'une poule le même jour était refusée ; de même, une distribution
+ * retirait l'aliment du stock et sa charge s'imputait au lot absent (fiches du 2027-01-02).
  * Même comparaison, en jours civils, que pour une sortie (`chronologie.ts`) ; sans
  * date d'entrée connue, rien n'est contrôlé. À appeler dans la transaction qui écrit.
  */
@@ -16,7 +17,7 @@ type Cible = { lotId?: number | null; animalId?: number | null }
 type Entree = { dateArrivee?: Date | null; dateNaissance?: Date | null }
 
 /**
- * Refuse (422) une collecte ou une récolte datée d'avant l'entrée de sa cible. Ce
+ * Refuse (422) une collecte, une récolte ou une distribution datée d'avant l'entrée de sa cible. Ce
  * n'est pas un doute que l'on confirme : aucun forçage ne le lève. La cible est
  * verrouillée en partage, sinon son arrivée corrigée au même moment passait entre
  * le contrôle et l'écriture.
@@ -45,6 +46,7 @@ export async function refuserEntreeApresProductions(db: Db, userId: string, cibl
     ['Une collecte d’œufs est notée', await db.productionOeuf.findMany(lecture)],
     ['Une collecte de lait est notée', await db.collecteLait.findMany(lecture)],
     ['Une récolte de la ruche est notée', await db.productionRuche.findMany(lecture)],
+    ['Une distribution d’aliment est notée', await db.consommationAliment.findMany(lecture)],
     // La sortie d'un animal suivi par sa fiche se compare déjà à son entrée (`refusDatesFiche`).
     ['Un abattage est noté', 'lotId' in cible ? await db.abattage.findMany({ ...lecture, where: { ...where, annule: false } }) : []],
   ]

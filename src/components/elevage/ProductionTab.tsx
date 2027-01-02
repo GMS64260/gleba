@@ -681,7 +681,10 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       resetForm()
       fetchData()
     } else {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible d'enregistrer (override refusé)" })
+      // Le motif du second refus reste sous les yeux, dans la saisie encore ouverte.
+      const description = result.body?.error || "La saisie forcée n’a pas été enregistrée."
+      setProductionSubmitError(description)
+      toast({ variant: "destructive", title: "Erreur", description })
     }
     setOverrideState(null)
   }

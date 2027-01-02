@@ -17,8 +17,8 @@ export const CODE_REGLEMENT_DEJA_ANNULE = 'REGLEMENT_DEJA_ANNULE'
 
 /** Refus porteur d'un code : l'écran distingue « corrigé depuis » de « déjà annulé autrement ». */
 export class RefusAnnulationReglement extends ErreurReglement {
-  constructor(message: string, readonly code: string) {
-    super(message, 409)
+  constructor(message: string, code: string) {
+    super(message, 409, code)
     this.name = 'RefusAnnulationReglement'
   }
 }

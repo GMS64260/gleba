@@ -168,6 +168,22 @@ describe('GET /api/interventions — heures et coût réalisés', () => {
       expect((await lignes('&fait=false')).lignes).toEqual([])
     })
 
+    // Contre-relecture : semé le 5 pour le 1er, puis l'étape cochée, le même semis comptait deux fois.
+    it('un semis ou une plantation noté un autre jour que prévu reste un seul passage', async () => {
+      for (const type of ['semis', 'plantation'] as const) {
+        const champ = type === 'semis' ? 'Semis' : 'Plantation', etape = type === 'semis' ? 'semisFait' : 'plantationFaite'
+        for (const faite of [true, false]) {
+          lireCultures([{ ...cueilli, dateRecolte: null, [`date${champ}`]: new Date('2026-03-01T00:00:00Z'), [etape]: faite }])
+          mocks.intervention.findMany.mockResolvedValue([saisie('2026-03-05', true, { type })])
+          expect(await lignes()).toEqual({ lignes: ['intervention 2026-03-05 faite'], planifiees: 0 })
+        }
+        // Semée, puis un second semis seulement prévu : les deux se lisent.
+        lireCultures([{ ...cueilli, dateRecolte: null, [`date${champ}`]: new Date('2026-03-01T00:00:00Z'), [etape]: true }])
+        mocks.intervention.findMany.mockResolvedValue([saisie('2026-03-20', false, { type })])
+        expect((await lignes()).lignes).toEqual(['culture 2026-03-01 faite', 'intervention 2026-03-20 prévue'])
+      }
+    })
+
     it('ni une autre culture ni un autre travail ne masque l’étape', async () => {
       lireCultures([cueilli])
       for (const plus of [{ cultureId: 9 }, { type: 'desherbage' }]) {

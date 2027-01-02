@@ -14,7 +14,7 @@ import { chargerJournalEncaissements } from '@/lib/comptabilite/journal-encaisse
 import { GET as bilanRoute } from '@/app/api/comptabilite/bilan/route'
 import { GET as sourcesRoute } from '@/app/api/comptabilite/depenses/route'
 import { DELETE as supprimerVente, PATCH as corrigerVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
-import { DELETE as annulerRoute } from '@/app/api/comptabilite/reglements/route'
+import { DELETE as annulerRoute, GET as suiviRoute, POST as reglerRoute } from '@/app/api/comptabilite/reglements/route'
 import { PATCH as corrigerConsommation, POST as creerConsommation } from '@/app/api/elevage/consommations-aliments/route'
 import { PATCH as modifierAbattage, POST as creerAbattage } from '@/app/api/elevage/abattages/route'
 import { PATCH as modifierRecolte } from '@/app/api/recoltes/[id]/route'
@@ -93,6 +93,36 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
     await prisma.reglement.update({ where: { id: autre.id }, data: { reference: 'VIR 9' } })
     await appeler(annulerRoute, 'comptabilite/reglements', 'DELETE', { id: autre.id, motif: 'Saisie en double' })
     expect((await prisma.reglement.findUniqueOrThrow({ where: { id: autre.id } })).annuleLe).not.toBeNull()
+  })
+
+  // Fiche du 2027-01-02 : un règlement préparé sur une pièce déclarée payée s'écrivait sur la même ligne,
+  // corrigée entre-temps (autre référence, autre montant, à payer).
+  it('un règlement vaut pour la pièce que la fenêtre montrait : corrigée depuis, elle se relit', async () => {
+    const userId = await creerFerme()
+    const d = await prisma.depenseManuelle.create({ data: { userId, date: jour('2026-12-01'), categorie: 'semences', description: 'Graines de fève', numeroPiece: 'FEVES-68', montant: 26.85, montantHT: 26.85, montantTVA: 0, tauxTVA: 0, paye: true, comptable: true } })
+    const suivi = () => appeler(suiviRoute, `comptabilite/reglements?type=DepenseManuelle&id=${d.id}`)
+    const cle = randomUUID()
+    const payer = (etatVu: string | undefined, montant: number, plus: object = {}) => appeler(reglerRoute, 'comptabilite/reglements', 'POST', { type: 'DepenseManuelle', id: d.id, montant, date: '2026-12-10', modeReglement: 'Virement', cleIdempotence: cle, ...(etatVu ? { etatVu } : {}), ...plus })
+    const ancienne = await suivi()
+    expect(ancienne).toMatchObject({ piece: 'FEVES-68', historiquePaye: true, resteAPayer: 0 })
+    const changements = [{ paye: false }, { numeroPiece: 'FEVES-86' }, { montant: 36.85, montantHT: 36.85 }]
+    for (const data of changements) {
+      const avant = await suivi()
+      await prisma.depenseManuelle.update({ where: { id: d.id }, data })
+      await expect(payer(avant.etatPiece, 26.85, { regularisationHistorique: true })).rejects.toThrow(/Cette pièce a changé.*"code":"FICHE_CHANGEE"/)
+    }
+    expect(await prisma.reglement.count({ where: { userId } })).toBe(0)
+    expect((await soldesFec(2026))['512100']).toBeUndefined()
+    const relue = await suivi()
+    expect(relue).toMatchObject({ piece: 'FEVES-86', montantTotal: 36.85, resteAPayer: 36.85, historiquePaye: false })
+    // Sur la pièce relue, il passe ; renvoyé à l'identique après une réponse perdue, il ne compte qu'une fois.
+    const premier = await payer(relue.etatPiece, 20)
+    expect((await payer(relue.etatPiece, 20)).data.id).toBe(premier.data.id)
+    // Un versement noté ailleurs change aussi ce qui reste à payer.
+    await expect(payer(relue.etatPiece, 10, { cleIdempotence: randomUUID() })).rejects.toThrow(/FICHE_CHANGEE/)
+    // Un ancien écran ne dit rien de ce qu'il montrait : rien n'est comparé.
+    await payer(undefined, 16.85, { cleIdempotence: randomUUID() })
+    expect(await suivi()).toMatchObject({ resteAPayer: 0, montantRegle: 36.85 })
   })
 
   // Fiche du 2026-12-31 : une vente de 2025, ses deux virements annulés en 2027, puis la vente supprimée :

@@ -41,6 +41,9 @@ interface Suivi {
   tropPercu: number
   devise: string
   libelle: string
+  piece?: string | null
+  tiers?: string | null
+  etatPiece?: string
   historiquePaye: boolean
   historiqueDeclarePaye: boolean
   reglements: LigneReglement[]
@@ -196,6 +199,8 @@ export function ReglementsDialog({
           notes,
           remboursement,
           regularisationHistorique: historique,
+          // Corrigée sur un autre poste depuis l'ouverture, la pièce se relit avant d'être réglée.
+          etatVu: suivi.etatPiece,
           cleIdempotence: cle,
         }),
       })
@@ -205,6 +210,17 @@ export function ReglementsDialog({
         if (r.status >= 400 && r.status < 500 && r.status !== 408) {
           envoiIncertain.current = null
           const d = await r.json().catch(() => null)
+          if (d?.code === CODE_FICHE_CHANGEE) {
+            // Le reste relu remplace le montant préparé pour l'ancienne pièce, et le mode se choisit de
+            // nouveau : un second appui machinal ne règle pas ce que personne n'a vérifié.
+            if (memePiece()) {
+              setMode('')
+              await charger()
+              if (memePiece()) setRefus(d.error)
+            }
+            onChange?.()
+            return
+          }
           if (!memePiece()) return
           if (dejaIncertain && r.status === 409) {
             // Le premier envoi, resté sans confirmation, avait abouti avec
@@ -342,7 +358,9 @@ export function ReglementsDialog({
         <DialogHeader>
           <DialogTitle>Règlements et reste à payer</DialogTitle>
           <DialogDescription>
-            {suivi?.libelle || 'Historique des versements, références et rapprochement.'}
+            {suivi
+              ? [suivi.libelle, suivi.piece && !suivi.libelle.includes(suivi.piece) ? `pièce ${suivi.piece}` : null, suivi.tiers].filter(Boolean).join(' · ')
+              : 'Historique des versements, références et rapprochement.'}
           </DialogDescription>
         </DialogHeader>
         {(refus || erreur) && (

@@ -500,9 +500,11 @@ export async function GET(request: NextRequest) {
     ]
 
     // Le même passage noté deux fois (étape de la culture, puis intervention saisie, plus complète) ne fait qu'une
-    // ligne : même culture, même travail, même jour. Sans le jour, prévoir une seconde récolte masquait la première,
-    // déjà pesée (fiche du 2027-01-02). Un travail seulement prévu ne remplace jamais une étape faite.
-    const passage = (e: { cultureId: number | null; type: string; date: Date }) => `${e.cultureId}-${e.type}-${jourCivilStocke(e.date)}`
+    // ligne. On sème et on plante une culture une fois : le jour noté peut différer du jour prévu. On la récolte
+    // plusieurs fois : là, le jour compte aussi, sinon prévoir une seconde récolte masquait la première, déjà pesée
+    // (fiche du 2027-01-02). Un travail seulement prévu ne remplace jamais une étape faite.
+    const passage = (e: { cultureId: number | null; type: string; date: Date }) =>
+      `${e.cultureId}-${e.type}${e.type === 'recolte' ? `-${jourCivilStocke(e.date)}` : ''}`
     const saisies = new Map<string, boolean>()
     for (const m of formattedManual) if (m.cultureId && m.type) saisies.set(passage(m), m.fait || saisies.get(passage(m)) === true)
     allEntries = allEntries.filter((e) => {

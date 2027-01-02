@@ -20,6 +20,8 @@ import { invalidateKpi } from '@/lib/kpi'
 import { consommationAlimentSchema } from '@/lib/validations/consommation-aliment'
 import { MESSAGE_ALIMENT_INACCESSIBLE, alimentAccessible } from '@/lib/elevage/aliment-accessible'
 import { jourChange } from '@/lib/elevage/chronologie'
+import { refuserAvantEntree } from '@/lib/elevage/avant-entree.server'
+import { ErreurElevage } from '@/lib/elevage/erreurs'
 import { apresDemain, MESSAGE_CONSOMMATION_ALIMENT_FUTURE } from '@/lib/interventions/date-realisee'
 import { formatNombre } from '@/lib/format-utils'
 import { bornesPeriode, refusDatesFiltre } from '@/lib/api/dates-filtre'
@@ -206,6 +208,8 @@ async function creer(request: NextRequest) {
     // Transaction : créer la consommation + décrémenter le stock
     const consommation = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      // Avant le stock : rien ne sert de confirmer une sortie pour des animaux pas encore arrivés.
+      await refuserAvantEntree(tx, userId, { lotId, animalId }, date, 'Distribution')
       if (!overrideStock) await exigerStockAliment(tx, userId, alimentId, quantite, 'saisie')
       const created = await tx.consommationAliment.create({
         data: {
@@ -253,6 +257,7 @@ async function creer(request: NextRequest) {
     if (clos) return clos
     if (error instanceof RefusStockAliment) return NextResponse.json(error.corps, { status: 422 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     console.error('POST /api/elevage/consommations-aliments error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la création', details: "Erreur interne du serveur" },
@@ -324,8 +329,12 @@ export async function PATCH(request: NextRequest) {
       // appliquaient chacune l'écart avec la valeur d'origine au stock.
       const existing = await tx.consommationAliment.findFirst({
         where: { id, userId },
-        select: { alimentId: true, quantite: true, prixUnitaire: true },
+        select: { alimentId: true, quantite: true, prixUnitaire: true, lotId: true, animalId: true, date: true },
       }) ?? avant
+      // Seulement si le jour ou les animaux changent : une distribution ancienne reste corrigeable.
+      if (jourChange(date, existing.date) || (lotId ?? null) !== existing.lotId || (animalId ?? null) !== existing.animalId) {
+        await refuserAvantEntree(tx, userId, { lotId, animalId }, date, 'Distribution')
+      }
       // Même garde qu'à la création : corriger une distribution ne fait pas
       // passer le stock en négatif sans confirmation (équipe debug, D153).
       const deduction = existing.alimentId === alimentId ? quantite - existing.quantite : quantite
@@ -385,6 +394,7 @@ export async function PATCH(request: NextRequest) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusStockAliment) return NextResponse.json(error.corps, { status: 422 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     console.error('PATCH /api/elevage/consommations-aliments error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour', details: "Erreur interne du serveur" },
