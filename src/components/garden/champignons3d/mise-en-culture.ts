@@ -18,12 +18,15 @@ const UNITES: Record<string, string> = {
 export const uniteDe = (support: string): string => UNITES[support] ?? "supports"
 
 /**
- * Espèce déjà connue de la ferme pour cette forme, sous son nom ou un nom courant : « Pleurote »
- * vaut pour le pleurote gris, même rangé en légumes. La sienne passe avant celle du catalogue.
+ * Espèce à employer pour cette forme, sous son nom ou un nom courant : « Pleurote » vaut pour le
+ * pleurote gris. La sienne d'abord, même rangée en légumes : elle se reclasse. Celle du catalogue ou
+ * d'un autre membre ne se reclasse pas : elle ne sert que si elle est déjà un champignon.
  */
 export function especeDe(collection: Collection, forme: Forme, especes: EspeceConnue[], proprietaire: string | null): EspeceConnue | undefined {
   const rang = (e: EspeceConnue) => (e.userId && e.userId === proprietaire ? 0 : e.userId ? 2 : 1)
-  return especes.filter(e => chercher(collection, e.nom ?? e.id)?.espece === forme.espece).sort((a, b) => rang(a) - rang(b))[0]
+  return especes
+    .filter(e => (rang(e) === 0 || e.type === "champignon") && chercher(collection, e.nom ?? e.id)?.espece === forme.espece)
+    .sort((a, b) => rang(a) - rang(b) || Number(b.type === "champignon") - Number(a.type === "champignon"))[0]
 }
 
 /** Corps de la création d'espèce : `id` porte le nom, comme pour les autres écrans. */
@@ -41,7 +44,7 @@ export function refusDe({ nombre, ensemencement, fait, recolte }: Saisie, suppor
   return null
 }
 
-/** Corps de la création : l'ensemencement tient lieu de semis, les supports de quantité. */
+/** Corps de la création : l'ensemencement tient lieu de semis, les supports de quantité. Des sacs s'humidifient en salle : rien à arroser au jardin. */
 export function cultureDe(especeId: string, nomSupport: string, saisie: Saisie): CreateCultureInput {
   const mycelium = saisie.mycelium.trim()
   return {
@@ -49,7 +52,7 @@ export function cultureDe(especeId: string, nomSupport: string, saisie: Saisie):
     annee: Number(saisie.ensemencement.slice(0, 4)),
     dateSemis: saisie.ensemencement, datePlantation: null, dateRecolte: saisie.recolte || null,
     semisFait: saisie.fait, plantationFaite: false, recolteFaite: false, terminee: null,
-    quantite: saisie.nombre,
+    quantite: saisie.nombre, aIrriguer: false,
     notes: `Support : ${nomSupport.toLowerCase()}.${mycelium ? ` Mycélium : ${mycelium}.` : ""}`,
   }
 }

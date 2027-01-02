@@ -224,7 +224,7 @@ function PlanDate({ parcelleId, dateInitiale, arrosageAdresse, batimentAdresse }
   /** Les bêtes que la scène montre dans chaque bâtiment ouvert, et combien elle en a dessiné. */
   const betes = React.useMemo(() => new Map(elevage?.batiments.map(b => [b.id, b.lots.flatMap(l => l.allures ?? [])])), [elevage])
   const [dessinees, setDessinees] = React.useState<ReadonlyMap<number, number>>(new Map())
-  const compterBetes = React.useCallback((id: number, nombre: number) => setDessinees(d => d.get(id) === nombre ? d : new Map(d).set(id, nombre)), [])
+  const compterBetes = React.useCallback((id: number, nombre: number) => setDessinees(d => (d.get(id) ?? 0) === nombre ? d : new Map(d).set(id, nombre)), [])
   /** Le bâtiment ouvert, quand des lots y logent. Leur fiche s'efface devant celle d'une planche choisie. */
   const batimentHabite = !selectedPlanche && batimentOuvert?.lots.length ? batimentOuvert : null
   const ficheOuverte = !!selectedPlanche || !!batimentHabite

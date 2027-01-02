@@ -26,7 +26,7 @@ interface SceneChampignonProps {
   children?: React.ReactNode
 }
 
-const outil = "inline-flex h-10 w-10 items-center justify-center rounded-full text-encre transition-colors hover:bg-lin-doux focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foret lg:h-11 lg:w-11"
+const outil = "inline-flex h-11 w-10 touch-manipulation items-center justify-center rounded-full text-encre transition-colors hover:bg-lin-doux focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foret min-[400px]:w-11"
 
 /** Le spécimen en 3D, ses commandes de caméra et sa règle graduée. */
 export function SceneChampignon({ collection, choix, description, vignette, onPlace, children }: SceneChampignonProps) {
@@ -54,7 +54,8 @@ export function SceneChampignon({ collection, choix, description, vignette, onPl
         },
         onPerte: () => {
           if (pertes.current++ < PERTES_MAX) setEssai(n => n + 1)
-          else setEtat("panne")
+          // Un studio mort répondrait encore « prêt » au choix suivant, sur une scène vide.
+          else { setStudio(null); setEtat("panne") }
         },
         onArret: () => setTourne(false),
       })

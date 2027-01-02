@@ -11,7 +11,7 @@ vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: {
 vi.mock("@/components/garden/garden3d", () => ({
   Garden3DView: ({ data, visite, onVisite, onSelectPlanche, betes, onCompte }: Garden3DViewProps) => createElement("div", { "data-testid": "scene", "data-visite": JSON.stringify(visite), "data-betes": JSON.stringify([...betes ?? []]) },
     // La scène dit combien de bêtes tiennent dans le bâtiment.
-    createElement("button", { onClick: () => onCompte?.(1, 9) }, "Dessiner 9 bêtes"), createElement("button", { onClick: () => onCompte?.(1, 12) }, "Dessiner 12 bêtes"),
+    createElement("button", { onClick: () => onCompte?.(1, 9) }, "Dessiner 9 bêtes"), createElement("button", { onClick: () => onCompte?.(1, 0) }, "Ne plus rien dessiner"), createElement("button", { onClick: () => onCompte?.(1, 12) }, "Dessiner 12 bêtes"),
     ...data.planches.map(p => createElement("button", { key: p.id, onClick: () => onSelectPlanche?.(p) }, `Toucher ${p.nom}`)),
     ...data.objets.map(o => createElement("button", { key: o.id, onClick: () => onVisite?.(o) }, `Toucher ${o.nom ?? o.type}`))),
 }))
@@ -92,6 +92,8 @@ describe("les animaux d'un bâtiment ouvert en coupe", () => {
     expect(texte(fiche())).not.toContain("dessine")
     appuyer("Dessiner 9 bêtes")
     expect(texte(fiche())).toContain("La vue 3D dessine 9 des 12 animaux")
+    appuyer("Ne plus rien dessiner")
+    expect(texte(fiche())).not.toContain("dessine")
     appuyer("Dessiner 12 bêtes")
     expect(texte(fiche())).not.toContain("dessine")
   })

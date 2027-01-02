@@ -101,11 +101,13 @@ describe("mettre en culture", () => {
     expect(envois).toMatchObject([{ adresse: "/api/especes/cm1", corps: { type: "champignon" } }, { adresse: "/api/cultures", corps: { especeId: "cm1" } }])
   })
 
-  it("laisse l'espèce en légume si on le demande, et ne touche pas à celle du catalogue", async () => {
+  it("laisse l'espèce en légume si on le demande, et crée la sienne plutôt que d'employer un légume du catalogue", async () => {
     especes = [{ id: "cm1", nom: "Pleurote", type: "legume", userId: "moi" }]
     ouvrir("lot=pleurote-gris.paille.maturite")
     await remplir()
+    expect(screen.getByRole("dialog").textContent).not.toContain("plants à prévoir")
     fireEvent.click(screen.getByLabelText("La ranger dans les champignons"))
+    expect(screen.getByRole("dialog").textContent).toContain("Vos bottes de paille compteront comme des plants à prévoir.")
     creer()
     await waitFor(() => expect(m.push).toHaveBeenCalled())
     expect(envois.map(e => e.adresse)).toEqual(["/api/cultures"])
@@ -114,6 +116,7 @@ describe("mettre en culture", () => {
     ouvrir("lot=pleurote-gris.paille.maturite")
     await remplir()
     expect(screen.queryByLabelText("La ranger dans les champignons")).toBeNull()
+    expect(screen.getByRole("dialog").textContent).toContain("« Pleurote gris » sera ajouté à vos espèces")
   })
 
   it("culture refusée : le dit, et le second essai ne recrée pas l'espèce", async () => {

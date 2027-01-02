@@ -43,7 +43,7 @@ interface TroupeauProps {
   allures: readonly Allure[]
   accueil: Accueil
   coupe: Coupe
-  /** Nombre de bêtes dessinées, quand il est connu. */
+  /** Nombre de bêtes dessinées ; zéro dès qu'il n'en reste aucune. */
   onCompte?: (id: number, dessinees: number) => void
 }
 
@@ -52,6 +52,9 @@ export function Troupeau({ id, allures, accueil, coupe, onCompte }: TroupeauProp
   const animaux = React.useContext(CatalogueAnimaux)
   const betes = React.useMemo(() => animaux && placer(accueil, allures, animaux, id), [animaux, accueil, allures, id])
   const rangees = React.useMemo(() => ranger(betes ?? []), [betes])
-  React.useEffect(() => { if (betes?.length) onCompte?.(id, betes.length) }, [betes, id, onCompte])
+  React.useEffect(() => {
+    onCompte?.(id, betes?.length ?? 0)
+    return () => onCompte?.(id, 0)
+  }, [betes, id, onCompte])
   return <group rotation={[0, coupe.volume.quart ? Math.PI / 2 : 0, 0]}>{rangees.map(r => <Rang key={r.cle} rangee={r} coupe={coupe} />)}</group>
 }

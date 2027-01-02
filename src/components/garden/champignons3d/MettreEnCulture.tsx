@@ -65,7 +65,7 @@ function Formulaire({ collection, forme, support, onFermer }: { collection: Coll
   }, encoreUtile), []))
   const connue = especes ? especeDe(collection, forme, especes, contexte?.tenantId ?? null) : undefined
   // La sienne, créée en légume faute de mieux : ses sacs passeraient pour des plants à semer.
-  const aRanger = connue?.userId === contexte?.tenantId && connue?.type !== "champignon" ? connue : undefined
+  const aRanger = connue && connue.type !== "champignon" ? connue : undefined
   const nomSupport = collection.supports.get(support)!.nom
   const changer = (change: Partial<Saisie>) => { setRefus(null); setSaisie(s => ({ ...s, ...change })) }
 
@@ -114,14 +114,17 @@ function Formulaire({ collection, forme, support, onFermer }: { collection: Coll
           <DialogTitle>{forme.nom}, {nomSupport.toLowerCase()}</DialogTitle>
           <DialogDescription>
             {!especes ? "Lecture de vos espèces…"
-              : connue ? `La culture sera rattachée à votre espèce « ${connue.nom ?? connue.id} » (${libelleTypeEspece(connue.type).toLowerCase()}), sans planche.`
+              : connue ? `La culture sera rattachée à ${connue.userId === contexte?.tenantId ? "votre " : "l’"}espèce « ${connue.nom ?? connue.id} » (${libelleTypeEspece(connue.type).toLowerCase()}), sans planche.`
                 : `« ${forme.nom} » sera ajouté à vos espèces, et sa culture créée sans planche.`}
           </DialogDescription>
         </DialogHeader>
         {aRanger && (
-          <label className="flex min-h-6 items-center gap-2 text-sm">
-            <Checkbox checked={ranger} onCheckedChange={v => setRanger(v === true)} />La ranger dans les champignons
-          </label>
+          <div className="space-y-1 text-sm">
+            <label className="flex min-h-6 items-center gap-2">
+              <Checkbox checked={ranger} onCheckedChange={v => setRanger(v === true)} />La ranger dans les champignons
+            </label>
+            {!ranger && <p className="text-ardoise">Vos {uniteDe(support)} compteront comme des plants à prévoir.</p>}
+          </div>
         )}
         <ListesNonLues listes={listes} suite="Elles servent à ne pas créer deux fois la même." />
         <div>
@@ -145,7 +148,7 @@ function Formulaire({ collection, forme, support, onFermer }: { collection: Coll
         </div>
         <div>
           <Label htmlFor={`${id}-mycelium`}>Mycélium (souche, lot, fournisseur)</Label>
-          <Input id={`${id}-mycelium`} className="mt-1" maxLength={200} value={saisie.mycelium} onChange={e => changer({ mycelium: e.target.value })} />
+          <Input id={`${id}-mycelium`} className="mt-1" autoComplete="off" maxLength={200} value={saisie.mycelium} onChange={e => changer({ mycelium: e.target.value })} />
         </div>
         {refus && <p role="alert" className="text-sm text-destructive">{refus}</p>}
         <DialogFooter>

@@ -10,7 +10,7 @@ import { CadreFiche } from "./CadreFiche"
 
 interface FicheBatimentProps {
   batiment: BatimentElevage
-  /** Bêtes que la scène dessine ; absent tant qu'elle n'en montre aucune. */
+  /** Bêtes que la scène dessine ; absent ou nul tant qu'elle n'en montre aucune. */
   dessinees?: number
   titreRef: React.RefObject<HTMLHeadingElement | null>
   /** Jour montré par la frise quand ce n'est pas aujourd'hui : les lots, eux, sont ceux d'aujourd'hui. */
@@ -31,7 +31,7 @@ export function FicheBatiment({ batiment, dessinees, titreRef, autreJour, efface
       {autreJour && (
         <p className="rounded-lg bg-gray-50 p-3 text-sm text-gray-700">Les animaux sont ceux d’aujourd’hui, pas ceux du {jourEnLettres(autreJour)}.</p>
       )}
-      {dessinees !== undefined && dessinees < tetes && (
+      {!!dessinees && dessinees < tetes && (
         <p className="text-sm text-gray-700">La vue 3D dessine {dessinees} des {tetes} animaux.</p>
       )}
       <LotsDuBatiment batiment={batiment} />

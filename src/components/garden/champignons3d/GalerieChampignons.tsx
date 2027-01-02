@@ -61,7 +61,7 @@ function Frise({ vue, stade, onStade }: { vue: Vue; stade: string; onStade: (s: 
       <legend className="sr-only">Stade</legend>
       <div className="mx-auto flex max-w-3xl">
         {liste.map((s, i) => (
-          <label key={s} className="relative flex-1 cursor-pointer pb-1">
+          <label key={s} className="relative min-h-11 flex-1 cursor-pointer pb-1 sm:min-h-0">
             <input type="radio" name="stade" value={s} checked={s === stade} onChange={() => onStade(s)} aria-label={stades[s]} className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0" />
             {i > 0 && <span aria-hidden="true" className={cn("absolute right-1/2 top-[13px] h-0.5 w-full", i <= rang ? "bg-foret" : "bg-lin")} />}
             <span aria-hidden="true" className={cn("pointer-events-none relative z-10 mx-auto flex h-7 w-7 items-center justify-center rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-foret")}>
@@ -122,7 +122,8 @@ function Galerie({ collection }: { collection: Collection }) {
             </button>
           ))}
         </div>
-        <div className="h-[44dvh] min-h-[19rem] lg:h-auto lg:min-h-0 lg:flex-1">
+        {/* Téléphone couché : des marges, pour faire défiler la page sans tourner le modèle. */}
+        <div className="h-[44dvh] min-h-[19rem] max-lg:landscape:px-14 lg:h-auto lg:min-h-0 lg:flex-1">
           <SceneChampignon collection={collection} choix={choix} description={description} vignette={miniature(forme.espece)} onPlace={allerA}>
             <div className="pointer-events-none absolute left-4 right-4 top-3 lg:left-6 lg:top-5">
               <h2 className="font-display text-2xl leading-tight text-encre lg:text-5xl">{forme.nom}</h2>

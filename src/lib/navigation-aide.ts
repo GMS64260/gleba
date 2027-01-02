@@ -24,6 +24,8 @@ export const CIBLES_AIDE: readonly CibleAide[] = [
   { href: "/maraichage/fertilisation", libelle: "Fertilisation", menu: "maraichage", onglet: "terrain", suite: "Terrain › Fertilisation" },
   { href: "/maraichage/fertilisation/fertilisants", libelle: "Mes fertilisants", menu: "maraichage", onglet: "terrain", suite: "Terrain › Fertilisation › Mes fertilisants" },
   { href: "/maraichage/cultures/new", libelle: "Nouvelle culture", menu: "maraichage", onglet: "cultures", suite: "Cultures" },
+  { href: "/maraichage/especes", libelle: "Espèces", menu: "maraichage", onglet: "referentiel", suite: "Référentiel" },
+  { href: "/maraichage/especes/champignons-3d", libelle: "Champignons en 3D", menu: "maraichage", onglet: "referentiel", suite: "Référentiel › Champignons en 3D" },
   { href: "/maraichage/recoltes", libelle: "Récoltes", menu: "maraichage" },
   { href: "/maraichage/recoltes/saisie", libelle: "Nouvelle récolte", menu: "maraichage" },
   { href: "/maraichage/stocks?tab=consommations", libelle: "Sorties de stock", menu: "maraichage", onglet: "planification", suite: "Planification › Stocks › Stocks complets › Consommations" },

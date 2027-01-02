@@ -28,6 +28,7 @@ import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { masquerActionPlantation } from "@/components/potager/CulturesTab"
 import { etatCulture } from "@/lib/cultures/etat"
 import { jourMoisCourt } from "@/lib/cultures/champ-date"
+import { compteDesSupports } from "@/lib/cultures/quantite-plants"
 
 // Types d'états pour le filtre
 const CULTURE_ETATS = [
@@ -71,6 +72,7 @@ interface CultureWithRelations {
   espece: {
     id: string
     nom: string | null
+    type?: string
     famille: { id: string; couleur: string | null } | null
   }
   variete: { id: string; nom: string | null; isPlaceholder?: boolean } | null
@@ -278,12 +280,14 @@ function createColumns(
     {
       accessorKey: "quantite",
       header: "Plants",
-      cell: ({ getValue }) => {
+      cell: ({ getValue, row }) => {
         // BUG-11 : la liste affiche la valeur stored (synchro avec le
         // formulaire, qui met null désormais si inputs incomplets). « — »
         // signale explicitement « calcul impossible » plutôt que faux zéro.
         const v = getValue() as number | null
-        return v != null ? v.toLocaleString() : "—"
+        if (v == null) return "—"
+        // Des sacs, ballots ou bûches : sous le titre « Plants », le nombre seul tromperait.
+        return compteDesSupports(row.original.espece?.type) ? `${v.toLocaleString()} support${v > 1 ? "s" : ""}` : v.toLocaleString()
       },
     },
     {
