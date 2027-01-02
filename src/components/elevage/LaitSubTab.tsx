@@ -1199,7 +1199,7 @@ function CollecteView() {
                           </td>
                         )
                       })}
-                      <td className="p-2 text-right font-semibold">{formatNombre(total, 2)} L</td>
+                      <td className="p-2 text-right font-semibold">{formatNombre(total, 3)} L</td>
                     </tr>
                   )
                 })}
@@ -1212,12 +1212,12 @@ function CollecteView() {
                     )
                     return (
                       <td key={d} className="p-2 text-center font-semibold">
-                        {total > 0 ? `${formatNombre(total, 2)} L` : "—"}
+                        {total > 0 ? `${formatNombre(total, 3)} L` : "—"}
                       </td>
                     )
                   })}
                   <td className="p-2 text-right font-bold text-blue-700">
-                    {formatNombre(totalMatin + totalSoir, 2)} L
+                    {formatNombre(totalMatin + totalSoir, 3)} L
                   </td>
                 </tr>
               </tbody>
@@ -1254,7 +1254,7 @@ function CollecteView() {
                       {jourAffiche(collecte.date)} · {collecte.traite}
                     </span>
                     <span className="font-semibold text-amber-800">
-                      {Number(collecte.quantiteLitres).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L exclus
+                      {formatNombre(Number(collecte.quantiteLitres), 3)} L exclus
                     </span>
                   </div>
                   {collecte.causeAttente ? (
@@ -1414,7 +1414,7 @@ export function DialogueAnalysesCollecte(props: {
         <DialogHeader>
           <DialogTitle>Analyses de la traite</DialogTitle>
           <DialogDescription>
-            {collecte.traite} du {jour}, {Number(collecte.quantiteLitres).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L. Laissez vide un résultat non mesuré.
+            {collecte.traite} du {jour}, {formatNombre(Number(collecte.quantiteLitres), 3)} L. Laissez vide un résultat non mesuré.
           </DialogDescription>
         </DialogHeader>
         <LienSuiviLot type="lait" id={collecte.id} nom={`de la traite du ${jour}, ${collecte.traite.toLowerCase()}`}>Où est passé ce lait, et blocage</LienSuiviLot>
@@ -1502,7 +1502,7 @@ export function DialogueVolumeTransforme(props: {
         return setErreur(message)
       }
       const f = json?.fromageRectifie as { numeroLot: string; avant: number; apres: number } | undefined
-      toast({ title: "Volume corrigé", description: f && `Lait du fromage ${f.numeroLot} : ${formatNombre(f.apres, 2)} L au lieu de ${formatNombre(f.avant, 2)} L.` })
+      toast({ title: "Volume corrigé", description: f && `Lait du fromage ${f.numeroLot} : ${formatNombre(f.apres, 3)} L au lieu de ${formatNombre(f.avant, 3)} L.` })
       props.onEnregistre()
       signalerFromagesEcartes(json)
     } catch {
@@ -1518,7 +1518,7 @@ export function DialogueVolumeTransforme(props: {
         <DialogHeader>
           <DialogTitle>Corriger le volume de la traite</DialogTitle>
           <DialogDescription>
-            {collecte.traite} du {jourAffiche(collecte.date)}. Ce lait est dans le fromage {lot.numeroLot} ({formatNombre(Number(lot.volumeLaitUtiliseL), 2)} L de lait).
+            {collecte.traite} du {jourAffiche(collecte.date)}. Ce lait est dans le fromage {lot.numeroLot} ({formatNombre(Number(lot.volumeLaitUtiliseL), 3)} L de lait).
           </DialogDescription>
         </DialogHeader>
         <form onChange={() => setErreur(null)} className="space-y-3" onSubmit={enregistrer} noValidate>
@@ -1746,7 +1746,7 @@ function FabricationsView({ anneeEntete }: { anneeEntete?: number }) {
                       <span className="block font-sans"><LienSuiviLot type="fromage" id={l.id} nom={l.numeroLot} /></span>
                       {litresEcartes(l) > 0 && (
                         <span className="mt-0.5 block font-sans text-xs text-amber-700">
-                          Contient du lait écarté ({litresEcartes(l).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} L)
+                          Contient du lait écarté ({formatNombre(litresEcartes(l), 3)} L)
                         </span>
                       )}
                       {l.notes && <span className="mt-0.5 block max-w-xs whitespace-pre-line break-words font-sans text-xs text-slate-500">{l.notes}</span>}
@@ -2073,7 +2073,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
           <div className="flex items-center justify-between mb-2">
             <Label>Collectes disponibles ({collectesDispo.filter((c) => !traiteBloquee(c, form.dateFabrication)).length})</Label>
             <span className="text-sm font-semibold text-blue-700">
-              Volume sélection : {formatNombre(volumeSelection, 2)} L
+              Volume sélection : {formatNombre(volumeSelection, 3)} L
             </span>
           </div>
           <div className="max-h-64 overflow-y-auto border rounded">

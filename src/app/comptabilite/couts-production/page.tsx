@@ -486,7 +486,7 @@ export default function CoutsProductionPage() {
                     {formatNumber(data.totaux.surface)} m² —{" "}
                     {data.totaux.productionParUnite
                       ? formatQuantitesPesees(data.totaux.productionParUnite)
-                      : `${formatNumber(data.totaux.production)} kg`}
+                      : `${formatNumber(data.totaux.production, 3)} kg`}
                   </p>
                 </CardContent>
               </Card>
@@ -561,7 +561,7 @@ export default function CoutsProductionPage() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Coûts</span><span className="font-medium text-red-600">{formatMontant(data.parModule.verger.couts)}</span></div>
                 <div className="flex justify-between border-t pt-1"><span className="font-medium">Marge</span><span className={`font-bold ${data.parModule.verger.marge >= 0 ? 'text-green-700' : 'text-red-600'}`}>{formatMontant(data.parModule.verger.marge)}</span></div>
                 <AnalyseAtelier atelier="verger" nom="Verger" annee={selectedYear} donnees={data.parModule.verger} formatMontant={formatMontant} />
-                {data.parModule.verger.production ? <div className="flex justify-between text-muted-foreground"><span>Production</span><span>{formatNumber(data.parModule.verger.production)} kg</span></div> : null}
+                {data.parModule.verger.production ? <div className="flex justify-between text-muted-foreground"><span>Production</span><span>{formatNumber(data.parModule.verger.production, 3)} kg</span></div> : null}
               </CardContent>
             </Card>
             <Card className="border-amber-200">
@@ -835,7 +835,7 @@ export default function CoutsProductionPage() {
                       <TableCell className="text-right">
                         {data.totauxEspeces.productionParUnite
                           ? formatQuantitesPesees(data.totauxEspeces.productionParUnite)
-                          : formatNumber(data.totauxEspeces.production)}
+                          : formatNumber(data.totauxEspeces.production, 3)}
                       </TableCell>
                       <TableCell className="text-right">
                         {data.totauxEspeces.surface > 0 ? formatNumber(data.totauxEspeces.production / data.totauxEspeces.surface, 2) : "-"}
@@ -873,7 +873,7 @@ export default function CoutsProductionPage() {
                       <TableCell className="text-right">
                         {data.totaux.productionHorsEspecesParUnite
                           ? formatQuantitesPesees(data.totaux.productionHorsEspecesParUnite)
-                          : formatNumber(Math.round((data.totaux.production - data.totauxEspeces.production) * 100) / 100)}
+                          : formatNumber(Math.round((data.totaux.production - data.totauxEspeces.production) * 1000) / 1000, 3)}
                       </TableCell>
                       <TableCell className="text-right">-</TableCell>
                       <TableCell className="text-right">
@@ -912,7 +912,7 @@ export default function CoutsProductionPage() {
                       <TableCell className="text-right">
                         {data.totaux.productionParUnite
                           ? formatQuantitesPesees(data.totaux.productionParUnite)
-                          : formatNumber(data.totaux.production)}
+                          : formatNumber(data.totaux.production, 3)}
                       </TableCell>
                       <TableCell className="text-right">-</TableCell>
                       <TableCell className="text-right text-green-600">{formatMontant(data.totaux.revenus)}</TableCell>
