@@ -4,9 +4,9 @@ import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { invalide, refus } from '@/lib/comptabilite/reponses-patrimoine'
 import { soldeSchema } from '@/lib/comptabilite/tresorerie'
-import { enregistrerSolde } from '@/lib/comptabilite/tresorerie.server'
+import { enregistrerSolde, soldeEncoreLa } from '@/lib/comptabilite/tresorerie.server'
 
-export const POST = creationRejouable(creer)
+export const POST = creationRejouable(creer, { encoreLa: soldeEncoreLa })
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error

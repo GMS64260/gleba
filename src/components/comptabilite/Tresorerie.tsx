@@ -20,6 +20,7 @@ import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
 import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
 import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
+import { CODE_ENVOI_ANNULE } from "@/lib/creation-cliente"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
 import { appliquerHypothese, mois, NATURES_PREVISION, projeter, RYTHMES, semaines, STATUTS_FLUX, vueOccurrence, type Flux, type NaturePrevision, type Poche, type PrevisionLue, type Rythme, type Tresorerie as Lecture } from "@/lib/comptabilite/tresorerie"
 import type { CandidatPrevision } from "@/lib/comptabilite/tresorerie.server"
@@ -63,7 +64,7 @@ export function Tresorerie() {
         </>
       )}
       <DialogueSaisie ouvert={ouverte !== null} onFermer={fermer}>
-        {ouverte?.type === "solde" && donnees && <Solde poche={ouverte.poche} poches={donnees.depart.poches} auj={donnees.jour} onFait={changee} />}
+        {ouverte?.type === "solde" && donnees && <Solde poche={ouverte.poche} poches={donnees.depart.poches} auj={donnees.jour} onFait={changee} onPerime={() => void recharger()} />}
         {ouverte?.type === "prevision" && <Prevision prevision={ouverte.prevision} onFait={changee} />}
         {ouverte?.type === "traiter" && <Traiter flux={ouverte.flux} auj={donnees!.jour} argent={argent} onFait={changee} />}
       </DialogueSaisie>
@@ -255,17 +256,27 @@ function Previsions({ t, argent, peutEcrire, ouvrir, onChange }: { t: Lecture; a
 }
 
 /** `auj` : le jour du serveur, qui décide ; celui de l'appareil peut le devancer outre-mer. */
-function Solde({ poche, poches, auj, onFait }: { poche: Poche | null; poches: Poche[]; auj: string; onFait: () => void }) {
+function Solde({ poche, poches, auj, onFait, onPerime }: { poche: Poche | null; poches: Poche[]; auj: string; onFait: () => void; onPerime: () => void }) {
   const id = React.useId(), { toast } = useToast(), { erreur, setErreur, envoi, envoyer } = useEnvoi()
   const banques = poches.filter((p) => p.type === "banque")
   const [cible, setCible] = React.useState(poche ? poche.id ?? "caisse" : banques[0]?.id ?? "nouveau"), [nom, setNom] = React.useState("Compte courant"), [jour, setJour] = React.useState(auj), [montant, setMontant] = React.useState("")
+  // Ce que l'écran montrait à l'ouverture, puis ce qu'un refus vient de dire : seul un relevé déjà lu se remplace.
+  const [affiches] = React.useState(() => new Map<string, string | null>(poches.flatMap((p) => (p.solde ? [[`${p.id ?? "caisse"}|${p.solde.jour}`, p.solde.id] as const] : []))))
+  const lus = React.useRef(new Map<string, string | null>())
   const enregistrer = () => {
     const n = lireNombreSaisi(montant)
     if (n === null || !Number.isFinite(n)) return setErreur("Indiquez le montant du solde.")
     if (!jour) return setErreur("Indiquez le jour du solde.")
     if (cible === "nouveau" && !nom.trim()) return setErreur("Donnez un nom à ce compte.")
     void envoyer(async () => {
-      await envoyerSaisie("/api/comptabilite/tresorerie/soldes", "POST", { poche: cible === "caisse" ? { type: "caisse" } : cible === "nouveau" ? { type: "nouveau", nom: nom.trim() } : { type: "banque", id: cible }, jour, montant: n })
+      const soir = `${cible}|${jour}`, vu = lus.current.has(soir) ? lus.current.get(soir) : affiches.get(soir) ?? null
+      try {
+        await envoyerSaisie("/api/comptabilite/tresorerie/soldes", "POST", { poche: cible === "caisse" ? { type: "caisse" } : cible === "nouveau" ? { type: "nouveau", nom: nom.trim() } : { type: "banque", id: cible }, jour, montant: n, vu })
+      } catch (e) {
+        const { code, actuel } = e as { code?: string; actuel?: { id?: string } }
+        if (code === CODE_FICHE_CHANGEE || code === CODE_ENVOI_ANNULE) { lus.current.set(soir, actuel?.id ?? null); onPerime() }
+        throw e
+      }
       toast({ title: "Solde relevé" })
       onFait()
     })
@@ -338,20 +349,18 @@ function Traiter({ flux: f, auj, argent, onFait }: { flux: Flux; auj: string; ar
     if (geste === "deplacer" && p && !(n! > 0)) return setErreur("Indiquez le montant attendu.")
     if (geste === "relier" && !choix) return setErreur("Choisissez la pièce.")
     void envoyer(async () => {
-      if (!p) await envoyerSaisie("/api/comptabilite/tresorerie/attendues", "PUT", { ...f.piece, jour })
-      else {
-        // Le geste vaut pour le traitement que cette fenêtre montrait : reliée à sa facture sur un autre poste
-        // entre-temps, l'échéance n'est pas détachée par un report resté ouvert.
-        const [type, reference] = choix.split("|"), base = { previsionId: p.id, occurrence: p.occurrence, vu: p.vu }
-        try {
-          await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", geste === "deplacer" ? { ...base, geste, jour, montant: n } : geste === "relier" ? { ...base, geste, type, reference } : { ...base, geste })
-        } catch (e) {
-          if ((e as { code?: string }).code !== CODE_FICHE_CHANGEE) throw e
-          // Rien n'est enregistré : la fenêtre se ferme sur la trésorerie relue, qui montre l'échéance du moment.
-          toast({ variant: "destructive", title: "Échéance traitée ailleurs", description: `${(e as Error).message} La trésorerie vient d’être relue : vérifiez cette échéance avant de recommencer.`, duration: 30_000 })
-          onFait()
-          return
-        }
+      // Le geste vaut pour le traitement que cette fenêtre montrait : reliée à sa facture sur un autre poste
+      // entre-temps, l'échéance n'est pas détachée par un report resté ouvert ; une pièce garde le jour donné ailleurs.
+      const [type, reference] = choix.split("|"), base = p && { previsionId: p.id, occurrence: p.occurrence, vu: p.vu }
+      try {
+        if (!base) await envoyerSaisie("/api/comptabilite/tresorerie/attendues", "PUT", { ...f.piece, jour })
+        else await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", geste === "deplacer" ? { ...base, geste, jour, montant: n } : geste === "relier" ? { ...base, geste, type, reference } : { ...base, geste })
+      } catch (e) {
+        if ((e as { code?: string }).code !== CODE_FICHE_CHANGEE) throw e
+        // Rien n'est enregistré : la fenêtre se ferme sur la trésorerie relue, qui montre l'échéance du moment.
+        toast({ variant: "destructive", title: "Échéance traitée ailleurs", description: `${(e as Error).message} La trésorerie vient d’être relue : vérifiez cette échéance avant de recommencer.`, duration: 30_000 })
+        onFait()
+        return
       }
       toast({ title: geste === "deplacer" ? "Nouveau jour enregistré" : geste === "relier" ? "Pièce reliée" : "Échéance abandonnée", description: f.libelle })
       onFait()

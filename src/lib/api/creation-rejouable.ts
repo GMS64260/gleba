@@ -67,9 +67,10 @@ const enAttente = (error: string) =>
  * passé, et l'écran prend une clé neuve : un nouvel appui le note. Une saisie
  * différente est traitée comme la première. `{ reste }` : supprimé, mais une
  * part en existe encore (pesée triée, puis retirée du stock) ; l'envoi, même
- * différent, attend que l'on ait lu ce message (fiche du 2027-01-02).
+ * différent, attend que l'on ait lu ce message (fiche du 2027-01-02). `actuel` :
+ * ce qui a pris sa place, que l'écran tient alors pour lu.
  */
-type OptionsRejeu = { encoreLa?: (corps: Prisma.JsonValue, userId: string) => Promise<boolean | { reste: string }> }
+type OptionsRejeu = { encoreLa?: (corps: Prisma.JsonValue, userId: string) => Promise<boolean | { reste: string; actuel?: unknown }> }
 
 export function creationRejouable<R extends Request, A extends unknown[]>(creer: (request: R, ...reste: A) => Promise<Response>, { encoreLa }: OptionsRejeu = {}) {
   return async (request: R, ...reste: A): Promise<Response> => {
@@ -102,7 +103,7 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
           // La trace reste : ce refus peut se perdre à son tour.
           if (la || premiere === empreinte) return NextResponse.json({
             error: la ? la.reste : 'Votre envoi précédent avait bien été enregistré, puis il a été annulé ou supprimé depuis : il n’est pas refait. Pour le noter de nouveau, enregistrez encore une fois.',
-            code: CODE_ENVOI_ANNULE,
+            code: CODE_ENVOI_ANNULE, ...(la && la.actuel !== undefined ? { actuel: la.actuel } : {}),
           }, { status: 409 })
           // Seulement la trace lue : un envoi simultané a pu déjà la remplacer par la sienne.
           await prisma.genericCache.deleteMany({ where: { key, createdAt: ligne.createdAt } }).catch((e) => console.error('Clé de création non libérée :', e))

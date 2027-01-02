@@ -1,5 +1,6 @@
 /** Trésorerie prévisionnelle (évolution E61), sur PostgreSQL : solde relevé, pièces, emprunts et prévisions, sans rien compter deux fois. */
 import { randomUUID } from 'node:crypto'
+import { NextRequest } from 'next/server'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/auth-utils', async () => (await import('./fixtures/ferme-comptable')).authFictive)
@@ -108,7 +109,7 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     expect((await tresorerie()).flux.map((f) => [f.jour, f.montant, f.statut])).toEqual([['2027-01-05', -4_000, 'engage'], ['2027-02-04', 30_000, 'engage']])
     au('2027-02-10')
     const t = await tresorerie()
-    expect([t.flux.map((f) => f.montant), t.aTraiter.map((f) => f.piece)]).toEqual([[-4_000], [{ type: 'VenteManuelle', id: vente.id }]])
+    expect([t.flux.map((f) => f.montant), t.aTraiter.map((f) => f.piece)]).toEqual([[-4_000], [{ type: 'VenteManuelle', id: vente.id, attendueLe: null }]])
     await appeler(attendre, `${T}/attendues`, 'PUT', { type: 'VenteManuelle', id: vente.id, jour: '2027-03-01' })
     expect((await tresorerie()).flux.map((f) => [f.jour, f.montant])).toEqual([['2027-02-10', -4_000], ['2027-03-01', 30_000]])
   })
@@ -274,5 +275,68 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     await appeler(retirer, `${T}/soldes/x`, 'DELETE', undefined, t.depart.poches[0].solde!.id!)
     expect((await tresorerie()).depart.total).toBe(100_000)
     await expect(solde(1, '2027-01-06', poche)).rejects.toThrow(/au plus tard aujourd’hui/)
+  })
+
+  // Fiches QA-190 et voisines : deux appareils ouverts sur la même page.
+  const envoi = async (route: unknown, corps: object, cle?: string) => {
+    const r = await (route as (r: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/${T}/soldes`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cle ? { 'x-cle-creation': cle } : {}) }, body: JSON.stringify(corps) }))
+    return [r.status, await r.json()] as const
+  }
+  const caisse = (montant: number, plus: object = {}, jour = '2027-01-05') => ({ poche: { type: 'caisse' }, jour, montant, ...plus })
+  const actifs = async () => (await prisma.soldeTresorerie.findMany({ where: { userId, remplaceLe: null }, orderBy: { jour: 'asc' } })).map((s) => Number(s.montantCentimes))
+
+  it('QA-190 : un comptage corrigé au bureau ne se remplace pas depuis une fenêtre restée ouverte, sauf après l’avoir lu', async () => {
+    const [, { data: { id: premier } }] = await envoi(relever, caisse(60.86, { vu: null }))
+    expect((await envoi(relever, caisse(52.86, { vu: premier })))[0]).toBe(201)
+    const [statut, refus] = await envoi(relever, caisse(72.86, { vu: premier }))
+    expect([statut, refus.code]).toEqual([409, 'FICHE_CHANGEE'])
+    expect(refus.error).toMatch(/^Un solde est déjà relevé, que cette fenêtre ne montrait pas : 52,86\s*€ au soir du 05\/01\/2027\. Rien n’a été enregistré\./)
+    expect([await actifs(), (await tresorerie()).depart.total]).toEqual([[5286], 5286])
+    // Lu, il se corrige ; et un même montant compté des deux côtés ne demande rien.
+    expect((await envoi(relever, caisse(72.86, { vu: refus.actuel.id })))[0]).toBe(201)
+    expect((await envoi(relever, caisse(72.86, { vu: premier })))[0]).toBe(201)
+    expect(await actifs()).toEqual([7286])
+  })
+
+  it('un soir plus ancien que celui affiché : le relevé qu’il porte déjà se dit avant d’être remplacé', async () => {
+    await envoi(relever, caisse(40, {}, '2027-01-03')); await envoi(relever, caisse(50))
+    const [statut, refus] = await envoi(relever, caisse(45, { vu: null }, '2027-01-03'))
+    expect([statut, refus.error]).toEqual([409, expect.stringMatching(/40,00\s*€ au soir du 03\/01\/2027/)])
+    expect((await envoi(relever, caisse(41, { vu: null }, '2027-01-02')))[0]).toBe(201)
+    expect(await actifs()).toEqual([4100, 4000, 5000])
+  })
+
+  it('deux comptages envoyés ensemble : un seul est gardé, l’autre se signale', async () => {
+    const statuts = await Promise.all([10, 20, 30].map(async (montant) => (await envoi(relever, caisse(montant, { vu: null })))[0]))
+    expect(statuts.sort()).toEqual([201, 409, 409])
+    expect(await actifs()).toHaveLength(1)
+  })
+
+  it('renvoyé après une coupure, un relevé remplacé ou retiré depuis n’est pas annoncé relevé', async () => {
+    const cle = randomUUID(), [, { data: { id } }] = await envoi(relever, caisse(72.86, { vu: null }), cle)
+    expect((await envoi(relever, caisse(72.86, { vu: null }), cle))).toEqual([201, { data: { id } }])
+    const [, { data: { id: recompte } }] = await envoi(relever, caisse(52.86, { vu: id }))
+    const [statut, refus] = await envoi(relever, caisse(72.86, { vu: null }), cle)
+    expect([statut, refus.code, refus.actuel]).toEqual([409, 'ENVOI_ANNULE', { id: recompte }])
+    expect(refus.error).toMatch(/^Votre relevé de 72,86\s*€ avait bien été enregistré, puis il a été remplacé : 52,86\s*€ au soir du 05\/01\/2027\./)
+    await appeler(retirer, `${T}/soldes/x`, 'DELETE', undefined, recompte)
+    expect((await envoi(relever, caisse(72.86, { vu: null }), cle))[1]).toMatchObject({ code: 'ENVOI_ANNULE', error: expect.stringMatching(/annulé ou supprimé depuis/) })
+    expect(await actifs()).toEqual([])
+  })
+
+  it('le jour attendu d’une facture, changé ailleurs, ne se remplace pas depuis une fenêtre ouverte avant', async () => {
+    const { id } = await depenser({ paye: false, modeReglement: null })
+    const piece = async () => (await tresorerie()).flux.find((f) => f.piece?.id === id)!.piece!
+    const reporter = async (jour: string, attendueLe: string | null) => {
+      const r = await attendre(new NextRequest(`http://localhost/api/${T}/attendues`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'DepenseManuelle', id, jour, attendueLe }) }))
+      return [r.status, await r.json()] as const
+    }
+    expect(await piece()).toEqual({ type: 'DepenseManuelle', id, attendueLe: null })
+    expect((await reporter('2027-03-01', null))[0]).toBe(200)
+    const [statut, refus] = await reporter('2027-02-20', null)
+    expect([statut, refus.code, refus.error]).toEqual([409, 'FICHE_CHANGEE', expect.stringContaining('elle est maintenant attendue le 01/03/2027')])
+    expect((await piece()).attendueLe).toBe('2027-03-01')
+    // Le même jour renvoyé, ou un autre après relecture, passe.
+    expect([(await reporter('2027-03-01', null))[0], (await reporter('2027-02-20', '2027-03-01'))[0]]).toEqual([200, 200])
   })
 })

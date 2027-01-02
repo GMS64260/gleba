@@ -58,7 +58,8 @@ export interface Flux {
   /** `vu` : traitement de l'échéance tel que servi, à renvoyer avec le geste qui la traite. */
   prevision: { id: string; occurrence: string; vu: string } | null
   /** Pièce impayée dont on peut déplacer le jour attendu. */
-  piece: { type: TypePieceTresorerie; id: number } | null
+  /** `attendueLe` : le jour donné à la main, s'il y en a un. */
+  piece: { type: TypePieceTresorerie; id: number; attendueLe: string | null } | null
 }
 
 export const plusJours = (jour: string, n: number) => new Date(Date.parse(jour) + n * 86_400_000).toISOString().slice(0, 10)
@@ -214,6 +215,8 @@ export const soldeSchema = z.object({
     z.object({ type: z.literal('nouveau'), nom: z.string().trim().min(1, 'Donnez un nom à ce compte.').max(100) }),
   ]),
   jour: jourSchema, montant: montant.min(-100_000_000, 'Montant trop grand.'),
+  /** Le relevé que l'écran montrait pour cette poche et ce soir-là ; `null` : aucun. Absent : l'appelant n'en dit rien. */
+  vu: z.string().max(100).nullable().optional(),
 })
 export type SoldeDemande = z.infer<typeof soldeSchema>
 export const previsionSchema = z.object({
@@ -242,4 +245,6 @@ export const occurrenceSchema = z.discriminatedUnion('geste', [
 ])
 export type GesteOccurrence = z.infer<typeof occurrenceSchema>
 export type TypePieceTresorerie = 'VenteManuelle' | 'VenteProduit' | 'Facture' | 'DepenseManuelle'
-export const dateAttendueSchema = z.object({ type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle']), id: z.number().int().positive(), jour: jourSchema.nullable() })
+export const dateAttendueSchema = z.object({ type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle']), id: z.number().int().positive(), jour: jourSchema.nullable(),
+  /** Le jour donné à la main que l'écran montrait ; `null` : aucun. */
+  attendueLe: jourSchema.nullable().optional() })

@@ -14,7 +14,8 @@ import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { CODE_FICHE_CHANGEE } from '@/lib/api/etat-vu'
-import { jourCivilStocke } from '@/lib/jour-civil'
+import { formatMontantDevise, formatNombre } from '@/lib/format-utils'
+import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
 import { estFamilleVirement, FAMILLE_ESPECES } from './banque/familles-virement'
 import { cleFacture, cleMiroirReglement, cleSourceReglement, pieceDuDossier } from './cle-reglement'
 import { deviseCouranteExploitation, monnaieFacture, nomDevise } from './devise-reglement'
@@ -256,7 +257,7 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
     const jourPiece = jourCivilStocke(c.date)!
     poser({
       cle, jour: attendueLe.get(cle) ?? (c.source === 'Facture' ? echeanceDe.get(c.id) : null) ?? plusJours(jourPiece, DELAI_VENTE), montant: enCentimes(c.montant), statut: 'engage',
-      libelle: [c.numero, c.description, c.client].filter(Boolean).join(' · '), nature: 'piece', atelier: c.source === 'VenteProduit' ? 'elevage' : bucketModuleCompta(moduleDe.get(c.id) ?? null), lien: LIENS.recette, prevision: null, piece: { type: c.source, id: c.id },
+      libelle: [c.numero, c.description, c.client].filter(Boolean).join(' · '), nature: 'piece', atelier: c.source === 'VenteProduit' ? 'elevage' : bucketModuleCompta(moduleDe.get(c.id) ?? null), lien: LIENS.recette, prevision: null, piece: { type: c.source, id: c.id, attendueLe: attendueLe.get(cle) ?? null },
     })
   }
   const depenseDe = new Map(depenses.map((d) => [d.id, d])), duPret = new Set<string>(CHARGES_EMPRUNT.map((c) => c.sourceType))
@@ -267,7 +268,7 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
     if ((d.monnaie === undefined ? devise : d.monnaie) !== devise) { autreDevise++; continue }
     poser({
       cle, jour: attendueLe.get(cle) ?? jourCivilStocke(piece.dateEcheance) ?? jourCivilStocke(piece.date)!, montant: -enCentimes(d.montant), statut: 'engage',
-      libelle: [piece.description, piece.fournisseurNom].filter(Boolean).join(' · '), nature: 'piece', atelier: bucketModuleCompta(piece.module), lien: LIENS.depense, prevision: null, piece: { type: 'DepenseManuelle', id: d.id },
+      libelle: [piece.description, piece.fournisseurNom].filter(Boolean).join(' · '), nature: 'piece', atelier: bucketModuleCompta(piece.module), lien: LIENS.depense, prevision: null, piece: { type: 'DepenseManuelle', id: d.id, attendueLe: attendueLe.get(cle) ?? null },
     })
   }
   const dansLaDevise = (items: readonly { montant: number; monnaie?: string | null }[]) => items.reduce((s, i) => { if ((i.monnaie === undefined ? devise : i.monnaie) === devise) return s + enCentimes(i.montant); autreDevise++; return s }, 0)
@@ -338,9 +339,27 @@ export async function chargerTresorerie(userId: string): Promise<Tresorerie> {
 // ─── Écritures ──────────────────────────────────────────────────────────
 const deviseDe = async (db: Tx, userId: string) => deviseCouranteExploitation(await db.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } }))
 
+/** Un seul relevé, ou jour attendu, à la fois pour une ferme : le second lit ce que le premier vient d'écrire. */
+const verrouiller = (tx: Tx, userId: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'gleba:tresorerie:' + userId}))`
+const enDevise = (centimes: number, devise: string) => (devise === 'EUR' || devise === 'XPF' ? formatMontantDevise(centimes / 100, devise) : `${formatNombre(centimes / 100, 2)} ${devise}`)
+const releve = (s: { montantCentimes: bigint; devise: string; jour: Date }) => `${enDevise(Number(s.montantCentimes), s.devise)} au soir du ${jourAffiche(jourSql(s.jour))}`
+
+/**
+ * Un autre relevé de la même poche, au même soir, que la fenêtre ne montrait pas : 72,86 € saisis au téléphone
+ * remplaçaient les 52,86 € recomptés au bureau, sans le dire (fiche du 2027-01-02). La personne le lit, puis décide.
+ */
+export class SoldeReleveAilleurs extends ErreurReglement {
+  readonly code = CODE_FICHE_CHANGEE
+  constructor(quoi: string, readonly actuel: { id: string }) {
+    super(`Un solde est déjà relevé, que cette fenêtre ne montrait pas : ${quoi}. Rien n’a été enregistré. S’il est faux, enregistrez de nouveau pour le remplacer.`, 409)
+    this.name = 'SoldeReleveAilleurs'
+  }
+}
+
 export async function enregistrerSolde(userId: string, auteur: string | null, d: SoldeDemande): Promise<string> {
   if (d.jour > aujourdhui()) throw new ErreurReglement('Un solde se relève au plus tard aujourd’hui.', 400)
   return prisma.$transaction(async (tx) => {
+    await verrouiller(tx, userId)
     let compteId: string | null = null, devise: string = await deviseDe(tx, userId)
     if (d.poche.type === 'nouveau') compteId = (await tx.compteBancaire.create({ data: { userId, nom: d.poche.nom, devise } })).id
     else if (d.poche.type === 'banque') {
@@ -349,10 +368,32 @@ export async function enregistrerSolde(userId: string, auteur: string | null, d:
       compteId = compte.id
       devise = compte.devise
     }
+    const montantCentimes = BigInt(enCentimes(d.montant))
+    if (d.vu !== undefined) {
+      const enPlace = await tx.soldeTresorerie.findFirst({ where: { userId, compteId, jour: versDate(d.jour), remplaceLe: null }, orderBy: { createdAt: 'desc' } })
+      if (enPlace && enPlace.id !== d.vu && enPlace.montantCentimes !== montantCentimes) throw new SoldeReleveAilleurs(releve(enPlace), { id: enPlace.id })
+    }
     // Un solde corrigé garde l'ancien, daté de son remplacement.
     await tx.soldeTresorerie.updateMany({ where: { userId, compteId, jour: versDate(d.jour), remplaceLe: null }, data: { remplaceLe: new Date() } })
-    return (await tx.soldeTresorerie.create({ data: { userId, compteId, jour: versDate(d.jour), montantCentimes: BigInt(enCentimes(d.montant)), devise, auteur } })).id
+    return (await tx.soldeTresorerie.create({ data: { userId, compteId, jour: versDate(d.jour), montantCentimes, devise, auteur } })).id
   })
+}
+
+/**
+ * Relevé renvoyé après une coupure : compte-t-il encore ? Remplacé depuis, l'annoncer « relevé » cachait le
+ * montant qui a pris sa place.
+ */
+export async function soldeEncoreLa(corps: unknown, userId: string): Promise<boolean | { reste: string; actuel: { id: string } }> {
+  const id = (corps as { data?: { id?: unknown } } | null)?.data?.id
+  const s = typeof id === 'string' ? await prisma.soldeTresorerie.findFirst({ where: { id, userId } }) : null
+  if (!s) return false
+  if (!s.remplaceLe) return true
+  const autre = await prisma.soldeTresorerie.findFirst({ where: { userId, compteId: s.compteId, jour: s.jour, remplaceLe: null }, orderBy: { createdAt: 'desc' } })
+  if (!autre) return false
+  return autre.montantCentimes === s.montantCentimes || {
+    reste: `Votre relevé de ${enDevise(Number(s.montantCentimes), s.devise)} avait bien été enregistré, puis il a été remplacé : ${releve(autre)}. Rien n’a été changé. Si ce solde est faux, enregistrez de nouveau pour le remplacer.`,
+    actuel: { id: autre.id },
+  }
 }
 
 export async function retirerSolde(userId: string, id: string): Promise<void> {
@@ -454,11 +495,16 @@ export async function traiterOccurrence(userId: string, auteur: string | null, g
 }
 
 /** Jour où l'argent d'une pièce est attendu, quand son échéance ne dit plus vrai. `null` : revenir à l'échéance. */
-export async function fixerDateAttendue(userId: string, auteur: string | null, d: { type: TypePieceTresorerie; id: number; jour: string | null }): Promise<void> {
+export async function fixerDateAttendue(userId: string, auteur: string | null, d: { type: TypePieceTresorerie; id: number; jour: string | null; attendueLe?: string | null }): Promise<void> {
   if (d.jour && d.jour < aujourdhui()) throw new ErreurReglement('Choisissez un jour à venir.', 400)
   await prisma.$transaction(async (tx) => {
+    await verrouiller(tx, userId)
     const cle = (await clesDesPieces(tx, userId, d.type, [d.id])).get(d.id)
     if (!cle) throw new ErreurReglement('Cette pièce n’existe plus. Rechargez la page.', 404)
+    if (d.attendueLe !== undefined) {
+      const donne = await tx.dateAttendue.findUnique({ where: { userId_cle: { userId, cle } } }), jour = donne ? jourSql(donne.jour) : null
+      if (jour !== d.attendueLe && jour !== d.jour) throw new EcheanceTraiteeAilleurs(`Le jour attendu de cette pièce a changé depuis l’ouverture de la fenêtre : ${jour ? `elle est maintenant attendue le ${jourAffiche(jour)}` : 'elle est revenue à son échéance'}. Rien n’a été enregistré.`)
+    }
     if (!d.jour) { await tx.dateAttendue.deleteMany({ where: { userId, cle } }); return }
     const data = { type: d.type, reference: String(d.id), jour: versDate(d.jour), auteur }
     await tx.dateAttendue.upsert({ where: { userId_cle: { userId, cle } }, create: { userId, cle, ...data }, update: data })
