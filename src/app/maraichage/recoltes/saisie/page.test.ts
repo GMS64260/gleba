@@ -8,7 +8,8 @@ import SaisieRecoltePage from "./page"
 
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null, PageToolbar: () => null }))
 vi.mock("@/components/avis/PartagerRecolte", () => ({ BoutonPartagerRecolte: () => null }))
-vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
+const avis = vi.hoisted(() => vi.fn())
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: avis }) }))
 
 function culture(id: number, nom = `Culture fictive ${id}`) {
   return {
@@ -372,5 +373,27 @@ describe("Reprise d’une pesée sur l’écran", () => {
     await waitFor(() => expect(screen.getByText(/Déjà récolté/).textContent).toContain(`: ${total} kg`))
     expect(screen.getByText(`Total session (${saisies} saisie${saisies > 1 ? "s" : ""})`).parentElement?.textContent).toContain(`${total} kg`)
     expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("")
+    // La première cagette a été corrigée ; la seconde, qui vient de partir, garde son poids.
+    expect(avis).toHaveBeenLastCalledWith(seconde
+      ? { title: "Récolte enregistrée", description: "2 kg de Radis" }
+      : { title: "Récolte déjà enregistrée, corrigée depuis", description: "3 kg de Radis" })
+  })
+
+  it("une pesée vendue en partie depuis garde son poids entier : personne ne l'a corrigée", async () => {
+    post.mockResolvedValueOnce(Response.json({ id: 900, unite: "kg", quantite: 2 }, {
+      status: 201, headers: { "x-creation-deja-faite": new Date().toISOString() },
+    }))
+    ouvrir(false)
+    const simulacre = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url, options) => url === "/api/cultures/5"
+      ? Promise.resolve(Response.json({ id: 5, recoltes: [{ id: 900, quantite: 0.5, unite: "kg" }, { id: 950, quantite: 1.5, unite: "kg", recolteOrigineId: 900 }], totalRecolte: 2, totalRecolteParUnite: { kg: 2 } }))
+      : simulacre(url, options))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    await soumettre()
+    await screen.findByText("Total session (1 saisie)")
+    await waitFor(() => expect(avis).toHaveBeenLastCalledWith({ title: "Récolte enregistrée", description: "2 kg de Radis" }))
+    expect(screen.getByText("Total session (1 saisie)").parentElement?.textContent).toContain("2 kg")
+    expect(screen.getByText(/Déjà récolté/).textContent).toMatch(/: 2 kg/)
   })
 })

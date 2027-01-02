@@ -930,8 +930,29 @@ describe.skipIf(!active)('commandes des clients', () => {
     await modifierDocument(userId, bon.id, bonDuLot(3, sain.id), bon.version)
     expect((await vue(autre)).bloques).toEqual([])
     // Levé, le lot ne sert plus que ce que la caisse saine laisse à livrer : 3 kg en tout, pas 5.
-    await leverBlocage(userId, null, blocage, { date: jourDans(0), motif: 'Contrôle terminé' })
+    // L'écran nomme le client dont la caisse a fondu.
+    expect(await leverBlocage(userId, null, blocage, { date: jourDans(0), motif: 'Contrôle terminé' })).toEqual({ caissesReduites: ['Restaurant fictif'] })
     expect(await vue(id)).toMatchObject({ bloques: [], lots: [{ recolteId: suspect.id, quantite: 0.375 }, { recolteId: sain.id, quantite: 2.625 }] })
+  })
+
+  // Contre-relecture du 2027-01-02 : la caisse saine passait devant celle du bon, et 5 kg restaient retenus pour 3.
+  it('levé, un lot déjà porté par un bon en attente passe avant la caisse saine ; les autres commandes ne bougent pas', async () => {
+    await exploitation()
+    const [suspect, sain] = [await lotDe(10), await lotDe(10)]
+    const ligne = (quantite: number) => [{ especeId, produit: '', quantite, unite: 'kg' }]
+    const id = await confirmee({ dateLivraison: jourDans(0), lignes: ligne(5) }), autre = await confirmee({ dateLivraison: jourDans(0), lignes: ligne(5) })
+    expect(await mettreDeCote(id, [{ recolteId: suspect.id, quantite: 2, caisse: 'Caisse 1' }, { recolteId: sain.id, quantite: 3, caisse: 'Caisse 2' }])).toMatchObject({ status: 200 })
+    expect(await mettreDeCote(autre, [{ recolteId: suspect.id, quantite: 5 }])).toMatchObject({ status: 200 })
+    await creerDocument(userId, randomUUID(), bonDuLot(2, suspect.id), { id })
+    const { id: blocage } = await bloquerLot(userId, null, { type: 'recolte', id: String(suspect.id) }, { date: jourDans(0), motif: 'Odeur suspecte', avecDerives: true })
+    const vue = async (c: string) => (await (await lire(appel('GET'), de(c))).json()).data as CommandeVue
+    expect((await modifier(appel('PUT', { ...contenu({ dateLivraison: jourDans(0), lignes: ligne(3) }), versionLue: (await vue(id)).version }), de(id))).status).toBe(200)
+    // Une partie du lot est jetée pendant le blocage : la levée ne départage pas les commandes, la feuille le signale.
+    await prisma.recolte.update({ where: { id: suspect.id }, data: { quantite: 6 } })
+    await leverBlocage(userId, null, blocage, { date: jourDans(0), motif: 'Contrôle terminé' })
+    const rangs = (commandeId: string) => prisma.affectationCommande.findMany({ where: { commandeId }, orderBy: { createdAt: 'asc' }, select: { recolteId: true, quantite: true } })
+    expect(await rangs(id)).toEqual([{ recolteId: suspect.id, quantite: 2 }, { recolteId: sain.id, quantite: 1 }])
+    expect(await rangs(autre)).toEqual([{ recolteId: suspect.id, quantite: 5 }])
   })
 
   it('un délai avant récolte découvert après la mise de côté écarte aussi la caisse, sans blocage posé', async () => {

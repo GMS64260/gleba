@@ -58,8 +58,8 @@ export async function refuserLotsRetenus(
 
 /**
  * Œufs et produits de la ruche se vendent sans désigner de lot : les bloqués sortent du disponible. Un document
- * n'est retenu que si c'est le blocage qui fait manquer la marchandise ; une rupture ordinaire se règle à la
- * livraison, comme avant, et un départ à venir compte sur les pontes qui viendront.
+ * n'est retenu que s'il en manque et qu'il en reste de bloqués ; une rupture ordinaire se règle à la livraison,
+ * comme avant, et un départ à venir compte sur les pontes qui viendront.
  */
 async function manquesParBlocage(tx: Prisma.TransactionClient, userId: string, liees: readonly { cle: string; type: string; id: string; description: string; quantite: number }[], catalogue: ReadonlyMap<string, ArticleStockCommercial>, jour: Date): Promise<Map<string, string>> {
   const motifs = new Map<string, string>()
@@ -70,24 +70,28 @@ async function manquesParBlocage(tx: Prisma.TransactionClient, userId: string, l
     const demande = liees.reduce((s, x) => s + (x.cle === l.cle ? x.quantite : 0), 0)
     if (demande <= disponible + 1e-6) continue
     const retenu = l.type === 'oeufs' ? await oeufsBloques(tx, userId, jour) : await rucheBloquee(tx, userId, l.id, jour)
-    if (!retenu || disponible + retenu.quantite < demande - 1e-6) continue
-    motifs.set(l.cle, `« ${l.description} » : il en faut ${formatNombre(demande, 3)} et il n’en reste que ${formatNombre(disponible, 3)} à vendre. ${repereBlocage(retenu.blocage)}.`)
+    if (!retenu) continue
+    motifs.set(l.cle, `« ${l.description} » : il en faut ${formatNombre(demande, 3)} et il n’en reste que ${formatNombre(disponible, 3)} à vendre, sans compter ${formatNombre(retenu.quantite, 3)} de bloqué. ${reperes(retenu.blocages)}`)
   }
   return motifs
 }
 
+/** Chaque blocage en cause, du plus ancien au plus récent, sans répéter le même. */
+const reperes = (blocages: readonly BlocageActif[]) =>
+  [...new Set([...blocages].sort((a, b) => a.date.localeCompare(b.date)).map((b) => `${repereBlocage(b)}.`))].join(' ')
+
 /** Œufs qui se vendraient sans le blocage de leur ponte. */
-async function oeufsBloques(tx: Prisma.TransactionClient, userId: string, jour: Date): Promise<{ quantite: number; blocage: BlocageActif } | null> {
+async function oeufsBloques(tx: Prisma.TransactionClient, userId: string, jour: Date): Promise<{ quantite: number; blocages: BlocageActif[] } | null> {
   const lots = (await computeStockOeufsParLots(userId, jour, tx)).data.filter((l) => l.statut === 'bloque_lot' && l.statutHorsRetrait === 'commercialisable')
-  const [blocage] = (await chargerBlocages(tx, userId, 'oeufs', lots.map((l) => l.id), { le: jour })).values()
-  return blocage ? { quantite: lots.reduce((s, l) => s + l.restant, 0), blocage } : null
+  const blocages = [...(await chargerBlocages(tx, userId, 'oeufs', lots.map((l) => l.id), { le: jour })).values()]
+  return blocages.length ? { quantite: lots.reduce((s, l) => s + l.restant, 0), blocages } : null
 }
 
 /** Même chose pour un produit de la ruche, dans l'unité où il se vend. */
-async function rucheBloquee(tx: Prisma.TransactionClient, userId: string, produit: string, jour: Date): Promise<{ quantite: number; blocage: BlocageActif } | null> {
+async function rucheBloquee(tx: Prisma.TransactionClient, userId: string, produit: string, jour: Date): Promise<{ quantite: number; blocages: BlocageActif[] } | null> {
   const recoltes = await tx.productionRuche.findMany({ where: { userId, produit, date: { lte: finJourLivraison(jour) }, blocages: { some: { leveLe: null } } }, include: { mouvementsStock: { select: { quantite: true } } } })
   const blocages = await chargerBlocages(tx, userId, 'ruche', recoltes.map((r) => r.id), { le: jour })
   const retenues = recoltes.filter((r) => blocages.has(r.id) && r.quantite - r.mouvementsStock.reduce((s, m) => s + m.quantite, 0) > 1e-6)
   const quantite = calculerStocksRuche(retenues).find((s) => s.produit === produit)?.disponible ?? 0
-  return quantite > 0 ? { quantite, blocage: blocages.get(retenues[0].id)! } : null
+  return quantite > 0 ? { quantite, blocages: retenues.map((r) => blocages.get(r.id)!) } : null
 }

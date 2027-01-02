@@ -17,7 +17,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (!b) return NextResponse.json({ error: 'Blocage introuvable' }, { status: 404 })
     const refus = refusType(session, b.type as TypeLot)
     if (refus) return refus
-    await leverBlocage(session.user.id, session.user.name ?? null, id, lu.data)
-    return NextResponse.json({ data: { id } })
+    const { caissesReduites } = await leverBlocage(session.user.id, session.user.name ?? null, id, lu.data)
+    return NextResponse.json({ data: { id }, ...(caissesReduites.length ? { caissesReduites } : {}) })
   } catch (e) { return reponseErreur(e, 'PATCH /api/tracabilite/blocages/[id]') }
 }

@@ -38,7 +38,11 @@ export function GesteBlocage({ geste, nom, onClose, onFait }: { geste: Geste; no
         body: JSON.stringify({ date, motif, ...(geste.genre === "bloquer" && { ...geste.lot, avecDerives: geste.derivable && avecDerives }) }),
       })
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "L’enregistrement a été refusé.")
-      toast({ title: bloquer ? "Lot bloqué" : "Blocage levé", description: nom })
+      const reduites: unknown = (await res.json().catch(() => null))?.caissesReduites
+      // Commande réduite pendant le blocage : sa caisse ne reprend que ce qu'il lui reste à recevoir.
+      toast(Array.isArray(reduites) && reduites.length
+        ? { title: "Blocage levé, caisses à revoir", description: `${nom}. ${reduites.join(", ")} : commande réduite pendant le blocage, la caisse ne garde que ce qu’il reste à livrer. Vérifiez-la dans « Préparer les livraisons ».`, duration: 20_000 }
+        : { title: bloquer ? "Lot bloqué" : "Blocage levé", description: nom })
       onFait()
       onClose()
     } catch (err) {

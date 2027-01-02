@@ -1,6 +1,7 @@
 /** Commandes des clients (#14) : lecture avec la couverture par les récoltes, et écritures. */
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
+import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, versionFichePerimee, type VersionLue } from '@/lib/api/version-fiche'
 import { aujourdhuiPiece, dateIsoFacture } from '@/lib/facture-regles'
 import { getRecoltesPrevuesDetail } from '@/lib/planification'
@@ -463,11 +464,13 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
   const horsBon = resteDesCaisses(rangs.map((r, i) => ({ ...r, quantite: attendent[i] })), lue.bons.filter((b) => bonALivrer(b)))
   // Les caisses déjà portées sur un bon qui attend passent d'abord : le bon les retient de toute façon, et
   // garder une autre caisse à leur place retenait deux fois le besoin (contre-relecture du 2027-01-01).
-  // Une caisse bloquée ne sert pas la commande : elle prenait la place de la bonne quand la commande était réduite.
-  // Elle garde son poids et son alerte jusqu'à la prochaine préparation (contre-relectures du 2027-01-02).
-  const ecartes = await lotsEcartesDe(tx, userId, [lue])
-  const caisses = rangs.map((rang, i) => ({ rang, attend: attendent[i], ordre: derniers.includes(rang.recolteId) ? 2 : horsBon[i] < attendent[i] ? 0 : 1 }))
-    .filter((c) => !ecartes.has(c.rang.recolteId) || perdus.includes(c.rang.recolteId)).sort((a, b) => a.ordre - b.ordre)
+  // Une caisse écartée ne sert pas la commande : elle prenait la place de la bonne quand la commande était réduite.
+  // Bloquée, elle garde son poids et son alerte jusqu'à la levée, qui la recale ; sous un délai avant récolte, que
+  // rien ne lève, elle passe en dernier (contre-relectures du 2027-01-02).
+  const ecartes = await lotsEcartesDe(tx, userId, [lue]), bloques = await chargerBlocages(tx, userId, 'recolte', rangs.map((r) => r.recolteId))
+  const ordreDe = (recolteId: number, surBon: boolean) => (ecartes.has(recolteId) ? 2 : surBon ? 0 : derniers.includes(recolteId) ? 2 : 1)
+  const caisses = rangs.map((rang, i) => ({ rang, attend: attendent[i], ordre: ordreDe(rang.recolteId, horsBon[i] < attendent[i]) }))
+    .filter((c) => !bloques.has(c.rang.recolteId) || perdus.includes(c.rang.recolteId)).sort((a, b) => a.ordre - b.ordre)
   const libres = new Map<number, number>()
   if (auLibre) {
     const { lots: ferme } = await chargerLots(userId, aujourdhui, tx)
@@ -515,11 +518,15 @@ export const retirerLotsPerdus = async (tx: Prisma.TransactionClient, userId: st
 
 /**
  * Blocage levé : les caisses de ces lots, gardées telles quelles pendant qu'il durait, servent de nouveau. Une
- * commande réduite entre-temps en aurait trop ; les caisses déjà prêtes passent avant elles.
+ * commande réduite entre-temps en aurait trop ; les caisses déjà prêtes passent avant elles. Chaque commande est
+ * ramenée à son propre besoin, sans juger ce que les autres ont promis : la feuille signale un lot trop engagé.
+ * Rend les clients dont une caisse a été réduite, pour que l'écran les nomme.
  */
-export async function recalerApresLevee(tx: Prisma.TransactionClient, userId: string, lots: readonly number[]): Promise<void> {
-  const commandes = await tx.commandeClient.findMany({ where: { userId, statut: { in: ['a_confirmer', 'confirmee'] }, affectations: { some: { recolteId: { in: [...lots] } } } }, select: { id: true } })
-  for (const { id } of commandes) await recalerLots(tx, userId, id, true, [], lots)
+export async function recalerApresLevee(tx: Prisma.TransactionClient, userId: string, lots: readonly number[]): Promise<string[]> {
+  const commandes = await tx.commandeClient.findMany({ where: { userId, statut: { in: ['a_confirmer', 'confirmee'] }, affectations: { some: { recolteId: { in: [...lots] } } } }, select: { id: true, clientNom: true }, orderBy: [{ dateLivraison: 'asc' }, { id: 'asc' }] })
+  const clients = new Set<string>()
+  for (const { id, clientNom } of commandes) if ((await recalerLots(tx, userId, id, false, [], lots)).length) clients.add(clientNom)
+  return [...clients]
 }
 
 /**

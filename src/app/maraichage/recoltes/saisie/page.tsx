@@ -8,6 +8,7 @@ import { DEJA_ENREGISTRE, ENTETE_DEJA_CREE, type OptionsCreation } from "@/lib/c
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
+import { cleLignee } from "@/lib/recolte/lignee"
 import * as React from "react"
 import Link from "next/link"
 import { ArrowLeft, BarChart3, Save } from "lucide-react"
@@ -64,8 +65,16 @@ interface Culture {
   totalRecolteParUnite?: Partial<Record<UniteQuantite, number>>
 }
 
-/** Pesée relue sur la fiche de la culture. */
-interface PeseeLue { id: number; quantite: number; unite?: string | null }
+/** Lot relu sur la fiche de la culture ; vendu ou sorti en partie, une pesée y tient en plusieurs. */
+interface PeseeLue { id: number; quantite: number; unite?: string | null; recolteOrigineId?: number | null }
+
+/** Poids actuel d'une pesée, parts vendues ou sorties comprises : 1,5 kg partis de 2 kg n'en corrigent pas le poids. */
+function peseeEntiere(lots: readonly PeseeLue[], id: number): { quantite: number; unite?: string | null } | null {
+  const lot = lots.find((l) => l.id === id)
+  if (!lot) return null
+  const parts = lots.filter((l) => cleLignee(l) === cleLignee(lot))
+  return { quantite: Math.round(parts.reduce((s, l) => s + l.quantite, 0) * 1000) / 1000, unite: lot.unite }
+}
 
 /** Une seule page à la fois ; les suivantes restent accessibles au formulaire. */
 const TAILLE_PAGE_CULTURES = 50
@@ -378,7 +387,7 @@ export default function SaisieRecoltePage() {
       appliquer((c) => ({ ...c, recoltes: pesees, totalRecolte: lue.totalRecolte, totalRecolteParUnite: lue.totalRecolteParUnite }))
       setRecentRecoltes((liste) => liste.flatMap((r) => {
         if (r.cultureId !== cultureData.id || r.id === null) return [r]
-        const lot = pesees.find((p) => p.id === r.id)
+        const lot = peseeEntiere(pesees, r.id)
         return lot ? [{ ...r, quantite: lot.quantite, unite: lireUniteQuantite(lot.unite) ?? r.unite }] : []
       }))
       return pesees
@@ -434,8 +443,8 @@ export default function SaisieRecoltePage() {
       const creee = await response.json()
       const uniteEnregistree = compterPesee(creee)
       if (response.headers.has(ENTETE_DEJA_CREE)) dejaFaite = true
-      const actuelle = dejaFaite ? (await relirePesees()).find((p) => p.id === creee.id) : undefined
-      const corrigee = actuelle && actuelle.quantite !== quantiteLue ? actuelle : null
+      const actuelle = dejaFaite ? peseeEntiere(await relirePesees(), creee.id) : null
+      const corrigee = actuelle && Math.abs(actuelle.quantite - quantiteLue) >= 0.0005 ? actuelle : null
       const poids = corrigee?.quantite ?? quantiteLue
 
       toast({

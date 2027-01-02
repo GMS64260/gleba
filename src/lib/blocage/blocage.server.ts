@@ -179,9 +179,9 @@ export async function bloquerLot(userId: string, auteur: string | null, lot: Ref
   })
 }
 
-export async function leverBlocage(userId: string, auteur: string | null, id: string, demande: { date: string; motif: string }): Promise<void> {
+export async function leverBlocage(userId: string, auteur: string | null, id: string, demande: { date: string; motif: string }): Promise<{ caissesReduites: string[] }> {
   if (demande.date > todayLocalISO()) throw new ErreurCommerciale('Une levée ne se date pas dans le futur.', 400)
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     const vise = await tx.blocageLot.findFirst({ where: { id, userId, leveLe: null }, select: { recolteId: true } })
     const lots = vise?.recolteId != null ? await rendreCaissesAPreparer(tx, userId, vise.recolteId) : []
     await verrouillerStockCommercial(tx, userId)
@@ -191,6 +191,6 @@ export async function leverBlocage(userId: string, auteur: string | null, id: st
     if (demande.date < jourCivilStocke(b.date)!) throw new ErreurCommerciale('La levée ne peut pas précéder le blocage.', 400)
     await tx.blocageLot.update({ where: { id }, data: { leveLe: new Date(demande.date), motifLevee: demande.motif, auteurLevee: auteur } })
     // Chargé ici : les commandes lisent elles-mêmes les blocages.
-    if (lots.length) await (await import('@/lib/commandes/service')).recalerApresLevee(tx, userId, lots)
+    return { caissesReduites: lots.length ? await (await import('@/lib/commandes/service')).recalerApresLevee(tx, userId, lots) : [] }
   })
 }

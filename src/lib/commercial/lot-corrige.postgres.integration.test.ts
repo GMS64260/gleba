@@ -51,7 +51,7 @@ describe.skipIf(!active)('lot corrigé alors qu’un document ou une transformat
     const ranger = (statut?: number) => CORRIGER_LEGUME(req('PUT', { cultureId: cible.id, especeId: poireau }), params(lot.id)).then((r) => lire(r, statut))
     return { lot, ranger }
   }
-  const document = (type: 'devis' | 'livraison', articleStockType: 'recolte' | 'fruit', id: number, plus: object = {}): ContenuDocument => contenuDocumentSchema.parse({
+  const document = (type: 'devis' | 'livraison', articleStockType: 'recolte' | 'fruit' | 'boutique', id: number, plus: object = {}): ContenuDocument => contenuDocumentSchema.parse({
     type, clientId, date: jour(), dateValidite: type === 'devis' ? jour(30) : null, dateLivraison: jour(), objet: 'Légumes', categorieOperation: 'biens',
     lignes: [{ description: 'Radis fictif', quantite: 2.5, unite: 'kg', prixUnitaire: 4, tauxTVA: 5.5, articleStockType, articleStockId: String(id), ...plus }],
   })
@@ -165,12 +165,15 @@ describe.skipIf(!active)('lot corrigé alors qu’un document ou une transformat
     const oeufs = (quantite: number): ContenuDocument => contenuDocumentSchema.parse({ type: 'livraison', clientId, date: jour(), dateValidite: null, dateLivraison: jour(), objet: 'Œufs', categorieOperation: 'biens', lignes: [{ description: 'Œufs', quantite, unite: 'pièce', prixUnitaire: 0.4, tauxTVA: 5.5, articleStockType: 'oeufs', articleStockId: 'stock' }] })
     const [douze, six] = [await creerDocument(auth.id, randomUUID(), oeufs(12)), await creerDocument(auth.id, randomUUID(), oeufs(6))]
     await bloquerLot(auth.id, null, { type: 'oeufs', id: String(suspecte.id) }, { date: jour(), motif: 'Coquilles fêlées', avecDerives: true })
-    await expect(agirSurDocument(auth.id, douze.id, 'emettre')).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/« Œufs » : il en faut 12 et il n’en reste que 6 à vendre\. Lot bloqué depuis le .+ : Coquilles fêlées\./) })
+    await expect(agirSurDocument(auth.id, douze.id, 'emettre')).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/« Œufs » : il en faut 12 et il n’en reste que 6 à vendre, sans compter \d+ de bloqué\. Lot bloqué depuis le .+ : Coquilles fêlées\./) })
     expect((await agirSurDocument(auth.id, six.id, 'emettre')).statut).toBe('emis')
-    // Une rupture que le blocage n'explique pas, ou un départ à venir, s'émet comme avant.
+    // Un départ à venir s'émet comme avant ; un besoin encore plus grand ne contourne pas le blocage.
     const trente = await creerDocument(auth.id, randomUUID(), oeufs(30)), demain = await creerDocument(auth.id, randomUUID(), { ...oeufs(12), dateLivraison: jour(1) })
-    expect((await agirSurDocument(auth.id, trente.id, 'emettre')).statut).toBe('emis')
     expect((await agirSurDocument(auth.id, demain.id, 'emettre')).statut).toBe('emis')
+    await expect(agirSurDocument(auth.id, trente.id, 'emettre')).rejects.toMatchObject({ status: 409 })
+    // La ponte bloquée jetée, il ne reste qu'une rupture ordinaire : le document s'émet, la livraison dira le manque.
+    await db.mouvementStockOeuf.create({ data: { userId: auth.id, productionId: suspecte.id, date: midi(), type: 'casse', quantite: suspecte.quantite } })
+    expect((await agirSurDocument(auth.id, trente.id, 'emettre')).statut).toBe('emis')
 
     // Le miel suit la même règle.
     const miel = (quantite: number) => db.productionRuche.create({ data: { userId: auth.id, date: midi(-1), produit: 'miel', quantite, unite: 'kg' } })
@@ -178,6 +181,19 @@ describe.skipIf(!active)('lot corrigé alors qu’un document ou une transformat
     const pots: ContenuDocument = contenuDocumentSchema.parse({ type: 'livraison', clientId, date: jour(), dateValidite: null, dateLivraison: jour(), objet: 'Miel', categorieOperation: 'biens', lignes: [{ description: 'Miel', quantite: 2, unite: 'kg', prixUnitaire: 12, tauxTVA: 5.5, articleStockType: 'ruche', articleStockId: 'miel' }] })
     const bonMiel = await creerDocument(auth.id, randomUUID(), pots)
     await bloquerLot(auth.id, null, { type: 'ruche', id: String(suspect.id) }, { date: jour(), motif: 'Humidité', avecDerives: true })
-    await expect(agirSurDocument(auth.id, bonMiel.id, 'emettre')).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/« Miel » : il en faut 2 et il n’en reste que 1 à vendre\. Lot bloqué depuis le .+ : Humidité\./) })
+    await expect(agirSurDocument(auth.id, bonMiel.id, 'emettre')).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/« Miel » : il en faut 2 et il n’en reste que 1 à vendre, sans compter 3 de bloqué\. Lot bloqué depuis le .+ : Humidité\./) })
+  })
+
+  // Contre-relecture du 2027-01-02 : périmé, le produit quittait le catalogue et son blocage avec lui.
+  it('produit de la boutique fait d’une récolte bloquée : le bon reste en brouillon, même une fois la récolte hors date', async () => {
+    const { lot } = await lotDeRadis()
+    const boutique = await db.boutique.create({ data: { userId: auth.id, slug: randomUUID(), nom: 'Ferme fictive' } })
+    const produit = await db.produitBoutique.create({ data: { userId: auth.id, boutiqueId: boutique.id, nom: 'Botte de radis', prix: 2, unite: 'kg', stockDispo: 5, recolteId: lot.id } })
+    const bon = await creerDocument(auth.id, randomUUID(), document('livraison', 'boutique', produit.id, { description: 'Botte de radis' }))
+    await bloquerLot(auth.id, null, { type: 'recolte', id: String(lot.id) }, { date: jour(), motif: 'Isoler ce lot', avecDerives: true })
+    const refus = { status: 409, message: expect.stringMatching(/« Botte de radis » : Lot bloqué depuis le .+ : Isoler ce lot/) }
+    await expect(agirSurDocument(auth.id, bon.id, 'emettre')).rejects.toMatchObject(refus)
+    await db.recolte.update({ where: { id: lot.id }, data: { datePeremption: midi(-1) } })
+    await expect(agirSurDocument(auth.id, bon.id, 'emettre')).rejects.toMatchObject(refus)
   })
 })
