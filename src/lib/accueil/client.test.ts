@@ -66,6 +66,8 @@ describe("noterRecolte", () => {
     const deja = await noterRecolte(saisie, 2.5, "2026-12-31")
     expect(deja).toMatchObject({ ok: false, titre: "Première pesée déjà enregistrée" })
     expect(!deja.ok && deja.error).toMatch(/Celui-ci ne l’est pas\. Pour corriger son poids, modifiez le lot dans Récoltes\.$/)
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(reponse({ error: "Votre envoi précédent a été annulé depuis.", code: "ENVOI_ANNULE" }, 409)))
+    expect(await noterRecolte(saisie, 2.375, "2026-12-31")).toEqual({ ok: false, titre: "Première pesée retirée depuis", error: "Votre envoi précédent a été annulé depuis." })
     // Un autre 409 (délai avant récolte, par exemple) reste un refus ordinaire.
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(reponse({ error: "Délai avant récolte en cours" }, 409)))
     expect(await noterRecolte(saisie, 2.375, "2026-12-31")).toEqual({ ok: false, error: "Délai avant récolte en cours" })

@@ -65,9 +65,11 @@ const enAttente = (error: string) =>
  * que le téléphone réessayait (même défaut que la casse de bouteilles, fiche du
  * 2027-01-01). Renvoyé à l'identique, il est donc refusé en disant ce qui s'est
  * passé, et l'écran prend une clé neuve : un nouvel appui le note. Une saisie
- * différente est traitée comme la première.
+ * différente est traitée comme la première. `{ reste }` : supprimé, mais une
+ * part en existe encore (pesée triée, puis retirée du stock) ; l'envoi, même
+ * différent, attend que l'on ait lu ce message (fiche du 2027-01-02).
  */
-type OptionsRejeu = { encoreLa?: (corps: Prisma.JsonValue, userId: string) => Promise<boolean> }
+type OptionsRejeu = { encoreLa?: (corps: Prisma.JsonValue, userId: string) => Promise<boolean | { reste: string }> }
 
 export function creationRejouable<R extends Request, A extends unknown[]>(creer: (request: R, ...reste: A) => Promise<Response>, { encoreLa }: OptionsRejeu = {}) {
   return async (request: R, ...reste: A): Promise<Response> => {
@@ -95,10 +97,11 @@ export function creationRejouable<R extends Request, A extends unknown[]>(creer:
       if (!ligne) continue // refusée entre-temps : la place est libre
       const { empreinte: premiere, reponse, interrompue } = ligne.data as Trace
       if (reponse) {
-        if (encoreLa && reponse.statut < 300 && !(await encoreLa(reponse.corps, session.user.id))) {
+        const la = encoreLa && reponse.statut < 300 ? await encoreLa(reponse.corps, session.user.id) : true
+        if (la !== true) {
           // La trace reste : ce refus peut se perdre à son tour.
-          if (premiere === empreinte) return NextResponse.json({
-            error: 'Votre envoi précédent avait bien été enregistré, puis il a été annulé ou supprimé depuis : il n’est pas refait. Pour le noter de nouveau, enregistrez encore une fois.',
+          if (la || premiere === empreinte) return NextResponse.json({
+            error: la ? la.reste : 'Votre envoi précédent avait bien été enregistré, puis il a été annulé ou supprimé depuis : il n’est pas refait. Pour le noter de nouveau, enregistrez encore une fois.',
             code: CODE_ENVOI_ANNULE,
           }, { status: 409 })
           // Seulement la trace lue : un envoi simultané a pu déjà la remplacer par la sienne.

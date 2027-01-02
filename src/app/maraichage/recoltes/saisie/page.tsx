@@ -4,7 +4,7 @@
  * Page de saisie rapide des recoltes
  */
 
-import { DEJA_ENREGISTRE, ENTETE_DEJA_CREE, type OptionsCreation } from "@/lib/creation-cliente"
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE, ENTETE_DEJA_CREE, type OptionsCreation } from "@/lib/creation-cliente"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
@@ -418,9 +418,9 @@ export default function SaisieRecoltePage() {
       const response = await fetch("/api/recoltes", options)
       if (!response.ok) {
         const error = await response.json().catch(() => null)
-        if (error?.code === DEJA_ENREGISTRE) {
-          // La saisie a changé entre les deux essais. Montrer le cumul de
-          // la première sans jamais y ajouter la quantité corrigée refusée.
+        if (error?.code === DEJA_ENREGISTRE || error?.code === CODE_ENVOI_ANNULE) {
+          // La saisie a changé entre les deux essais, ou la première a été retirée au bureau. Montrer le
+          // cumul du moment sans jamais y ajouter la quantité refusée.
           await relirePesees()
         }
         // Unité de la ferme changée depuis l'affichage : la quantité tapée reste, l'unité montrée devient la bonne,

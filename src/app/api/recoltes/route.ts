@@ -13,7 +13,8 @@ import { createRecolteSchema } from '@/lib/validations/recolte'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { type UniteQuantite } from '@/lib/recolte/projection'
-import { ajouterQuantite, arrondirQuantitesPesees, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { ajouterQuantite, arrondirQuantitesPesees, formatQuantite, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { posteDuLot } from '@/lib/recolte/sorties-a-part'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { chargerPrixVentesMoyens, valoriserLot } from '@/lib/recolte/valorisation'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
@@ -267,11 +268,18 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/recoltes
-// La pesée gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire ni l'annoncer enregistrée.
+// La pesée gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire ni l'annoncer
+// enregistrée. Triée ou vendue en partie, puis retirée du stock, elle laisse ses parts sorties : la repeser
+// ajoutait au stock ce qui avait déjà été compté (fiche du 2027-01-02).
 export const POST = creationRejouable(creer, {
   encoreLa: async (corps, userId) => {
-    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
-    return typeof id !== 'number' || (await prisma.recolte.count({ where: { id, userId } })) > 0
+    const pesee = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps : null
+    if (typeof pesee?.id !== 'number' || (await prisma.recolte.count({ where: { id: pesee.id, userId } })) > 0) return true
+    // Ses parts ne la citent plus une fois supprimée, mais gardent son instant de saisie (`sortirDesLots`, vente partielle).
+    const parts = typeof pesee.createdAt === 'string'
+      ? await prisma.recolte.findMany({ where: { userId, createdAt: new Date(pesee.createdAt) }, orderBy: { id: 'asc' }, select: { quantite: true, unite: true, statut: true } }) : []
+    if (!parts.length) return false
+    return { reste: `Votre pesée avait bien été enregistrée, puis elle a été retirée en partie : il en reste ${parts.map((p) => `${formatQuantite(p.quantite, (p.unite ?? 'kg') as UniteQuantite)} (${posteDuLot(p.statut)})`).join(' et ')}. Elle n’est pas refaite. Vérifiez les lots de cette culture dans Récoltes, puis corrigez le poids si besoin : un nouvel appui l’ajoute.` }
   },
 })
 

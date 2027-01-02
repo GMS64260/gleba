@@ -379,6 +379,24 @@ describe("Reprise d’une pesée sur l’écran", () => {
       : { title: "Récolte déjà enregistrée, corrigée depuis", description: "3 kg de Radis" })
   })
 
+  // Fiche du 2027-01-02 : annulée dans Tâches, la pesée était confirmée et son poids restait affiché.
+  it("pesée retirée au bureau : le refus reste affiché, le cumul est relu et la saisie gardée", async () => {
+    post.mockResolvedValueOnce(Response.json({ error: "Votre envoi précédent a été annulé depuis.", code: "ENVOI_ANNULE" }, { status: 409 }))
+    ouvrir(true)
+    const simulacre = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url, options) => url === "/api/cultures/5"
+      ? Promise.resolve(Response.json({ id: 5, recoltes: [], totalRecolte: 0, totalRecolteParUnite: {} }))
+      : simulacre(url, options))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    expect(screen.getByText(/Déjà récolté/).textContent).toMatch(/: 2 kg/)
+    await soumettre()
+    expect((await screen.findByRole("alert")).textContent).toContain("annulé depuis")
+    await waitFor(() => expect(screen.queryByText(/Déjà récolté/)).toBeNull())
+    expect(screen.queryByText(/Total session/)).toBeNull()
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2")
+  })
+
   it("une pesée vendue en partie depuis garde son poids entier : personne ne l'a corrigée", async () => {
     post.mockResolvedValueOnce(Response.json({ id: 900, unite: "kg", quantite: 2 }, {
       status: 201, headers: { "x-creation-deja-faite": new Date().toISOString() },

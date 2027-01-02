@@ -37,6 +37,10 @@ export const LIBELLES_SORTIE_A_PART: Readonly<Record<string, string>> = {
   'transformé': 'Transformé',
 }
 
+/** Où en est un lot, dit entre parenthèses après son poids : « 0,25 kg (perte) ». */
+export const posteDuLot = (statut: string | null): string =>
+  !statut || statut === 'en_stock' ? 'en stock' : statut === 'vendu' ? 'vendu' : (LIBELLES_SORTIE_A_PART[statut] ?? statut).toLowerCase()
+
 export function sortiesAPart<T extends LotSuivi>(lots: readonly T[]): SortieAPart<T>[] {
   return lots.flatMap((lot) => {
     if ((lot.statut && lot.statut !== 'en_stock') || lot.horsStock || lot.stockDisponibleCommercial == null) return []

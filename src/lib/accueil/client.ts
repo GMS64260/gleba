@@ -5,7 +5,7 @@
 
 import { messageErreurReponse } from "@/lib/api-erreur"
 import { jourLocalISO } from "@/lib/jour-civil"
-import { DEJA_ENREGISTRE, ENTETE_CREATION_EN_COURS } from "@/lib/creation-cliente"
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE, ENTETE_CREATION_EN_COURS } from "@/lib/creation-cliente"
 import { PAS_DE_CONNEXION } from "@/lib/reseau-fr"
 import { lireUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 
@@ -138,6 +138,8 @@ export async function refusPeseeSansVerdict(res: Response): Promise<{ titre: str
   if (corps?.code === DEJA_ENREGISTRE) {
     return { titre: "Première pesée déjà enregistrée", error: `${message} Pour corriger son poids, modifiez le lot dans Récoltes.`.trim() }
   }
+  // Retirée au bureau entre-temps : l'écran prend une clé neuve, un nouvel appui la note.
+  if (corps?.code === CODE_ENVOI_ANNULE) return { titre: "Première pesée retirée depuis", error: message }
   return null
 }
 

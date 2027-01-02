@@ -17,7 +17,7 @@ import { GET as lireDepenses } from '@/app/api/comptabilite/depenses/route'
 import { GET as lireFactures, POST as creerPiece } from '@/app/api/comptabilite/factures/route'
 import { POST as creerDepense } from '@/app/api/comptabilite/depenses-manuelles/route'
 import { POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
-import { GET as lireConsommations } from '@/app/api/consommations/route'
+import { GET as lireConsommations, POST as sortir } from '@/app/api/consommations/route'
 import { GET as lireAffinage } from '@/app/api/elevage/affinage/route'
 import { GET as lireAnimaux } from '@/app/api/elevage/animaux/route'
 import { GET as lireRuche } from '@/app/api/elevage/production-ruche/route'
@@ -29,6 +29,8 @@ import { GET as lireInterventions, POST as intervenir } from '@/app/api/interven
 import { GET as lirePlanches } from '@/app/api/planches/route'
 import { GET as lirePortees } from '@/app/api/portees-creation/route'
 import { GET as lireRecoltes, POST as peser } from '@/app/api/recoltes/route'
+import { DELETE as retirerPesee } from '@/app/api/recoltes/[id]/route'
+import { POST as annulerRecolte } from '@/app/api/cultures/[id]/annuler-recolte/route'
 import { POST as cueillir } from '@/app/api/arbres/recoltes/route'
 
 type Route = (r: NextRequest) => Promise<Response>
@@ -149,6 +151,44 @@ describe.skipIf(!BASE_JETABLE)('créations rejouées : une seule fois, et la por
       await annuleeDepuis(route, chemin, corps, cle)
       expect(await compter(), chemin).toBe(1)
     }
+  })
+
+  // Fiches du 2027-01-02 : retirée du registre, la pesée était recréée en silence ; annulée dans Tâches, annoncée enregistrée.
+  it('pesée retirée dans Récoltes ou annulée dans Tâches : le réessai dit la même chose et ne crée rien', async () => {
+    const userId = await creerFerme('franchise-293b')
+    const geste = (id: number) => ({ params: Promise.resolve({ id: String(id) }) })
+    const demande = (chemin: string, method: string) => new NextRequest(`http://localhost${chemin}`, { method })
+    for (const retirer of [
+      (id: number) => retirerPesee(demande(`/api/recoltes/${id}?prudent=1`, 'DELETE'), geste(id)),
+      (_id: number, cultureId: number) => annulerRecolte(demande(`/api/cultures/${cultureId}/annuler-recolte`, 'POST'), geste(cultureId)),
+    ]) {
+      const { id: cultureId, especeId } = await culture(userId), cle = randomUUID()
+      const pesee = { especeId, cultureId, date: hier(), quantite: 1.875 }
+      const { id } = await (await envoyer(peser, '/api/recoltes', pesee, cle)).json()
+      expect((await retirer(id, cultureId)).status).toBe(200)
+      await annuleeDepuis(peser, '/api/recoltes', pesee, cle)
+      expect(await prisma.recolte.findMany({ where: { userId, cultureId }, select: { quantite: true } })).toEqual([{ quantite: 1.875 }])
+    }
+  })
+
+  it('pesée triée puis retirée du stock : la part perdue est nommée, rien n’est repesé sans un nouvel envoi', async () => {
+    const userId = await creerFerme('franchise-293b')
+    await prisma.destination.createMany({ data: [{ id: 'Pertes' }], skipDuplicates: true })
+    const { id: cultureId, especeId } = await culture(userId), cle = randomUUID()
+    const pesee = { especeId, cultureId, date: hier(), quantite: 2.125 }
+    const { id } = await (await envoyer(peser, '/api/recoltes', pesee, cle)).json()
+    const perte = await envoyer(sortir, '/api/consommations', { date: hier(), especeId, recolteId: id, destinationId: 'Pertes', quantite: 0.25, unite: 'kg' }, randomUUID())
+    expect(perte.status, JSON.stringify(await perte.clone().json())).toBe(201)
+    expect((await retirerPesee(new NextRequest(`http://localhost/api/recoltes/${id}?prudent=1`, { method: 'DELETE' }), { params: Promise.resolve({ id: String(id) }) })).status).toBe(200)
+    const lots = () => prisma.recolte.findMany({ where: { userId }, orderBy: { id: 'asc' }, select: { quantite: true, statut: true } })
+    // Le même poids, ou le poids corrigé au champ : les deux attendent que l'on ait lu le message.
+    for (const quantite of [2.125, 1.875]) {
+      const refus = await envoyer(peser, '/api/recoltes', { ...pesee, quantite }, cle)
+      expect([refus.status, await refus.json()]).toEqual([409, { code: 'ENVOI_ANNULE', error: expect.stringMatching(/retirée en partie : il en reste 0,25\s*kg \(perte\)\. Elle n’est pas refaite/) }])
+      expect(await lots()).toEqual([{ quantite: 0.25, statut: 'perte' }])
+    }
+    expect(rejouee(await envoyer(peser, '/api/recoltes', { ...pesee, quantite: 1.875 }, randomUUID()))).toEqual([201, false])
+    expect(await lots()).toEqual([{ quantite: 0.25, statut: 'perte' }, { quantite: 1.875, statut: 'en_stock' }])
   })
 
   // Contre-relecture du 2027-01-01 : « En ajouter un second » renvoie le même formulaire, donc la même clé de stock.

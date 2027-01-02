@@ -56,7 +56,7 @@ vi.mock("@/lib/prisma", () => {
     // Verdict DAR de la mise en vente : aucun traitement sur ce lot.
     intervention: { findMany: vi.fn().mockResolvedValue([]) },
     planche: { findFirst: vi.fn().mockResolvedValue(null) },
-    // Trace de création de la pesée (`creation-rejouable.ts`), oubliée avec elle.
+    // Trace de création de la pesée (`creation-rejouable.ts`), gardée quand elle est supprimée.
     genericCache: { deleteMany: mocks.traceDeleteMany },
     $queryRaw: vi.fn().mockResolvedValue([]),
     $executeRaw: vi.fn().mockResolvedValue(1),
@@ -680,10 +680,8 @@ describe("lignée d'une récolte scindée", () => {
       { where: { userId: "u1", id: 1151 }, data: { recolteOrigineId: null } },
     ])
     expect(mocks.recolteUpdateMany.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.recolteDelete.mock.invocationCallOrder[0])
-    // Contre-revue du 2026-12-31 : la réponse gardée pour cette pesée ne doit plus être rejouée.
-    expect(mocks.traceDeleteMany).toHaveBeenCalledWith({
-      where: { key: { startsWith: "creation:u1:/api/recoltes:" }, data: { path: ["reponse", "corps", "id"], equals: 1150 } },
-    })
+    // Fiche du 2027-01-02 : la clé de sa création reste, le réessai du téléphone dit que la pesée a été retirée.
+    expect(mocks.traceDeleteMany).not.toHaveBeenCalled()
   })
 
   it("vendue depuis : supprimée par une application (prudent) ou par un écran qui ne l'a pas vue vendue, elle reste avec sa vente", async () => {
