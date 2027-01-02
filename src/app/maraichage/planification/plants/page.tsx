@@ -39,6 +39,8 @@ interface BesoinPlant {
   stockPrisAvant?: number
   /** Part de `nbPlants` déjà en place. */
   dejaPlantes?: number
+  /** Part de `stockActuel` prise par eux, plantés depuis le comptage du stock. */
+  stockPlante?: number
   /** Ce qui reste à planter n'a ni quantité ni dimensions. */
   aPreciser: boolean
   aCommander: number
@@ -121,6 +123,7 @@ const columns: ColumnDef<BesoinPlant>[] = [
     cell: ({ row, getValue }) => {
       const val = getValue() as number
       const pris = row.original.stockPrisAvant ?? 0
+      const plantes = row.original.stockPlante ?? 0
       return (
         <>
           {val > 0 ? val.toLocaleString() : "-"}
@@ -128,6 +131,11 @@ const columns: ColumnDef<BesoinPlant>[] = [
           {pris > 0 && (
             <span className="block text-xs text-slate-500">
               dont {pris.toLocaleString()} déjà pris avant la semaine 1
+            </span>
+          )}
+          {plantes > 0 && (
+            <span className="block text-xs text-slate-500">
+              {plantes >= val ? "plantés depuis le comptage" : `dont ${plantes.toLocaleString()} plantés depuis le comptage`}
             </span>
           )}
         </>
@@ -216,7 +224,7 @@ function PlantsContent() {
 
   const handleExport = (lignes: BesoinPlant[]) => {
     telechargerCsv(`plants-necessaires-${annee}.csv`, [
-      ["Espèce", "Variété", "Semaine plantation", "Nb plants", "Déjà plantés", "Stock", "À commander", "Planches"],
+      ["Espèce", "Variété", "Semaine plantation", "Nb plants", "Déjà plantés", "Stock", "Stock planté depuis le comptage", "À commander", "Planches"],
       ...lignes.map((b) => [
         b.especeNom ?? b.especeId,
         b.varieteNom ?? b.varieteId ?? "",
@@ -224,6 +232,7 @@ function PlantsContent() {
         b.nbPlants || "",
         b.dejaPlantes ?? 0,
         b.stockActuel,
+        b.stockPlante ?? 0,
         b.aPreciser ? "à préciser" : b.aCommander,
         b.cultures.map((c) => c.plancheId || "sans planche").join(", "),
       ]),
@@ -311,7 +320,7 @@ function PlantsContent() {
             direct, bulbes et caïeux). Le nombre de plants est celui enregistré sur la fiche de la culture ;
             à défaut, il est calculé à partir de la longueur, du nombre de rangs et de l&apos;espacement.
             «&nbsp;À commander&nbsp;» laisse de côté les plantations faites, ajoute 10&nbsp;% de marge pour les
-            pertes, puis déduit le stock de plants.
+            pertes, puis déduit le stock de plants, moins ceux plantés depuis son dernier comptage.
           </p>
         </div>
 

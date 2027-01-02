@@ -22,7 +22,7 @@ import {
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
 import { telechargerCsv } from "../export-csv"
-import { besoinEnUnites, formatGraines, formatPlants, formatUnites, mentionReste, selonMarge, type QuantitesSemences } from "./besoin-unites"
+import { besoinEnUnites, formatGraines, formatPlants, formatUnites, mentionReste, mentionStockPris, selonMarge, type QuantitesSemences } from "./besoin-unites"
 import { lignesCsvSemences, type OngletSemences } from "./colonnes-csv"
 import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, Sprout, AlertTriangle, Package, Clock } from "lucide-react"
@@ -307,6 +307,12 @@ function MentionReste({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarge:
   return texte ? <div className="text-xs text-muted-foreground">{texte}</div> : null
 }
 
+/** Sous le stock : ce que les semis faits depuis le comptage y ont déjà pris. */
+function MentionStockPris({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarge: boolean }) {
+  const texte = mentionStockPris(b, appliquerMarge)
+  return texte ? <div className="text-xs text-muted-foreground">{texte}</div> : null
+}
+
 // Besoin compté en unités (cf. `besoinEnUnites`) : le nombre, à la place d'un
 // « 0 g » qui laissait croire qu'il n'y avait rien à prévoir.
 function CelluleUnites({ texte, appliquerMarge }: { texte: string; appliquerMarge: boolean }) {
@@ -402,7 +408,7 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
       accessorKey: "stockActuel",
       header: "Stock",
       meta: QUANTITE,
-      cell: ({ row }) => <CelluleStock b={row.original} />,
+      cell: ({ row }) => <><CelluleStock b={row.original} /><MentionStockPris b={row.original} appliquerMarge={appliquerMarge} /></>,
     },
     {
       accessorKey: "aCommander",
@@ -456,7 +462,7 @@ function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
       accessorKey: "stockActuel",
       header: "Stock",
       meta: QUANTITE,
-      cell: ({ row }) => <CelluleStock b={row.original} />,
+      cell: ({ row }) => <><CelluleStock b={row.original} /><MentionStockPris b={row.original} appliquerMarge={appliquerMarge} /></>,
     },
     {
       accessorKey: "aCommander",
@@ -525,7 +531,12 @@ const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
     accessorKey: "stockUnites",
     header: "Stock",
     meta: QUANTITE,
-    cell: ({ row }) => `${row.original.stockUnites.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`,
+    cell: ({ row }) => (
+      <div>
+        <div>{`${row.original.stockUnites.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`}</div>
+        <MentionStockPris b={row.original} appliquerMarge={appliquerMarge} />
+      </div>
+    ),
   },
   {
     accessorKey: "caieuxACommander",

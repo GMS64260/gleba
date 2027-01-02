@@ -36,7 +36,7 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('stock de plants à la jonction 
   beforeEach(async () => {
     le('2027-01-01')
     await db.culture.deleteMany({ where: { userId } })
-    await db.userStockVariete.updateMany({ where: { userId }, data: { stockPlants: 70 } })
+    await db.userStockVariete.updateMany({ where: { userId }, data: { stockPlants: 70, dateStock: null } })
   })
   afterEach(() => { vi.useRealTimers() })
 
@@ -67,7 +67,7 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('stock de plants à la jonction 
     le('2027-01-10')
     expect((await lire(2027)).stats.totalACommander).toBe(62)
     // Cochée faite, elle ne prend plus rien au stock compté après elle, comme le lundi (QA-184).
-    await db.userStockVariete.updateMany({ where: { userId }, data: { stockPlants: 48 } })
+    await db.userStockVariete.updateMany({ where: { userId }, data: { stockPlants: 48, dateStock: new Date('2027-01-10T09:00:00Z') } })
     for (const date of ['2027-01-03', '2027-01-04']) {
       await db.culture.update({ where: { id: premier.id }, data: { datePlantation: jour(date), plantationFaite: true } })
       expect((await lire(2027)).stats.totalACommander).toBe(62)

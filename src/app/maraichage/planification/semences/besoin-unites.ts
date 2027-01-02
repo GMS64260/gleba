@@ -71,7 +71,8 @@ export interface QuantitesSemences<Statut extends string = string> {
  * seulement : un besoin compté en graines gardait ses 15 %.
  */
 export function selonMarge<S extends string>(b: QuantitesSemences<S>, appliquerMarge: boolean) {
-  return { ...quantitesSelonMarge(b, appliquerMarge), reste: resteSelonMarge(b, appliquerMarge) }
+  const pris = b.reste && (appliquerMarge ? b.reste.pris.avecMarge : b.reste.pris.sansMarge)
+  return { ...quantitesSelonMarge(b, appliquerMarge), reste: resteSelonMarge(b, appliquerMarge), pris: pris ?? { grammes: 0, graines: 0, unites: 0 } }
 }
 
 /** Ce qui reste à semer : le besoin entier tant que rien n'est fait. */
@@ -93,6 +94,18 @@ export function mentionReste(b: QuantitesSemences & { mode: string }, appliquerM
   if (grammes > 0) return `reste ${formatGrammes(grammes)} à semer`
   if (unites > 0) return b.mode === "bulbe_caieu" ? `reste ${unites.toLocaleString("fr-FR")} à planter` : `reste ${formatPlants(unites)} à planter`
   return "en partie en culture"
+}
+
+/** « dont 58 graines déjà semées » : part du stock affiché que les semis faits depuis son comptage ont prise. */
+export function mentionStockPris(b: QuantitesSemences & { mode: string }, appliquerMarge: boolean): string | null {
+  const pris = b.reste && (appliquerMarge ? b.reste.pris.avecMarge : b.reste.pris.sansMarge)
+  if (!pris) return null
+  const unites = besoinEnUnites(b, appliquerMarge)
+  if (b.mode === "bulbe_caieu") return pris.unites > 0 ? `dont ${pris.unites.toLocaleString("fr-FR")} déjà ${pris.unites < 2 ? "planté" : "plantés"}` : null
+  const graines = pris.graines || (unites && b.mode === "plant_repique" ? pris.unites : 0)
+  if (graines) return `dont ${formatGraines(graines)} déjà ${graines < 2 ? "semée" : "semées"}`
+  if (unites) return pris.unites > 0 ? `dont ${formatPlants(pris.unites)} déjà en place` : null
+  return pris.grammes > 0 ? `dont ${formatGrammes(pris.grammes)} déjà semés` : null
 }
 
 function quantitesSelonMarge<S extends string>(b: QuantitesSemences<S>, appliquerMarge: boolean) {
