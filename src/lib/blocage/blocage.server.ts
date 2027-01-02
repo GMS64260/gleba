@@ -1,5 +1,7 @@
 /** Blocages de lots : lecture pour les gardes de vente, pose et levée. */
 import type { Prisma } from '@prisma/client'
+import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { verrouillerAffectations } from '@/lib/commandes/verrou'
 import prisma from '@/lib/prisma'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import type { ArticleStockCommercial } from '@/lib/commercial/stock-types'
@@ -140,16 +142,32 @@ export async function lignesSurLotBloque(db: DbSources, userId: string, commande
   return { lignes: [...new Set(sorties.flatMap((s) => s.ligneId ?? []))], messages: [...new Set(sorties.map((s) => s.message))] }
 }
 
+/**
+ * Les commandes qui gardent une part de cette récolte repassent « à préparer » : leur caisse est à l'écart, et
+ * la feuille ouverte sur un autre poste doit se relire. Après la levée aussi : la caisse a été mise de côté du
+ * départ, personne ne l'a remise en place. Ses kilos restent notés à son nom jusqu'à la prochaine préparation.
+ * À appeler avant le verrou du stock : une livraison prend sa commande puis le stock, l'ordre inverse les
+ * ferait s'attendre l'une l'autre.
+ */
+async function rendreCaissesAPreparer(tx: Prisma.TransactionClient, userId: string, recolteId: number): Promise<void> {
+  await verrouillerAffectations(tx, userId)
+  await tx.commandeClient.updateMany({
+    where: { userId, statut: { in: ['a_confirmer', 'confirmee'] }, affectations: { some: { recolte: { OR: [{ id: recolteId }, { recolteOrigineId: recolteId }] } } } },
+    data: { preparation: 'a_preparer', ...INCREMENT_VERSION },
+  })
+}
+
 export async function bloquerLot(userId: string, auteur: string | null, lot: RefLot, demande: { date: string; motif: string; avecDerives: boolean }): Promise<{ id: string }> {
   if (demande.date > todayLocalISO()) throw new ErreurCommerciale('Un blocage ne se date pas dans le futur.', 400)
   return prisma.$transaction(async (tx) => {
+    // Une part de récolte scindée se bloque avec toute sa récolte.
+    const racine = lot.type === 'recolte' ? (await tx.recolte.findFirst({ where: { id: Number(lot.id), userId }, select: { recolteOrigineId: true } }))?.recolteOrigineId : null
+    const colonne = COLONNES[lot.type], id = idTexte(lot.type) ? lot.id : racine ?? Number(lot.id)
+    if (lot.type === 'recolte') await rendreCaissesAPreparer(tx, userId, Number(id))
     // Même verrou que toutes les sorties : aucune vente ne passe pendant la pose.
     await verrouillerStockCommercial(tx, userId)
     const nom = await nomDuLot(tx, userId, lot)
     if (!nom) throw new ErreurCommerciale('Lot introuvable.', 404)
-    // Une part de récolte scindée se bloque avec toute sa récolte.
-    const racine = lot.type === 'recolte' ? (await tx.recolte.findFirst({ where: { id: Number(lot.id), userId }, select: { recolteOrigineId: true } }))?.recolteOrigineId : null
-    const colonne = COLONNES[lot.type], id = idTexte(lot.type) ? lot.id : racine ?? Number(lot.id)
     if (await tx.blocageLot.count({ where: { userId, leveLe: null, [colonne]: id } })) throw new ErreurCommerciale('Ce lot est déjà bloqué.', 409)
     return tx.blocageLot.create({ data: { userId, auteur, nom, type: lot.type, date: new Date(demande.date), motif: demande.motif, avecDerives: demande.avecDerives, [colonne]: id } as Prisma.BlocageLotUncheckedCreateInput, select: { id: true } })
   })
@@ -158,6 +176,8 @@ export async function bloquerLot(userId: string, auteur: string | null, lot: Ref
 export async function leverBlocage(userId: string, auteur: string | null, id: string, demande: { date: string; motif: string }): Promise<void> {
   if (demande.date > todayLocalISO()) throw new ErreurCommerciale('Une levée ne se date pas dans le futur.', 400)
   await prisma.$transaction(async (tx) => {
+    const vise = await tx.blocageLot.findFirst({ where: { id, userId, leveLe: null }, select: { recolteId: true } })
+    if (vise?.recolteId != null) await rendreCaissesAPreparer(tx, userId, vise.recolteId)
     await verrouillerStockCommercial(tx, userId)
     const b = await tx.blocageLot.findFirst({ where: { id, userId } })
     if (!b) throw new ErreurCommerciale('Blocage introuvable.', 404)

@@ -18,7 +18,9 @@ import { estAuMillieme } from '@/lib/stocks/milliemes'
 import { recolteDeLigne } from './livraisons'
 import { estAHonorer, type ContenuPreparation } from './regles'
 import { ErreurCommande, chargerBesoins, lireAHonorer, retenuDe, verrouillerVersion, type CommandeVue } from './service'
+import { SELECT_LOT_JUGE, chargerLotsEcartes } from './lots-ecartes'
 import { chargerLots, recolteATemps } from './stock-promis'
+import { verrouillerAffectations } from './verrou'
 
 export type ProduitFeuille = {
   cle: string
@@ -136,7 +138,7 @@ export async function chargerPreparation(userId: string, voulu: { jour?: string 
 export async function enregistrerPreparation(userId: string, id: string, contenu: ContenuPreparation, lue: VersionLue): Promise<void> {
   await prisma.$transaction(async (tx) => {
     // Deux feuilles ouvertes ne mettent pas le même kilo de côté pour deux clients.
-    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:affectations`}, 0))`
+    await verrouillerAffectations(tx, userId)
     const commande = await verrouillerVersion(tx, userId, id, lue)
     if (!estAHonorer(commande.statut)) throw new ErreurCommande('Cette commande est close : elle ne se prépare plus.', 409)
     await verifierLots(tx, userId, id, contenu)
@@ -169,6 +171,11 @@ async function verifierLots(tx: Prisma.TransactionClient, userId: string, id: st
   if (!commande) throw new ErreurCommande('Commande introuvable', 404)
   const parLot = new Map<number, number>()
   for (const l of lots) parLot.set(l.recolteId, millieme((parLot.get(l.recolteId) ?? 0) + l.quantite))
+  // Bloqué pendant que la feuille était ouverte : « plus en stock » envoyait chercher une caisse bien présente.
+  const absents = [...parLot.keys()].filter((id) => !ferme.some((f) => f.id === id))
+  for (const motif of (await chargerLotsEcartes(tx, userId, absents.length ? await tx.recolte.findMany({ where: { userId, id: { in: absents } }, select: SELECT_LOT_JUGE }) : [])).values()) {
+    throw new ErreurCommande(`Un des lots choisis ne peut pas être livré. ${motif.replace(/[.\s]+$/, '')}. Mettez sa caisse à l’écart et choisissez un autre lot.`, 409)
+  }
   const choisis = [...parLot].map(([lotId, quantite]) => {
     const lot = ferme.find((f) => f.id === lotId)
     if (!lot) throw new ErreurCommande('Un des lots choisis n’est plus en stock. Rechargez la feuille, puis choisissez-en un autre.', 409)

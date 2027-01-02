@@ -13,18 +13,18 @@ import { FeuillePreparation } from "./FeuillePreparation"
 
 const lot = (id: number, recolteLe: string) => ({ id, numero: `LOT-${id}`, especeId: "mache", unite: "kg", jusquAu: null, recolteLe, libre: 6, reserves: [] })
 const range = (recolteId: number, quantite: number) => ({ recolteId, especeId: "mache", unite: "kg", quantite, aPorter: quantite, caisse: null })
-let lots: object[], ranges: object[]
+let lots: object[], ranges: object[], bloques: object[], preparation: string
 const envois: Array<Record<string, unknown>> = []
 beforeEach(() => {
-  envois.length = 0
+  envois.length = 0; bloques = []; preparation = "prete"
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method === "PUT") { envois.push(JSON.parse(String(init.body))); return Response.json({ data: {} }) }
     return Response.json({ data: {
       aujourdhui: "2026-12-31", jour: "2026-12-31", jours: [{ jour: "2026-12-31", commandes: 1 }], tournees: [], tournee: null, lots,
       produits: [{ cle: "kg|mache", especeId: "mache", nom: "Mâche fictive", unite: "kg", total: 6, enStock: 0, aChoisir: 0, aCueillir: 0, introuvable: 6, manqueJour: 6 }],
       commandes: [{
-        id: "c1", clientId: 1, clientNom: "Restaurant fictif", dateLivraison: "2026-12-31", statut: "confirmee", notes: null, tournee: null, preparation: "prete",
-        responsable: null, soldeMotif: null, version: 3, enRetard: false, bons: [], nonComparees: [], lots: ranges, retenus: [],
+        id: "c1", clientId: 1, clientNom: "Restaurant fictif", dateLivraison: "2026-12-31", statut: "confirmee", notes: null, tournee: null, preparation,
+        responsable: null, soldeMotif: null, version: 3, enRetard: false, bons: [], nonComparees: [], bloques, lots: ranges, retenus: [],
         suivi: [{ especeId: "mache", produit: "Mâche fictive", unite: "kg", commande: 6, livre: 0, reste: 6, surBon: 0, aPreparer: 6 }],
         lignes: [{ especeId: "mache", produit: "Mâche fictive", quantite: 6, unite: "kg" }],
       }],
@@ -77,4 +77,17 @@ it("l'enregistrement dit sous quelle espèce chaque lot était affiché ; refus�
   await waitFor(() => expect(screen.getByText(MESSAGE)).toBeTruthy())
   expect(envois).toEqual([expect.objectContaining({ lots: [{ recolteId: 1, quantite: 6, caisse: "", especeLue: "mache" }] })])
   await waitFor(() => expect(lectures).toBe(avant + 1))
+})
+
+// Fiche du 2027-01-02 : la feuille faisait porter la caisse d'un lot bloqué.
+it("la caisse d'un lot bloqué est à mettre à l'écart, à l'écran comme sur la feuille imprimée, et se remplace", async () => {
+  lots = [lot(1, "2026-12-31")]; ranges = []; preparation = "a_preparer"
+  bloques = [{ recolteId: 9, especeId: "mache", unite: "kg", quantite: 2.375, caisse: "Caisse 1", surBon: true, motif: "Lot bloqué depuis le 31/12/2026 : Odeur suspecte" }]
+  render(createElement(FeuillePreparation))
+  expect(await etat()).toBe("a_preparer")
+  const ligne = screen.getByText(/^Caisse 1, 2,375 kg de « Mâche fictive » : à mettre à l’écart, ne pas livrer\. Lot bloqué depuis le 31\/12\/2026 : Odeur suspecte\. Un bon en attente porte encore ce lot/)
+  expect(ligne.closest("[class*='print:hidden']")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Prendre dans un lot" }))
+  fireEvent.click(screen.getByRole("button", { name: "Enregistrer la préparation" }))
+  await waitFor(() => expect(envois).toMatchObject([{ lots: [{ recolteId: 1, quantite: 6 }] }]))
 })

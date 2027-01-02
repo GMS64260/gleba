@@ -18,6 +18,7 @@ import { GET as lire, PATCH as changer, PUT as modifier } from '@/app/api/planif
 import { agirSurDocument, creerDocument, modifierDocument, supprimerBrouillon } from '@/lib/commercial/service'
 import type { ContenuDocument } from '@/lib/commercial/regles'
 import { aujourdhuiPiece } from '@/lib/facture-regles'
+import { bloquerLot, leverBlocage } from '@/lib/blocage/blocage.server'
 import { enregistrerSortieConsommation } from '@/lib/stocks/sortie-consommation'
 import { lundiDe } from './couverture'
 import { GET as feuille } from '@/app/api/planification/commandes/preparation/route'
@@ -871,6 +872,49 @@ describe.skipIf(!active)('commandes des clients', () => {
     const [b] = (await tableau()).semaines[0].besoins
     expect([b.physique, b.ailleurs.map((a) => [a.canal, a.quantite]).sort()]).toEqual([8, [['bon', 3], ['delai', 5]]])
     expect(await mettreDeCote(id, [{ recolteId: lot.id, quantite: 5 }])).toMatchObject({ status: 409 })
+  })
+
+  // Fiche du 2027-01-02 : la feuille de tournée faisait porter la caisse d'un lot bloqué, la commande restait « prête ».
+  it('un lot bloqué met sa caisse à l’écart : commande à refaire, motif affiché, et rien ne se promet dessus jusqu’à la levée', async () => {
+    const [suspect, bon] = [await lotDe(10), await lotDe(10)]
+    const id = await confirmee({ dateLivraison: jourDans(0), lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] })
+    const caisses = [{ recolteId: suspect.id, quantite: 2.375, caisse: 'Caisse 1' }, { recolteId: bon.id, quantite: 2.625, caisse: 'Caisse 2' }]
+    expect(await mettreDeCote(id, caisses, { preparation: 'prete' })).toMatchObject({ status: 200 })
+    const vue = async () => (await (await lire(appel('GET'), de(id))).json()).data as CommandeVue
+    const avant = await vue()
+    expect(avant).toMatchObject({ preparation: 'prete', bloques: [] })
+    const { id: blocage } = await bloquerLot(userId, null, { type: 'recolte', id: String(suspect.id) }, { date: jourDans(0), motif: 'Odeur suspecte.', avecDerives: true })
+
+    const apres = await vue()
+    expect(apres).toMatchObject({
+      preparation: 'a_preparer', version: avant.version + 1, retenus: [{ id: bon.id, quantite: 2.625 }], lots: [{ recolteId: bon.id, caisse: 'Caisse 2' }],
+      bloques: [{ recolteId: suspect.id, quantite: 2.375, caisse: 'Caisse 1', surBon: false, motif: expect.stringMatching(/^Lot bloqué depuis le .+ : Odeur suspecte$/) }],
+    })
+    expect((await preparation()).produits).toMatchObject([{ total: 5, enStock: 2.625 }])
+    expect((await preparation()).lots.map((l) => l.id)).toEqual([bon.id])
+    // L'écran resté ouvert avant le blocage, puis l'écran relu : le lot ne se reprend pas, et le refus dit pourquoi.
+    expect((await mettreDeCote(id, caisses, { preparation: 'prete', versionLue: avant.version })).status).toBe(409)
+    expect(await mettreDeCote(id, caisses, { preparation: 'prete' })).toMatchObject({ status: 409, error: expect.stringMatching(/Lot bloqué depuis le .+ : Odeur suspecte\. Mettez sa caisse à l’écart/) })
+    expect(await vue()).toEqual(apres)
+
+    // Levé avant toute nouvelle préparation : la caisse revient à son nom, mais reste à refaire.
+    await leverBlocage(userId, null, blocage, { date: jourDans(0), motif: 'Contrôle terminé' })
+    expect(await vue()).toMatchObject({ preparation: 'a_preparer', version: apres.version + 1, bloques: [], lots: [{ recolteId: suspect.id, quantite: 2.375 }, { recolteId: bon.id, quantite: 2.625 }] })
+
+    // Bloqué de nouveau et remplacé : la caisse écartée quitte la commande, la levée ne la ramène pas.
+    const second = await bloquerLot(userId, null, { type: 'recolte', id: String(suspect.id) }, { date: jourDans(0), motif: 'Deuxième doute', avecDerives: true })
+    expect((await mettreDeCote(id, [{ recolteId: bon.id, quantite: 5, caisse: 'Caisse 2' }], { preparation: 'prete' })).status).toBe(200)
+    expect(await vue()).toMatchObject({ preparation: 'prete', bloques: [], lots: [{ recolteId: bon.id, quantite: 5 }] })
+    await leverBlocage(userId, null, second.id, { date: jourDans(0), motif: 'Contrôle terminé' })
+    expect(await vue()).toMatchObject({ preparation: 'prete', retenus: [{ id: bon.id, quantite: 5 }] })
+  })
+
+  it('un délai avant récolte découvert après la mise de côté écarte aussi la caisse, sans blocage posé', async () => {
+    const lot = await lotDe(8, { cultureId: await culturePassee() })
+    const id = await confirmee({ dateLivraison: jourDans(0), lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] })
+    expect(await mettreDeCote(id, [{ recolteId: lot.id, quantite: 5 }], { preparation: 'prete' })).toMatchObject({ status: 200 })
+    await prisma.intervention.create({ data: { userId, type: 'traitement_phyto', fait: true, date: new Date(`${jourDans(-1)}T12:00:00Z`), produitPhyto: 'Produit fictif', dar: 14, cultureId: lot.cultureId } })
+    expect((await preparation()).commandes).toMatchObject([{ preparation: 'a_preparer', lots: [], retenus: [], bloques: [{ recolteId: lot.id, motif: 'Récolté avant la fin d’un délai avant récolte' }] }])
   })
 
   // Revue du 2026-12-28 : le retour par la facture laissait ses commandes « Livrée ».

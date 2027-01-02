@@ -217,6 +217,16 @@ function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: C
           <Input id={`${prefixe}-responsable`} maxLength={80} list="prepa-responsables" value={responsable} onChange={(e) => { const responsable = e.target.value; setSaisie((s) => ({ ...s, responsable })) }} />
         </div>
       </fieldset>
+      {c.bloques.length > 0 && (
+        <div role="status" className="space-y-1 text-sm text-red-800">
+          <ul className="space-y-1 font-medium">
+            {c.bloques.map((l, i) => (
+              <li key={`${l.recolteId}|${i}`}>{l.caisse && `${l.caisse}, `}{formatQuantite(l.quantite, l.unite)} de « {c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} » : à mettre à l’écart, ne pas livrer. {l.motif.replace(/[.\s]+$/, "")}.{l.surBon && " Un bon en attente porte encore ce lot : refaites-le avec un autre."}</li>
+            ))}
+          </ul>
+          <p className="print:hidden">Choisissez un autre lot, puis enregistrez : la caisse écartée quitte alors la commande.</p>
+        </div>
+      )}
       {perdus.length + oublies.length > 0 && (
         <p role="status" className="text-sm text-amber-800">
           {!perdus.length ? "Un des lots choisis n’est plus disponible." : `${perdus.map((l) => `${formatQuantite(l.quantite, l.unite)} de « ${c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} »`).join(", ")} mis de côté : le lot n’est plus utilisable pour cette livraison.`} <span className="print:hidden">Choisissez-en un autre, ou enregistrez pour l’oublier.</span>
@@ -225,7 +235,7 @@ function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: C
       {changeeAilleurs && <p role="alert" className="text-sm text-amber-800">Cette commande a changé pendant votre saisie, qui est gardée. Vérifiez les quantités, puis enregistrez.</p>}
       {erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}
       <div className="flex flex-wrap items-center gap-2 print:hidden">
-        {peutEcrire && <Button size="sm" disabled={(!modifiee && !perdus.length) || envoi} onClick={() => void enregistrer()}>{envoi ? "Enregistrement…" : "Enregistrer la préparation"}</Button>}
+        {peutEcrire && <Button size="sm" disabled={(!modifiee && !perdus.length && !c.bloques.length) || envoi} onClick={() => void enregistrer()}>{envoi ? "Enregistrement…" : "Enregistrer la préparation"}</Button>}
         {c.bons.filter(bonALivrer).map((b) => (
           <Button key={b.id} size="sm" variant="outline" asChild><Link href={`/comptabilite/factures?tab=livraisons&document=${b.id}`}>{b.statut === "brouillon" ? "Ouvrir le bon en brouillon" : `Ouvrir le bon ${b.numero}`}</Link></Button>
         ))}

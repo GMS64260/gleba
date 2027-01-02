@@ -12,7 +12,11 @@ import { anneeIso, etalerRecolte, lundiDe, lundiDeSemaineIso, type Apport } from
 import { disponibleParJour, type BesoinJour } from './disponible'
 import { RELATIONS_LIVRAISON, ajusterStatut, especesDesLots, lireSuivi, nomDeLigne, recolteDeLigne, resteDesCaisses, suiviDe, verrouillerCommande, type CommandeAvecBons } from './livraisons'
 import { bonALivrer, estAHonorer, memeProduit, type ContenuCommande, type EtatPreparation, type LigneNonComparee, type StatutCommande, type SuiviProduit } from './regles'
+import { AUCUN_LOT_ECARTE, SELECT_LOT_JUGE, chargerLotsEcartes, type LotsEcartes } from './lots-ecartes'
 import { chargerLots, recolteATemps, uniteConnue, type AutreCanal, type LotFerme, type LotRetire } from './stock-promis'
+import { verrouillerAffectations } from './verrou'
+
+export { verrouillerAffectations }
 
 /** Même clé, autre contenu : le premier envoi avait bien été enregistré. */
 export const CODE_COMMANDE_DEJA_CREEE = 'COMMANDE_DEJA_CREEE'
@@ -25,7 +29,7 @@ export class ErreurCommande extends Error {
 
 export const RELATIONS_COMMANDE = {
   ...RELATIONS_LIVRAISON,
-  affectations: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { recolteId: true, quantite: true, caisse: true, recolte: { select: { especeId: true, unite: true } } } },
+  affectations: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { recolteId: true, quantite: true, caisse: true, recolte: { select: { especeId: true, unite: true, ...SELECT_LOT_JUGE } } } },
 } satisfies Prisma.CommandeClientInclude
 export type CommandeLue = Prisma.CommandeClientGetPayload<{ include: typeof RELATIONS_COMMANDE }>
 
@@ -49,6 +53,8 @@ export type CommandeVue = {
   suivi: SuiviProduit[]
   /** Lignes de ses bons dans une unité que Gleba ne sait pas comparer. */
   nonComparees: LigneNonComparee[]
+  /** Mis de côté, puis bloqué ou retenu par un délai avant récolte : à mettre à l'écart, jamais à porter. `surBon` : un bon qui attend le porte encore. */
+  bloques: { recolteId: number; especeId: string; unite: UniteQuantite; quantite: number; caisse: string | null; surBon: boolean; motif: string }[]
   /** Lots mis de côté et pas encore partis ; `aPorter` : la part qu'aucun bon ne porte encore. */
   lots: { recolteId: number; especeId: string; unite: UniteQuantite; quantite: number; aPorter: number; caisse: string | null }[]
   /** Ce qu'elle retient de chaque lot, mis de côté ou inscrit sur un bon qui attend (`surBon`). */
@@ -114,10 +120,16 @@ export function retenuDe(c: Pick<CommandeVue, 'dateLivraison' | 'retenus'>, lot:
   return perime || tropTard ? retenu.surBon : retenu.quantite
 }
 
-export function vueCommande(commande: CommandeLue, especes: Map<number, string>, aujourdhui: string): CommandeVue {
+/** Une caisse écartée est à refaire : la commande n'est plus « Prête », même si rien ne l'a réécrite depuis. */
+const preparationReelle = (ecrite: EtatPreparation, lots: number, bloques: number): EtatPreparation =>
+  ecrite === 'prete' && bloques > 0 ? (lots > 0 ? 'en_cours' : 'a_preparer') : ecrite
+
+export function vueCommande(commande: CommandeLue, especes: Map<number, string>, aujourdhui: string, ecartes: LotsEcartes = AUCUN_LOT_ECARTE): CommandeVue {
   const dateLivraison = commande.dateLivraison.toISOString().slice(0, 10)
   const { produits, nonComparees } = suiviDe(commande, especes)
-  const lots = lotsEnAttente(commande, produits)
+  const attendent = lotsEnAttente(commande, produits)
+  const lots = attendent.filter((l) => !ecartes.has(l.recolteId))
+  const bloques = attendent.flatMap(({ aPorter, ...l }) => (ecartes.has(l.recolteId) ? [{ ...l, surBon: aPorter < l.quantite, motif: ecartes.get(l.recolteId)! }] : []))
   return {
     id: commande.id,
     clientId: commande.clientId,
@@ -126,7 +138,7 @@ export function vueCommande(commande: CommandeLue, especes: Map<number, string>,
     statut: commande.statut as StatutCommande,
     notes: commande.notes,
     tournee: commande.tournee,
-    preparation: commande.preparation as EtatPreparation,
+    preparation: preparationReelle(commande.preparation as EtatPreparation, lots.length, bloques.length),
     responsable: commande.responsable,
     soldeMotif: commande.soldeMotif,
     version: commande.version,
@@ -134,6 +146,7 @@ export function vueCommande(commande: CommandeLue, especes: Map<number, string>,
     bons: commande.bons.map((b) => ({ id: b.id, numero: b.numero, statut: b.statut, livreLe: b.statut === 'livre' && b.dateLivraison ? dateIsoFacture(b.dateLivraison) : null })),
     suivi: produits,
     nonComparees,
+    bloques,
     lots,
     retenus: lotsRetenus(commande, lots),
     lignes: commande.lignes.map((l) => ({
@@ -179,6 +192,9 @@ async function chargerProduits(userId: string, especeIds: Set<string>): Promise<
     .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
 }
 
+const lotsEcartesDe = (db: Prisma.TransactionClient, userId: string, commandes: readonly CommandeLue[]) =>
+  chargerLotsEcartes(db, userId, commandes.flatMap((c) => c.affectations.map((a) => a.recolte)))
+
 /** Commandes encore à honorer, dans l'ordre des livraisons. */
 export async function lireAHonorer(userId: string, aujourdhui: string, db: Prisma.TransactionClient = prisma): Promise<CommandeVue[]> {
   const lues = await db.commandeClient.findMany({
@@ -188,7 +204,8 @@ export async function lireAHonorer(userId: string, aujourdhui: string, db: Prism
     take: 500,
   })
   const especes = await especesDesLots(db, userId, lues)
-  return lues.map((c) => vueCommande(c, especes, aujourdhui))
+  const ecartes = await lotsEcartesDe(db, userId, lues)
+  return lues.map((c) => vueCommande(c, especes, aujourdhui, ecartes))
 }
 
 /** Besoins de ces commandes, jour par jour, face au stock et aux récoltes. */
@@ -288,7 +305,8 @@ export async function chargerHistorique(userId: string): Promise<CommandeVue[]> 
 export async function lireCommande(userId: string, id: string): Promise<CommandeVue> {
   const commande = await prisma.commandeClient.findFirst({ where: { id, userId }, include: RELATIONS_COMMANDE })
   if (!commande) throw new ErreurCommande('Commande introuvable', 404)
-  return vueCommande(commande, await especesDesLots(prisma, userId, [commande]), aujourdhuiPiece(new Date()))
+  const ecartes = estAHonorer(commande.statut) ? await lotsEcartesDe(prisma, userId, [commande]) : AUCUN_LOT_ECARTE
+  return vueCommande(commande, await especesDesLots(prisma, userId, [commande]), aujourdhuiPiece(new Date()), ecartes)
 }
 
 /** Client et espèces vérifiés dans l'exploitation : un identifiant d'ailleurs est refusé. */
@@ -394,10 +412,6 @@ function refuserSousLeServi(avant: SuiviProduit[], commande: CommandeAvecBons, c
 
 /** Ce qu'un recalage a rendu au stock libre, par produit. */
 export type LotsLiberes = { produit: string; unite: UniteQuantite; quantite: number }[]
-
-/** Le verrou de la feuille de préparation, à prendre avant celui de la commande (même ordre partout). */
-export const verrouillerAffectations = (tx: Prisma.TransactionClient, userId: string) =>
-  tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:affectations`}, 0))`
 
 /**
  * Ramène ce que la commande met de côté à ce qu'il lui reste à livrer et, si
