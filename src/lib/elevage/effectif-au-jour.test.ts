@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ecartComptage, effectifAuJour as calculer, estAjoutee, inventaireSchema, journalEffectif, mouvementEffectifSchema, sansDateApresComptage, tetesPresentes, tetesRetirables, type FaitsLot } from './effectif-au-jour'
+import { ecartComptage, effectifAuJour as calculer, estAjoutee, inventaireSchema, journalEffectif, mouvementEffectifSchema, sansDateApresComptage, soldeImpossible, tetesPresentes, tetesRetirables, type FaitsLot } from './effectif-au-jour'
 
 const lot = (champs: Partial<FaitsLot> = {}): FaitsLot => ({
   arrivee: '2026-03-01', arriveeConnue: true, fermeture: null, initiale: 20, presentes: 20,
@@ -161,5 +161,23 @@ describe('saisie', () => {
     expect(mouvementEffectifSchema.safeParse({ nature: 'comptage', date: '2026-12-01', compte: 0, motif: '' }).success).toBe(false)
     expect(mouvementEffectifSchema.safeParse({ nature: 'comptage', date: '2026-12-01', compte: 0, motif: 'renard' }).success).toBe(true)
     expect(inventaireSchema.safeParse({ date: '2026-12-31', comptages: [{ lotId: 1, compte: -1 }] }).success).toBe(false)
+  })
+})
+
+describe('solde d’un lot, jour après jour', () => {
+  it('ne dit rien d’un lot qui se vide juste, ni de l’ordre des faits d’un même jour', () => {
+    expect(soldeImpossible(lot({ initiale: 8, presentes: 0, mouvements: [mouvement('2026-05-01', -8)] }))).toBeNull()
+    expect(soldeImpossible(lot({ initiale: 2, mouvements: [mouvement('2026-05-01', -5), mouvement('2026-05-01', 4, 'achat')] }))).toBeNull()
+    expect(soldeImpossible(lot())).toBeNull()
+  })
+
+  it('nomme la première sortie de trop et le plus bas solde, même si le lot se remplit ensuite', () => {
+    const f = lot({ initiale: 6, presentes: 0, mouvements: [mouvement('2026-05-01', -5), mouvement('2026-06-01', -3), mouvement('2026-07-01', -2, 'vente'), mouvement('2026-08-01', 10, 'achat')] })
+    expect(soldeImpossible(f)).toMatchObject({ jour: '2026-06-01', minimum: -4, sortie: { tetes: -3 } })
+  })
+
+  it('un comptage tranche : ce qui le suit repart de lui', () => {
+    const f = lot({ initiale: 6, presentes: 9, mouvements: [mouvement('2026-05-01', -5), comptage('2026-06-01', 10), mouvement('2026-07-01', -1)] })
+    expect(soldeImpossible(f)).toBeNull()
   })
 })

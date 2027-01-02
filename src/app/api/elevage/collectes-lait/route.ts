@@ -22,6 +22,7 @@ import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFro
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { refuserAvantEntree } from '@/lib/elevage/avant-entree.server'
 import { fromageVerrouille, HISTORIQUE_FROMAGE, protegerCollecteAffectee, rectifierLaitDuFromage, refuserAffectationHorsFabrication, refuserSuppressionCollecteAffectee } from '@/lib/elevage/collecte-affectee'
 import { avecTrace } from '@/lib/recolte/sortie-sous-dar'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
@@ -277,7 +278,11 @@ export async function POST(request: NextRequest) {
         },
       })
       if (existing) await protegerCollecteAffectee(tx, session.user.id, existing, { ...data, date: day })
-      else refuserAffectationHorsFabrication(data.lotFromageId)
+      else {
+        refuserAffectationHorsFabrication(data.lotFromageId)
+        // Une traite déjà notée avant l'arrivée se corrige encore ; on n'en crée plus (fiche du 2027-01-02).
+        await refuserAvantEntree(tx, session.user.id, data, day, 'Traite')
+      }
       const ecarte = soinCouvrant !== null || (body.ecarteAttente !== undefined ? data.ecarteAttente : existing?.ecarteAttente ?? false)
 
       const payload = {
@@ -319,7 +324,7 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     const clos = refusExerciceClos(err)
     if (clos) return clos
-    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
+    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code, ...(err.details as object | undefined) }, { status: err.status })
     console.error('POST /api/elevage/collectes-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }
@@ -372,6 +377,7 @@ export async function PATCH(request: NextRequest) {
       // Redater dans le même jour n'est pas un changement de date (heure seule).
       const jourChange = jour !== undefined && jour.getTime() !== jourTraite(existing.date).getTime()
       const fromage = await protegerCollecteAffectee(tx, session.user.id, existing, { ...updates, date: jourChange ? jour : undefined }, rectifierFromage)
+      if (jourChange) await refuserAvantEntree(tx, session.user.id, existing, jour, 'Traite')
       // Une traite par jour et par cible : redater une collecte ou changer sa
       // traite vers une clé qui porte déjà une collecte créait un doublon (la
       // saisie, elle, complète la collecte existante). L'index unique de la
@@ -421,7 +427,7 @@ export async function PATCH(request: NextRequest) {
     if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(err)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
-    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
+    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code, ...(err.details as object | undefined) }, { status: err.status })
     console.error('PATCH /api/elevage/collectes-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }

@@ -79,6 +79,7 @@ import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/cr
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { lireConflitVersion, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueFicheElevage } from "@/lib/api/etat-vu"
 import { formatNombre, demainLocalISO, symboleDevise, todayLocalISO } from '@/lib/format-utils'
 import { useDevise } from "@/hooks/use-devise"
 import { ImportAnimauxCsv } from './ImportAnimauxCsv'
@@ -749,13 +750,16 @@ function AnimauxSubTab({ year }: { year: number }) {
   const confirmDelete = async () => {
     if (!animalToDelete) return
     try {
-      const res = await fetch(`/api/elevage/animaux/${animalToDelete.id}`, { method: 'DELETE' })
+      // L'état de la fiche affichée part avec la demande : corrigée depuis sur un autre poste, elle reste.
+      const res = await fetch(avecEtatVu(`/api/elevage/animaux/${animalToDelete.id}`, vueFicheElevage(animalToDelete)), { method: 'DELETE' })
       if (res.ok) {
         toast({ title: "Animal supprimé" })
         fetchData()
       } else {
         const p = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de supprimer l'animal" })
+        const changee = p?.code === CODE_FICHE_CHANGEE
+        if (changee) fetchData()
+        toast({ variant: "destructive", title: changee ? "Animal modifié ailleurs" : "Erreur", description: p?.error || "Impossible de supprimer l'animal" })
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
@@ -2271,13 +2275,16 @@ function LotsSubTab() {
       `Supprimer définitivement le lot ${lot.nom || `#${lot.id}`} ? Les animaux déjà sortis (vendus, abattus, morts) restent dans votre registre, sans rattachement à ce lot. Cette action est irréversible.`,
     ))) return
     try {
-      const res = await fetch(`/api/elevage/lots?id=${lot.id}`, { method: 'DELETE' })
+      const res = await fetch(avecEtatVu(`/api/elevage/lots?id=${lot.id}`, vueFicheElevage(lot)), { method: 'DELETE' })
       if (res.ok) {
         toast({ title: "Lot supprimé" })
         fetchData()
       } else {
         const p = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Suppression impossible", description: p?.error || "Le lot est lié à des données." })
+        // Modifié depuis la question : la liste relue montre le lot du moment, la décision se reprend dessus.
+        const changee = p?.code === CODE_FICHE_CHANGEE
+        if (changee) fetchData()
+        toast({ variant: "destructive", title: changee ? "Lot modifié ailleurs" : "Suppression impossible", description: p?.error || "Le lot est lié à des données." })
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Erreur réseau" })

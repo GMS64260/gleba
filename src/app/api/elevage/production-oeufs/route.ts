@@ -18,6 +18,9 @@ import { productionOeufsSchema } from '@/lib/validations/elevage-production-oeuf
 import { seuilCollecteMaxJour } from '@/lib/elevage/taux-ponte'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { tetesDuLotLe } from '@/lib/elevage/effectif-au-jour.server'
+import { refuserAvantEntree } from '@/lib/elevage/avant-entree.server'
+import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { jourChange } from '@/lib/elevage/chronologie'
 import { Prisma } from '@prisma/client'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { refusModificationCollecteEntamee } from '@/lib/elevage/stock-oeufs'
@@ -57,6 +60,8 @@ function refusDoublonCollecte(existant: { id: number; quantite: number }, date: 
     { status: 422 },
   )
 }
+
+const COLLECTE = 'Collecte d’œufs'
 
 const LOT_PLAFOND_SELECT = {
   id: true,
@@ -238,6 +243,8 @@ async function creer(request: NextRequest) {
           { status: 404 }
         )
       }
+      // D'abord : rien ne sert de confirmer un nombre d'œufs qu'aucune poule n'a pu pondre. Rejoué à l'écriture.
+      await refuserAvantEntree(prisma, session.user.id, { lotId }, date ?? new Date(), COLLECTE)
       // Feedback Marc 2026-05-16 — V3 Bug 3 : un lot dont le statut
       // est `termine` ou `reforme` ne doit plus accepter de saisies
       // de production (pondeuses 2026 « termine » continuait à recevoir
@@ -296,6 +303,8 @@ async function creer(request: NextRequest) {
         })
         if (existant) return { doublon: existant }
       }
+      // Jamais levé par `overrideCoherence` : avant l'arrivée du lot, il n'y avait personne pour pondre.
+      await refuserAvantEntree(tx, session!.user.id, { lotId, animalId }, date || new Date(), COLLECTE)
       return {
         production: await tx.productionOeuf.create({
           data: {
@@ -323,6 +332,7 @@ async function creer(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     console.error('POST /api/elevage/production-oeufs error:', error)
@@ -433,6 +443,12 @@ export async function PATCH(request: NextRequest) {
       })
       if (!courante) throw new CollecteIntrouvableError()
       if (courante && versionFichePerimee(lecture.version, courante)) throw new FicheModifieeAilleurs('Collecte', courante.version)
+      // Seulement si le jour, le lot ou l'animal change : une collecte ancienne, notée avant l'arrivée,
+      // reste corrigeable sur ses autres champs.
+      const cible = { lotId: updateData.lotId !== undefined ? updateData.lotId : courante.lotId, animalId: updateData.animalId !== undefined ? updateData.animalId : courante.animalId }
+      if (cible.lotId !== courante.lotId || cible.animalId !== courante.animalId || (updateData.date && jourChange(updateData.date, courante.date))) {
+        await refuserAvantEntree(tx, session!.user.id, cible, updateData.date ?? courante.date, COLLECTE)
+      }
       // Seulement si l'un des trois nombres change : une collecte ancienne déjà
       // incohérente reste corrigeable sur ses autres champs.
       if (updateData.quantite !== undefined || updateData.casses !== undefined || updateData.sales !== undefined) {
@@ -480,6 +496,7 @@ export async function PATCH(request: NextRequest) {
     if (error instanceof CollecteIntrouvableError) {
       return NextResponse.json({ error: 'Production non trouvée' }, { status: 404 })
     }
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     if (error instanceof DeclassesSuperieursError) {
       return NextResponse.json({ error: error.message, champ: 'casses' }, { status: 400 })
     }

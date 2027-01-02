@@ -1,7 +1,7 @@
 import { jourChange, refusDatesFiche, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
 import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
-import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { INCREMENT_VERSION, avecVersionSiFiche } from '@/lib/api/version-fiche'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -29,6 +29,9 @@ import { aDesTracesAnimal, compterTracesAnimal, messageSuppressionAnimalRefusee 
 import { invalidateKpi } from '@/lib/kpi'
 import { corpsRefusElevage, garantirAttenteViandeFiche, garantirRemiseActifPossible, lireFicheSousVerrou, refusRemiseActif } from '@/lib/elevage/sortie-animal.server'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { refuserEntreeApresProductions } from '@/lib/elevage/avant-entree.server'
+import { vueFicheElevage } from '@/lib/api/etat-vu'
+import { FicheChangee, exigerVue } from '@/lib/api/suppression-vue'
 import { garderSansDate, placerFiches } from '@/lib/elevage/effectif-au-jour.server'
 import { reponseEnPlus } from '@/lib/elevage/effectif-au-jour'
 import { creerMouvementCheptel, ErreurMouvementCheptel } from '@/lib/elevage/creation-mouvement-cheptel'
@@ -480,9 +483,15 @@ export async function PUT(
       // le changement de lot, le déplacement et la garde partent de `avant`.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
       await garantirRemiseActifPossible(tx, session.user.id, avant, statut, { dateSortie: dateSortie ? new Date(dateSortie) : undefined })
+      await refuserEntreeApresProductions(tx, session.user.id, { animalId: avant.id }, avant, {
+        dateNaissance: dateNaissance ? new Date(dateNaissance) : avant.dateNaissance,
+        dateArrivee: dateArrivee ? new Date(dateArrivee) : avant.dateArrivee,
+      })
       const updated = await tx.animal.update({
         where: { id: parseInt(id) },
-        data: {
+        // Comme la correction depuis la liste : la version avance, pour qu'un formulaire ou une suppression
+        // ouverts avant soient prévenus.
+        data: avecVersionSiFiche({
         especeAnimaleId,
         // La valeur VALIDÉE ci-dessus (`Number`), jamais une seconde conversion :
         // `parseInt("1e3")` vaut 1 quand `Number("1e3")` vaut 1000, et l'écart
@@ -513,7 +522,7 @@ export async function PUT(
         notes,
         // Ticket cmud1e386 — un animal remis « actif » ne garde aucune sortie.
         ...effacementSortieSiActif(statut),
-      },
+      }, ['posX', 'posY']),
         include: {
           especeAnimale: true,
           lot: true,
@@ -592,28 +601,18 @@ export async function DELETE(
   try {
     const { id } = await params
 
-    const existing = await prisma.animal.findFirst({
-      where: { id: parseInt(id), userId: session.user.id },
-    })
-
-    if (!existing) {
-      return NextResponse.json({ error: 'Animal non trouvé' }, { status: 404 })
-    }
-
-    // Audit 2026-10-08 — soins, mouvements, productions, naissances… retiennent
-    // l'animal : les supprimer avec lui (ou les détacher) abîmait le registre
-    // d'élevage. Un animal réel se déclare sorti ; seule une fiche sans aucune
-    // saisie se supprime.
-    const traces = await compterTracesAnimal(prisma, existing.id, session.user.id)
-    if (aDesTracesAnimal(traces)) {
-      return NextResponse.json(
-        { error: messageSuppressionAnimalRefusee(existing, traces), details: traces },
-        { status: 409 }
-      )
-    }
-
     await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      // La réponse vaut pour la fiche affichée : un prix d'achat saisi depuis sur un autre poste partait
+      // avec l'animal, sans avoir été vu (fiche du 2027-01-02, comme pour un lot).
+      const existing = await lireFicheSousVerrou(tx, session.user.id, parseInt(id))
+      exigerVue(request, vueFicheElevage(existing), 'Cet animal')
+      // Audit 2026-10-08 — soins, mouvements, productions, naissances… retiennent
+      // l'animal : les supprimer avec lui (ou les détacher) abîmait le registre
+      // d'élevage. Un animal réel se déclare sorti ; seule une fiche sans aucune
+      // saisie se supprime.
+      const traces = await compterTracesAnimal(tx, existing.id, session.user.id)
+      if (aDesTracesAnimal(traces)) throw new ErreurElevage(messageSuppressionAnimalRefusee(existing, traces), 409, undefined, traces)
       await deleteAutoEntry(
         'achat_animal_individuel',
         existing.id,
@@ -633,6 +632,8 @@ export async function DELETE(
     const clos = refusExerciceClos(error)
     if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof FicheChangee) return error.reponse()
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, ...(error.details ? { details: error.details } : {}) }, { status: error.status })
     console.error('DELETE /api/elevage/animaux/[id] error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

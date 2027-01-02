@@ -117,6 +117,23 @@ export function journalEffectif(f: FaitsLot): LigneEffectif[] {
   })]
 }
 
+/**
+ * Premier soir où il est sorti plus de têtes qu'il n'en était entré, avec la sortie
+ * qui fait passer le lot sous zéro ; `null` si le journal tient. `minimum` : le plus
+ * bas solde de tout le journal. Dans une même journée, l'ordre ne se juge pas.
+ */
+export function soldeImpossible(f: FaitsLot): { jour: string; sortie: LigneEffectif; minimum: number } | null {
+  const journal = journalEffectif(f)
+  let total = 0, minimum = 0, sortie: LigneEffectif | undefined
+  for (const [i, l] of journal.entries()) {
+    total += l.tetes
+    if (journal[i + 1]?.jour === l.jour) continue
+    minimum = Math.min(minimum, total)
+    if (total < 0) sortie ??= journal.slice(0, i + 1).findLast((x) => x.tetes < 0)
+  }
+  return sortie ? { jour: sortie.jour, sortie, minimum } : null
+}
+
 const dernierComptage = (f: FaitsLot) => f.mouvements.reduce<FaitsLot['mouvements'][number] | null>((d, m) => (m.compte != null && (!d || m.jour > d.jour) ? m : d), null)
 
 /** Têtes présentes aujourd'hui : depuis le dernier comptage s'il y en a un, sinon d'après le compteur. */

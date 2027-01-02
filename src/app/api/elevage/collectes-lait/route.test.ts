@@ -41,7 +41,7 @@ vi.mock('@/lib/prisma', () => {
     lotFromage: { findFirst: mocks.lotFromageFindFirst },
     animal: { findFirst: mocks.animalFindFirst },
     lotAnimaux: { findFirst: mocks.lotFindFirst },
-  }; return { default: { ...db, $transaction: (fn: (tx: unknown) => unknown) => fn({ ...db, $executeRaw: vi.fn() }) } }
+  }; return { default: { ...db, $transaction: (fn: (tx: unknown) => unknown) => fn({ ...db, $executeRaw: vi.fn(), $queryRaw: async () => [] }) } }
 })
 
 import { PATCH, POST } from './route'

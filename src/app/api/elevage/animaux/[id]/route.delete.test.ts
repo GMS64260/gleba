@@ -30,8 +30,7 @@ vi.mock('@/lib/prisma', () => ({
   default: {
     // Comme Prisma : la transaction prend le verrou des règlements (`$executeRaw`).
     $transaction: (callback: (tx: unknown) => unknown) =>
-      callback({ $executeRaw: mocks.executeRaw, animal: { delete: mocks.animalDelete }, historiqueLotAnimal: { findMany: async () => [] } }),
-    animal: { findFirst: mocks.animalFindFirst },
+      callback({ $executeRaw: mocks.executeRaw, $queryRaw: vi.fn(), animal: { delete: mocks.animalDelete, findFirst: mocks.animalFindFirst }, historiqueLotAnimal: { findMany: async () => [] } }),
   },
 }))
 

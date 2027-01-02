@@ -33,6 +33,7 @@ import { MOTIF_AFFECTATION_INITIALE } from '@/lib/elevage/traces-animal'
 import { invalidateKpi } from '@/lib/kpi'
 import { corpsRefusElevage, garantirAttenteViandeFiche, garantirRemiseActifPossible, lireFicheSousVerrou, refusRemiseActif } from '@/lib/elevage/sortie-animal.server'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { refuserEntreeApresProductions } from '@/lib/elevage/avant-entree.server'
 import { placerFiches } from '@/lib/elevage/effectif-au-jour.server'
 import { reponseEnPlus } from '@/lib/elevage/effectif-au-jour'
 import { creerMouvementCheptel, ErreurMouvementCheptel } from '@/lib/elevage/creation-mouvement-cheptel'
@@ -691,6 +692,7 @@ export async function PATCH(request: NextRequest) {
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
       if (versionFichePerimee(lecture.version, avant)) throw new FicheModifieeAilleurs('Animal', avant.version)
       await garantirRemiseActifPossible(tx, session.user.id, avant, statut, { dateSortie: updateData.dateSortie as Date | null | undefined })
+      await refuserEntreeApresProductions(tx, session.user.id, { animalId: avant.id }, avant, { ...avant, ...updateData } as typeof avant)
       const updated = await tx.animal.update({
         where: { id: parseInt(id) },
         // La position sur le plan n'est pas un champ de la fiche : la déplacer

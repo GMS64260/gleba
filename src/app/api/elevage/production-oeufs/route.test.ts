@@ -37,9 +37,11 @@ vi.mock("@/lib/prisma", () => ({
     lotAnimaux: { findFirst: mocks.lotFindFirst },
     productionOeuf: { findFirst: mocks.productionFindFirst, create: mocks.productionCreate, update: mocks.productionUpdate, findMany: mocks.productionFindMany, aggregate: mocks.productionAggregate, count: mocks.productionCount },
     animal: { findFirst: vi.fn() },
+    // Arrivée du lot : inconnue dans ces essais ; `avant-entree.postgres.integration` la joue en base.
+    $queryRaw: async () => [],
     // La correction et la suppression passent par une transaction sous verrou.
     $transaction: (fn: (tx: unknown) => unknown) => fn({
-      $executeRaw: vi.fn(),
+      $executeRaw: vi.fn(), $queryRaw: async () => [],
       mouvementStockOeuf: { findMany: mocks.sortiesFindMany, aggregate: mocks.sortiesAggregate, count: mocks.sortiesCount },
       productionOeuf: { update: mocks.productionUpdate, delete: mocks.productionDelete, create: mocks.productionCreate, findFirst: mocks.productionFindFirstSousVerrou },
     }),

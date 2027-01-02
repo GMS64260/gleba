@@ -1,4 +1,9 @@
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
+import { vueFicheElevage } from '@/lib/api/etat-vu'
+import { FicheChangee, exigerVue } from '@/lib/api/suppression-vue'
+import { surveillerSolde } from '@/lib/elevage/effectif-au-jour.server'
+import { refuserEntreeApresProductions } from '@/lib/elevage/avant-entree.server'
+import { ErreurElevage } from '@/lib/elevage/erreurs'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
  * API Lots d'animaux
@@ -373,6 +378,12 @@ export async function PATCH(request: NextRequest) {
     const lot = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
       await controlerVersionFiche(tx, 'lots_animaux', existing.id, lecture.version, 'Lot')
+      // Œufs, lait, miel et abattages déjà notés : le lot était arrivé.
+      if (updateData.dateArrivee instanceof Date) await refuserEntreeApresProductions(tx, session.user.id, { lotId: existing.id }, existing, { dateArrivee: updateData.dateArrivee })
+      // Douze têtes ramenées à six après huit pertes : le lot en aurait perdu plus qu'il n'en a reçu.
+      const exigerSolde = updateData.quantiteInitiale !== undefined && updateData.quantiteInitiale !== existing.quantiteInitiale
+        ? await surveillerSolde(tx, session.user.id, [existing.id], { champ: 'quantiteInitiale', compteurFourni: !corrigeQuantiteInitiale })
+        : null
       if (corrigeQuantiteInitiale && updateData.quantiteInitiale !== undefined) {
         // Relu sous le mutex : un abattage ou une naissance validés entre-temps
         // ont déjà déplacé le compteur, l'écart s'applique à sa valeur courante.
@@ -391,6 +402,7 @@ export async function PATCH(request: NextRequest) {
         data: avecVersionSiFiche(updateData, ['statut', 'dateReforme']),
         include: { especeAnimale: true },
       })
+      await exigerSolde?.()
       if (updateData.parcelleGeoId !== undefined && updated.parcelleGeoId !== existing.parcelleGeoId) {
         await tx.mouvementCheptel.create({
           data: {
@@ -435,6 +447,7 @@ export async function PATCH(request: NextRequest) {
     if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     console.error('PATCH /api/elevage/lots error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour', details: "Erreur interne du serveur" },
@@ -455,137 +468,118 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'ID requis' }, { status: 400 })
     }
 
-    const existing = await prisma.lotAnimaux.findFirst({
-      where: { id: parseInt(id), userId: session.user.id },
-      include: {
-        _count: {
-          select: {
-            animaux: true,
-            // Annulé, un abattage n'est plus ni dans la liste ni au registre.
-            abattages: { where: { annule: false } },
-            productionsOeufs: true,
-            productionsRuche: true,
-            collectesLait: true,
-            soins: true,
-            consommations: true,
-            naissances: true,
-            statutsSanitairesStructures: true,
+    const lotIdNum = parseInt(id)
+    const userId = session.user.id
+    await prisma.$transaction(async (tx) => {
+      await verrouillerReglements(tx, userId)
+      // Tout se relit sous le verrou du lot, qui fait attendre ce qu'on y rattacherait : la question, puis les
+      // gardes. « Supprimer » répondait pour le lot sans prix resté affiché au téléphone et emportait les 164,25 €
+      // d'achat que le bureau venait d'y saisir (fiche du 2027-01-02).
+      await tx.$queryRaw`SELECT id FROM lots_animaux WHERE id = ${lotIdNum} AND user_id = ${userId} FOR UPDATE`
+      const existing = await tx.lotAnimaux.findFirst({
+        where: { id: lotIdNum, userId },
+        include: {
+          _count: {
+            select: {
+              animaux: true,
+              // Annulé, un abattage n'est plus ni dans la liste ni au registre.
+              abattages: { where: { annule: false } },
+              productionsOeufs: true,
+              productionsRuche: true,
+              collectesLait: true,
+              soins: true,
+              consommations: true,
+              naissances: true,
+              statutsSanitairesStructures: true,
+            },
           },
         },
-      },
-    })
+      })
+      if (!existing) throw new ErreurElevage('Lot non trouvé', 404)
+      exigerVue(request, vueFicheElevage(existing), 'Ce lot')
+      const refuser = (message: string, details?: object): never => { throw new ErreurElevage(message, 409, undefined, details) }
 
-    if (!existing) {
-      return NextResponse.json({ error: 'Lot non trouvé' }, { status: 404 })
-    }
+      // Empêcher la suppression si le lot a des dépendances actives.
+      //
+      // Signalement 2026-09-25 : un lot terminé dont les 12 animaux étaient tous
+      // vendus ou abattus restait insupprimable (« lié à 12 animaux »), sans
+      // piste pour s'en sortir. Les animaux SORTIS ne bloquent plus : ils gardent
+      // leur fiche et leur historique, seul le rattachement au lot disparaît.
+      // Les animaux présents, eux, se retirent d'abord du lot.
+      //
+      // 2026-10-23 (motif « suppressions », ouvert depuis le 2026-10-08) : la
+      // garde des soins, naissances et consommations ne valait que pour un lot
+      // qui avait eu des fiches nominatives. Un lot collectif (volailles, cas
+      // courant) se supprimait en EFFAÇANT ses soins et consommations, en
+      // détruisant en cascade ses mouvements de pâturage et statuts sanitaires,
+      // et en détachant ses collectes de lait et productions de ruche : le
+      // registre d'élevage perdait l'historique. Même règle que l'animal
+      // (`compterTracesAnimal`) : un lot se supprime seulement s'il ne porte
+      // AUCUNE saisie ; un lot réel qui s'arrête se clôture. Ne comptent pas les
+      // mouvements que la fiche du lot écrit d'elle-même (création, correction
+      // de parcelle : `MOTIFS_MOUVEMENTS_AUTOMATIQUES_LOT`).
+      const deps = existing._count
+      const [animauxPresents, mouvementsTous, mouvementsAuto, mouvementsEffectif] = await Promise.all([
+        deps.animaux > 0
+          ? tx.animal.count({ where: { userId, lotId: lotIdNum, statut: 'actif' } })
+          : Promise.resolve(0),
+        tx.mouvementCheptel.count({ where: { userId, lotId: lotIdNum } }),
+        tx.mouvementCheptel.count({
+          where: { userId, lotId: lotIdNum, motif: { in: MOTIFS_MOUVEMENTS_AUTOMATIQUES_LOT } },
+        }),
+        tx.mouvementEffectifLot.count({ where: { userId, lotId: lotIdNum, annuleLe: null } }),
+      ])
+      const animauxSortis = deps.animaux - animauxPresents
+      const mouvements = Math.max(0, mouvementsTous - mouvementsAuto) + mouvementsEffectif
+      if (animauxPresents > 0) {
+        refuser(`Ce lot contient encore ${animauxPresents > 1 ? `${animauxPresents} animaux présents : retirez-les` : '1 animal présent : retirez-le'} du lot (« Ajouter / retirer des animaux ») ou clôturez le lot.`, { ...deps, animauxPresents })
+      }
+      const productions = deps.productionsOeufs + deps.productionsRuche + deps.collectesLait
+      if (deps.abattages > 0 || productions > 0) {
+        const compte = (n: number, mot: string) => (n > 0 ? [`${n} ${mot}${n > 1 ? 's' : ''}`] : [])
+        refuser(`Ce lot porte ${[...compte(deps.abattages, 'abattage'), ...compte(productions, 'production')].join(' et ')} : il reste au registre. Clôturez-le plutôt que de le supprimer.`, deps)
+      }
+      const refusRegistre = messageRefusSuppressionLot({ ...deps, mouvements })
+      if (refusRegistre) refuser(refusRegistre, { ...deps, mouvements })
+      if (animauxSortis > 0 && Number(existing.prixAchatTotal || 0) > 0) {
+        refuser("Ce lot porte un prix d'achat : son écriture reste en comptabilité. Clôturez le lot plutôt que de le supprimer.", deps)
+      }
 
-    // Empêcher la suppression si le lot a des dépendances actives.
-    //
-    // Signalement 2026-09-25 : un lot terminé dont les 12 animaux étaient tous
-    // vendus ou abattus restait insupprimable (« lié à 12 animaux »), sans
-    // piste pour s'en sortir. Les animaux SORTIS ne bloquent plus : ils gardent
-    // leur fiche et leur historique, seul le rattachement au lot disparaît.
-    // Les animaux présents, eux, se retirent d'abord du lot.
-    //
-    // 2026-10-23 (motif « suppressions », ouvert depuis le 2026-10-08) : la
-    // garde des soins, naissances et consommations ne valait que pour un lot
-    // qui avait eu des fiches nominatives. Un lot collectif (volailles, cas
-    // courant) se supprimait en EFFAÇANT ses soins et consommations, en
-    // détruisant en cascade ses mouvements de pâturage et statuts sanitaires,
-    // et en détachant ses collectes de lait et productions de ruche : le
-    // registre d'élevage perdait l'historique. Même règle que l'animal
-    // (`compterTracesAnimal`) : un lot se supprime seulement s'il ne porte
-    // AUCUNE saisie ; un lot réel qui s'arrête se clôture. Ne comptent pas les
-    // mouvements que la fiche du lot écrit d'elle-même (création, correction
-    // de parcelle : `MOTIFS_MOUVEMENTS_AUTOMATIQUES_LOT`).
-    const deps = existing._count
-    const lotIdNum = parseInt(id)
-    const [animauxPresents, mouvementsTous, mouvementsAuto, mouvementsEffectif] = await Promise.all([
-      deps.animaux > 0
-        ? prisma.animal.count({ where: { userId: session.user.id, lotId: lotIdNum, statut: 'actif' } })
-        : Promise.resolve(0),
-      prisma.mouvementCheptel.count({ where: { userId: session.user.id, lotId: lotIdNum } }),
-      prisma.mouvementCheptel.count({
-        where: { userId: session.user.id, lotId: lotIdNum, motif: { in: MOTIFS_MOUVEMENTS_AUTOMATIQUES_LOT } },
-      }),
-      prisma.mouvementEffectifLot.count({ where: { userId: session.user.id, lotId: lotIdNum, annuleLe: null } }),
-    ])
-    const animauxSortis = deps.animaux - animauxPresents
-    const mouvements = Math.max(0, mouvementsTous - mouvementsAuto) + mouvementsEffectif
-    if (animauxPresents > 0) {
-      return NextResponse.json(
-        {
-          error: `Ce lot contient encore ${animauxPresents > 1 ? `${animauxPresents} animaux présents : retirez-les` : '1 animal présent : retirez-le'} du lot (« Ajouter / retirer des animaux ») ou clôturez le lot.`,
-          details: { ...deps, animauxPresents },
-        },
-        { status: 409 }
-      )
-    }
-    const productions = deps.productionsOeufs + deps.productionsRuche + deps.collectesLait
-    if (deps.abattages > 0 || productions > 0) {
-      const compte = (n: number, mot: string) => (n > 0 ? [`${n} ${mot}${n > 1 ? 's' : ''}`] : [])
-      return NextResponse.json(
-        {
-          error: `Ce lot porte ${[...compte(deps.abattages, 'abattage'), ...compte(productions, 'production')].join(' et ')} : il reste au registre. Clôturez-le plutôt que de le supprimer.`,
-          details: deps,
-        },
-        { status: 409 }
-      )
-    }
-    const refusRegistre = messageRefusSuppressionLot({ ...deps, mouvements })
-    if (refusRegistre) {
-      return NextResponse.json({ error: refusRegistre, details: { ...deps, mouvements } }, { status: 409 })
-    }
-    if (animauxSortis > 0 && Number(existing.prixAchatTotal || 0) > 0) {
-      return NextResponse.json(
-        {
-          error: "Ce lot porte un prix d'achat : son écriture reste en comptabilité. Clôturez le lot plutôt que de le supprimer.",
-          details: deps,
-        },
-        { status: 409 }
-      )
-    }
+      const inclusAilleurs = Number(existing.prixAchatTotal || 0) > 0
+        ? await animauxSortisInclusDansLot(tx, userId, lotIdNum) : []
+      if (inclusAilleurs.length > 0) {
+        refuser(`L’achat de ce lot compte encore ${inclusAilleurs.length > 1 ? `${inclusAilleurs.length} animaux qui en sont sortis` : 'un animal qui en est sorti'} : son écriture reste en comptabilité. Clôturez le lot plutôt que de le supprimer.`)
+      }
 
-    const inclusAilleurs = Number(existing.prixAchatTotal || 0) > 0
-      ? await animauxSortisInclusDansLot(prisma, session.user.id, lotIdNum) : []
-    if (inclusAilleurs.length > 0) {
-      return NextResponse.json(
-        { error: `L’achat de ce lot compte encore ${inclusAilleurs.length > 1 ? `${inclusAilleurs.length} animaux qui en sont sortis` : 'un animal qui en est sorti'} : son écriture reste en comptabilité. Clôturez le lot plutôt que de le supprimer.` },
-        { status: 409 },
-      )
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await verrouillerReglements(tx, session!.user.id)
       if (animauxSortis > 0) {
         const dateEffet = new Date()
         const sortis = await tx.animal.findMany({
-          where: { userId: session.user.id, lotId: lotIdNum },
+          where: { userId, lotId: lotIdNum },
           select: { id: true },
         })
         await tx.animal.updateMany({
-          where: { userId: session.user.id, lotId: lotIdNum },
+          where: { userId, lotId: lotIdNum },
           data: { lotId: null },
         })
         for (const animal of sortis) {
-          await enregistrerChangementLot(tx, session.user.id, animal.id, lotIdNum, null, dateEffet, 'Suppression du lot')
+          await enregistrerChangementLot(tx, userId, animal.id, lotIdNum, null, dateEffet, 'Suppression du lot')
         }
       }
       // Soins et consommations : la garde ci-dessus refuse tout lot qui en
-      // porte. Plus de suppression en masse ici (2026-10-23) : une saisie
-      // arrivée entre la garde et la transaction se détache (`SetNull`) au
-      // lieu d'être effacée.
+      // porte. Plus de suppression en masse ici (2026-10-23).
       // Bug R28 : supprimer l'écriture comptable auto de l'achat du lot.
-      await deleteAutoEntry('achat_animal', existing.id, 'depense', session.user.id, tx)
+      await deleteAutoEntry('achat_animal', existing.id, 'depense', userId, tx)
       await tx.lotAnimaux.delete({ where: { id: existing.id } })
     })
-    invalidateKpi(session.user.id)
+    invalidateKpi(userId)
 
-    return NextResponse.json({ success: true, deleted: parseInt(id) })
+    return NextResponse.json({ success: true, deleted: lotIdNum })
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof FicheChangee) return error.reponse()
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, ...(error.details ? { details: error.details } : {}) }, { status: error.status })
     console.error('DELETE /api/elevage/lots error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

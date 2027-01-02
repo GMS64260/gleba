@@ -21,7 +21,7 @@ vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/prisma", () => ({
   default: (() => {
     const transactionClient = {
-      $executeRaw: mocks.executeRaw,
+      $executeRaw: mocks.executeRaw, $queryRaw: async () => [],
       productionRuche: {
         findMany: mocks.productionFindMany,
         groupBy: mocks.productionGroupBy,

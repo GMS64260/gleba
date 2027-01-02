@@ -127,8 +127,8 @@ export async function GET(request: NextRequest) {
     // Build where clause for manual interventions
     const where: Prisma.InterventionWhereInput = { userId }
     if (type) where.type = type
-    if (fait === 'true') where.fait = true
-    else if (fait === 'false') where.fait = false
+    // L'état se filtre plus bas, une fois les sources réunies : restreint ici, le filtre
+    // « Planifiées » ne voyait pas le travail fait qui remplace une étape de culture.
 
     if (periodeSaisie || bornes) where.date = periode
 
@@ -499,16 +499,16 @@ export async function GET(request: NextRequest) {
       ...soinEntries,
     ]
 
-    // Deduplicate: if a manual intervention has cultureId + type matching a culture entry, keep only the manual one
-    const manualKeys = new Set(
-      formattedManual
-        .filter((m) => m.cultureId && m.type)
-        .map((m) => `${m.cultureId}-${m.type}`)
-    )
+    // Le même passage noté deux fois (étape de la culture, puis intervention saisie, plus complète) ne fait qu'une
+    // ligne : même culture, même travail, même jour. Sans le jour, prévoir une seconde récolte masquait la première,
+    // déjà pesée (fiche du 2027-01-02). Un travail seulement prévu ne remplace jamais une étape faite.
+    const passage = (e: { cultureId: number | null; type: string; date: Date }) => `${e.cultureId}-${e.type}-${jourCivilStocke(e.date)}`
+    const saisies = new Map<string, boolean>()
+    for (const m of formattedManual) if (m.cultureId && m.type) saisies.set(passage(m), m.fait || saisies.get(passage(m)) === true)
     allEntries = allEntries.filter((e) => {
       if (e.source !== 'culture') return true
-      const key = `${e.cultureId}-${e.type}`
-      return !manualKeys.has(key)
+      const saisieFaite = saisies.get(passage(e))
+      return saisieFaite === undefined || (e.fait && !saisieFaite)
     })
 
     // Apply type filter on merged data

@@ -20,6 +20,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/elevage/animal-lot', () => ({ isOwnedParcelle: mocks.isOwnedParcelle, animauxSortisInclusDansLot: async () => [], animauxSelonPrixDuLot: async () => [] }))
 vi.mock('@/lib/elevage/effectif', () => ({ reconstituerEffectifsLots: mocks.reconstituerEffectifsLots }))
+// Le journal d'effectif se relit en base : ses refus sont exercés sur PostgreSQL (`avant-entree.postgres.integration`).
+vi.mock('@/lib/elevage/effectif-au-jour.server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/elevage/effectif-au-jour.server')>()),
+  surveillerSolde: async () => async () => {},
+}))
 vi.mock('@/lib/elevage/pondeuses', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/elevage/pondeuses')>()),
   calculerTetesNonPondeuses: vi.fn().mockResolvedValue(new Map()),
@@ -33,6 +38,7 @@ vi.mock('@/lib/prisma', () => ({
   default: {
     $transaction: (callback: (tx: unknown) => unknown) => callback({
       $executeRaw: vi.fn(),
+      productionOeuf: { findMany: async () => [] }, collecteLait: { findMany: async () => [] }, productionRuche: { findMany: async () => [] }, abattage: { findMany: async () => [] },
       lotAnimaux: { update: mocks.lotUpdate, findUniqueOrThrow: mocks.lotFindUniqueOrThrow },
       mouvementCheptel: { create: vi.fn() }, mouvementEffectifLot: { findMany: async () => [] },
       animal: { findMany: mocks.animalFindMany, updateMany: mocks.animalUpdateMany },

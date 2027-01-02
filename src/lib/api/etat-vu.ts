@@ -125,6 +125,10 @@ export const vueVente = (vente: {
 /** Fiche à version (`version-fiche.ts`) : toute correction la change. */
 export const vueVersion = (fiche: { version?: number | null }) => empreinteVue({ version: fiche.version })
 
+/** Lot ou animal : sa version, et son statut, que réformer ou clore change sans elle. */
+export const vueFicheElevage = (fiche: { version?: number | null; statut?: string | null }) =>
+  empreinteVue({ version: fiche.version, statut: fiche.statut ?? null })
+
 /** Campagne de plantation : ses étapes et ses observations partent avec elle. */
 export const vueCampagne = (campagne: { updatedAt: Date | string; _count: { etapes: number; observations: number } }) =>
   empreinteVue({ modif: new Date(campagne.updatedAt).toISOString(), etapes: campagne._count.etapes, observations: campagne._count.observations })

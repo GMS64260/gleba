@@ -66,7 +66,7 @@ vi.mock('@/lib/prisma', () => {
       },
     },
   }
-  return { default: { ...db, $transaction: (fn: (tx: unknown) => unknown) => fn({ ...db, $executeRaw: async () => 0 }) } }
+  return { default: { ...db, $transaction: (fn: (tx: unknown) => unknown) => fn({ ...db, $executeRaw: async () => 0, $queryRaw: async () => [] }) } }
 })
 
 import { soinCouvrantCollecte } from '@/lib/elevage/attente-lait'

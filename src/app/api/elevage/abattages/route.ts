@@ -34,7 +34,7 @@ import { apresDemain, MESSAGE_ABATTAGE_FUTUR } from '@/lib/interventions/date-re
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
-import { tetesSortablesLe, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
+import { surveillerSolde, tetesSortablesLe, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
@@ -563,6 +563,9 @@ export async function PATCH(request: NextRequest) {
       // Le compteur du lot suit la quantité corrigée. Une date corrigée peut aussi
       // faire passer l'abattage d'un côté ou de l'autre d'un comptage.
       const difference = quantite === undefined ? 0 : parseInt(quantite) - existing.quantite
+      // Redaté avant une naissance ou un achat, il abattrait des têtes qui n'étaient pas encore là.
+      const exigerSolde = !overrideCoherence && !courante.animalId && updateData.date && jourChange(updateData.date, courante.date)
+        ? await surveillerSolde(tx, userId, [courante.lotId], { champ: 'date' }) : null
       const lotAvant = difference !== 0 || updateData.date !== undefined ? await lireLotAbattage(tx, userId, existing.lotId) : null
       if (lotAvant && difference !== 0) {
         await tx.lotAnimaux.update({ where: { id: lotAvant.id }, data: { quantiteActuelle: Math.max(0, lotAvant.quantiteActuelle - difference) } })
@@ -576,6 +579,7 @@ export async function PATCH(request: NextRequest) {
           lot: { select: { id: true, nom: true } },
         },
       })
+      await exigerSolde?.()
       await suivreStatutLot(tx, userId, lotAvant)
       // D385 — le registre d'élevage, la déclaration de sortie et l'inventaire
       // lisent la sortie d'un abattage individuel sur la fiche de l'animal :

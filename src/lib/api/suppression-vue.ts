@@ -19,7 +19,11 @@ export class FicheChangee extends Error {
   }
 }
 
-/** À appeler sous le verrou de la fiche, avec sa version relue. */
-export function exigerFicheVue(request: { url: string }, fiche: { version: number }, sujet: string, fait?: 'supprimé' | 'annulé'): void {
-  if (etatVuPerime(request, vueVersion(fiche))) throw new FicheChangee(sujet, fait)
+/** À appeler sous le verrou de la fiche, avec son empreinte relue. */
+export function exigerVue(request: { url: string }, actuelle: string, sujet: string, fait?: 'supprimé' | 'annulé'): void {
+  if (etatVuPerime(request, actuelle)) throw new FicheChangee(sujet, fait)
 }
+
+/** Le même contrôle quand la version suffit à dire que la fiche a changé. */
+export const exigerFicheVue = (request: { url: string }, fiche: { version: number }, sujet: string, fait?: 'supprimé' | 'annulé'): void =>
+  exigerVue(request, vueVersion(fiche), sujet, fait)

@@ -13,7 +13,7 @@ vi.mock('@/lib/prisma', () => { const db = {
   animal: { findFirst: m.animal },
   collecteLait: { findFirst: m.collecte, create: m.create, update: m.update },
   lotFromage: { findFirst: async () => ({ id: 'fromage-1', numeroLot: 'L-1', volumeLaitUtiliseL: 2, notes: null, _count: { ventesProduit: 0, mouvements: 0 } }) },
-}; return { default: { ...db, $transaction: (fn: (db: unknown) => unknown) => fn({ ...db, $executeRaw: vi.fn() }) } } })
+}; return { default: { ...db, $transaction: (fn: (db: unknown) => unknown) => fn({ ...db, $executeRaw: vi.fn(), $queryRaw: async () => [] }) } } })
 
 import { PATCH, POST } from '@/app/api/elevage/collectes-lait/route'
 
