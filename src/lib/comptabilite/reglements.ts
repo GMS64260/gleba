@@ -3,6 +3,7 @@ import type { Prisma, Reglement } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import type { z } from 'zod'
 import type { CibleDeReglement, corrigerReglementSchema, nouveauReglementSchema } from '@/lib/validations/reglements'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { invalidateKpi } from '@/lib/kpi'
 import { finDuJourEnCours } from '@/lib/commercial/dates-stock'
 import {
@@ -236,6 +237,7 @@ export async function ajouterReglementTx(
     throw new ErreurReglement('Cette pièce a changé depuis l’ouverture de la fenêtre : rien n’a été enregistré. Vérifiez sa référence, son montant et ce qui reste à payer, puis recommencez.', 409, CODE_FICHE_CHANGEE)
   const plafond =
     entree.regularisationHistorique && dossier.historiqueDeclarePaye ? cible.brut : cible.total
+  if (montant > 0 && cible.pasAvant && jourCivilStocke(entree.date)! < cible.pasAvant.jour) throw new ErreurReglement(cible.pasAvant.refus, 422)
   if (montant > 0 && dejaRegle + montant > plafond)
     throw new ErreurReglement('Le règlement dépasse le reste à payer. Actualisez la pièce.')
   if (montant < 0 && dejaRegle + montant < 0)

@@ -231,6 +231,17 @@ async function verrouillerEmprunt(tx: Tx, userId: string, id: number, versionLue
   return e
 }
 
+/** Premier mouvement de capital encore actif du prêt : son versement, ou le remboursement d'une échéance. */
+async function premierMouvementCapital(tx: Tx, userId: string, e: Emprunt & { echeances: EcheanceEmprunt[] }): Promise<{ date: string; echeance: string | null } | null> {
+  const jourDe = new Map<string, string | null>([[cleEmprunt(e.id), null], ...e.echeances.map((l) => [cleEcheanceEmprunt(l.id), jourSql(l.date)] as const)])
+  const cibles = await tx.cibleReglement.findMany({
+    where: { userId, cle: { in: [...jourDe.keys()] } },
+    select: { cle: true, dossier: { select: { reglements: { where: { userId, annuleLe: null, montantCentimes: { gt: 0 } }, orderBy: [{ date: 'asc' }, { id: 'asc' }], take: 1, select: { date: true } } } } },
+  })
+  const mouvements = cibles.flatMap((c) => c.dossier.reglements.map((r) => ({ date: jourCivilStocke(r.date)!, echeance: jourDe.get(c.cle) ?? null })))
+  return mouvements.sort((a, b) => a.date.localeCompare(b.date) || Number(a.echeance !== null) - Number(b.echeance !== null))[0] ?? null
+}
+
 export async function enregistrerEmprunt(userId: string, auteur: string | null, id: number | null, d: EmpruntDemande, versionLue?: number): Promise<number> {
   const enregistre = await prisma.$transaction(async (tx) => {
     await verrouillerReglements(tx, userId)
@@ -248,6 +259,16 @@ export async function enregistrerEmprunt(userId: string, auteur: string | null, 
     if (ancien) {
       const recu = (await chargerSoldesReglements(userId, [cleEmprunt(ancien.id)], tx)).get(cleEmprunt(ancien.id))?.regleCentimes ?? 0
       if (recu > (d.reprise ? 0 : enCentimes(d.capital))) throw new ErreurReglement('Le versement déjà noté dépasse ce capital. Annulez d’abord ce versement.', 409)
+      // Décaler le début du prêt après un mouvement de capital déjà noté effaçait la dette du bilan d'une
+      // année dont le journal gardait l'encaissement (fiche du 2027-01-02). Un prêt déjà contradictoire
+      // se corrige encore sur le reste, et sur sa date dans le bon sens.
+      const debut = d.reprise?.au ?? d.dateDeblocage
+      if (debut !== jourSql(ancien.repriseAu ?? ancien.dateDeblocage)) {
+        const premier = await premierMouvementCapital(tx, userId, ancien)
+        if (premier && debut > premier.date) throw new ErreurReglement(premier.echeance
+          ? `L’échéance du ${jourLu(premier.echeance)} a été payée le ${jourLu(premier.date)} : ce prêt ne peut pas commencer après. Gardez une date jusqu’au ${jourLu(premier.date)}, ou annulez d’abord ce paiement.`
+          : `Le versement de ce prêt est noté reçu le ${jourLu(premier.date)} : il ne peut pas être versé après. Gardez une date jusqu’au ${jourLu(premier.date)}, ou annulez d’abord ce versement dans « Versement reçu », puis notez-le à sa vraie date.`, 409)
+      }
     }
     const exploitation = await tx.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } })
     const data = {

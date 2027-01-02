@@ -6,6 +6,7 @@
  */
 import type { Prisma } from '@prisma/client'
 import type { CibleResolue } from './cibles-reglement'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { cleEcheanceEmprunt, cleEmprunt } from './cle-reglement'
 import { entierCentimes, ErreurReglement } from './monnaie'
 
@@ -19,10 +20,19 @@ export async function resoudreCibleEmprunt(db: Prisma.TransactionClient, userId:
   if (!echeance && emprunt.repriseAu) throw new ErreurReglement('Ce prêt a été repris en cours : son versement date d’avant le suivi dans Gleba.')
   const total = entierCentimes(echeance ? echeance.capitalCentimes : emprunt.capitalCentimes)
   const cle = echeance ? cleEcheanceEmprunt(echeance.id) : cleEmprunt(emprunt.id), date = echeance ? echeance.date : emprunt.dateDeblocage
+  // Avant ce jour, le bilan ne connaît pas encore la dette : un mouvement de capital daté plus tôt
+  // ferait sortir de l'argent pour un prêt qui n'existe pas, ou en ferait entrer sans rien devoir
+  // (fiches du 2027-01-02).
+  const debut = emprunt.repriseAu ?? emprunt.dateDeblocage
+  const refus = !echeance
+    ? `Le prêt « ${emprunt.libelle} » est noté versé le ${jour(debut)} : son versement ne peut pas dater d’avant. Choisissez une date à partir du ${jour(debut)}, ou corrigez d’abord « Versé le » dans le prêt.`
+    : emprunt.repriseAu
+      ? `Le prêt « ${emprunt.libelle} » est repris dans Gleba au ${jour(debut)} : ce qui a été remboursé avant est déjà déduit. Choisissez une date à partir du ${jour(debut)}, ou corrigez d’abord la reprise du prêt.`
+      : `Le prêt « ${emprunt.libelle} » est versé le ${jour(debut)} : il ne se rembourse pas avant. Choisissez une date à partir du ${jour(debut)}, ou corrigez d’abord « Versé le » dans le prêt.`
   return {
     type: demande.type, id: demande.id, cle, cles: [cle], sens: echeance ? 'decaissement' : 'encaissement',
     total, brut: total, devise: emprunt.devise,
     libelle: echeance ? `${emprunt.libelle}, capital de l’échéance du ${jour(echeance.date)}` : `${emprunt.libelle}, versement du prêt`,
-    tiers: emprunt.preteur, piece: pieceEmprunt(emprunt.id), date, historiquePaye: false, pointage: { date, mode: null },
+    tiers: emprunt.preteur, piece: pieceEmprunt(emprunt.id), date, historiquePaye: false, pointage: { date, mode: null }, pasAvant: { jour: jourCivilStocke(debut)!, refus },
   }
 }

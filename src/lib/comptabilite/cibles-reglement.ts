@@ -28,6 +28,8 @@ export interface CibleResolue {
   historiquePaye: boolean
   /** Jour et mode de paiement que porte la pièce : son pointage, tant qu'elle n'a pas de versement détaillé. */
   pointage: { date: Date; mode: string | null }
+  /** Premier jour où ce mouvement peut exister (le capital d'un prêt ne se reçoit ni ne se rend avant son versement), et le refus à donner avant. */
+  pasAvant?: { jour: string; refus: string }
   /** Vente d'une commande de boutique annulée : plus rien n'est dû par le client. */
   commandeAnnulee?: boolean
   miroir?: {

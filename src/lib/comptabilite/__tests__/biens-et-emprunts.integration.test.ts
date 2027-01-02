@@ -24,7 +24,7 @@ import { GET as lireCibles } from '@/app/api/comptabilite/reglements/cibles/rout
 import { computeCoutsProduction } from '@/lib/comptabilite/couts-production'
 import { ecrireChargesEchues } from '@/lib/comptabilite/emprunts.server'
 import { chargerJournalEncaissements } from '@/lib/comptabilite/journal-encaissements.server'
-import { enregistrerReglement } from '@/lib/comptabilite/reglements'
+import { annulerReglement, enregistrerReglement } from '@/lib/comptabilite/reglements'
 import { appeler, BASE_JETABLE, creerFerme, soldesFec } from './fixtures/ferme-comptable'
 
 const B = 'comptabilite/immobilisations', P = 'comptabilite/emprunts'
@@ -314,5 +314,69 @@ describe.skipIf(!BASE_JETABLE)('biens durables et emprunts', () => {
     expect([parModule.verger.couts, parModule.elevage.couts, parModule.general.couts]).toEqual([6, 4, 0])
     await ecrireChargesEchues()
     expect(await prisma.depenseManuelle.count({ where: { userId } })).toBe(1)
+  })
+
+  // Fiches du 2027-01-02 : le bilan ne connaît le prêt qu'à partir de son versement (ou de sa reprise), le journal
+  // suit les dates des mouvements. Un mouvement de capital plus ancien que le prêt les faisait se contredire.
+  describe('dates du capital et début du prêt', () => {
+    const verser = (id: number, date: string, montant = '480.00') => enregistrerReglement(userId, userId, { type: 'Emprunt', id, montant, devise: 'EUR', date: new Date(`${date}T00:00:00.000Z`), modeReglement: 'Virement', cleIdempotence: randomUUID() } as Parameters<typeof enregistrerReglement>[2])
+    const corriger = (id: number, corps: object) => appeler(modifierPret, `${P}/x`, 'PUT', corps, String(id))
+    const serre = (plus: object = {}) => pret({ libelle: 'Serre', capital: 480, tauxAnnuel: 0, dateDeblocage: '2026-12-31', echeances: [echeance('2027-01-02', 125.5, 0), echeance('2027-02-02', 354.5, 0)], ...plus })
+    const figer = async () => JSON.stringify([await prisma.reglement.findMany({ where: { userId } }), await prisma.emprunt.findMany({ where: { userId } }), await prisma.echeanceEmprunt.findMany({ where: { userId }, orderBy: { id: 'asc' } }), await prisma.depenseManuelle.findMany({ where: { userId } })], (_, v) => (typeof v === 'bigint' ? String(v) : v))
+
+    it('une échéance ne se paie pas avant le versement du prêt ; dès ce jour, si', async () => {
+      au('2027-01-02')
+      const id = await emprunter({ libelle: 'Tunnel', capital: 320, tauxAnnuel: 0, dateDeblocage: '2027-01-01', echeances: [echeance('2027-01-02', 80.25, 3), echeance('2027-02-02', 239.75, 0)] })
+      await refuse(verser(id, '2026-12-31', '320.00'), /Le prêt « Tunnel » est noté versé le 01\/01\/2027 : son versement ne peut pas dater d’avant\./)
+      await verser(id, '2027-01-01', '320.00')
+      const [l] = (await prets()).emprunts[0].echeances, avant = await figer()
+      await refuse(regler(l.id, { date: '2026-12-31' }), /Le prêt « Tunnel » est versé le 01\/01\/2027 : il ne se rembourse pas avant\. Choisissez une date à partir du 01\/01\/2027/)
+      expect(await figer()).toBe(avant)
+      // Payée la veille de son échéance, le jour du versement : l'avance reste possible.
+      await regler(l.id, { date: '2027-01-01' })
+      expect((await prets()).emprunts[0]).toMatchObject({ restantDu: 239.75 })
+      expect([(await bilan(2026)).passif.emprunts, (await bilan(2027)).passif.emprunts]).toEqual([0, 239.75])
+    })
+
+    it('un prêt repris ne se rembourse pas avant sa reprise', async () => {
+      au('2026-07-06')
+      await emprunter({ dateDeblocage: '2024-01-05', reprise: { au: '2026-06-01', restant: 400 }, echeances: [echeance('2026-07-05', 200, 10), echeance('2026-08-05', 200, 5)] })
+      const [l] = (await prets()).emprunts[0].echeances
+      await refuse(regler(l.id, { date: '2026-05-31' }), /repris dans Gleba au 01\/06\/2026 : ce qui a été remboursé avant est déjà déduit/)
+      await regler(l.id, { date: '2026-06-01' })
+      expect((await prets()).emprunts[0]).toMatchObject({ restantDu: 200 })
+    })
+
+    it('le versement noté, le prêt ne se décale pas après lui ; annulé puis ressaisi, si', async () => {
+      au('2027-01-02')
+      const id = (await appeler(creerPret, P, 'POST', serre())).data.id
+      const versement = await verser(id, '2026-12-31')
+      const lignes = (await prets()).emprunts[0].echeances.map((l: { id: number; date: string; capital: number }) => ({ ...echeance(l.date, l.capital, 0), id: l.id }))
+      const avant = await figer()
+      await refuse(corriger(id, serre({ dateDeblocage: '2027-01-01', echeances: lignes })), /Le versement de ce prêt est noté reçu le 31\/12\/2026 : il ne peut pas être versé après\. Gardez une date jusqu’au 31\/12\/2026/)
+      expect(await figer()).toBe(avant)
+      expect([(await bilan(2026)).passif.emprunts, (await bilan(2027)).passif.emprunts]).toEqual([480, 480])
+      // Le reste du contrat se corrige, et la date vers l'arrière aussi.
+      await corriger(id, serre({ notes: 'Posée', echeances: lignes }))
+      await corriger(id, serre({ dateDeblocage: '2026-12-30', echeances: lignes }))
+      await annulerReglement(userId, userId, versement.id, 'Date fausse')
+      await corriger(id, serre({ dateDeblocage: '2027-01-01', echeances: lignes }))
+      await verser(id, '2027-01-01')
+      expect([(await bilan(2026)).passif.emprunts, (await bilan(2027)).passif.emprunts]).toEqual([0, 480])
+    })
+
+    it('une échéance payée d’avance retient aussi le début du prêt ; un ancien prêt contradictoire garde ses autres corrections', async () => {
+      au('2027-01-20')
+      const id = (await appeler(creerPret, P, 'POST', serre({ dateDeblocage: '2027-01-01', echeances: [echeance('2027-02-02', 480, 0)] }))).data.id
+      const [l] = (await prets()).emprunts[0].echeances, lignes = [{ ...echeance('2027-02-02', 480, 0), id: l.id }]
+      await regler(l.id, { date: '2027-01-05' })
+      const contrat = (plus: object) => serre({ dateDeblocage: '2027-01-01', echeances: lignes, ...plus })
+      await refuse(corriger(id, contrat({ dateDeblocage: '2027-01-10' })), /L’échéance du 02\/02\/2027 a été payée le 05\/01\/2027 : ce prêt ne peut pas commencer après/)
+      await refuse(corriger(id, contrat({ reprise: { au: '2027-01-10', restant: 480 } })), /ne peut pas commencer après/)
+      await corriger(id, contrat({ dateDeblocage: '2027-01-05' }))
+      await prisma.emprunt.update({ where: { id }, data: { dateDeblocage: new Date('2027-01-10T00:00:00.000Z') } })
+      await corriger(id, contrat({ dateDeblocage: '2027-01-10', notes: 'Relu' }))
+      await corriger(id, contrat({ dateDeblocage: '2027-01-02' }))
+    })
   })
 })
