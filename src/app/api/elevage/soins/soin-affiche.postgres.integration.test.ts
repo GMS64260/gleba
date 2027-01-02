@@ -55,6 +55,11 @@ describe.skipIf(!BASE_JETABLE)('validation du soin affiché', () => {
     // Second appui ou réponse perdue : le message dit ce qui est noté, au lieu d'envoyer chercher un soin sorti de la liste.
     const encore = await lire(await env(modifier, 'PATCH', { id, fait: true, date: iso(0), versionLue: relue.action!.version }), 409)
     expect(encore).toMatchObject({ code: 'SOIN_DEJA_FAIT', error: expect.stringMatching(/^Ce soin est déjà noté fait le .+, pour le lot Aulnes\./) })
+    // Le formulaire renvoie toute la fiche, `fait` compris : il reçoit la version actuelle, et son second envoi passe.
+    const formulaire = (versionLue: number) => env(modifier, 'PATCH', { id, type: 'Identification', lotId: f.aulnes.id, animalId: null, date: iso(0), fait: true, notes: 'Boucles vertes', versionLue })
+    const refus = await lire(await formulaire(relue.action!.version!), 409)
+    expect(refus).toMatchObject({ code: 'MODIFIE_AILLEURS' })
+    await lire(await formulaire(refus.versionActuelle), 200)
     // Écran resté ouvert d'une version d'avant : sans version, rien n'est comparé.
     const ancien = await f.creerSoin()
     await lire(await env(modifier, 'PATCH', { id: ancien.id, fait: true, date: iso(0) }), 200)

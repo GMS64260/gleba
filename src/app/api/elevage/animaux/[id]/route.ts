@@ -470,10 +470,6 @@ export async function PUT(
       dateSortie: statut === 'actif' ? null : dateSortie ? new Date(dateSortie) : existing.dateSortie,
     })
     if (refusDates) return NextResponse.json(refusDates, { status: 400 })
-    if (dateNaissance && jourChange(dateNaissance, existing.dateNaissance)) {
-      const contredite = await motifNaissanceContredite(prisma, session.user.id, existing.id, new Date(dateNaissance))
-      if (contredite) return NextResponse.json({ error: contredite, champ: 'dateNaissance' }, { status: 422 })
-    }
 
     let fromagesEcartes: SignalementFromages | null = null
     const animal = await prisma.$transaction(async (tx) => {
@@ -483,6 +479,11 @@ export async function PUT(
       // le changement de lot, le déplacement et la garde partent de `avant`.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
       await garantirRemiseActifPossible(tx, session.user.id, avant, statut, { dateSortie: dateSortie ? new Date(dateSortie) : undefined })
+      // Sous le verrou de la fiche : un soin enregistré au même moment attend, puis se juge sur la nouvelle date.
+      if (dateNaissance && jourChange(dateNaissance, avant.dateNaissance)) {
+        const contredite = await motifNaissanceContredite(tx, session.user.id, avant.id, new Date(dateNaissance))
+        if (contredite) throw new ErreurElevage(contredite, 422, undefined, { champ: 'dateNaissance' })
+      }
       await refuserEntreeApresProductions(tx, session.user.id, { animalId: avant.id }, avant, {
         dateNaissance: dateNaissance ? new Date(dateNaissance) : avant.dateNaissance,
         dateArrivee: dateArrivee ? new Date(dateArrivee) : avant.dateArrivee,

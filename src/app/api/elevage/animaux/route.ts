@@ -665,12 +665,8 @@ export async function PATCH(request: NextRequest) {
     const finale = (champ: 'dateNaissance' | 'dateArrivee' | 'dateSortie') => (champ in updateData ? (updateData[champ] as Date | null) : existing[champ])
     const refusDates = refusDatesFiche(existing, { dateNaissance: finale('dateNaissance'), dateArrivee: finale('dateArrivee'), dateSortie: statut === 'actif' ? null : finale('dateSortie') })
     if (refusDates) return NextResponse.json(refusDates, { status: 400 })
-    // Ses petits, ses mises bas, ses saillies et ses pesées gardent leurs dates.
+    // Ses petits, ses mises bas, ses saillies, ses pesées et ses soins gardent leurs dates : jugé sous le verrou de la fiche.
     const naissanceCorrigee = 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : null
-    if (naissanceCorrigee && jourChange(naissanceCorrigee, existing.dateNaissance)) {
-      const contredite = await motifNaissanceContredite(prisma, session.user.id, existing.id, naissanceCorrigee)
-      if (contredite) return NextResponse.json({ error: contredite, champ: 'dateNaissance' }, { status: 422 })
-    }
     if (pereIdentifiant !== undefined) updateData.pereIdentifiant = pereIdentifiant ?? null
     if (mereIdentifiant !== undefined) updateData.mereIdentifiant = mereIdentifiant ?? null
     if (identifiant !== undefined) updateData.identifiant = identifiant ?? null
@@ -692,6 +688,10 @@ export async function PATCH(request: NextRequest) {
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
       if (versionFichePerimee(lecture.version, avant)) throw new FicheModifieeAilleurs('Animal', avant.version)
       await garantirRemiseActifPossible(tx, session.user.id, avant, statut, { dateSortie: updateData.dateSortie as Date | null | undefined })
+      if (naissanceCorrigee && jourChange(naissanceCorrigee, avant.dateNaissance)) {
+        const contredite = await motifNaissanceContredite(tx, session.user.id, avant.id, naissanceCorrigee)
+        if (contredite) throw new ErreurElevage(contredite, 422, undefined, { champ: 'dateNaissance' })
+      }
       await refuserEntreeApresProductions(tx, session.user.id, { animalId: avant.id }, avant, { ...avant, ...updateData } as typeof avant)
       const updated = await tx.animal.update({
         where: { id: parseInt(id) },

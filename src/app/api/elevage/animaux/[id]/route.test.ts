@@ -52,14 +52,14 @@ vi.mock('@/lib/prisma', () => ({
       animal: { update: mocks.animalUpdate, findFirst: mocks.animalFindFirst },
       venteProduit: { findFirst: vi.fn().mockResolvedValue(null) },
       abattage: { findFirst: vi.fn().mockResolvedValue(null) },
+      // Événements que la nouvelle date de naissance pourrait contredire : aucun ici.
+      naissanceAnimale: { findFirst: async () => null }, saillie: { findFirst: async () => null }, pesee: { findFirst: async () => null }, soinAnimal: { findFirst: async () => null }, injectionSoin: { findFirst: async () => null },
     }),
     animal: { findFirst: mocks.animalFindFirst, update: mocks.animalUpdate, findMany: mocks.animalFindMany },
     // Ticket cmsoglwee — le GET fusionne les soins du lot de l'animal.
     soinAnimal: { findMany: mocks.soinFindMany },
     // Audit 2026-10-19 — le PUT vérifie que la nouvelle espèce est visible.
     especeAnimale: { findFirst: mocks.especeFindFirst },
-    // Événements que la nouvelle date de naissance pourrait contredire : aucun ici.
-    naissanceAnimale: { findFirst: async () => null }, saillie: { findFirst: async () => null }, pesee: { findFirst: async () => null },
   },
 }))
 

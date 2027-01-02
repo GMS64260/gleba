@@ -43,6 +43,8 @@ import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { calendrierInjections, derniereInjectionActive, ajouterJours, type InjectionEtat } from './injections'
 import { dateSoinRetenue } from './date-soin'
+import { refuserSoinAvantNaissance } from './avant-entree.server'
+import { ErreurElevage } from './erreurs'
 import { chargerReferenceDelais, retenirDelais } from './delais-retenus'
 
 type Db = Prisma.TransactionClient
@@ -303,6 +305,10 @@ export async function daterInjection(
       if (!courant) throw new RefusSousVerrou({ ok: false, status: 404, error: 'Soin introuvable' })
       const corrigee = changee(courant, cibleCourante)
       if (corrigee) throw new RefusSousVerrou(corrigee)
+      // Faite, ou redatée : pas avant la naissance de l'animal. Une date déjà notée ainsi n'empêche pas le reste.
+      if (dateRealisee && (cibleCourante.statut !== 'realisee' || jourChange(dateRealisee, cibleCourante.dateRealisee))) {
+        await refuserSoinAvantNaissance(tx, userId, courant.animalId, [{ date: dateRealisee, champ: 'dateRealisee', quoi: 'Injection' }])
+      }
       let delais = delaisFinaux(courant, datation.delais)
       const reference = delaisFournis ? await chargerReferenceDelais(tx, userId, courant) : null
       const retenus = reference && retenirDelais(reference, delais)
@@ -395,6 +401,7 @@ export async function daterInjection(
   } catch (error) {
     if (error instanceof RefusSousVerrou) return error.resultat
     if (error instanceof RefusDelaisSousVerrou) return refusDelais(error.refus)
+    if (error instanceof ErreurElevage) return { ok: false, status: error.status, error: error.message, code: error.code }
     if (error instanceof Error && error.message === 'QUANTITE_MEDICAMENT_REQUISE') {
       return { ok: false, status: 422, error: "Renseignez la quantité de médicament avant de réaliser l'injection." }
     }
@@ -465,7 +472,7 @@ export async function mettreAJourProtocoleSoin(
   const delaisFournis = protocole.tempsAttenteLaitJ !== undefined || protocole.tempsAttenteOeufsJ !== undefined || protocole.tempsAttenteViandeJ !== undefined
 
   let fromagesEcartes: SignalementFromages | null = null
-  const result = await prisma.$transaction(async (tx) => {
+  const ecrire = () => prisma.$transaction(async (tx) => {
     await verrouillerReglements(tx, userId)
     // Délais non fournis relus sous le mutex : une correction concurrente des
     // délais n'est ni écrasée par une valeur périmée, ni ignorée par le calcul
@@ -477,6 +484,7 @@ export async function mettreAJourProtocoleSoin(
         produitId: true, animalId: true, lotId: true,
       },
     }) ?? existing
+    if (jourChange(debut, existing.date)) await refuserSoinAvantNaissance(tx, userId, stockes.animalId, [{ date: debut, champ: 'date' }])
     let delais = delaisFinaux(stockes, protocole)
     // Médicament référencé : mêmes planchers qu'à la création et qu'au PATCH.
     const reference = delaisFournis ? await chargerReferenceDelais(tx, userId, stockes) : null
@@ -506,6 +514,13 @@ export async function mettreAJourProtocoleSoin(
     if (f) fromagesEcartes = await fromagesTouchesParEcartement(tx, userId, (await resyncEcartementLait(tx, userId, cibles, f.min, f.max)).ecartees)
     return { ...updated, injections }
   })
+  let result: Awaited<ReturnType<typeof ecrire>>
+  try {
+    result = await ecrire()
+  } catch (error) {
+    if (error instanceof ErreurElevage) return { ok: false, status: error.status, error: error.message, code: error.code }
+    throw error
+  }
   invalidateKpi(userId)
   return { ok: true, soin: result, fromagesEcartes }
 }

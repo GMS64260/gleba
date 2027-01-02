@@ -9,7 +9,7 @@
  */
 import type { Prisma } from '@prisma/client'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
-import { debutPresence, motifSortieAvantEntree } from './chronologie'
+import { debutPresence, motifSoinAvantNaissance, motifSortieAvantEntree } from './chronologie'
 import { ErreurElevage } from './erreurs'
 
 type Db = Prisma.TransactionClient
@@ -29,6 +29,22 @@ export async function refuserAvantEntree(db: Db, userId: string, { lotId, animal
   }
   if (lotId) refuser((await db.$queryRaw<Entree[]>`SELECT date_arrivee AS "dateArrivee" FROM lots_animaux WHERE id = ${lotId} AND user_id = ${userId} FOR SHARE`)[0], 'du lot')
   if (animalId) refuser((await db.$queryRaw<Entree[]>`SELECT date_arrivee AS "dateArrivee", date_naissance AS "dateNaissance" FROM animaux WHERE id = ${animalId} AND user_id = ${userId} FOR SHARE`)[0], "de l'animal")
+}
+
+type DateSoin = { date: Date | string | null | undefined; champ: 'date' | 'datePrevue' | 'dateRealisee'; quoi?: string }
+
+/**
+ * Refuse (422) un soin daté d'avant la naissance de son animal. « Identification » faite le 1er janvier sur une
+ * agnelle née le 2 entrait au carnet et au registre d'élevage imprimé (fiche du 2027-01-02). Un lot n'a pas de
+ * date de naissance : rien n'y est comparé. La fiche est verrouillée en partage, comme ci-dessus.
+ */
+export async function refuserSoinAvantNaissance(db: Db, userId: string, animalId: number | null | undefined, dates: readonly DateSoin[]): Promise<void> {
+  if (!animalId || !dates.some((d) => d.date)) return
+  const [animal] = await db.$queryRaw<Entree[]>`SELECT date_naissance AS "dateNaissance" FROM animaux WHERE id = ${animalId} AND user_id = ${userId} FOR SHARE`
+  for (const { date, champ, quoi } of animal ? dates : []) {
+    const motif = motifSoinAvantNaissance(date, animal, quoi)
+    if (motif) throw new ErreurElevage(motif, 422, 'AVANT_NAISSANCE', { champ })
+  }
 }
 
 /**

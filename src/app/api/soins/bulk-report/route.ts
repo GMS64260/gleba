@@ -14,6 +14,7 @@ import { INCREMENT_VERSION, versionFichePerimee } from '@/lib/api/version-fiche'
 import { CODE_MODIFIE_AILLEURS } from '@/lib/api/version-lue'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { jourChange, motifSoinAvantNaissance } from '@/lib/elevage/chronologie'
 import prisma from '@/lib/prisma'
 import { z } from 'zod'
 import { dateReelle } from '@/lib/validations/jour-reel'
@@ -47,13 +48,25 @@ async function reporter(request: NextRequest) {
     return await prisma.$transaction(async (tx) => {
       // Relus sous verrou : un soin corrigé ou déjà reporté sur un autre poste ne se décale pas à l'aveugle.
       await tx.$queryRaw`SELECT id FROM soins_animaux WHERE user_id = ${userId} AND id = ANY(${ids}) ORDER BY id FOR UPDATE`
-      const lus = await tx.soinAnimal.findMany({ where: { id: { in: ids }, userId }, select: { id: true, date: true, datePrevue: true, fait: true, version: true } })
+      const lus = await tx.soinAnimal.findMany({ where: { id: { in: ids }, userId }, select: { id: true, date: true, datePrevue: true, fait: true, version: true, animal: { select: { dateNaissance: true } } } })
       const changes = lus.filter((s) => versionFichePerimee(versions?.[s.id], s)).length
       if (changes) {
         return NextResponse.json({
           error: `${changes > 1 ? `${changes} soins ont été modifiés` : 'Un soin a été modifié'} depuis l’affichage de la liste : aucun soin n’a été reporté. Vérifiez la liste relue, puis recommencez.`,
           code: CODE_MODIFIE_AILLEURS,
         }, { status: 409 })
+      }
+
+      // Reporté en arrière, un rappel passait avant la naissance de l'animal (fiche du 2027-01-02).
+      const decalee = (s: (typeof lus)[number]) => {
+        if (date) return date
+        const next = new Date(s.datePrevue ?? s.date)
+        next.setUTCDate(next.getUTCDate() + (days ?? 0))
+        return next
+      }
+      for (const s of lus.filter((s) => s.animal && (date || s.datePrevue || !s.fait))) {
+        const avantNaissance = jourChange(decalee(s), s.datePrevue ?? s.date) ? motifSoinAvantNaissance(decalee(s), s.animal!) : null
+        if (avantNaissance) return NextResponse.json({ error: `${avantNaissance} Aucun soin n’a été reporté.`, champ: 'date' }, { status: 422 })
       }
 
       if (date) {
@@ -70,9 +83,7 @@ async function reporter(request: NextRequest) {
       // propre date. Un soin à faire sans rappel n'était jamais reporté.
       const soins = lus.filter((s) => s.datePrevue || !s.fait)
       for (const s of soins) {
-        const next = new Date(s.datePrevue ?? s.date)
-        next.setUTCDate(next.getUTCDate() + (days ?? 0))
-        await tx.soinAnimal.update({ where: { id: s.id }, data: { datePrevue: next, ...INCREMENT_VERSION } })
+        await tx.soinAnimal.update({ where: { id: s.id }, data: { datePrevue: decalee(s), ...INCREMENT_VERSION } })
       }
       return NextResponse.json({ updated: soins.length, mode: 'relative' })
     }, { timeout: 30_000 })

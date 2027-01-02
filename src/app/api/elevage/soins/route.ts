@@ -2,7 +2,10 @@ import { apresDemain, MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-r
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { jourChange } from '@/lib/elevage/chronologie'
+import { refuserSoinAvantNaissance } from '@/lib/elevage/avant-entree.server'
 import { creerSoinAnimal, materialiserRappelSoinFait } from '@/lib/elevage/creation-soin'
+import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { corpsRefusElevage } from '@/lib/elevage/sortie-animal.server'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -228,7 +231,12 @@ export async function PATCH(request: NextRequest) {
     })
     if (!existing) return NextResponse.json({ error: 'Soin non trouvé' }, { status: 404 })
     // Avant toute autre question (délais, motif) : elle porterait sur un autre soin que celui affiché. Rejugé sous verrou.
-    if (versionFichePerimee(lecture.version, existing)) return fait && existing.fait ? reponseDejaFait(existing) : reponseFicheModifiee('Soin', existing.version)
+    if (versionFichePerimee(lecture.version, existing)) {
+      // « Déjà fait » répond au bouton « Fait ». Le formulaire, lui, renvoie toute la fiche, `fait` compris : il
+      // doit recevoir la version actuelle, sans quoi chaque nouvel envoi était refusé.
+      const valideSeulement = fait === true && type === undefined
+      return valideSeulement && existing.fait ? reponseDejaFait(existing) : reponseFicheModifiee('Soin', existing.version)
+    }
 
     // C9 (revue réglementaire du 2026-11-12) : décocher « fait » rendait les
     // doses, levait les délais d'attente et sortait l'acte du registre, en un
@@ -479,6 +487,13 @@ export async function PATCH(request: NextRequest) {
           tempsAttenteLaitJ: true, tempsAttenteViandeJ: true, tempsAttenteOeufsJ: true, delaiAttenteSource: true,
         },
       }) ?? existing
+      // Seulement ce que la saisie change : une fiche ancienne déjà incohérente reste corrigeable sur ses notes.
+      const animalFinal = soinFinal(courant).animalId
+      const autreAnimal = animalFinal !== courant.animalId
+      await refuserSoinAvantNaissance(tx, session!.user.id, animalFinal, [
+        { date: autreAnimal || (fait === true && !courant.fait) || (updateData.date && jourChange(updateData.date, existing.date)) ? updateData.date ?? existing.date : null, champ: 'date' },
+        { date: datePrevue && (autreAnimal || jourChange(datePrevue, existing.datePrevue)) ? datePrevue : null, champ: 'datePrevue', quoi: 'Date prévue' },
+      ])
       let delaisSousVerrou = delaisFinauxSoin(courant)
       // Médicament référencé : mêmes délais qu'à la création (champ vide = délai
       // du produit, planchers hors AMM, volailles). Un soin dont ni les délais,
@@ -691,6 +706,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json(corps, { status })
     }
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(error), { status: error.status })
     console.error('PATCH /api/elevage/soins error:', error)
     if (error instanceof Error && error.message.startsWith('STOCK_MEDICAMENT_INSUFFISANT:')) {
       return NextResponse.json(

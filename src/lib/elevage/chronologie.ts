@@ -149,6 +149,18 @@ export function motifPeseeAvantNaissance(datePesee: Date | string, animal: Prese
   return `Pesée du ${jourFr(jour)} : l'animal est né le ${jourFr(naissance)}. La date de pesée va du ${jourFr(naissance)} à aujourd'hui.`
 }
 
+/**
+ * Message de refus si un soin (fait, prévu ou rappelé) précède la naissance connue de l'animal, sinon `null`. Le
+ * jour de la naissance est admis : une boucle se pose à la mise bas. L'arrivée n'est pas regardée : un vaccin
+ * fait chez l'éleveur d'origine se note.
+ */
+export function motifSoinAvantNaissance(date: Date | string | null | undefined, animal: Presence, quoi = 'Soin'): string | null {
+  const jour = jourCivilStocke(date)
+  const naissance = jourCivilStocke(animal.dateNaissance)
+  if (!jour || !naissance || jour >= naissance) return null
+  return `${quoi} du ${jourFr(jour)} : l'animal est né le ${jourFr(naissance)}. Choisissez une date à partir du ${jourFr(naissance)}, ou corrigez sa date de naissance.`
+}
+
 /** Lève un refus 422 si l'événement précède l'entrée du sujet. */
 export function refuserSortieAvantEntree(
   date: Date | string,

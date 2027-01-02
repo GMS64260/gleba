@@ -3,6 +3,9 @@ import prisma from '@/lib/prisma'
 import type { Prisma, SoinAnimal } from '@prisma/client'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
+import { refuserSoinAvantNaissance } from '@/lib/elevage/avant-entree.server'
+import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { corpsRefusElevage } from '@/lib/elevage/sortie-animal.server'
 import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { effectifTraiteAuJour } from '@/lib/elevage/effectif-traite'
@@ -182,6 +185,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
 
     const result = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, userId)
+      await refuserSoinAvantNaissance(tx, userId, d.animalId, [{ date: dateSoin, champ: 'date' }, { date: d.datePrevue, champ: 'datePrevue', quoi: 'Rappel' }])
       const quantitePrelevee = d.fait && stockMedicament ? d.quantite ?? 0 : 0
       if (quantitePrelevee > 0) {
         const decremente = await tx.stockMedicamentElevage.updateMany({
@@ -345,6 +349,7 @@ export async function creerSoinAnimal(body: unknown, userId: string) {
     )
   } catch (err) {
     if (err instanceof ErreurReglement) return reponse({ error: err.message }, { status: err.status })
+    if (err instanceof ErreurElevage) return reponse(corpsRefusElevage(err), { status: err.status })
     console.error('POST /api/elevage/soins error:', err)
     if (err instanceof Error && err.message.startsWith('STOCK_MEDICAMENT_INSUFFISANT:')) {
       const disponible = err.message.split(':')[1]

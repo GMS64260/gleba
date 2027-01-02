@@ -170,5 +170,6 @@ export async function garantirAttenteViandeFiche(
 
 /** Corps de la réponse 409 d'un refus métier d'élevage levé dans une transaction. */
 export function corpsRefusElevage(erreur: ErreurElevage) {
-  return { error: erreur.message, code: erreur.code, details: erreur.details }
+  const champ = (erreur.details as { champ?: unknown } | undefined)?.champ
+  return { error: erreur.message, code: erreur.code, details: erreur.details, ...(typeof champ === 'string' ? { champ } : {}) }
 }
