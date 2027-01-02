@@ -21,6 +21,7 @@ import { sansFactureAnnulee } from './facture-annulee'
 import { lignesAuStatutDuJour, lireEcartsStatutBio, phraseEcartsStatutBio } from './statut-lignes'
 import { exigerStockALaDate } from './solde-date'
 
+import { refuserLotsRetenus } from './lots-retenus'
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial, retournerStockCommercial } from './stock'
 
 type Tx = Prisma.TransactionClient
@@ -281,6 +282,10 @@ export async function agirSurDocument(userId: string, id: string, action: string
     if (action === 'emettre' && await identiteContradictoire(tx, userId, d))
       throw new ErreurCommerciale(`Ce brouillon porte une identité contradictoire pour ${d.clientNom} (SIRET, SIREN ou numéro de TVA). Vérifiez sa fiche client, puis ouvrez ce brouillon avec « Modifier » et enregistrez-le : il reprendra la fiche.`)
     if (action === 'emettre') {
+      await verrouillerStocksDesLignes(tx, userId, d.lignes)
+      await refuserLotsRetenus(tx, userId, d.lignes, d.dateLivraison ?? new Date(), {
+        refus: 'Ce document reste en brouillon', suite: 'Ouvrez-le avec « Modifier » pour choisir un autre lot, ou émettez-le quand celui-ci pourra de nouveau être vendu.',
+      })
       data.numero = await numeroDocument(tx, userId, d.type)
       data.date = new Date()
     }
@@ -344,6 +349,10 @@ export async function convertirEnLivraison(userId: string, id: string) {
     if (await tvaChangee(tx, userId, d)) throw new ErreurCommerciale('La TVA de ce client ou de votre exploitation a changé depuis ce devis. Dupliquez-le pour proposer les montants à jour.')
     const ecartsBio = await lireEcartsStatutBio(tx, userId, d.lignes)
     if (ecartsBio.length) throw new ErreurCommerciale(`Le statut bio d’un lot a changé depuis ce devis (${phraseEcartsStatutBio(ecartsBio)}). Dupliquez-le : le nouveau devis reprend le statut du lot.`)
+    await verrouillerStocksDesLignes(tx, userId, d.lignes)
+    await refuserLotsRetenus(tx, userId, d.lignes, d.dateLivraison ?? new Date(), {
+      refus: 'Aucun bon n’est créé', suite: 'Dupliquez ce devis pour proposer un autre lot, ou préparez le bon quand celui-ci pourra de nouveau être vendu.',
+    })
     const numero = await numeroDocument(tx, userId, 'livraison')
     return tx.documentCommercial.create({ data: {
       userId, cleCreation: randomUUID(), numero, type: 'livraison', statut: 'emis', devisOrigineId: d.id,

@@ -17,10 +17,11 @@ import db from '@/lib/prisma'
 import { PUT as CORRIGER_LEGUME } from '@/app/api/recoltes/[id]/route'
 import { PUT as CORRIGER_FRUIT } from '@/app/api/arbres/recoltes/[id]/route'
 import { POST as TRANSFORMER } from '@/app/api/arbres/transformations/route'
+import { bloquerLot, leverBlocage } from '@/lib/blocage/blocage.server'
 import { aujourdhuiPiece } from '@/lib/facture-regles'
 import { chargerCatalogueStock } from './catalogue-stock'
 import { contenuDocumentSchema, type ContenuDocument } from './regles'
-import { agirSurDocument, creerDocument, modifierDocument, supprimerBrouillon } from './service'
+import { agirSurDocument, convertirEnLivraison, creerDocument, modifierDocument, supprimerBrouillon } from './service'
 
 const url = process.env.DATABASE_URL
 const active = !!url && url === process.env.TEST_DATABASE_URL && new URL(url).pathname === '/gleba_tests'
@@ -121,5 +122,34 @@ describe.skipIf(!active)('lot corrigé alors qu’un document ou une transformat
     await db.recolteArbre.update({ where: { id: lot.id }, data: { version: { increment: 1 } } })
     await lire(await jus(lue + 1), 201)
     expect(await db.lotTransforme.count({ where: { userId: auth.id } })).toBe(1)
+  })
+
+  // Fiche du 2027-01-02 : bon en brouillon, lot bloqué ensuite, et « Émettre » imprimait un bon de livraison définitif.
+  it('lot bloqué après le brouillon : rien ne se fige, le brouillon reste modifiable, et la levée laisse émettre', async () => {
+    const { lot } = await lotDeRadis()
+    const autre = await db.recolte.create({ data: { userId: auth.id, especeId: radis, quantite: 4, unite: 'kg', date: midi(-1) } })
+    const bon = await creerDocument(auth.id, randomUUID(), document('livraison', 'recolte', lot.id))
+    const veille = await creerDocument(auth.id, randomUUID(), { ...document('livraison', 'recolte', lot.id), dateLivraison: jour(-1) })
+    const devis = await creerDocument(auth.id, randomUUID(), document('devis', 'recolte', lot.id))
+    const accepte = await creerDocument(auth.id, randomUUID(), document('devis', 'recolte', lot.id))
+    await agirSurDocument(auth.id, accepte.id, 'emettre'); await agirSurDocument(auth.id, accepte.id, 'accepter')
+    const bloquer = () => bloquerLot(auth.id, null, { type: 'recolte', id: String(lot.id) }, { date: jour(), motif: 'Isoler ce lot', avecDerives: true })
+    const { id: blocage } = await bloquer()
+    const etat = (id: string) => db.documentCommercial.findUniqueOrThrow({ where: { id }, select: { statut: true, numero: true, version: true } })
+
+    for (const d of [bon, devis]) {
+      const avant = await etat(d.id)
+      await expect(agirSurDocument(auth.id, d.id, 'emettre')).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/^Ce document reste en brouillon\. « Radis fictif » : Lot bloqué depuis le .+ : Isoler ce lot\..+« Modifier » pour choisir un autre lot/) })
+      expect(await etat(d.id)).toEqual(avant)
+    }
+    await expect(convertirEnLivraison(auth.id, accepte.id)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/^Aucun bon n’est créé\. .+Isoler ce lot/) })
+    // Livré hier, bloqué aujourd'hui, saisi ensuite : le bon de ce départ s'établit encore.
+    expect((await agirSurDocument(auth.id, veille.id, 'emettre')).statut).toBe('emis')
+    // L'autre lot choisi, le même brouillon s'émet.
+    const corrige = await modifierDocument(auth.id, bon.id, document('livraison', 'recolte', autre.id), bon.version)
+    expect((await agirSurDocument(auth.id, corrige.id, 'emettre')).numero).toMatch(/^BL-/)
+    await leverBlocage(auth.id, null, blocage, { date: jour(), motif: 'Contrôle terminé' })
+    expect((await agirSurDocument(auth.id, devis.id, 'emettre')).statut).toBe('emis')
+    expect((await convertirEnLivraison(auth.id, accepte.id)).numero).toMatch(/^BL-/)
   })
 })
