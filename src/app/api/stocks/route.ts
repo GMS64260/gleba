@@ -12,7 +12,7 @@ import prisma from '@/lib/prisma'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 import { estVisibleReferentiel, visibiliteReferentiel } from '@/lib/referentiel-communaute'
 import { masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
-import { enregistrerSeuilGraines, enregistrerStockVariete, seuilGrainesSchema, stockFertilisantSchema, stockVarieteSchema } from '@/lib/stocks/stock-variete'
+import { datesDeComptage, dernierComptage, enregistrerSeuilGraines, enregistrerStockVariete, seuilGrainesSchema, SELECT_COMPTAGES, stockFertilisantSchema, stockVarieteSchema } from '@/lib/stocks/stock-variete'
 import { enregistrerInventaireEspece, inventaireEspeceSchema, messageAjustementLots } from '@/lib/stocks/inventaire-espece'
 import { ESPECE_TYPES_MARAICHAGE, ESPECE_TYPES_VERGER } from '@/lib/validations/espece'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
@@ -105,6 +105,16 @@ const CHAMPS_VARIETE = {
   espece: { select: { nom: true } },
   fournisseur: { select: { nom: true, userId: true } },
 } satisfies Prisma.VarieteSelect
+
+/**
+ * La même variété dans deux listes : Semences dit quand ses graines ont été pesées ou comptées, Plants quand
+ * ses plants l'ont été. `dateStock` est celle de la liste.
+ */
+function datesAffichees(stock: Parameters<typeof datesDeComptage>[0], liste: 'graines' | 'plants') {
+  const dates = datesDeComptage(stock)
+  return liste === 'plants' ? { dateStock: dates.plants }
+    : { dateStock: dernierComptage(dates.graines, dates.nbGraines), dateStockGraines: dates.graines, dateStockNbGraines: dates.nbGraines }
+}
 
 /** Champs affichés d'une variété ; celle que son auteur a retirée ne donne plus que son nom. */
 function champsAffiches(v: Prisma.VarieteGetPayload<{ select: typeof CHAMPS_VARIETE }>, userId: string) {
@@ -280,7 +290,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Helper: récupérer les stocks varietes per-user jointés avec la variete de reference
-    const getVarieteStocks = async () => {
+    const getVarieteStocks = async (liste: 'graines' | 'plants') => {
       const userStocks = await prisma.userStockVariete.findMany({
         where: { userId, ...(especeTypeFilter ? { variete: { espece: { type: especeTypeFilter } } } : {}) },
         include: { variete: { select: CHAMPS_VARIETE } },
@@ -293,12 +303,12 @@ export async function GET(request: NextRequest) {
         stockNbGraines: us.stockNbGraines,
         stockMinNbGraines: us.stockMinNbGraines,
         stockPlants: us.stockPlants,
-        dateStock: us.dateStock,
+        ...datesAffichees(us, liste),
       }))
     }
 
     // Aussi inclure les varietes sans stock per-user (pour l'affichage complet)
-    const getAllVarietes = async () => {
+    const getAllVarietes = async (): Promise<Record<'graines' | 'plants', object[]>> => {
       const varietes = await prisma.variete.findMany({
         where: {
           AND: [
@@ -312,30 +322,25 @@ export async function GET(request: NextRequest) {
           ...CHAMPS_VARIETE,
           userStocks: {
             where: { userId },
-            select: {
-              stockGraines: true,
-              stockNbGraines: true,
-              stockMinNbGraines: true,
-              stockPlants: true,
-              dateStock: true,
-            },
+            select: { ...SELECT_COMPTAGES, stockMinNbGraines: true },
           },
         },
         orderBy: { especeId: 'asc' },
       })
 
-      return varietes.map(v => ({
+      const lister = (liste: 'graines' | 'plants') => varietes.map(v => ({
         ...champsAffiches(v, userId),
         stockGraines: v.userStocks[0]?.stockGraines ?? null,
         stockNbGraines: v.userStocks[0]?.stockNbGraines ?? null,
         stockMinNbGraines: v.userStocks[0]?.stockMinNbGraines ?? null,
         stockPlants: v.userStocks[0]?.stockPlants ?? null,
-        dateStock: v.userStocks[0]?.dateStock ?? null,
+        ...datesAffichees(v.userStocks[0], liste),
       }))
+      return { graines: lister('graines'), plants: lister('plants') }
     }
 
     if (type === 'graines' || type === 'plants') {
-      const varietes = await getVarieteStocks()
+      const varietes = await getVarieteStocks(type)
       return NextResponse.json({ data: varietes })
     }
 
@@ -423,8 +428,8 @@ export async function GET(request: NextRequest) {
 
     const unitesEspeces = await chargerUnitesStock(userId, especes.map(e => e.id))
     return NextResponse.json({
-      graines: varietes,
-      plants: varietes,
+      graines: varietes.graines,
+      plants: varietes.plants,
       fertilisants,
       recoltes: especes.map(e => ({
         id: e.id,

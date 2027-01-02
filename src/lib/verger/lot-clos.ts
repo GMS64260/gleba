@@ -8,6 +8,8 @@
  * d'après la clôture est refusé. Le bois fait exception, il se débite souvent
  * après l'arrachage.
  *
+ * Un arbre suivi seul obéit à la même règle depuis sa date de retrait.
+ *
  * Module pur, partagé par le serveur et les écrans.
  */
 import { formatJourPiece } from '@/lib/facture-regles'
@@ -30,5 +32,38 @@ export function refusLotClos(lot: LotCloturable | null | undefined, date: Date |
 
 export function exigerLotEnPlace(lot: LotCloturable | null | undefined, date: Date | string) {
   const refus = refusLotClos(lot, date)
+  if (refus) throw new ErreurVerger(refus, 409, 'date')
+}
+
+export interface ArbreRetirable {
+  nom: string
+  etat?: string | null
+  dateSuppression?: Date | string | null
+}
+
+/**
+ * Arbre retiré : « Fait », resté affiché sur un téléphone, notait une greffe et
+ * sa dépense le lendemain de l'arrachage (fiche du 2027-01-02). Ce qui a été
+ * fait jusqu'au jour du retrait se note toujours. `prevu` : travail du programme
+ * que l'on coche ou que l'on ajoute ; il a quitté les listes avec l'arbre, même
+ * noté mort sans date.
+ */
+export function refusArbreRetire(arbre: ArbreRetirable | null | undefined, date: Date | string, prevu = false): string | null {
+  const retrait = jourCivilStocke(arbre?.dateSuppression), jour = jourCivilStocke(date)
+  if (!arbre) return null
+  if (retrait) {
+    return !jour || jour <= retrait ? null
+      : `« ${arbre.nom} » a été retiré le ${formatJourPiece(retrait)}. Datez cette saisie de ce jour-là au plus tard ou, si la date de retrait est fausse, corrigez-la sur la fiche de l’arbre.`
+  }
+  return prevu && arbre.etat === 'mort' ? `« ${arbre.nom} » est classé mort. Notez sa date de retrait ou changez son état sur sa fiche, puis recommencez.` : null
+}
+
+/** Ce que lit `exigerCibleEnPlace` d'un arbre. */
+export const SELECT_ARBRE_RETIRABLE = { nom: true, etat: true, dateSuppression: true } as const
+
+/** L'arbre, ou le lot, est encore en place ce jour-là. */
+export function exigerCibleEnPlace(cible: { arbre?: ArbreRetirable | null; lotArbres?: LotCloturable | null }, date: Date | string, prevu = false) {
+  exigerLotEnPlace(cible.lotArbres, date)
+  const refus = refusArbreRetire(cible.arbre, date, prevu)
   if (refus) throw new ErreurVerger(refus, 409, 'date')
 }

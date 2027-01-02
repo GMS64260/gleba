@@ -23,7 +23,7 @@ import { lireEffectifConcerne, lireRefCible, SELECT_LOT_CIBLE } from "@/lib/verg
 import { ErreurVerger } from "@/lib/verger/erreur"
 import { lireTypeOperation } from "@/lib/verger/operation-label"
 import { lireMesures, MESURES_OPERATION } from "@/lib/verger/mesures"
-import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
+import { exigerCibleEnPlace, SELECT_ARBRE_RETIRABLE } from "@/lib/verger/lot-clos"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 
@@ -199,10 +199,10 @@ async function creer(request: NextRequest) {
       ? await tx.lotArbres.findFirst({ where: { id: cible.lotArbresId, userId }, select: { nom: true, closLe: true, effectif: true } })
       : null
     const arbre = cible.arbreId != null
-      ? await tx.arbre.findFirst({ where: { id: cible.arbreId, userId }, select: { id: true } })
+      ? await tx.arbre.findFirst({ where: { id: cible.arbreId, userId }, select: SELECT_ARBRE_RETIRABLE })
       : null
     if (!arbre && !lot) throw new ErreurVerger(cible.lotArbresId != null ? "Lot d'arbres introuvable" : "Arbre non trouvé", 404)
-    exigerLotEnPlace(lot, date)
+    exigerCibleEnPlace({ arbre, lotArbres: lot }, date, !fait)
     const effectifSaisi = lot ? lireEffectifConcerne(body.effectifConcerne, lot.effectif) : null
     // Prévue sur tout le lot : l'effectif se fixe à la réalisation, pas à la planification.
     const effectifConcerne = !fait && effectifSaisi === lot?.effectif ? null : effectifSaisi

@@ -33,6 +33,7 @@ import {
 import { chargerSurchargesRendement, rendementEffectif } from './recolte/rendement-effectif'
 import { doseDeSemis, quantiteEntiereAvecMarge, type BesoinSemenceInput, type StatutSemence } from './semences/calcul'
 import { stockSemencesEffectifG, type SourceStockSemences } from './semences/stock-effectif'
+import { datesDeComptage, MESURES_STOCK, SELECT_COMPTAGES, type MesureStock } from './stocks/stock-variete'
 import { zoneEffectiveUser } from './terroir'
 import { etapeCycleRotation } from './rotation/etape-cycle'
 import { evaluerOccupationPlanche } from './planche-validation'
@@ -155,7 +156,7 @@ export interface CulturePrevue {
   semisFait?: boolean
   plantationFaite?: boolean
   /** Étapes faites qui ont pris dans le stock compté (option `stockPreleve`). */
-  prisAuStock?: { semis: boolean; plantation: boolean }
+  prisAuStock?: { semis: MesureStock[]; plantation: MesureStock[] }
   /** Terminée, en récolte ou d'un autre millésime : lue pour ce qu'elle a pris au stock, jamais pour un besoin. */
   prelevementSeul?: boolean
 }
@@ -907,31 +908,35 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
   const comptages = options?.stockPreleve
     ? new Map((await prisma.userStockVariete.findMany({
       where: { userId, varieteId: { in: [...new Set(culturesDirectes.flatMap((c) => c.varieteId ?? []))] } },
-      select: { varieteId: true, dateStock: true },
-    })).map((s) => [s.varieteId, s.dateStock]))
+      select: { varieteId: true, ...SELECT_COMPTAGES },
+    })).map((s) => [s.varieteId, datesDeComptage(s)]))
     : null
-  const prisAuStockPar = (c: (typeof culturesDirectes)[number]) => {
+  // Graines pesées, graines comptées et plants ont chacun leur jour de comptage : une étape peut
+  // avoir pris sur l'un et précéder l'autre. `datee` : un comptage sans date ne compte pas.
+  const prisAuStockPar = (c: (typeof culturesDirectes)[number], datee = false) => {
     const comptage = c.varieteId ? comptages?.get(c.varieteId) : undefined
-    if (comptage === undefined) return undefined
+    if (!comptage) return undefined
+    const surLesquels = (faite: boolean, etape: Date | null) => MESURES_STOCK.filter((m) =>
+      faite && (!datee || comptage[m] !== null) && prisSurLeStock(etape, c.updatedAt, comptage[m]))
     return {
       // Un semis sans date a précédé la plantation de ses plants.
-      semis: c.semisFait && prisSurLeStock(c.dateSemis ?? (c.plantationFaite ? c.datePlantation : null), c.updatedAt, comptage),
-      plantation: c.plantationFaite && prisSurLeStock(c.datePlantation, c.updatedAt, comptage),
+      semis: surLesquels(c.semisFait, c.dateSemis ?? (c.plantationFaite ? c.datePlantation : null)),
+      plantation: surLesquels(c.plantationFaite, c.datePlantation),
     }
   }
-  const dates = [...(comptages ?? [])].flatMap(([varieteId, le]) => (le ? [{ varieteId, le }] : []))
+  const dates = [...(comptages ?? [])].flatMap(([varieteId, le]) => MESURES_STOCK.flatMap((m) => (le[m] ? [{ varieteId, le: le[m] }] : [])))
   const servies = dates.length
     ? (await prisma.culture.findMany({
       where: {
         userId,
-        varieteId: { in: dates.map((d) => d.varieteId) },
+        varieteId: { in: [...new Set(dates.map((d) => d.varieteId))] },
         id: { notIn: culturesDirectes.map((c) => c.id) },
         OR: [{ semisFait: true }, { plantationFaite: true }],
         // Cochée après le comptage, la fiche a été écrite après lui.
         updatedAt: { gte: new Date(Math.min(...dates.map((d) => d.le.getTime()))) },
       },
       include,
-    })).filter((c) => { const pris = prisAuStockPar(c); return pris?.semis || pris?.plantation })
+    })).filter((c) => { const pris = prisAuStockPar(c, true); return !!pris && pris.semis.length + pris.plantation.length > 0 })
     : []
   const idsServies = new Set(servies.map((c) => c.id))
 
@@ -1020,7 +1025,7 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         ...(options?.inclurePlantationsAVenir ? { planteeAvant: plantationServieAvant(culture, annee) } : {}),
         semisFait: culture.semisFait,
         plantationFaite: culture.plantationFaite,
-        prisAuStock: prisAuStockPar(culture),
+        prisAuStock: prisAuStockPar(culture, idsServies.has(culture.id)),
         ...(idsServies.has(culture.id) ? { prelevementSeul: true } : {}),
       })
     }
@@ -1485,10 +1490,7 @@ export async function getBesoinsSemences(
       where: { userId, varieteId: { in: varieteIdsPrevues } },
       select: {
         varieteId: true,
-        stockGraines: true,
-        stockNbGraines: true,
-        stockPlants: true,
-        dateStock: true,
+        ...SELECT_COMPTAGES,
       },
     }),
     chargerRangsDeRepli(userId, especeIdsPrevues),
@@ -1509,6 +1511,12 @@ export async function getBesoinsSemences(
   const plantees = new Set(culturesPrevues.filter((c) => c.semainePlantation !== null && !c.prelevementSeul).map((c) => `${c.especeId}|${c.varieteId || ''}`))
   const modeRetenu = (especeId: string, varieteId: string | null) =>
     modeDeSemisRetenu(especeMap.get(especeId)?.modeSemis, plantees.has(`${especeId}|${varieteId || ''}`))
+  // Le comptage que le besoin d'une variété oppose au sien : des caïeux, un poids de graines, sinon leur nombre.
+  const mesureRetenue = (varieteId: string | null, mode: string): MesureStock => {
+    if (mode !== 'graine_directe' && mode !== 'plant_repique') return 'plants'
+    const stock = varieteId ? userStockMap.get(varieteId) : undefined
+    return stockSemencesEffectifG({ stockGraines: stock?.stockGraines, stockNbGraines: stock?.stockNbGraines, nbGrainesG: null }).source === 'mesure' ? 'graines' : 'nbGraines'
+  }
 
   // Accumulation par couple espèce + variété : le besoin de la saison, ce qui reste
   // à semer, et ce qui l'a été depuis le dernier comptage du stock (`prisSurLeStock`).
@@ -1579,7 +1587,8 @@ export async function getBesoinsSemences(
       else { cur.nbAFaire++; cumuls.push(cur.aSemer) }
     }
     // Repiquée sans semis coché, elle vient de plants achetés : elle n'a pris aucune graine.
-    if (culture.semisFait || mode === 'plant_repique' ? culture.prisAuStock?.semis : culture.prisAuStock?.plantation) {
+    const etapePrise = culture.semisFait || mode === 'plant_repique' ? culture.prisAuStock?.semis : culture.prisAuStock?.plantation
+    if (etapePrise?.includes(mesureRetenue(culture.varieteId, mode))) {
       cur.nbSemees++
       cumuls.push(cur.semeDepuisComptage)
     }
@@ -1770,7 +1779,7 @@ export async function getBesoinsSemences(
       ...(aPris ? { stockDejaSeme: pris } : {}),
       statutSansMarge: statutDuReste(reste.statutSansMarge),
       statut: statutDuReste(reste.statut),
-      stockDateMaj: stock?.dateStock?.toISOString() ?? null,
+      stockDateMaj: datesDeComptage(stock)[mesureRetenue(acc.varieteId, mode)]?.toISOString() ?? null,
     })
   }
 
@@ -1815,7 +1824,7 @@ export async function getBesoinsPlants(
   // Celles d'avant la semaine 1, ou sorties de la liste, ne font pas de ligne : elles ne prennent que du stock.
   const sansLigne = (c: CulturePrevue) => c.prelevementSeul || (c.semainePlantation === null && !c.planteeAvant)
   const culturesAvecPlantation = culturesPrevues.filter((c) => {
-    if (!c.especeId || (sansLigne(c) && !c.prisAuStock?.plantation)) return false
+    if (!c.especeId || (sansLigne(c) && !c.prisAuStock?.plantation.includes('plants'))) return false
     const mode = modeMap.get(c.especeId)
     return mode !== 'bulbe_caieu' && mode !== 'graine_directe'
   })
@@ -1838,7 +1847,7 @@ export async function getBesoinsPlants(
     // Stocks du compte, pour les seules variétés affichées.
     prisma.userStockVariete.findMany({
       where: { userId, varieteId: { in: varieteIds } },
-      select: { varieteId: true, stockPlants: true, dateStock: true },
+      select: { varieteId: true, ...SELECT_COMPTAGES },
     }),
   ])
   // Feedback Marc 2026-05-16 — Bug 12 : fallback densite (plants/m²)
@@ -1880,11 +1889,11 @@ export async function getBesoinsPlants(
       densiteFallback,
     })
 
-    const surLeStock = !!culture.prisAuStock?.plantation
+    const surLeStock = !!culture.prisAuStock?.plantation.includes('plants')
     const cle = `${culture.especeId}|${culture.varieteId || ''}`
     if (sansLigne(culture)) {
-      // Un stock jamais daté ne dit pas lesquelles de ces plantations passées il a servies.
-      if (userStockMap.get(culture.varieteId!)?.dateStock) plantesSansLigne.set(cle, (plantesSansLigne.get(cle) ?? 0) + nbPlants)
+      // Des plants comptés sans date ne disent pas lesquelles de ces plantations passées ils ont servies.
+      if (datesDeComptage(userStockMap.get(culture.varieteId!)).plants) plantesSansLigne.set(cle, (plantesSansLigne.get(cle) ?? 0) + nbPlants)
       continue
     }
     if (culture.semainePlantation === null) {

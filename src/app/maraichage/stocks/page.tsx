@@ -72,7 +72,10 @@ interface VarieteStock {
   /** Seuil d'alerte choisi pour cette variété, en graines. */
   stockMinNbGraines?: number | null
   stockPlants: number | null
+  /** Jour du comptage montré par la liste : graines dans Semences, plants dans Plants. */
   dateStock: string | null
+  dateStockGraines?: string | null
+  dateStockNbGraines?: string | null
   nbGrainesG: number | null
   fournisseurNom: string | null
 }
@@ -249,6 +252,12 @@ const GRAND_ECRAN = "hidden md:table-cell"
 const TABLEAU_STOCK = "max-md:[&_td]:px-1.5 max-md:[&_th]:px-1.5"
 
 const dateCourte = (date: string | null | undefined) => (date ? jourAffiche(date) : null)
+/** Poids et nombre de graines se comptent à part : deux jours différents se disent tous les deux. */
+function datesSemences(v: VarieteStock): { colonne: string; phrase: string } | null {
+  const poids = dateCourte(v.dateStockGraines), nombre = dateCourte(v.dateStockNbGraines), seule = dateCourte(v.dateStock)
+  if (poids && nombre && poids !== nombre) return { colonne: `poids ${poids}, nombre ${nombre}`, phrase: `poids noté le ${poids}, nombre le ${nombre}` }
+  return seule ? { colonne: seule, phrase: `noté le ${seule}` } : null
+}
 
 function SousNom({ details }: { details: (string | null | undefined | false)[] }) {
   const lignes = details.filter(Boolean)
@@ -983,7 +992,7 @@ function StocksPageContent() {
                           <Link href={lienVarieteFicheEspece(v.especeId, v.id)} className="hover:underline" title="Ouvrir la fiche de la variété">
                             {v.varieteNom ?? v.id}
                           </Link>
-                          <SousNom details={[v.especeNom ?? v.especeId, !!v.nbGrainesG && `${formatNombre(v.nbGrainesG, 2)} graines/g`, v.fournisseurNom, v.dateStock && `noté le ${dateCourte(v.dateStock)}`]} />
+                          <SousNom details={[v.especeNom ?? v.especeId, !!v.nbGrainesG && `${formatNombre(v.nbGrainesG, 2)} graines/g`, v.fournisseurNom, datesSemences(v)?.phrase]} />
                         </TableCell>
                         <TableCell className={GRAND_ECRAN}>
                           <Link href={lienFicheEspece(v.especeId)} className="hover:underline">
@@ -1033,7 +1042,7 @@ function StocksPageContent() {
                           )}
                         </TableCell>
                         <TableCell className={GRAND_ECRAN}>{v.fournisseurNom || "-"}</TableCell>
-                        <TableCell className={GRAND_ECRAN}>{dateCourte(v.dateStock) ?? "-"}</TableCell>
+                        <TableCell className={GRAND_ECRAN}>{datesSemences(v)?.colonne ?? "-"}</TableCell>
                       </TableRow>
                     ))}
                     {filteredGraines.length === 0 && (

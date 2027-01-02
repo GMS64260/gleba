@@ -12,6 +12,7 @@ vi.mock('@/lib/auth-utils', () => ({
 }))
 import { GET as PLANTS } from './route'
 import { GET as SEMENCES } from '../semences/route'
+import { GET as STOCKS, PATCH as STOCKS_PATCH } from '@/app/api/stocks/route'
 
 describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la plantation faits', () => {
   const p = `etapes-${randomUUID()}`, userId = `${p}-a`
@@ -239,5 +240,38 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la
     const fini = await lire(SEMENCES, 2027)
     expect(fini.data).toMatchObject([{ statut: 'OK', aCommander: 0, reste: { cultures: 0 } }])
     expect(fini.stats).toMatchObject({ nbSurfaceManquante: 0, nbMissing: 0 })
+  })
+
+  // Fiche QA-189 : graines et plants partageaient leur date, et un plant compté la veille passait pour recompté.
+  it('QA-189 : peser les graines ne recompte ni leur nombre ni les plants', async () => {
+    const varieteId = `${p}-tomate-v`, noter = (corps: object) => STOCKS_PATCH(new NextRequest('http://localhost/api/stocks', { method: 'PATCH', body: JSON.stringify({ id: varieteId, ...corps }) }))
+    const dates = async () => {
+      const lu = await (await STOCKS(new NextRequest('http://localhost/api/stocks'))).json() as Record<'graines' | 'plants', { id: string; dateStock: string | null; dateStockGraines?: string | null; dateStockNbGraines?: string | null }[]>
+      const de = (liste: 'graines' | 'plants') => lu[liste].find((v) => v.id === varieteId)!
+      return { graines: de('graines').dateStockGraines?.slice(0, 10) ?? null, nombre: de('graines').dateStockNbGraines?.slice(0, 10) ?? null, plants: de('plants').dateStock?.slice(0, 10) ?? null }
+    }
+    vi.setSystemTime(new Date('2027-01-01T16:17:00Z'))
+    expect((await noter({ type: 'plants', stock: 70 })).status).toBe(200)
+    expect((await noter({ type: 'nbGraines', stock: 78 })).status).toBe(200)
+    // Semée et plantée entre les deux comptages : 20 plants et 58 graines sont partis.
+    vi.setSystemTime(new Date('2027-01-02T12:00:00Z'))
+    await cultiver('tomate', { quantite: 20, dateSemis: jour('2027-01-02'), datePlantation: jour('2027-01-02'), semisFait: true, plantationFaite: true })
+    await cultiver('tomate', { quantite: 60, dateSemis: jour('2027-03-01'), datePlantation: jour('2027-04-12') })
+    const avant = await plants()
+    vi.setSystemTime(new Date('2027-01-03T08:25:00Z'))
+    expect((await noter({ type: 'graines', stock: 4 })).status).toBe(200)
+    expect(await dates()).toEqual({ graines: '2027-01-03', nombre: '2027-01-01', plants: '2027-01-01' })
+    // 70 plants comptés, 20 en terre depuis : il en reste 50 pour les 60 du printemps, pesée des graines ou pas.
+    expect(await plants()).toEqual(avant)
+    expect(avant).toEqual([[15, 60, 0, 50, expect.any(Number)]])
+    expect(avant[0][4]).toBeGreaterThanOrEqual(10)
+    // Les 4 g, eux, ont été pesés après le semis : rien n'en a été pris.
+    const semences = (await lire(SEMENCES, 2027)).data
+    expect(semences).toHaveLength(1)
+    expect(semences[0]).toMatchObject({ stockActuel: 4, stockDateMaj: '2027-01-03T08:25:00.000Z' })
+    expect(semences[0].stockDejaSeme).toBeUndefined()
+    // Le poids effacé, le nombre compté la veille du semis reprend la main, moins ce semis.
+    expect((await noter({ type: 'graines', stock: null })).status).toBe(200)
+    expect((await lire(SEMENCES, 2027)).data[0]).toMatchObject({ stockDateMaj: '2027-01-01T16:17:00.000Z', stockDejaSeme: { avecMarge: { graines: 58 }, sansMarge: { graines: 50 } } })
   })
 })

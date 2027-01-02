@@ -30,6 +30,7 @@ import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
 import { corpsCorrection, lignesDetail, saisieCorrection, type OperationDetail, type SaisieCorrection } from "@/lib/verger/detail-operation"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
+import { valeursVues } from "@/lib/verger/travail-corrige"
 
 const ETATS: Record<StatutOperationArbre, string> = {
   faite: "Faite", soldee: "Soldée", a_confirmer: "À décider", a_faire: "À faire", a_venir: "Prévue", en_retard: "En retard", fenetre_depassee: "Fenêtre dépassée",
@@ -60,6 +61,13 @@ function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onP
   const { toast } = useToast()
   const [saisie, setSaisie] = React.useState<SaisieCorrection | null>(null)
   const [motif, setMotif] = React.useState("")
+  // Le travail tel qu'il était à l'ouverture de la correction : ce qui a changé ailleurs depuis n'est pas pris pour une saisie.
+  const [depart, setDepart] = React.useState<OperationDetail>(operation)
+  // Corrigé ailleurs et abandonné ici : la liste se relit à la fermeture, une date changée d'année fermerait le dossier sous la saisie.
+  const aRelire = React.useRef(false)
+  const relire = React.useRef(onPerimee)
+  relire.current = onPerimee
+  React.useEffect(() => () => { if (aRelire.current) relire.current() }, [])
   const [envoi, setEnvoi] = React.useState(false)
   const [erreur, setErreur] = React.useState<string | null>(null)
   const id = React.useId()
@@ -126,7 +134,7 @@ function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onP
       setErreur(cout.refus)
       return
     }
-    const corps = corpsCorrection(operation, saisie)
+    const corps = corpsCorrection(depart, saisie)
     if (Object.keys(corps).length === 0) {
       setSaisie(null)
       return
@@ -137,11 +145,17 @@ function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onP
       const res = await fetch(`/api/arbres/operations/${operation.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...corps, ...(auRegistre && motif.trim() ? { motif: motif.trim() } : {}) }),
+        body: JSON.stringify({ ...corps, vu: valeursVues({ ...depart, operateurId: depart.operateur?.id }, corps), ...(auRegistre && motif.trim() ? { motif: motif.trim() } : {}) }),
       })
       const lu = await res.json().catch(() => null)
       if (!res.ok) {
         setErreur(lu?.error || "Correction refusée. Réessayez.")
+        // Corrigé ailleurs : la valeur du moment devient celle que l'on remplace, la saisie reste pour un second envoi.
+        if (lu?.actuel) {
+          const { operateurId, ...actuel } = lu.actuel as Partial<OperationDetail> & { operateurId?: string | null }
+          setDepart((d) => ({ ...d, ...actuel, ...(operateurId !== undefined ? { operateur: operateurId ? { id: operateurId, name: null } : null } : {}) }))
+          aRelire.current = true
+        }
         return
       }
       // L'arbre ou le lot de la réponse est réduit : la ligne garde le sien.
@@ -149,6 +163,7 @@ function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onP
       delete maj.arbre
       delete maj.lotArbres
       onSaved({ ...maj, id: operation.id, ...("operateurId" in corps ? { operateur: null } : {}) })
+      aRelire.current = false
       toast({ title: "Intervention corrigée", description: auRegistre ? "La version d’avant reste consultable au registre." : undefined })
       setSaisie(null)
     } catch {
@@ -192,7 +207,7 @@ function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onP
             {peutEcrire && <Button type="button" variant="ghost" className="h-11 text-destructive hover:text-destructive sm:mr-auto" disabled={envoi} onClick={() => void supprimer()}>Supprimer</Button>}
             <Button type="button" variant="outline" className="h-11" onClick={onClose}>Fermer</Button>
             {peutEcrire && statut === "fenetre_depassee" && <Button type="button" variant="outline" className="h-11" disabled={envoi} onClick={() => void decider({ abandonneeLe: `${todayLocalISO()}T00:00:00.000Z` }, { title: "Travail soldé", description: "Il reste dans l’historique, sans être à faire." })}>Solder</Button>}
-            {peutEcrire && <Button type="button" variant={propose ? "outline" : "default"} className="h-11" disabled={envoi} onClick={() => setSaisie(saisieCorrection(operation))}>Corriger</Button>}
+            {peutEcrire && <Button type="button" variant={propose ? "outline" : "default"} className="h-11" disabled={envoi} onClick={() => { setDepart(operation); setSaisie(saisieCorrection(operation)) }}>Corriger</Button>}
             {peutEcrire && propose && <Button type="button" className="h-11" disabled={envoi} onClick={() => void decider({ aConfirmer: false }, { title: "Travail planifié", description: "Il compte maintenant dans les travaux à faire." })}>Planifier</Button>}
           </DialogFooter>
         </>
@@ -265,7 +280,7 @@ function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onP
           )}
           {erreur && <p role="alert" className="text-sm text-destructive">{erreur}</p>}
           <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" className="h-11" disabled={envoi} onClick={() => { setSaisie(null); setErreur(null) }}>Annuler</Button>
+            <Button type="button" variant="outline" className="h-11" disabled={envoi} onClick={() => { setSaisie(null); setErreur(null); if (aRelire.current) { aRelire.current = false; onPerimee() } }}>Annuler</Button>
             <Button type="submit" className="h-11" disabled={envoi}>{envoi ? "Enregistrement…" : "Enregistrer la correction"}</Button>
           </DialogFooter>
         </form>

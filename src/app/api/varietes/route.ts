@@ -14,7 +14,7 @@ import { displayReferentielName, normalizeVarieteName } from '@/lib/normalize'
 import { sansChamps } from '@/lib/sans-champs'
 import { statsAvisPourRefs } from '@/lib/avis/stats-liste'
 import { visibiliteReferentiel, attributionCreation, masquerEntree } from '@/lib/referentiel-communaute'
-import { enregistrerStockVariete, separerStockVariete, serialiserVariete } from '@/lib/stocks/stock-variete'
+import { enregistrerStockVariete, SELECT_COMPTAGES, separerStockVariete, serialiserVariete } from '@/lib/stocks/stock-variete'
 import { SELECT_FOURNISSEUR_SANS_BANQUE, masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
 import { MESSAGE_FOURNISSEUR_INACCESSIBLE, fournisseurAccessible, whereFournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 
@@ -115,12 +115,7 @@ export async function GET(request: NextRequest) {
           },
           userStocks: {
             where: { userId },
-            select: {
-              stockGraines: true,
-              stockNbGraines: true,
-              stockPlants: true,
-              dateStock: true,
-            },
+            select: SELECT_COMPTAGES,
           },
         },
         orderBy: { [sortBy]: sortOrder },

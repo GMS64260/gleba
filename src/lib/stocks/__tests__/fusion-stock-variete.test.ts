@@ -18,7 +18,7 @@ function fausseBase(stocksDoublon: Record<string, unknown>[], cible: { id: numbe
   return { db: { $queryRaw, $executeRaw } as never, lectures, ecritures }
 }
 
-const doublon = { id: 7, user_id: "u1", stock_graines: 2, stock_nb_graines: 35, stock_plants: null }
+const doublon = { id: 7, user_id: "u1", stock_graines: 2, stock_nb_graines: 35, stock_plants: null, date_stock: new Date("2026-09-01"), date_stock_nb_graines: new Date("2026-10-01"), date_stock_plants: null }
 
 describe("fusion des stocks d'une variété doublon", () => {
   it("additionne le nombre de graines avant de supprimer la ligne du doublon", async () => {
@@ -28,7 +28,8 @@ describe("fusion des stocks d'une variété doublon", () => {
     expect(ecritures[0].sql).toContain(
       "stock_nb_graines = COALESCE(stock_nb_graines + ?::int, stock_nb_graines, ?::int)",
     )
-    expect(ecritures[0].valeurs).toEqual([2, 0, 35, 35, 3])
+    // Chaque quantité apporte son jour de comptage ; des plants jamais comptés n'en ont pas.
+    expect(ecritures[0].valeurs).toEqual([2, 0, 35, 35, new Date("2026-09-01"), new Date("2026-10-01"), null, 3])
     expect(ecritures[1].sql).toContain("DELETE FROM user_stock_varietes")
   })
   it("sans ligne canonique, la ligne est réassignée telle quelle", async () => {

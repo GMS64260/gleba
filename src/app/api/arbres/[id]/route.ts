@@ -5,7 +5,7 @@ import { lireRepere } from '@/lib/verger/repere'
 import { autresALaPlace, avertissementPlace, lotDuRemplace } from '@/lib/verger/repere.server'
 import { lireObtention } from '@/lib/verger/porte-greffe-situation'
 import { normalizeReferentielKey } from '@/lib/normalize'
-import { exigerPlantationAvantRecoltes, exigerRetraitApresRecoltes } from '@/lib/verger/date-recolte-arbre'
+import { exigerPlantationAvantRecoltes, exigerRetraitCoherent } from '@/lib/verger/date-recolte-arbre'
 import { verrouillerStockCommercial } from '@/lib/stocks/verrou-commercial'
 import { detacherVersementsAnnules, suiviReglementActif, verifierSuppressionSourceReglee } from '@/lib/comptabilite/suivi-reglement-source'
 import { cleSourceReglement } from '@/lib/comptabilite/cle-reglement'
@@ -203,8 +203,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const repere = lireRepere(body)
       const obtention = lireObtention(body)
       await exigerPlantationAvantRecoltes(tx, session!.user.id, [avant], datePlantation.value)
-      // Sens inverse : un retrait daté avant une récolte déjà enregistrée.
-      await exigerRetraitApresRecoltes(tx, session!.user.id, avant, dateSuppression.value)
+      // Sens inverse : un retrait daté avant une récolte, un travail ou une observation déjà enregistrés.
+      await exigerRetraitCoherent(tx, session!.user.id, avant, dateSuppression.value)
       const gpsLat =
         body.gpsLat !== undefined
           ? body.gpsLat == null || body.gpsLat === ""

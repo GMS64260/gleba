@@ -496,13 +496,16 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           title: "Traitement impossible",
           description: err instanceof Error ? err.message : undefined,
         })
+        // Un arbre retiré ou un lot clos ailleurs quitte la liste : le même geste passe alors pour les autres.
+        void relireOperations()
+        setVersionCalendrier((v) => v + 1)
         return false
       } finally {
         setEnCours(null)
         traitementEnCours.current = false
       }
     },
-    [toast, retirerOperations, demanderRegistre]
+    [toast, retirerOperations, relireOperations, demanderRegistre]
   )
 
   const saisonsDepassees = React.useMemo(() => lotsParSaison(lotsDepasses), [lotsDepasses])
@@ -591,6 +594,9 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       } else {
         const refus = await res.json().catch(() => null)
         toast({ variant: "destructive", title: "Validation impossible", description: refus?.error })
+        // L'arbre a été retiré, le lot clos ou le travail supprimé ailleurs : les listes montrent l'état du moment.
+        void relireOperations()
+        setVersionCalendrier((v) => v + 1)
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })

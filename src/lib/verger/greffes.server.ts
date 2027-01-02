@@ -13,6 +13,7 @@ import { formatJourPiece } from '@/lib/facture-regles'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { lireEntierPositif, lireJour, lireJourFait, lireTexte } from './dates-verger'
 import { ErreurVerger } from './erreur'
+import { exigerCibleEnPlace, SELECT_ARBRE_RETIRABLE } from './lot-clos'
 import { estArchive } from './calendrier-arbre'
 import { estResultatGreffe } from './greffes'
 import { ajouterMouvement, exigerJourDuLot, materielSousVerrou } from './materiel-vegetal.server'
@@ -107,7 +108,7 @@ async function greffeSousVerrou(tx: Tx, userId: string, id: number) {
   if (!Number.isInteger(id) || id <= 0) throw new ErreurVerger('Greffe invalide.', 400)
   await tx.$queryRaw`SELECT id FROM greffes WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`
   const greffe = await tx.greffe.findFirst({ where: { id, userId }, include: {
-    arbre: { select: { datePlantation: true } }, precedente: { select: { date: true } },
+    arbre: { select: { ...SELECT_ARBRE_RETIRABLE, datePlantation: true } }, precedente: { select: { date: true } },
     suivantes: { select: { date: true }, orderBy: { date: 'asc' }, take: 1 },
     operationArbre: { select: { ...SELECT_DEPENSE, notes: true, dureeMinutes: true, tempsHeures: true, datePrevue: true, greffes: { where: { id: { not: id } }, select: { id: true } } } },
   } })
@@ -159,6 +160,7 @@ export async function modifierGreffe(userId: string, id: number, corps: Corps) {
       }
     }
     if (!memeJour(date, greffe.date)) {
+      exigerCibleEnPlace(greffe, date)
       exigerChronologie(date, greffe.precedente, greffe.suivantes[0] ?? null)
       if (greffe.materielId) {
         // La sortie de réserve suit la date de la greffe, sans jamais précéder le prélèvement.

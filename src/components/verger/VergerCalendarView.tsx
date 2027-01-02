@@ -207,6 +207,9 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
       } else {
         const refus = await res.json().catch(() => null)
         toast({ variant: "destructive", title: "Mise à jour refusée", description: refus?.error })
+        // L'arbre a été retiré, le lot clos ou le travail supprimé ailleurs : le mois montre l'état du moment.
+        void fetchOps()
+        onToggleFait?.()
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })

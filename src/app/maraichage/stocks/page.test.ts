@@ -42,6 +42,24 @@ describe("Stocks du maraîchage", () => {
     await waitFor(() => expect(tuile()).toBe("2espèces en stock sur 4 listées"))
   })
 
+  // Fiche du 2027-01-02 : les plants comptés la veille prenaient la date des graines pesées le lendemain.
+  it("chaque liste dit le jour de son comptage, et Semences celui du poids et du nombre s'ils diffèrent", async () => {
+    const lendemain = "2027-01-02T08:25:00.000Z", veille = "2027-01-01T16:17:00.000Z"
+    m.onglet = "graines"
+    graines = [
+      variete("v1", "Hâtive", { stockGraines: 4, dateStock: lendemain, dateStockGraines: lendemain }),
+      variete("v2", "Tardive", { stockGraines: 4, stockNbGraines: 900, dateStock: lendemain, dateStockGraines: lendemain, dateStockNbGraines: veille }),
+    ]
+    render(createElement(StocksPage))
+    const ligne = async (nom: string) => (await screen.findByRole("link", { name: nom })).closest("tr")!.textContent
+    expect(await ligne("Hâtive")).toContain("noté le 02/01/2027")
+    expect(await ligne("Tardive")).toContain("poids noté le 02/01/2027, nombre le 01/01/2027")
+    cleanup()
+    m.onglet = "plants"; plants = [variete("v1", "Hâtive", { stockPlants: 70, dateStock: veille })]
+    render(createElement(StocksPage))
+    expect((await screen.findByRole("button", { name: /Hâtive.*70 plants/ })).closest("tr")!.textContent).toContain("noté le 01/01/2027")
+  })
+
   it("une sortie relit l'inventaire de l'onglet Récoltes (FB-Q00ECF)", async () => {
     m.onglet = "consommations"
     render(createElement(StocksPage))

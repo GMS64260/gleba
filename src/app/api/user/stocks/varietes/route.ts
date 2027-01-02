@@ -41,6 +41,8 @@ export async function GET(request: NextRequest) {
         stockPlants: true,
         uniteStock: true,
         dateStock: true,
+        dateStockNbGraines: true,
+        dateStockPlants: true,
       },
     })
 

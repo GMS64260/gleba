@@ -4687,7 +4687,10 @@ model UserStockVariete {
   uniteStock   String?   @map("unite_stock") // graines | caieux | bulbes | tubercules | plants | pieces
   // DEV2 #6 — coût unitaire d'entrée pour PMP/FIFO/dernier prix
   coutUnitaire Float?    @map("cout_unitaire")
+  // Un jour de comptage par quantité : celui du poids, celui du nombre de graines, celui des plants
   dateStock    DateTime? @map("date_stock")
+  dateStockNbGraines DateTime? @map("date_stock_nb_graines")
+  dateStockPlants    DateTime? @map("date_stock_plants")
   // Seuil minimum d'alerte (réapprovisionnement conseillé)
   stockMinGraines Float? @map("stock_min_graines")
   stockMinPlants  Int?    @map("stock_min_plants")

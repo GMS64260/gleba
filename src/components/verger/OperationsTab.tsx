@@ -548,6 +548,8 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         if (!res.ok) {
           const refus = await res.json().catch(() => null)
           toast({ variant: "destructive", title: "Mise à jour refusée", description: refus?.error })
+          // L'arbre a été retiré, le lot clos ou le travail supprimé ailleurs : la liste montre l'état du moment.
+          if (res.status === 409 || res.status === 404) void fetchData()
           return
         }
         const updated = (await res.json().catch(() => null)) as OperationArbre | null
@@ -576,7 +578,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         toast({ variant: "destructive", title: "Erreur" })
       }
     },
-    [toast, annee]
+    [toast, annee, fetchData]
   )
   // Traitement prévu sur un lot : le registre se remplit avant de cocher.
   const { demander: demanderRegistre, dialogue: traitementFait } = useTraitementLotFait<OperationArbre>((op) => void basculerFait(op))

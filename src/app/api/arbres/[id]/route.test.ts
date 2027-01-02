@@ -61,9 +61,9 @@ vi.mock("@/lib/prisma", () => ({
           update: mocks.txInterventionUpdate,
           create: mocks.txInterventionCreate,
         },
-        observationSante: { findMany: mocks.txObservationFindMany },
+        observationSante: { findMany: mocks.txObservationFindMany, findFirst: vi.fn(async () => null) },
         lotArbres: { findMany: mocks.lotArbresFindMany },
-        operationArbre: { findMany: mocks.txOperationFindMany },
+        operationArbre: { findMany: mocks.txOperationFindMany, findFirst: vi.fn(async () => null) },
         arbre: { findUnique: mocks.arbreFindUnique, update: mocks.arbreUpdate, delete: mocks.txArbreDelete, findFirst: vi.fn(async () => null) },
         // Contexte du registre relu avant la suppression (CR-PHY-01).
         culture: { findFirst: vi.fn(async () => null) },
