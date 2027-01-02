@@ -23,6 +23,8 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la
     tomate: { modeSemis: 'plant_repique', uniteDose: 'graines_plant', doseSemis: 2.5, margeSecuritePct: 16 },
     radis: { modeSemis: 'graine_directe', uniteDose: 'g_m2', doseSemis: 2, margeSecuritePct: 0 },
     ail: { modeSemis: 'bulbe_caieu', uniteDose: 'caieux_m2', doseSemis: 20, margeSecuritePct: 0 },
+    fraisier: { modeSemis: 'graine_directe', uniteDose: 'pieces_m2', doseSemis: 4, margeSecuritePct: 0 },
+    cardere: { modeSemis: 'plant_repique', uniteDose: 'graines_plant', doseSemis: 2, margeSecuritePct: 0 },
   } as const
   type Espece = keyof typeof especes
 
@@ -273,5 +275,35 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la
     // Le poids effacé, le nombre compté la veille du semis reprend la main, moins ce semis.
     expect((await noter({ type: 'graines', stock: null })).status).toBe(200)
     expect((await lire(SEMENCES, 2027)).data[0]).toMatchObject({ stockDateMaj: '2027-01-01T16:17:00.000Z', stockDejaSeme: { avecMarge: { graines: 58 }, sansMarge: { graines: 50 } } })
+  })
+
+  // Chaque besoin se juge sur la quantité qu'il consomme, à la date où elle a été comptée.
+  it('une espèce dosée en pièces au m² se juge sur ses plants, comptés ou non après le semis', async () => {
+    const fait = { dateSemis: jour('2027-01-05'), semisFait: true }
+    const planche = await db.planche.create({ data: { userId, nom: `${p}-fraises`, longueur: 5, largeur: 1, surface: 5 } })
+    await cultiver('fraisier', { plancheId: planche.id, longueur: 5, ...fait })
+    await cultiver('fraisier', { plancheId: planche.id, longueur: 5, dateSemis: jour('2027-06-20') })
+    const besoin = async () => (await lire(SEMENCES, 2027)).data[0] as Record<string, unknown> & { stockDejaSeme?: unknown }
+    await db.userStockVariete.create({ data: { userId, varieteId: `${p}-fraisier-v`, stockPlants: 10, dateStockPlants: jour('2027-01-10') } })
+    const apres = await besoin()
+    expect(apres.stockDateMaj).toBe('2027-01-10T00:00:00.000Z')
+    expect(apres.stockDejaSeme).toBeUndefined()
+    await db.userStockVariete.updateMany({ where: { userId }, data: { dateStockPlants: jour('2027-01-02') } })
+    expect((await besoin()).stockDejaSeme).toMatchObject({ avecMarge: { unites: 10 } })
+  })
+
+  it('sans graines par gramme, le nombre compté fait foi : la pesée plus ancienne ne le date pas', async () => {
+    await cultiver('cardere', { quantite: 20, dateSemis: jour('2027-01-05'), semisFait: true })
+    await cultiver('cardere', { quantite: 30, dateSemis: jour('2027-06-20') })
+    await db.userStockVariete.create({ data: { userId, varieteId: `${p}-cardere-v`, stockGraines: 3, dateStock: jour('2027-01-01'), stockNbGraines: 100, dateStockNbGraines: jour('2027-01-10') } })
+    const [besoin] = (await lire(SEMENCES, 2027)).data
+    expect(besoin.stockDateMaj).toBe('2027-01-10T00:00:00.000Z')
+    expect(besoin.stockDejaSeme).toBeUndefined()
+  })
+
+  it('un poids tombé à zéro reste daté de sa pesée', async () => {
+    await cultiver('tomate', { quantite: 10, dateSemis: jour('2027-06-20') })
+    await compter('tomate', '2027-05-30', { stockGraines: 0 })
+    expect((await lire(SEMENCES, 2027)).data[0].stockDateMaj).toBe('2027-05-30T00:00:00.000Z')
   })
 })

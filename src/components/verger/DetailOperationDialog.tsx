@@ -27,7 +27,7 @@ import { confirmDialog } from "@/lib/global-dialog"
 import { statutOperationArbre, type StatutOperationArbre } from "@/lib/operation-arbre-statut"
 import { LIBELLES_NATURE_PRODUIT, NATURES_PRODUIT_DECLAREES } from "@/lib/phyto/delai-avant-recolte"
 import { saisieInvalide } from "@/lib/saisie/saisies-invalides"
-import { corpsCorrection, lignesDetail, saisieCorrection, type OperationDetail, type SaisieCorrection } from "@/lib/verger/detail-operation"
+import { corpsCorrection, lignesDetail, reprendreSaisie, saisieCorrection, type OperationDetail, type SaisieCorrection } from "@/lib/verger/detail-operation"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
 import { valeursVues } from "@/lib/verger/travail-corrige"
@@ -149,11 +149,20 @@ function Dossier({ operation, symbole, montant, onClose, onSaved, onDeleted, onP
       })
       const lu = await res.json().catch(() => null)
       if (!res.ok) {
+        // Noté fait, ou remis à faire, ailleurs : la date saisie n'a plus d'objet, le dossier se relit.
+        if (typeof lu?.actuel?.fait === "boolean") {
+          toast({ variant: "destructive", title: "Correction non enregistrée", description: lu.error })
+          setSaisie(null)
+          onPerimee()
+          return
+        }
         setErreur(lu?.error || "Correction refusée. Réessayez.")
         // Corrigé ailleurs : la valeur du moment devient celle que l'on remplace, la saisie reste pour un second envoi.
         if (lu?.actuel) {
           const { operateurId, ...actuel } = lu.actuel as Partial<OperationDetail> & { operateurId?: string | null }
-          setDepart((d) => ({ ...d, ...actuel, ...(operateurId !== undefined ? { operateur: operateurId ? { id: operateurId, name: null } : null } : {}) }))
+          const suivant: OperationDetail = { ...depart, ...actuel, ...(operateurId !== undefined ? { operateur: operateurId ? { id: operateurId, name: null } : null } : {}) }
+          setDepart(suivant)
+          setSaisie(reprendreSaisie(saisie, depart, suivant))
           aRelire.current = true
         }
         return

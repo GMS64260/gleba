@@ -16,7 +16,8 @@ function fauxDb(existant: Record<string, unknown> | null = null) {
   const findUnique = vi.fn().mockResolvedValue(existant)
   const create = vi.fn().mockImplementation(async ({ data }) => ({ id: 1, ...data }))
   const update = vi.fn().mockImplementation(async ({ data }) => ({ ...(existant ?? {}), ...data }))
-  return { db: { userStockVariete: { findUnique, create, update } } as never, findUnique, create, update }
+  const updateMany = vi.fn().mockResolvedValue({ count: 1 })
+  return { db: { userStockVariete: { findUnique, create, update, updateMany } } as never, findUnique, create, update, updateMany }
 }
 
 describe('separerStockVariete / porteUnStockVariete', () => {
@@ -187,9 +188,19 @@ describe('une date par quantité', () => {
   it('une ligne d’avant les deux colonnes garde sa date commune, et la transmet avant que celle du poids bouge', async () => {
     const ancienne = { stockGraines: null, stockNbGraines: null, stockPlants: 70, dateStock: hier, dateStockNbGraines: null, dateStockPlants: null }
     expect(datesDeComptage(ancienne)).toEqual({ graines: null, nbGraines: null, plants: hier })
-    const { db, update } = fauxDb(ancienne)
+    const { db, update, updateMany } = fauxDb(ancienne)
     await enregistrerStockVariete(db, 'u1', 'v', { stockGraines: 4, dateStock: ce_jour })
-    expect(update.mock.calls[0][0].data).toEqual({ stockGraines: 4, dateStock: ce_jour, dateStockPlants: hier })
+    // Seulement si la colonne est encore vide : des plants comptés au même moment ailleurs gardent leur jour.
+    expect(updateMany.mock.calls).toEqual([[{ where: { userId: 'u1', varieteId: 'v', dateStockPlants: null }, data: { dateStockPlants: hier } }]])
+    expect(update.mock.calls[0][0].data).toEqual({ stockGraines: 4, dateStock: ce_jour })
+    expect(updateMany.mock.invocationCallOrder[0]).toBeLessThan(update.mock.invocationCallOrder[0])
+  })
+
+  it('compter les plants d’une telle ligne ne touche pas à la date commune', async () => {
+    const { db, update, updateMany } = fauxDb({ stockGraines: 3, stockNbGraines: null, stockPlants: 70, dateStock: hier, dateStockNbGraines: null, dateStockPlants: null })
+    await enregistrerStockVariete(db, 'u1', 'v', { stockPlants: 65, dateStock: ce_jour })
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(update.mock.calls[0][0].data).toEqual({ stockPlants: 65, dateStockPlants: ce_jour })
   })
 
   it('première saisie : seule la quantité comptée est datée', async () => {

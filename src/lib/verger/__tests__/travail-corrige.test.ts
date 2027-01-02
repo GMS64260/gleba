@@ -31,6 +31,24 @@ describe('correction d’un travail en même temps qu’un autre écran', () => 
   })
 })
 
+describe('travail noté fait, ou remis à faire, sur un autre écran', () => {
+  const corps = { date: '2027-01-08', datePrevue: '2027-01-08' }
+  it('la nouvelle date prévue ne redate pas un travail fait, même à un jour passé', () => {
+    const prevu = { ...taille, fait: false, datePrevue: '2027-01-01T00:00:00.000Z' }
+    const vu = valeursVues(prevu, corps)
+    expect(vu).toEqual({ date: taille.date, datePrevue: taille.date, fait: false })
+    const conflit = correctionConcurrente(vu, corps, { ...prevu, fait: true, date: new Date('2027-01-03T00:00:00Z') })
+    expect(conflit?.actuel).toEqual({ fait: true })
+    expect(conflit?.message).toContain('a été noté fait le 03/01/2027')
+    expect(correctionConcurrente({ ...vu, fait: true }, corps, { ...prevu, fait: false })?.message).toContain('a été remis à faire')
+  })
+  it('sans date dans la correction, ou en cochant, l’état ne se compare pas', () => {
+    expect(valeursVues({ ...taille, fait: false }, { cout: 3 })).toEqual({ cout: 12.5 })
+    expect(correctionConcurrente({ fait: false, cout: 12.5 }, { cout: 3 }, { ...taille, fait: true })).toBeNull()
+    expect(correctionConcurrente({ fait: false, date: taille.date }, { fait: true, date: '2027-01-08' }, { ...taille, fait: true })).toBeNull()
+  })
+})
+
 describe('arbre retiré (QA-188)', () => {
   const poirier = { nom: 'Poirier de la cour', etat: 'mort', dateSuppression: new Date('2027-01-01T00:00:00Z') }
   it('après le retrait, rien ne se note ; jusqu’à ce jour-là, tout', () => {

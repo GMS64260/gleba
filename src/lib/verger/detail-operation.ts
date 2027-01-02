@@ -113,6 +113,18 @@ export const saisieCorrection = (op: OperationDetail): SaisieCorrection => ({
   tempsHeures: nombre(op.tempsHeures), cout: nombre(op.cout), intervenant: nomIntervenant(op), materiel: op.materiel ?? [], notes: notesLisibles(op.notes),
 })
 
+/**
+ * La fiche a changé ailleurs pendant la correction : chaque champ que la personne
+ * n'a pas touché prend sa valeur du moment, sinon l'ancienne passerait pour une
+ * saisie. Notes et intervenant partagent une colonne : corriger les unes
+ * remettait l'ancien nom.
+ */
+export function reprendreSaisie(saisie: SaisieCorrection, lue: OperationDetail, actuelle: OperationDetail): SaisieCorrection {
+  const avant = saisieCorrection(lue), apres = saisieCorrection(actuelle)
+  const champs = Object.keys(saisie) as (keyof SaisieCorrection)[]
+  return Object.fromEntries(champs.map((c) => [c, JSON.stringify(saisie[c]) === JSON.stringify(avant[c]) ? apres[c] : saisie[c]])) as unknown as SaisieCorrection
+}
+
 /** Corps du PUT : vide quand rien n'a changé. */
 export function corpsCorrection(op: OperationDetail, saisie: SaisieCorrection): Record<string, unknown> {
   const avant = saisieCorrection(op)

@@ -65,16 +65,22 @@ describe.skipIf(!active)('travaux du verger sur deux appareils', () => {
   it('replanifier au bureau un travail noté fait au téléphone ne le redate pas', async () => {
     const id = await prevoir(jour(-5))
     expect((await modifier(id, { fait: true, date: jour(-1) }))[0]).toBe(200)
-    const [statut, refus] = await modifier(id, { date: jour(3), datePrevue: jour(3), vu: { date: jour(-5), datePrevue: jour(-5) } })
-    expect([statut, refus.code]).toEqual([409, 'FICHE_CHANGEE'])
+    for (const cible of [jour(3), jour(-2)]) {
+      const corps = { date: cible, datePrevue: cible }
+      const [statut, refus] = await modifier(id, { ...corps, vu: { date: jour(-5), datePrevue: jour(-5), fait: false } })
+      expect([statut, refus.code, refus.actuel]).toEqual([409, 'FICHE_CHANGEE', { fait: true }])
+      expect(refus.error).toMatch(/a été noté fait le/)
+    }
     expect(await db.operationArbre.findUniqueOrThrow({ where: { id } })).toMatchObject({ fait: true, date: new Date(`${jour(-1)}T00:00:00Z`) })
+    // Relu, le travail fait se redate en connaissance de cause.
+    expect((await modifier(id, { date: jour(-2), vu: { date: jour(-1), fait: true } }))[0]).toBe(200)
   })
 
   it('QA-188 : une greffe cochée après l’arrachage est refusée, sans charge ; faite avant, elle se note', async () => {
     const id = await prevoir(), autre = await prevoir()
     expect((await retirer(jour(-1)))[0]).toBe(200)
     const [statut, refus] = await modifier(id, { fait: true, date: jour() })
-    expect([statut, refus.champ]).toEqual([409, 'date'])
+    expect([statut, refus.champ, refus.dernierJour]).toEqual([409, 'date', jour(-1)])
     expect(refus.error).toMatch(/« Poirier fictif » a été retiré le/)
     const [enMasse, motif] = await lire(await OPERER_EN_MASSE(req('POST', { ids: [id, autre], action: 'fait', jour: jour() })))
     expect([enMasse, motif.error]).toEqual([409, refus.error])

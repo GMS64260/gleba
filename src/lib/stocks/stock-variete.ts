@@ -153,18 +153,26 @@ export async function enregistrerStockVariete(
   /** Recompté (même à quantité égale si l'envoi est daté), ou seule sa date se corrige. */
   const aDater = (fourni: unknown, compte: unknown, aChange: boolean) => (dateSeule ? compte != null : fourni !== undefined && (!sansDate || aChange))
   // Ligne d'avant les dates propres : la date commune passe aux quantités qu'elle datait avant que celle du poids bouge.
-  const ancienne = datesDeComptage(existant)
+  // Écriture conditionnelle : un comptage fait au même moment sur un autre appareil garde la sienne.
+  const dateeDuPoids = aDater(graines, existant.stockGraines, change.graines)
+  if (dateeDuPoids && existant.dateStock) {
+    const dateStock = existant.dateStock
+    if (existant.stockNbGraines != null && existant.dateStockNbGraines == null) {
+      await db.userStockVariete.updateMany({ where: { userId, varieteId, dateStockNbGraines: null }, data: { dateStockNbGraines: dateStock } })
+    }
+    if (existant.stockPlants != null && existant.dateStockPlants == null) {
+      await db.userStockVariete.updateMany({ where: { userId, varieteId, dateStockPlants: null }, data: { dateStockPlants: dateStock } })
+    }
+  }
   return db.userStockVariete.update({
     where,
     data: {
       ...(graines !== undefined ? { stockGraines: graines } : {}),
       ...(nbGraines !== undefined ? { stockNbGraines: nbGraines } : {}),
       ...(plants !== undefined ? { stockPlants: plants } : {}),
-      ...(aDater(graines, existant.stockGraines, change.graines) ? { dateStock: date } : {}),
-      ...(aDater(nbGraines, existant.stockNbGraines, change.nbGraines) ? { dateStockNbGraines: date }
-        : existant.dateStockNbGraines == null && ancienne.nbGraines ? { dateStockNbGraines: ancienne.nbGraines } : {}),
-      ...(aDater(plants, existant.stockPlants, change.plants) ? { dateStockPlants: date }
-        : existant.dateStockPlants == null && ancienne.plants ? { dateStockPlants: ancienne.plants } : {}),
+      ...(dateeDuPoids ? { dateStock: date } : {}),
+      ...(aDater(nbGraines, existant.stockNbGraines, change.nbGraines) ? { dateStockNbGraines: date } : {}),
+      ...(aDater(plants, existant.stockPlants, change.plants) ? { dateStockPlants: date } : {}),
     },
   })
 }

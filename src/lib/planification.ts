@@ -1511,11 +1511,13 @@ export async function getBesoinsSemences(
   const plantees = new Set(culturesPrevues.filter((c) => c.semainePlantation !== null && !c.prelevementSeul).map((c) => `${c.especeId}|${c.varieteId || ''}`))
   const modeRetenu = (especeId: string, varieteId: string | null) =>
     modeDeSemisRetenu(especeMap.get(especeId)?.modeSemis, plantees.has(`${especeId}|${varieteId || ''}`))
-  // Le comptage que le besoin d'une variété oppose au sien : des caïeux, un poids de graines, sinon leur nombre.
-  const mesureRetenue = (varieteId: string | null, mode: string): MesureStock => {
-    if (mode !== 'graine_directe' && mode !== 'plant_repique') return 'plants'
-    const stock = varieteId ? userStockMap.get(varieteId) : undefined
-    return stockSemencesEffectifG({ stockGraines: stock?.stockGraines, stockNbGraines: stock?.stockNbGraines, nbGrainesG: null }).source === 'mesure' ? 'graines' : 'nbGraines'
+  // La quantité comptée que `calculerBesoin` oppose au besoin d'une variété : ses pièces (caïeux, boutures, dose
+  // en pièces/m²), ses graines à l'unité quand leur poids ne dit rien, sinon leur poids ou, à défaut, leur nombre.
+  const mesureRetenue = (especeId: string, varieteId: string | null, mode: string): MesureStock => {
+    const espece = especeMap.get(especeId), stock = varieteId ? userStockMap.get(varieteId) : undefined
+    if (mode === 'bulbe_caieu' || mode === 'bouture' || (mode === 'graine_directe' && espece?.uniteDose === 'pieces_m2')) return 'plants'
+    if (mode === 'plant_repique' && !grainesParGrammeRetenues(varieteId ? varieteMap.get(varieteId)?.nbGrainesG : null, espece?.nom ?? especeId)) return 'nbGraines'
+    return (stock?.stockGraines ?? 0) > 0 || (stock?.stockGraines != null && !((stock.stockNbGraines ?? 0) > 0)) ? 'graines' : 'nbGraines'
   }
 
   // Accumulation par couple espèce + variété : le besoin de la saison, ce qui reste
@@ -1588,7 +1590,7 @@ export async function getBesoinsSemences(
     }
     // Repiquée sans semis coché, elle vient de plants achetés : elle n'a pris aucune graine.
     const etapePrise = culture.semisFait || mode === 'plant_repique' ? culture.prisAuStock?.semis : culture.prisAuStock?.plantation
-    if (etapePrise?.includes(mesureRetenue(culture.varieteId, mode))) {
+    if (etapePrise?.includes(mesureRetenue(culture.especeId, culture.varieteId, mode))) {
       cur.nbSemees++
       cumuls.push(cur.semeDepuisComptage)
     }
@@ -1779,7 +1781,7 @@ export async function getBesoinsSemences(
       ...(aPris ? { stockDejaSeme: pris } : {}),
       statutSansMarge: statutDuReste(reste.statutSansMarge),
       statut: statutDuReste(reste.statut),
-      stockDateMaj: datesDeComptage(stock)[mesureRetenue(acc.varieteId, mode)]?.toISOString() ?? null,
+      stockDateMaj: datesDeComptage(stock)[mesureRetenue(acc.especeId, acc.varieteId, mode)]?.toISOString() ?? null,
     })
   }
 

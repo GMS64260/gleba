@@ -6,6 +6,8 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { OperationsTab } from "./OperationsTab"
 
 const toast = vi.hoisted(() => vi.fn())
+const confirmer = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/global-dialog", async (original) => ({ ...(await original<object>()), confirmDialog: confirmer }))
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }))
 vi.mock("@/hooks/use-devise", () => ({ useDevise: () => "EUR" }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/verger", useSearchParams: () => new URLSearchParams() }))
@@ -25,7 +27,7 @@ beforeAll(() => {
   Element.prototype.scrollIntoView ??= () => {}
 })
 beforeEach(() => {
-  liste = [taille()]; reponses = []; toast.mockClear()
+  liste = [taille()]; reponses = []; toast.mockClear(); confirmer.mockReset()
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => init?.method ? reponses.shift()! : Response.json(
     url.startsWith("/api/arbres/operations") ? liste : url === "/api/arbres" ? [arbre] : { data: [] },
   )))
@@ -93,6 +95,40 @@ it("correction de la fiche : même règle, et la liste se relit si la personne r
   fireEvent.click(dossier.getByRole("button", { name: "Annuler" }))
   await waitFor(() => expect(lectures()).toBe(avant + 1))
   await waitFor(() => expect(screen.getByTestId("cout-operations-annee").textContent).toMatch(/20,00/))
+})
+
+it("replanifié ici, noté fait ailleurs : le dossier se relit au lieu de redater le travail", async () => {
+  liste = [taille({ fait: false, datePrevue: "2027-01-01T00:00:00.000Z" })]
+  render(createElement(OperationsTab, { annee: 2027 }))
+  fireEvent.click(await screen.findByText("Cour"))
+  const dossier = within(await screen.findByRole("dialog"))
+  fireEvent.click(dossier.getByRole("button", { name: "Corriger" }))
+  fireEvent.change(dossier.getByLabelText(/^Date/), { target: { value: "2027-01-09" } })
+  reponses = [Response.json({ error: "Ce travail a été noté fait le 02/01/2027 sur un autre écran.", code: "FICHE_CHANGEE", actuel: { fait: true } }, { status: 409 })]
+  liste = [taille({ date: "2027-01-02T00:00:00.000Z", datePrevue: "2027-01-01T00:00:00.000Z" })]
+  const avant = lectures()
+  fireEvent.click(dossier.getByRole("button", { name: "Enregistrer la correction" }))
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ variant: "destructive", title: "Correction non enregistrée", description: "Ce travail a été noté fait le 02/01/2027 sur un autre écran." }))
+  expect(envois()).toEqual([{ date: "2027-01-09", datePrevue: "2027-01-09", vu: { date: "2027-01-01T00:00:00.000Z", datePrevue: "2027-01-01T00:00:00.000Z", fait: false } }])
+  await waitFor(() => expect(lectures()).toBe(avant + 1))
+  expect(screen.queryByRole("button", { name: "Enregistrer la correction" })).toBeNull()
+})
+
+it.each([[true, 2], [false, 1]])("« Fait » après l'arrachage : le dernier jour en place est proposé (accepté : %s)", async (accepte, nb) => {
+  liste = [taille({ type: "greffe", fait: false, datePrevue: "2027-01-02T00:00:00.000Z", cout: 8.75 })]
+  render(createElement(OperationsTab, { annee: 2027 }))
+  const bouton = (await screen.findAllByRole("button", { name: /^Fait : Greffe/ }))[0]
+  confirmer.mockResolvedValue(accepte)
+  reponses = [
+    Response.json({ error: "« Pommier fictif » a été retiré le 01/01/2027.", champ: "date", dernierJour: "2027-01-01" }, { status: 409 }),
+    Response.json(taille({ type: "greffe", cout: 8.75 })),
+  ]
+  fireEvent.click(bouton)
+  await waitFor(() => expect(confirmer).toHaveBeenCalledWith(expect.stringContaining("il peut être noté au 01/01/2027"), expect.objectContaining({ variant: "default" })))
+  await waitFor(() => expect(toast).toHaveBeenCalledTimes(1))
+  expect(envois()).toHaveLength(nb)
+  expect(envois()[nb - 1]).toMatchObject({ fait: true, ...(accepte ? { date: "2027-01-01" } : {}) })
+  expect(toast.mock.calls[0][0].variant).toBe(accepte ? undefined : "destructive")
 })
 
 it("« Fait » refusé sur un arbre retiré : le motif s'affiche et la liste se relit", async () => {
