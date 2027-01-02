@@ -224,7 +224,7 @@ function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: C
               <li key={`${l.recolteId}|${i}`}>{l.caisse && `${l.caisse}, `}{formatQuantite(l.quantite, l.unite)} de « {c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} » : à mettre à l’écart, ne pas livrer. {l.motif.replace(/[.\s]+$/, "")}.{l.surBon && " Un bon en attente porte encore ce lot : refaites-le avec un autre."}</li>
             ))}
           </ul>
-          <p className="print:hidden">Choisissez un autre lot, puis enregistrez : la caisse écartée quitte alors la commande.</p>
+          {c.bloques.some((l) => !l.surBon) && <p className="print:hidden">Choisissez un autre lot, puis enregistrez : la caisse écartée quitte alors la commande.</p>}
         </div>
       )}
       {perdus.length + oublies.length > 0 && (

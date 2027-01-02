@@ -152,4 +152,20 @@ describe.skipIf(!active)('lot corrigé alors qu’un document ou une transformat
     expect((await agirSurDocument(auth.id, devis.id, 'emettre')).statut).toBe('emis')
     expect((await convertirEnLivraison(auth.id, accepte.id)).numero).toMatch(/^BL-/)
   })
+
+  it('lot bloqué puis jeté, œufs bloqués : la pièce ne se fige pas davantage', async () => {
+    const { lot } = await lotDeRadis()
+    const bon = await creerDocument(auth.id, randomUUID(), document('livraison', 'recolte', lot.id))
+    await bloquerLot(auth.id, null, { type: 'recolte', id: String(lot.id) }, { date: jour(), motif: 'Isoler ce lot', avecDerives: true })
+    await db.recolte.update({ where: { id: lot.id }, data: { statut: 'perdu' } })
+    await expect(agirSurDocument(auth.id, bon.id, 'emettre')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('« Radis fictif » : Lot bloqué depuis le') })
+
+    const ponte = (quantite: number) => db.productionOeuf.create({ data: { userId: auth.id, date: midi(-1), quantite } })
+    const [suspecte] = [await ponte(12), await ponte(6)]
+    const oeufs = (quantite: number): ContenuDocument => contenuDocumentSchema.parse({ type: 'livraison', clientId, date: jour(), dateValidite: null, dateLivraison: jour(), objet: 'Œufs', categorieOperation: 'biens', lignes: [{ description: 'Œufs', quantite, unite: 'pièce', prixUnitaire: 0.4, tauxTVA: 5.5, articleStockType: 'oeufs', articleStockId: 'stock' }] })
+    const [douze, six] = [await creerDocument(auth.id, randomUUID(), oeufs(12)), await creerDocument(auth.id, randomUUID(), oeufs(6))]
+    await bloquerLot(auth.id, null, { type: 'oeufs', id: String(suspecte.id) }, { date: jour(), motif: 'Coquilles fêlées', avecDerives: true })
+    await expect(agirSurDocument(auth.id, douze.id, 'emettre')).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/« Œufs » : il n’en reste que 6 pièce à vendre\. Lot bloqué depuis le .+ : Coquilles fêlées\./) })
+    expect((await agirSurDocument(auth.id, six.id, 'emettre')).statut).toBe('emis')
+  })
 })

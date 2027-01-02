@@ -909,6 +909,28 @@ describe.skipIf(!active)('commandes des clients', () => {
     expect(await vue()).toMatchObject({ preparation: 'prete', retenus: [{ id: bon.id, quantite: 5 }] })
   })
 
+  // Contre-relecture du 2027-01-02 : réduite, la commande gardait la caisse bloquée et rendait la bonne.
+  it('réduite, la commande garde d’abord la caisse saine ; un lot bloqué porté par le seul bon se dit aussi', async () => {
+    await exploitation()
+    const [suspect, sain] = [await lotDe(10), await lotDe(10)]
+    const ligne = (quantite: number) => [{ especeId, produit: '', quantite, unite: 'kg' }]
+    const id = await confirmee({ dateLivraison: jourDans(0), lignes: ligne(5) })
+    expect(await mettreDeCote(id, [{ recolteId: suspect.id, quantite: 2.375, caisse: 'Caisse 1' }, { recolteId: sain.id, quantite: 2.625, caisse: 'Caisse 2' }], { preparation: 'prete' })).toMatchObject({ status: 200 })
+    const autre = await confirmee({ dateLivraison: jourDans(0), lignes: ligne(3) })
+    const bon = await creerDocument(userId, randomUUID(), bonDuLot(3, suspect.id), { id: autre })
+    await prisma.commandeClient.update({ where: { id: autre }, data: { preparation: 'prete' } })
+    await bloquerLot(userId, null, { type: 'recolte', id: String(suspect.id) }, { date: jourDans(0), motif: 'Odeur suspecte', avecDerives: true })
+    const vue = async (c: string) => (await (await lire(appel('GET'), de(c))).json()).data as CommandeVue
+
+    const v = await vue(id)
+    expect((await modifier(appel('PUT', { ...contenu({ dateLivraison: jourDans(0), lignes: ligne(3) }), versionLue: v.version }), de(id))).status).toBe(200)
+    expect(await vue(id)).toMatchObject({ lots: [{ recolteId: sain.id, quantite: 2.625 }], bloques: [{ recolteId: suspect.id, quantite: 0.375 }] })
+
+    expect(await vue(autre)).toMatchObject({ preparation: 'a_preparer', lots: [], bloques: [{ recolteId: suspect.id, quantite: 3, surBon: true }] })
+    await modifierDocument(userId, bon.id, bonDuLot(3, sain.id), bon.version)
+    expect((await vue(autre)).bloques).toEqual([])
+  })
+
   it('un délai avant récolte découvert après la mise de côté écarte aussi la caisse, sans blocage posé', async () => {
     const lot = await lotDe(8, { cultureId: await culturePassee() })
     const id = await confirmee({ dateLivraison: jourDans(0), lignes: [{ especeId, produit: '', quantite: 5, unite: 'kg' }] })

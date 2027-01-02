@@ -458,7 +458,7 @@ export async function GET(request: NextRequest) {
         fcr: fcr !== null ? Math.round(fcr * 100) / 100 : null,
         consoAlimentsKg: Math.round(consoAlimentsKg * 10) / 10,
         // PROMPT 17 — KPI Lait
-        laitTotalAnnee: Math.round(laitTotalAnnee * 100) / 100,
+        laitTotalAnnee: Math.round(laitTotalAnnee * 1000) / 1000,
         laitMoyenJourJ30,
         bilanLait30j: bilanLait30.nbCollectes > 0 ? bilanLait30 : null,
         nbCollectesAnnee: productionsLaitieres.nbCollectes,

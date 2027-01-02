@@ -151,8 +151,13 @@ export async function lignesSurLotBloque(db: DbSources, userId: string, commande
  */
 async function rendreCaissesAPreparer(tx: Prisma.TransactionClient, userId: string, recolteId: number): Promise<void> {
   await verrouillerAffectations(tx, userId)
+  const lots = (await tx.recolte.findMany({ where: { userId, OR: [{ id: recolteId }, { recolteOrigineId: recolteId }] }, select: { id: true } })).map((r) => r.id)
+  // Mis de côté, ou seulement porté par un bon qui n'est pas parti.
   await tx.commandeClient.updateMany({
-    where: { userId, statut: { in: ['a_confirmer', 'confirmee'] }, affectations: { some: { recolte: { OR: [{ id: recolteId }, { recolteOrigineId: recolteId }] } } } },
+    where: { userId, statut: { in: ['a_confirmer', 'confirmee'] }, OR: [
+      { affectations: { some: { recolteId: { in: lots } } } },
+      { bons: { some: { statut: { in: ['brouillon', 'emis'] }, lignes: { some: { articleStockType: 'recolte', articleStockId: { in: lots.map(String) } } } } } },
+    ] },
     data: { preparation: 'a_preparer', ...INCREMENT_VERSION },
   })
 }

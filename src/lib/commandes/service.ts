@@ -99,6 +99,25 @@ function lotsEnAttente(commande: CommandeLue, produits: readonly SuiviProduit[])
   })
 }
 
+/**
+ * Lots écartés que seul un bon en attente porte : choisis sur le bon sans passer par la feuille, ou retirés de
+ * la feuille alors que le bon n'a pas été refait. La commande restait « Prête » avec eux (contre-relecture du
+ * 2027-01-02).
+ */
+function ecartesSurBon(commande: CommandeLue, especes: Map<number, string>, produits: readonly SuiviProduit[], attendent: CommandeVue['lots'], ecartes: LotsEcartes): CommandeVue['bloques'] {
+  if (!ecartes.size) return []
+  const dejaDits = attendent.filter((l) => ecartes.has(l.recolteId)).map((l) => ({ recolteId: l.recolteId, reste: l.quantite - l.aPorter }))
+  return commande.bons.filter(bonALivrer).flatMap((b) => b.lignes).flatMap((l) => {
+    const recolteId = recolteDeLigne(l), especeId = recolteId === null ? undefined : especes.get(recolteId)
+    if (recolteId === null || !especeId || !ecartes.has(recolteId)) return []
+    let quantite = l.quantite
+    for (const d of dejaDits) if (d.recolteId === recolteId) { const pris = Math.min(d.reste, quantite); d.reste -= pris; quantite -= pris }
+    const lot = { especeId, unite: uniteConnue(l.unite) }
+    return millieme(quantite) > 0 && produits.some((p) => p.reste > 0 && dansLunite(lot)({ especeId: p.especeId ?? '', unite: p.unite }))
+      ? [{ ...lot, recolteId, quantite: millieme(quantite), caisse: l.caisse, surBon: true, motif: ecartes.get(recolteId)! }] : []
+  })
+}
+
 /** Un lot mis de côté puis porté sur le bon n'est retenu qu'une fois. */
 function lotsRetenus(commande: CommandeLue, lots: CommandeVue['lots']): CommandeVue['retenus'] {
   const surBon = prisParLot(commande.bons.filter((b) => b.statut !== 'livre'))
@@ -129,7 +148,10 @@ export function vueCommande(commande: CommandeLue, especes: Map<number, string>,
   const { produits, nonComparees } = suiviDe(commande, especes)
   const attendent = lotsEnAttente(commande, produits)
   const lots = attendent.filter((l) => !ecartes.has(l.recolteId))
-  const bloques = attendent.flatMap(({ aPorter, ...l }) => (ecartes.has(l.recolteId) ? [{ ...l, surBon: aPorter < l.quantite, motif: ecartes.get(l.recolteId)! }] : []))
+  const bloques = [
+    ...attendent.flatMap(({ aPorter, ...l }) => (ecartes.has(l.recolteId) ? [{ ...l, surBon: aPorter < l.quantite, motif: ecartes.get(l.recolteId)! }] : [])),
+    ...ecartesSurBon(commande, especes, produits, attendent, ecartes),
+  ]
   return {
     id: commande.id,
     clientId: commande.clientId,
@@ -192,8 +214,11 @@ async function chargerProduits(userId: string, especeIds: Set<string>): Promise<
     .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
 }
 
-const lotsEcartesDe = (db: Prisma.TransactionClient, userId: string, commandes: readonly CommandeLue[]) =>
-  chargerLotsEcartes(db, userId, commandes.flatMap((c) => c.affectations.map((a) => a.recolte)))
+async function lotsEcartesDe(db: Prisma.TransactionClient, userId: string, commandes: readonly CommandeLue[]) {
+  const deCote = commandes.flatMap((c) => c.affectations.map((a) => a.recolte)), connus = new Set(deCote.map((r) => r.id))
+  const surBon = [...new Set(commandes.flatMap((c) => c.bons.filter(bonALivrer).flatMap((b) => b.lignes.flatMap((l) => recolteDeLigne(l) ?? []))))].filter((id) => !connus.has(id))
+  return chargerLotsEcartes(db, userId, [...deCote, ...(surBon.length ? await db.recolte.findMany({ where: { userId, id: { in: surBon } }, select: SELECT_LOT_JUGE }) : [])])
+}
 
 /** Commandes encore à honorer, dans l'ordre des livraisons. */
 export async function lireAHonorer(userId: string, aujourdhui: string, db: Prisma.TransactionClient = prisma): Promise<CommandeVue[]> {
@@ -437,7 +462,10 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
   const horsBon = resteDesCaisses(rangs.map((r, i) => ({ ...r, quantite: attendent[i] })), lue.bons.filter((b) => bonALivrer(b)))
   // Les caisses déjà portées sur un bon qui attend passent d'abord : le bon les retient de toute façon, et
   // garder une autre caisse à leur place retenait deux fois le besoin (contre-relecture du 2027-01-01).
-  const caisses = rangs.map((rang, i) => ({ rang, attend: attendent[i], surBon: horsBon[i] < attendent[i] })).sort((a, b) => Number(b.surBon) - Number(a.surBon))
+  // Une caisse bloquée passe en dernier : elle ne part pas, et prenait la place de la bonne quand la commande
+  // était réduite (contre-relecture du 2027-01-02).
+  const ecartes = await lotsEcartesDe(tx, userId, [lue])
+  const caisses = rangs.map((rang, i) => ({ rang, attend: attendent[i], rangDe: ecartes.has(rang.recolteId) ? 2 : horsBon[i] < attendent[i] ? 0 : 1 })).sort((a, b) => a.rangDe - b.rangDe)
   const libres = new Map<number, number>()
   if (auLibre) {
     const { lots: ferme } = await chargerLots(userId, aujourdhui, tx)
