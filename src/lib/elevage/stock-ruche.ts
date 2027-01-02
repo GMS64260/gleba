@@ -233,7 +233,8 @@ async function ventilerSortieFifo(
       `${quantiteFormatee(disponible)} ${input.unite} disponible(s), ` +
       `${quantiteFormatee(input.quantite)} ${input.unite} demandé(s).` +
       (retraits.size && input.productionId == null ? " Les récoltes bloquées ne comptent pas ; pour en détruire une, désignez-la." : "") +
-      (sources.some((s) => s.present !== Infinity) ? ` ${CONSEIL_RETOUR_POSTERIEUR}` : ""),
+      // Une autre date ne servirait à rien si le stock d'aujourd'hui ne suffit pas non plus.
+      (restantGrammes <= sources.reduce((q, s) => q + (s.retenue ? 0 : s.libre - s.pris), 0) + EPSILON ? ` ${CONSEIL_RETOUR_POSTERIEUR}` : ""),
     )
   }
 }

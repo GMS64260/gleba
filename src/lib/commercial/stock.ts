@@ -171,7 +171,8 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
       const lots = await computeStockOeufsParLots(userId, dateLimite, tx)
       // Œufs revenus après ce jour : pas encore là pour cette livraison.
       const revenu = (lot: (typeof lots.data)[number]) => revenuDepuis(lot.mouvements, dateIsoFacture(origine.date))
-      for (const lot of lots.data.filter((p) => p.statut === 'commercialisable' && p.datePonte <= dateLimite)) {
+      const vendables = lots.data.filter((p) => p.statut === 'commercialisable' && p.datePonte <= dateLimite)
+      for (const lot of vendables) {
         if (restant <= 0) break
         const quantite = Math.min(restant, lot.restant - revenu(lot))
         if (quantite <= 0) continue
@@ -179,7 +180,7 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
         await tx.mouvementStockCommercial.create({ data: { ...trace, quantite, ponteId: lot.id, mouvementOeufId: m.id } })
         restant -= quantite
       }
-      if (restant > 0) throw new ErreurCommerciale(`Stock d’œufs commercialisables insuffisant à cette date.${lots.data.some((lot) => revenu(lot) > 0) ? ` ${CONSEIL_RETOUR_POSTERIEUR}` : ''}`)
+      if (restant > 0) throw new ErreurCommerciale(`Stock d’œufs commercialisables insuffisant à cette date.${vendables.reduce((q, lot) => q + lot.restant, 0) >= l.quantite ? ` ${CONSEIL_RETOUR_POSTERIEUR}` : ''}`)
     } else if (a.type === 'ruche') {
       const operationId = await sortirStockRuche(tx, { userId, produit: a.id as ProduitRuche, unite: a.unite as UniteProduitRuche, date: dateLimite, quantite: l.quantite, type: 'vente', notes })
       const mouvements = await tx.mouvementStockRuche.findMany({ where: { userId, operationId }, include: { production: { select: { unite: true } } } })

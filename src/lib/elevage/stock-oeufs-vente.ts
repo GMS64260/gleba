@@ -128,8 +128,10 @@ export async function synchroniserStockOeufsVente(
   }
 
   if (restantAVentiler > 0) {
+    // Écartés pour leur seule date de retour : une autre date ne servirait à rien s'ils ne suffisent pas.
+    const plusTard = vendables.reduce((q, p) => q + (retraits.has(p.id) ? 0 : libre(p) - (pris.get(p.id) ?? 0)), 0)
     throw new StockOeufsVenteError(
-      `Stock d’œufs commercialisables insuffisant : il manque ${restantAVentiler} œuf(s).${retraits.size ? ' Des pontes bloquées ne se vendent pas.' : ''}${[...revenus.values()].some(q => q > 0) ? ` ${CONSEIL_RETOUR_POSTERIEUR}` : ''}`,
+      `Stock d’œufs commercialisables insuffisant : il manque ${restantAVentiler} œuf(s).${retraits.size ? ' Des pontes bloquées ne se vendent pas.' : ''}${restantAVentiler <= plusTard ? ` ${CONSEIL_RETOUR_POSTERIEUR}` : ''}`,
       409,
     )
   }

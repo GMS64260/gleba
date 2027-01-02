@@ -57,7 +57,7 @@ export function disponibleDepuis(stockCourant: number, mouvements: readonly Mouv
 export const revenuDepuis = (mouvements: readonly MouvementDate[], jour: string): number =>
   Math.max(0, -soldeMinimalDepuis(0, mouvements, jour).quantite)
 
-/** Ajouté au refus d'une sortie antidatée quand un retour plus récent explique l'écart avec le stock affiché. */
+/** Ajouté au refus d'une sortie antidatée quand un retour plus récent explique l'écart : sans lui, le stock suffisait. */
 export const CONSEIL_RETOUR_POSTERIEUR = 'Ce qui est revenu en stock après cette date ne compte pas : indiquez la date réelle de la sortie.'
 
 interface LigneLivree { description: string; quantite: number; unite: string; articleStockType?: string | null; articleStockId?: string | null }

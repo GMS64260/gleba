@@ -113,6 +113,8 @@ describe.skipIf(!BASE_JETABLE)('sortie antidatée après un retour', () => {
     for (const { trop, possible, ...v } of ventes) {
       const vente = (date: number, quantite: number) => env(vendre, 'POST', { ...v, date: iso(date), quantite, prixUnitaire: 1, prixTotal: quantite, paye: false })
       expect((await lire(await vente(-3, trop), 409)).error, v.type).toMatch(REFUS)
+      // Plus que le stock d'aujourd'hui : aucune autre date n'y changerait rien, le refus n'en demande pas.
+      expect((await lire(await vente(-3, 50), 409)).error, v.type).not.toMatch(REFUS)
       const { data } = await lire(await vente(-2, trop), 201)
       const corriger = (corps: object) => env(corrigerVente, 'PATCH', { id: data.id, ...corps })
       expect((await lire(await corriger({ date: iso(-3) }), 409)).error, v.type).toMatch(REFUS)
@@ -126,6 +128,7 @@ describe.skipIf(!BASE_JETABLE)('sortie antidatée après un retour', () => {
   it('bon antidaté : ne prend pas ce qui n’était pas revenu, et passe au lot voisin qui l’avait', async () => {
     const f = await ferme()
     // Par les écrans : le motif est rendu, pas une erreur générique.
+    await expect(f.livrer(-3, { oeufs: 50 })).rejects.toThrow(/14 pièce disponible\(s\), 50 demandé\(s\)\.$/)
     for (const trop of [{ oeufs: 12 }, { ruche: 0.8 }, { fromage: 3 }]) {
       const id = await f.preparer(-3, trop)
       const livraison = (agirSurBon as unknown as (r: NextRequest, c: { params: Promise<{ id: string }> }) => Promise<Response>)(
