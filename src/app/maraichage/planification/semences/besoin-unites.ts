@@ -107,9 +107,11 @@ export function mentionStockPris(b: QuantitesSemences & { mode: string }, appliq
   const unites = besoinEnUnites(b, appliquerMarge)
   if (b.mode === "bulbe_caieu") return pris.unites > 0 ? `dont ${pris.unites.toLocaleString("fr-FR")} déjà ${pris.unites < 2 ? "planté" : "plantés"}` : null
   const graines = pris.graines || (unites && b.mode === "plant_repique" ? pris.unites : 0)
-  if (graines) return `dont ${formatGraines(graines)} déjà ${graines < 2 ? "semée" : "semées"}`
+  // Ce qui a été semé n'est pas compté : il est déduit du besoin, avec sa marge.
+  const marge = appliquerMarge && JSON.stringify(b.stockDejaSeme!.avecMarge) !== JSON.stringify(b.stockDejaSeme!.sansMarge) ? ", marge comprise" : ""
+  if (graines) return `dont ${formatGraines(graines)} déjà ${graines < 2 ? "semée" : "semées"}${marge}`
   if (unites) return pris.unites > 0 ? `dont ${formatPlants(pris.unites)} déjà en place` : null
-  return pris.grammes > 0 ? `dont ${formatGrammes(pris.grammes)} déjà semés` : null
+  return pris.grammes > 0 ? `dont ${formatGrammes(pris.grammes)} déjà semés${marge}` : null
 }
 
 function quantitesSelonMarge<S extends string>(b: QuantitesSemences<S>, appliquerMarge: boolean) {

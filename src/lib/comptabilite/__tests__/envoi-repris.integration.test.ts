@@ -92,10 +92,28 @@ describe.skipIf(!BASE_JETABLE)('versement renvoyé après une réponse perdue', 
     expect((await versements()).filter((v) => !v.annuleLe)).toHaveLength(0)
   })
 
+  const emprunter = async (nb: number) => {
+    const [statut] = await appel(creerPret, 'comptabilite/emprunts', 'POST', { libelle: 'Prêt serre', preteur: 'Banque fictive', capital: 200 * nb, dateDeblocage: '2026-01-05', tauxAnnuel: 2, reprise: null, immobilisationId: null, ateliers: [{ atelier: 'potager', part: 100 }], notes: null, echeances: Array.from({ length: nb }, (_, i) => ({ id: null, date: `2026-0${i + 2}-05`, capital: 200, interets: 20, assurance: 0 })) })
+    expect(statut).toBeLessThan(300)
+    return prisma.echeanceEmprunt.findMany({ where: { userId }, orderBy: { date: 'asc' } })
+  }
+
+  it('en banque, le prélèvement d’une échéance renvoyé sur une autre ne la dit pas payée', async () => {
+    const [fevrier, mars] = await emprunter(2), cle = randomUUID()
+    const compteId = (await prisma.compteBancaire.create({ data: { userId, nom: 'Courant', devise: 'EUR' } })).id
+    await importerReleve(userId, compteId, 'Date;Libellé;Montant\n05/02/2026;PRET FICTIF;-220,00')
+    const operation = await prisma.operationBancaire.findFirstOrThrow({ where: { userId } })
+    const rapprocher = (id: number) => appel(banque, 'comptabilite/banque', 'POST', { action: 'rapprocher', rapprochement: { operationId: operation.id, partie: 'principal', cible: { type: 'EcheanceEmprunt', id }, montant: '220', modeReglement: 'Prélèvement', cleIdempotence: cle } })
+    expect((await rapprocher(fevrier.id))[0]).toBe(200)
+    expect((await rapprocher(fevrier.id))[0]).toBe(200)
+    const [statut, refus] = await rapprocher(mars.id)
+    expect([statut, refus.code]).toEqual([409, 'DEJA_ENREGISTRE'])
+    expect(refus.error).toMatch(/une autre échéance payée le 05\/02\/2026/)
+    expect(await versements()).toHaveLength(2)
+  })
+
   it('une échéance de prêt : même jour et même mode passent, un autre jour ou une annulation se disent', async () => {
-    const [cree] = [await appel(creerPret, 'comptabilite/emprunts', 'POST', { libelle: 'Prêt serre', preteur: 'Banque fictive', capital: 200, dateDeblocage: '2026-01-05', tauxAnnuel: 2, reprise: null, immobilisationId: null, ateliers: [{ atelier: 'potager', part: 100 }], notes: null, echeances: [{ id: null, date: '2026-02-05', capital: 200, interets: 20, assurance: 0 }] })]
-    expect(cree[0]).toBeLessThan(300)
-    const { id } = await prisma.echeanceEmprunt.findFirstOrThrow({ where: { userId } }), cle = randomUUID()
+    const [{ id }] = await emprunter(1), cle = randomUUID()
     const noter = (date: string, modeReglement = 'Prélèvement') => appel(payer, 'comptabilite/emprunts/echeances/x/paiement', 'POST', { date, modeReglement, cleIdempotence: cle }, String(id))
     expect((await noter('2026-02-05'))[0]).toBe(201)
     expect((await noter('2026-02-05'))[0]).toBe(201)

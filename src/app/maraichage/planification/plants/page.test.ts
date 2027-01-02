@@ -65,13 +65,13 @@ it('garde le besoin de la saison et nomme ce qui est en place, à l’écran com
   ])
   const ligne = (nom: string) => screen.getAllByText(nom)[0].closest('tr')!.textContent
   expect(ligne('Tomate')).toMatch(/20déjà plantés-OK/)
-  expect(ligne('Laitue')).toMatch(/50dont 30 déjà plantés35dont 30 plantés depuis le comptage17/)
+  expect(ligne('Laitue')).toMatch(/50dont 30 déjà plantés35dont 30 déjà plantés17/)
   expect(ligne('Poireau')).not.toMatch(/plantés|OK/)
-  expect(ligne('Céleri')).toMatch(/20déjà plantés20plantés depuis le comptageÀ préciser/)
+  expect(ligne('Céleri')).toMatch(/20déjà plantés20déjà plantésÀ préciser/)
 
   fireEvent.click(screen.getByRole('button', { name: 'Export' }))
   const [titres, ...lignes] = m.csv.mock.calls[0][1] as unknown[][]
-  const colonnes = ['Espèce', 'Nb plants', 'Déjà plantés', 'Stock', 'Stock planté depuis le comptage', 'À commander'].map((t) => titres.indexOf(t))
+  const colonnes = ['Espèce', 'Nb plants', 'Déjà plantés', 'Stock', 'Stock déjà planté', 'À commander'].map((t) => titres.indexOf(t))
   expect(lignes.map((l) => colonnes.map((c) => l[c]))).toEqual([
     ['Tomate', 20, 20, 0, 0, 0], ['Laitue', 50, 30, 35, 30, 17], ['Poireau', 20, 0, 0, 0, 22], ['Céleri', 20, 20, 20, 20, 'à préciser'],
   ])

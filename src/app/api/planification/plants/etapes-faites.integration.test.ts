@@ -91,6 +91,12 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la
     await compter('tomate', '2027-01-01', { stockPlants: 22 })
     await faire(id, { datePlantation: jour('2027-01-05') })
     expect(await plants()).toEqual([[1, 20, 20, 20, 0], [11, 10, 0, 2, 9]])
+    // Tout ce qui avait été compté est en terre : il n'y a plus de stock, pas un stock insuffisant.
+    for (const [compte, sansStock, aCompleter] of [[22, 0, 1], [20, 1, 0]]) {
+      await compter('tomate', '2027-01-01', { stockPlants: compte })
+      expect((await lire(PLANTS, 2027)).stats).toMatchObject({ especesSansStock: sansStock, especesACompleter: aCompleter })
+    }
+    await compter('tomate', '2027-01-01', { stockPlants: 22 })
     // Cochée en avance sur sa date : faite au plus tard aujourd'hui, et le comptage du jour vient après elle.
     await faire(id, { datePlantation: jour('2027-06-20') })
     expect(await plants()).toEqual([[11, 10, 0, 2, 9], [24, 20, 20, 20, 0]])

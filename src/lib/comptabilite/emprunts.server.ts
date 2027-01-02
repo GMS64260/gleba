@@ -332,9 +332,10 @@ export async function payerEcheanceTx(db: Tx, userId: string, acteurId: string, 
   const cles = PARTS.map((x) => `${p.cleIdempotence}:${x}`)
   const deja = await db.reglement.findFirst({ where: { userId, cleIdempotence: { in: cles }, annuleLe: null } })
   if (deja) {
-    // Renvoyé avec un autre jour ou un autre mode, le paiement se disait noté alors que le premier restait.
-    if (deja.date.getTime() !== p.date.getTime() || deja.modeReglement !== p.modeReglement || deja.reference !== (p.reference || null) || (lien && deja.operationBancaireId !== lien.operationId))
-      throw refusDejaEnregistre(`échéance payée le ${formatJourPiece(deja.date)}, par ${deja.modeReglement.toLowerCase()}`)
+    // Renvoyé avec un autre jour, un autre mode ou pour une autre échéance, le paiement se disait noté alors que seul le premier existait.
+    const autre = !(await lireEtats(db, userId, [e])).get(e.id)!.versements.some((v) => v.id === deja.id)
+    if (autre || deja.date.getTime() !== p.date.getTime() || deja.modeReglement !== p.modeReglement || deja.reference !== (p.reference || null) || (lien && deja.operationBancaireId !== lien.operationId))
+      throw refusDejaEnregistre(`${autre ? 'une autre échéance' : 'échéance'} payée le ${formatJourPiece(deja.date)}, par ${deja.modeReglement.toLowerCase()}`)
     return deja
   }
   await refuserEnvoiAnnule(db, userId, cles)

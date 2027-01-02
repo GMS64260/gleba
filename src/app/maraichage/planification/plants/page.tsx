@@ -135,7 +135,7 @@ const columns: ColumnDef<BesoinPlant>[] = [
           )}
           {plantes > 0 && (
             <span className="block text-xs text-slate-500">
-              {plantes >= val ? "plantés depuis le comptage" : `dont ${plantes.toLocaleString()} plantés depuis le comptage`}
+              {plantes >= val ? "déjà plantés" : `dont ${plantes.toLocaleString()} déjà plantés`}
             </span>
           )}
         </>
@@ -224,7 +224,7 @@ function PlantsContent() {
 
   const handleExport = (lignes: BesoinPlant[]) => {
     telechargerCsv(`plants-necessaires-${annee}.csv`, [
-      ["Espèce", "Variété", "Semaine plantation", "Nb plants", "Déjà plantés", "Stock", "Stock planté depuis le comptage", "À commander", "Planches"],
+      ["Espèce", "Variété", "Semaine plantation", "Nb plants", "Déjà plantés", "Stock", "Stock déjà planté", "À commander", "Planches"],
       ...lignes.map((b) => [
         b.especeNom ?? b.especeId,
         b.varieteNom ?? b.varieteId ?? "",
