@@ -448,8 +448,9 @@ export type LotsLiberes = { produit: string; unite: UniteQuantite; quantite: num
  * caisses sont gardées, ce qu'un bon livré a déjà sorti n'est pas touché, et le
  * surplus est rendu : l'appelant le dit à l'écran.
  * Sous le verrou des affectations (`verrouillerAffectations`). `perdus` : lots qui ne peuvent plus la servir.
+ * `derniers` : lots servis après les autres.
  */
-async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: string, auLibre = false, perdus: readonly number[] = []): Promise<LotsLiberes> {
+async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: string, auLibre = false, perdus: readonly number[] = [], derniers: readonly number[] = []): Promise<LotsLiberes> {
   const rangs = await tx.affectationCommande.findMany({
     where: { commandeId: id, commande: { userId } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true, recolteId: true, quantite: true, caisse: true, recolte: { select: { especeId: true, unite: true, espece: { select: { nom: true } } } } },
@@ -462,10 +463,11 @@ async function recalerLots(tx: Prisma.TransactionClient, userId: string, id: str
   const horsBon = resteDesCaisses(rangs.map((r, i) => ({ ...r, quantite: attendent[i] })), lue.bons.filter((b) => bonALivrer(b)))
   // Les caisses déjà portées sur un bon qui attend passent d'abord : le bon les retient de toute façon, et
   // garder une autre caisse à leur place retenait deux fois le besoin (contre-relecture du 2027-01-01).
-  // Une caisse bloquée passe en dernier : elle ne part pas, et prenait la place de la bonne quand la commande
-  // était réduite (contre-relecture du 2027-01-02).
+  // Une caisse bloquée ne sert pas la commande : elle prenait la place de la bonne quand la commande était réduite.
+  // Elle garde son poids et son alerte jusqu'à la prochaine préparation (contre-relectures du 2027-01-02).
   const ecartes = await lotsEcartesDe(tx, userId, [lue])
-  const caisses = rangs.map((rang, i) => ({ rang, attend: attendent[i], rangDe: ecartes.has(rang.recolteId) ? 2 : horsBon[i] < attendent[i] ? 0 : 1 })).sort((a, b) => a.rangDe - b.rangDe)
+  const caisses = rangs.map((rang, i) => ({ rang, attend: attendent[i], ordre: derniers.includes(rang.recolteId) ? 2 : horsBon[i] < attendent[i] ? 0 : 1 }))
+    .filter((c) => !ecartes.has(c.rang.recolteId) || perdus.includes(c.rang.recolteId)).sort((a, b) => a.ordre - b.ordre)
   const libres = new Map<number, number>()
   if (auLibre) {
     const { lots: ferme } = await chargerLots(userId, aujourdhui, tx)
@@ -510,6 +512,15 @@ export const recalerCommandeRouverte = (tx: Prisma.TransactionClient, userId: st
 /** Retire d'une commande les lots que leurs dates corrigées empêchent de la servir ; `true` si elle en avait en caisse. */
 export const retirerLotsPerdus = async (tx: Prisma.TransactionClient, userId: string, id: string, perdus: readonly number[]): Promise<boolean> =>
   (await recalerLots(tx, userId, id, false, perdus)).length > 0
+
+/**
+ * Blocage levé : les caisses de ces lots, gardées telles quelles pendant qu'il durait, servent de nouveau. Une
+ * commande réduite entre-temps en aurait trop ; les caisses déjà prêtes passent avant elles.
+ */
+export async function recalerApresLevee(tx: Prisma.TransactionClient, userId: string, lots: readonly number[]): Promise<void> {
+  const commandes = await tx.commandeClient.findMany({ where: { userId, statut: { in: ['a_confirmer', 'confirmee'] }, affectations: { some: { recolteId: { in: [...lots] } } } }, select: { id: true } })
+  for (const { id } of commandes) await recalerLots(tx, userId, id, true, [], lots)
+}
 
 /**
  * Recalage sur ce que les lots ont de libre. S'il rend des caisses, la commande n'est plus « Prête » :

@@ -1,12 +1,14 @@
 import type { Prisma } from '@prisma/client'
-import { repereBlocage, type TypeLot } from '@/lib/blocage/blocage'
-import { messagesBlocages } from '@/lib/blocage/blocage.server'
+import { repereBlocage, type BlocageActif, type TypeLot } from '@/lib/blocage/blocage'
+import { chargerBlocages, messagesBlocages } from '@/lib/blocage/blocage.server'
+import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
+import { calculerStocksRuche } from '@/lib/elevage/stock-ruche'
 import { dateIsoFacture } from '@/lib/facture-regles'
 import { formatNombre } from '@/lib/format-utils'
-import { jourCivilStocke } from '@/lib/jour-civil'
 import { chargerCatalogueDocument } from './catalogue-stock'
+import { finJourLivraison } from './dates-stock'
 import { ErreurCommerciale } from './regles'
-import { cleArticle, type ReferenceArticleStock } from './stock-types'
+import { cleArticle, type ArticleStockCommercial, type ReferenceArticleStock } from './stock-types'
 
 const LOTS_DESIGNES = ['recolte', 'fruit', 'bois', 'transforme', 'fromage'] as const satisfies readonly TypeLot[]
 
@@ -40,16 +42,52 @@ export async function refuserLotsRetenus(
     const messages = absents.length ? await messagesBlocages(tx, userId, type, absents.map((l) => l.id), jour) : new Map<string, string>()
     for (const l of absents) if (messages.has(l.id)) motifs.set(l.cle, `« ${l.description} » : ${messages.get(l.id)}`)
   }
-  // Œufs et produits de la ruche se vendent sans désigner de lot : les bloqués sortent du disponible. C'est donc
-  // ce qui reste à vendre qui dit si le document peut partir.
-  for (const l of liees.filter((x, i) => ['oeufs', 'ruche'].includes(x.type) && liees.findIndex((y) => y.cle === x.cle) === i)) {
-    const article = catalogue.get(l.cle), disponible = article?.disponible ?? 0
-    if (liees.reduce((s, x) => s + (x.cle === l.cle ? x.quantite : 0), 0) <= disponible + 1e-6) continue
-    const blocage = await tx.blocageLot.findFirst({
-      where: { userId, leveLe: null, date: { lte: new Date(dateIsoFacture(jour)) }, ...(l.type === 'oeufs' ? { ponteId: { not: null } } : { ruche: { produit: l.id } }) },
-      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], select: { date: true, motif: true },
-    })
-    if (blocage) motifs.set(l.cle, `« ${l.description} » : ${disponible > 0 ? `il n’en reste que ${formatNombre(disponible, 3)} ${article!.unite} à vendre` : 'il n’en reste plus à vendre'}. ${repereBlocage({ date: jourCivilStocke(blocage.date)!, motif: blocage.motif })}.`)
+  // Produit de la boutique fait d'une récolte : bloquée puis périmée ou vendue, il a quitté le catalogue lui aussi.
+  const enLigne = liees.filter((l) => l.type === 'boutique' && !catalogue.has(l.cle))
+  if (enLigne.length) {
+    const produits = await tx.produitBoutique.findMany({ where: { userId, id: { in: enLigne.map((l) => Number(l.id)) }, recolteId: { not: null } }, select: { id: true, recolteId: true } })
+    const messages = await messagesBlocages(tx, userId, 'recolte', produits.map((p) => p.recolteId!), jour)
+    for (const p of produits) {
+      const message = messages.get(String(p.recolteId)), ligne = enLigne.find((l) => Number(l.id) === p.id)!
+      if (message) motifs.set(ligne.cle, `« ${ligne.description} » : ${message}`)
+    }
   }
+  for (const [cle, motif] of await manquesParBlocage(tx, userId, liees, catalogue, jour)) motifs.set(cle, motif)
   if (motifs.size) throw new ErreurCommerciale(`${refus}. ${[...motifs.values()].join(' ')} ${suite}`)
+}
+
+/**
+ * Œufs et produits de la ruche se vendent sans désigner de lot : les bloqués sortent du disponible. Un document
+ * n'est retenu que si c'est le blocage qui fait manquer la marchandise ; une rupture ordinaire se règle à la
+ * livraison, comme avant, et un départ à venir compte sur les pontes qui viendront.
+ */
+async function manquesParBlocage(tx: Prisma.TransactionClient, userId: string, liees: readonly { cle: string; type: string; id: string; description: string; quantite: number }[], catalogue: ReadonlyMap<string, ArticleStockCommercial>, jour: Date): Promise<Map<string, string>> {
+  const motifs = new Map<string, string>()
+  if (dateIsoFacture(jour) > dateIsoFacture(new Date())) return motifs
+  for (const l of liees) {
+    if ((l.type !== 'oeufs' && l.type !== 'ruche') || motifs.has(l.cle)) continue
+    const article = catalogue.get(l.cle), disponible = article?.disponible ?? 0
+    const demande = liees.reduce((s, x) => s + (x.cle === l.cle ? x.quantite : 0), 0)
+    if (demande <= disponible + 1e-6) continue
+    const retenu = l.type === 'oeufs' ? await oeufsBloques(tx, userId, jour) : await rucheBloquee(tx, userId, l.id, jour)
+    if (!retenu || disponible + retenu.quantite < demande - 1e-6) continue
+    motifs.set(l.cle, `« ${l.description} » : il en faut ${formatNombre(demande, 3)} et il n’en reste que ${formatNombre(disponible, 3)} à vendre. ${repereBlocage(retenu.blocage)}.`)
+  }
+  return motifs
+}
+
+/** Œufs qui se vendraient sans le blocage de leur ponte. */
+async function oeufsBloques(tx: Prisma.TransactionClient, userId: string, jour: Date): Promise<{ quantite: number; blocage: BlocageActif } | null> {
+  const lots = (await computeStockOeufsParLots(userId, jour, tx)).data.filter((l) => l.statut === 'bloque_lot' && l.statutHorsRetrait === 'commercialisable')
+  const [blocage] = (await chargerBlocages(tx, userId, 'oeufs', lots.map((l) => l.id), { le: jour })).values()
+  return blocage ? { quantite: lots.reduce((s, l) => s + l.restant, 0), blocage } : null
+}
+
+/** Même chose pour un produit de la ruche, dans l'unité où il se vend. */
+async function rucheBloquee(tx: Prisma.TransactionClient, userId: string, produit: string, jour: Date): Promise<{ quantite: number; blocage: BlocageActif } | null> {
+  const recoltes = await tx.productionRuche.findMany({ where: { userId, produit, date: { lte: finJourLivraison(jour) }, blocages: { some: { leveLe: null } } }, include: { mouvementsStock: { select: { quantite: true } } } })
+  const blocages = await chargerBlocages(tx, userId, 'ruche', recoltes.map((r) => r.id), { le: jour })
+  const retenues = recoltes.filter((r) => blocages.has(r.id) && r.quantite - r.mouvementsStock.reduce((s, m) => s + m.quantite, 0) > 1e-6)
+  const quantite = calculerStocksRuche(retenues).find((s) => s.produit === produit)?.disponible ?? 0
+  return quantite > 0 ? { quantite, blocage: blocages.get(retenues[0].id)! } : null
 }

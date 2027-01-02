@@ -266,8 +266,8 @@ export async function enregistrerEmprunt(userId: string, auteur: string | null, 
       if (debut !== jourSql(ancien.repriseAu ?? ancien.dateDeblocage)) {
         const premier = await premierMouvementCapital(tx, userId, ancien)
         if (premier && debut > premier.date) throw new ErreurReglement(premier.echeance
-          ? `L’échéance du ${jourLu(premier.echeance)} a été payée le ${jourLu(premier.date)} : ce prêt ne peut pas commencer après. Gardez une date jusqu’au ${jourLu(premier.date)}, ou annulez d’abord ce paiement.`
-          : `Le versement de ce prêt est noté reçu le ${jourLu(premier.date)} : il ne peut pas être versé après. Gardez une date jusqu’au ${jourLu(premier.date)}, ou annulez d’abord ce versement dans « Versement reçu », puis notez-le à sa vraie date.`, 409)
+          ? `L’échéance du ${jourLu(premier.echeance)} a été payée le ${jourLu(premier.date)} : ${d.reprise ? 'la reprise du prêt ne peut pas être datée d’après' : 'le prêt ne peut pas être versé après'}. Gardez une date jusqu’au ${jourLu(premier.date)}, ou annulez d’abord ce paiement.`
+          : `Le versement de ce prêt est noté reçu le ${jourLu(premier.date)} : il ne peut pas être versé après. Gardez une date jusqu’au ${jourLu(premier.date)}, ou annulez d’abord ce versement sur la fiche du prêt, puis notez-le à sa vraie date.`, 409)
       }
     }
     const exploitation = await tx.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } })

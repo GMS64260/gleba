@@ -25,10 +25,10 @@ export async function resoudreCibleEmprunt(db: Prisma.TransactionClient, userId:
   // (fiches du 2027-01-02).
   const debut = emprunt.repriseAu ?? emprunt.dateDeblocage
   const refus = !echeance
-    ? `Le prêt « ${emprunt.libelle} » est noté versé le ${jour(debut)} : son versement ne peut pas dater d’avant. Choisissez une date à partir du ${jour(debut)}, ou corrigez d’abord « Versé le » dans le prêt.`
+    ? `Le prêt « ${emprunt.libelle} » est noté versé le ${jour(debut)} : il ne peut pas être reçu avant. Première date possible : le ${jour(debut)}. Vérifiez la date du mouvement, ou corrigez d’abord « Versé le » dans le prêt.`
     : emprunt.repriseAu
-      ? `Le prêt « ${emprunt.libelle} » est repris dans Gleba au ${jour(debut)} : ce qui a été remboursé avant est déjà déduit. Choisissez une date à partir du ${jour(debut)}, ou corrigez d’abord la reprise du prêt.`
-      : `Le prêt « ${emprunt.libelle} » est versé le ${jour(debut)} : il ne se rembourse pas avant. Choisissez une date à partir du ${jour(debut)}, ou corrigez d’abord « Versé le » dans le prêt.`
+      ? `Le prêt « ${emprunt.libelle} » est repris dans Gleba au ${jour(debut)} : ce qui a été remboursé avant est déjà déduit. Première date possible : le ${jour(debut)}. Vérifiez la date du paiement, ou corrigez d’abord la reprise du prêt.`
+      : `Le prêt « ${emprunt.libelle} » est versé le ${jour(debut)} : il ne se rembourse pas avant. Première date possible : le ${jour(debut)}. Vérifiez la date du paiement, ou corrigez d’abord « Versé le » dans le prêt.`
   return {
     type: demande.type, id: demande.id, cle, cles: [cle], sens: echeance ? 'decaissement' : 'encaissement',
     total, brut: total, devise: emprunt.devise,

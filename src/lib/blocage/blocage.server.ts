@@ -149,7 +149,7 @@ export async function lignesSurLotBloque(db: DbSources, userId: string, commande
  * À appeler avant le verrou du stock : une livraison prend sa commande puis le stock, l'ordre inverse les
  * ferait s'attendre l'une l'autre.
  */
-async function rendreCaissesAPreparer(tx: Prisma.TransactionClient, userId: string, recolteId: number): Promise<void> {
+async function rendreCaissesAPreparer(tx: Prisma.TransactionClient, userId: string, recolteId: number): Promise<number[]> {
   await verrouillerAffectations(tx, userId)
   const lots = (await tx.recolte.findMany({ where: { userId, OR: [{ id: recolteId }, { recolteOrigineId: recolteId }] }, select: { id: true } })).map((r) => r.id)
   // Mis de côté, ou seulement porté par un bon qui n'est pas parti.
@@ -160,6 +160,7 @@ async function rendreCaissesAPreparer(tx: Prisma.TransactionClient, userId: stri
     ] },
     data: { preparation: 'a_preparer', ...INCREMENT_VERSION },
   })
+  return lots
 }
 
 export async function bloquerLot(userId: string, auteur: string | null, lot: RefLot, demande: { date: string; motif: string; avecDerives: boolean }): Promise<{ id: string }> {
@@ -182,12 +183,14 @@ export async function leverBlocage(userId: string, auteur: string | null, id: st
   if (demande.date > todayLocalISO()) throw new ErreurCommerciale('Une levée ne se date pas dans le futur.', 400)
   await prisma.$transaction(async (tx) => {
     const vise = await tx.blocageLot.findFirst({ where: { id, userId, leveLe: null }, select: { recolteId: true } })
-    if (vise?.recolteId != null) await rendreCaissesAPreparer(tx, userId, vise.recolteId)
+    const lots = vise?.recolteId != null ? await rendreCaissesAPreparer(tx, userId, vise.recolteId) : []
     await verrouillerStockCommercial(tx, userId)
     const b = await tx.blocageLot.findFirst({ where: { id, userId } })
     if (!b) throw new ErreurCommerciale('Blocage introuvable.', 404)
     if (b.leveLe) throw new ErreurCommerciale('Ce blocage est déjà levé.', 409)
     if (demande.date < jourCivilStocke(b.date)!) throw new ErreurCommerciale('La levée ne peut pas précéder le blocage.', 400)
     await tx.blocageLot.update({ where: { id }, data: { leveLe: new Date(demande.date), motifLevee: demande.motif, auteurLevee: auteur } })
+    // Chargé ici : les commandes lisent elles-mêmes les blocages.
+    if (lots.length) await (await import('@/lib/commandes/service')).recalerApresLevee(tx, userId, lots)
   })
 }

@@ -327,10 +327,10 @@ describe.skipIf(!BASE_JETABLE)('biens durables et emprunts', () => {
     it('une échéance ne se paie pas avant le versement du prêt ; dès ce jour, si', async () => {
       au('2027-01-02')
       const id = await emprunter({ libelle: 'Tunnel', capital: 320, tauxAnnuel: 0, dateDeblocage: '2027-01-01', echeances: [echeance('2027-01-02', 80.25, 3), echeance('2027-02-02', 239.75, 0)] })
-      await refuse(verser(id, '2026-12-31', '320.00'), /Le prêt « Tunnel » est noté versé le 01\/01\/2027 : son versement ne peut pas dater d’avant\./)
+      await refuse(verser(id, '2026-12-31', '320.00'), /Le prêt « Tunnel » est noté versé le 01\/01\/2027 : il ne peut pas être reçu avant\./)
       await verser(id, '2027-01-01', '320.00')
       const [l] = (await prets()).emprunts[0].echeances, avant = await figer()
-      await refuse(regler(l.id, { date: '2026-12-31' }), /Le prêt « Tunnel » est versé le 01\/01\/2027 : il ne se rembourse pas avant\. Choisissez une date à partir du 01\/01\/2027/)
+      await refuse(regler(l.id, { date: '2026-12-31' }), /Le prêt « Tunnel » est versé le 01\/01\/2027 : il ne se rembourse pas avant\. Première date possible : le 01\/01\/2027/)
       expect(await figer()).toBe(avant)
       // Payée la veille de son échéance, le jour du versement : l'avance reste possible.
       await regler(l.id, { date: '2027-01-01' })
@@ -371,8 +371,8 @@ describe.skipIf(!BASE_JETABLE)('biens durables et emprunts', () => {
       const [l] = (await prets()).emprunts[0].echeances, lignes = [{ ...echeance('2027-02-02', 480, 0), id: l.id }]
       await regler(l.id, { date: '2027-01-05' })
       const contrat = (plus: object) => serre({ dateDeblocage: '2027-01-01', echeances: lignes, ...plus })
-      await refuse(corriger(id, contrat({ dateDeblocage: '2027-01-10' })), /L’échéance du 02\/02\/2027 a été payée le 05\/01\/2027 : ce prêt ne peut pas commencer après/)
-      await refuse(corriger(id, contrat({ reprise: { au: '2027-01-10', restant: 480 } })), /ne peut pas commencer après/)
+      await refuse(corriger(id, contrat({ dateDeblocage: '2027-01-10' })), /L’échéance du 02\/02\/2027 a été payée le 05\/01\/2027 : le prêt ne peut pas être versé après/)
+      await refuse(corriger(id, contrat({ reprise: { au: '2027-01-10', restant: 480 } })), /la reprise du prêt ne peut pas être datée d’après/)
       await corriger(id, contrat({ dateDeblocage: '2027-01-05' }))
       await prisma.emprunt.update({ where: { id }, data: { dateDeblocage: new Date('2027-01-10T00:00:00.000Z') } })
       await corriger(id, contrat({ dateDeblocage: '2027-01-10', notes: 'Relu' }))

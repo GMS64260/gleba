@@ -221,7 +221,7 @@ function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: C
         <div role="status" className="space-y-1 text-sm text-red-800">
           <ul className="space-y-1 font-medium">
             {c.bloques.map((l, i) => (
-              <li key={`${l.recolteId}|${i}`}>{l.caisse && `${l.caisse}, `}{formatQuantite(l.quantite, l.unite)} de « {c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} » : à mettre à l’écart, ne pas livrer. {l.motif.replace(/[.\s]+$/, "")}.{l.surBon && " Un bon en attente porte encore ce lot : refaites-le avec un autre."}</li>
+              <li key={`${l.recolteId}|${i}`}>{l.caisse && `${l.caisse}, `}{formatQuantite(l.quantite, l.unite)} de « {c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} » : à mettre à l’écart, ne pas livrer. {l.motif.replace(/[.\s]+$/, "")}.{l.surBon && " Un bon en attente porte encore ce lot : refaites-le avec un autre, ou notez sa livraison si elle a eu lieu avant."}</li>
             ))}
           </ul>
           {c.bloques.some((l) => !l.surBon) && <p className="print:hidden">Choisissez un autre lot, puis enregistrez : la caisse écartée quitte alors la commande.</p>}

@@ -919,16 +919,19 @@ describe.skipIf(!active)('commandes des clients', () => {
     const autre = await confirmee({ dateLivraison: jourDans(0), lignes: ligne(3) })
     const bon = await creerDocument(userId, randomUUID(), bonDuLot(3, suspect.id), { id: autre })
     await prisma.commandeClient.update({ where: { id: autre }, data: { preparation: 'prete' } })
-    await bloquerLot(userId, null, { type: 'recolte', id: String(suspect.id) }, { date: jourDans(0), motif: 'Odeur suspecte', avecDerives: true })
+    const { id: blocage } = await bloquerLot(userId, null, { type: 'recolte', id: String(suspect.id) }, { date: jourDans(0), motif: 'Odeur suspecte', avecDerives: true })
     const vue = async (c: string) => (await (await lire(appel('GET'), de(c))).json()).data as CommandeVue
 
     const v = await vue(id)
     expect((await modifier(appel('PUT', { ...contenu({ dateLivraison: jourDans(0), lignes: ligne(3) }), versionLue: v.version }), de(id))).status).toBe(200)
-    expect(await vue(id)).toMatchObject({ lots: [{ recolteId: sain.id, quantite: 2.625 }], bloques: [{ recolteId: suspect.id, quantite: 0.375 }] })
+    expect(await vue(id)).toMatchObject({ lots: [{ recolteId: sain.id, quantite: 2.625 }], bloques: [{ recolteId: suspect.id, quantite: 2.375 }] })
 
     expect(await vue(autre)).toMatchObject({ preparation: 'a_preparer', lots: [], bloques: [{ recolteId: suspect.id, quantite: 3, surBon: true }] })
     await modifierDocument(userId, bon.id, bonDuLot(3, sain.id), bon.version)
     expect((await vue(autre)).bloques).toEqual([])
+    // Levé, le lot ne sert plus que ce que la caisse saine laisse à livrer : 3 kg en tout, pas 5.
+    await leverBlocage(userId, null, blocage, { date: jourDans(0), motif: 'Contrôle terminé' })
+    expect(await vue(id)).toMatchObject({ bloques: [], lots: [{ recolteId: suspect.id, quantite: 0.375 }, { recolteId: sain.id, quantite: 2.625 }] })
   })
 
   it('un délai avant récolte découvert après la mise de côté écarte aussi la caisse, sans blocage posé', async () => {
