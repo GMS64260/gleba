@@ -355,4 +355,22 @@ describe("Reprise d’une pesée sur l’écran", () => {
     expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 16 kg/)
     expect(screen.queryByRole("alert")).toBeNull()
   })
+
+  // Fiche du 2027-01-02 : 1,625 kg corrigés à 2,625 kg au bureau, le téléphone affichait encore 1,625 kg.
+  it.each([[false, 1, "3"], [true, 2, "5"]] as const)("relit le poids corrigé ailleurs quand l'envoi était déjà enregistré (seconde pesée : %s)", async (seconde, saisies, total) => {
+    post.mockResolvedValueOnce(Response.json({ id: 900, unite: "kg", quantite: 2 }, {
+      status: 201, headers: { "x-creation-deja-faite": new Date().toISOString() },
+    })).mockResolvedValueOnce(Response.json({ id: 901, unite: "kg", quantite: 2 }, { status: 201 }))
+    ouvrir(false, seconde)
+    const simulacre = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url, options) => url === "/api/cultures/5"
+      ? Promise.resolve(Response.json({ id: 5, recoltes: [{ id: 900, quantite: 3, unite: "kg" }, ...(seconde ? [{ id: 901, quantite: 2, unite: "kg" }] : [])], totalRecolte: Number(total), totalRecolteParUnite: { kg: Number(total) } }))
+      : simulacre(url, options))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    await soumettre()
+    await waitFor(() => expect(screen.getByText(/Déjà récolté/).textContent).toContain(`: ${total} kg`))
+    expect(screen.getByText(`Total session (${saisies} saisie${saisies > 1 ? "s" : ""})`).parentElement?.textContent).toContain(`${total} kg`)
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("")
+  })
 })

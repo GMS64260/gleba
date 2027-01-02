@@ -4,7 +4,7 @@
  * Page de saisie rapide des recoltes
  */
 
-import { DEJA_ENREGISTRE, type OptionsCreation } from "@/lib/creation-cliente"
+import { DEJA_ENREGISTRE, ENTETE_DEJA_CREE, type OptionsCreation } from "@/lib/creation-cliente"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
@@ -63,6 +63,9 @@ interface Culture {
   totalRecolte: number
   totalRecolteParUnite?: Partial<Record<UniteQuantite, number>>
 }
+
+/** Pesée relue sur la fiche de la culture. */
+interface PeseeLue { id: number; quantite: number; unite?: string | null }
 
 /** Une seule page à la fois ; les suivantes restent accessibles au formulaire. */
 const TAILLE_PAGE_CULTURES = 50
@@ -362,12 +365,36 @@ export default function SaisieRecoltePage() {
       return unite
     }
 
+    /**
+     * Relit les pesées de la culture quand un envoi était déjà enregistré : le lot a pu être corrigé depuis au
+     * bureau, et le cumul du téléphone additionnait encore l'ancien poids (fiche du 2027-01-02). Sans réponse,
+     * l'affichage reste tel quel.
+     */
+    const relirePesees = async (): Promise<PeseeLue[]> => {
+      const lue = await fetch(`/api/cultures/${cultureData.id}`, { cache: "no-store" })
+        .then((r) => r.ok ? r.json() : null).catch(() => null)
+      if (lue?.id !== cultureData.id || !Array.isArray(lue.recoltes)) return []
+      const pesees: PeseeLue[] = lue.recoltes
+      appliquer((c) => ({ ...c, recoltes: pesees, totalRecolte: lue.totalRecolte, totalRecolteParUnite: lue.totalRecolteParUnite }))
+      setRecentRecoltes((liste) => liste.flatMap((r) => {
+        if (r.cultureId !== cultureData.id || r.id === null) return [r]
+        const lot = pesees.find((p) => p.id === r.id)
+        return lot ? [{ ...r, quantite: lot.quantite, unite: lireUniteQuantite(lot.unite) ?? r.unite }] : []
+      }))
+      return pesees
+    }
+
+    // Vrai quand le serveur reconnaît un envoi précédent, y compris avant d'ajouter une seconde pesée.
+    let dejaFaite = false
     setIsSubmitting(true)
     try {
       const options: OptionsCreation = {
         method: "POST",
         porteePesee: cultureData.porteePesee,
-        avantSecondePesee: compterPesee,
+        avantSecondePesee: (premiere) => {
+          dejaFaite = true
+          compterPesee(premiere)
+        },
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           especeId: cultureData.especeId,
@@ -385,11 +412,7 @@ export default function SaisieRecoltePage() {
         if (error?.code === DEJA_ENREGISTRE) {
           // La saisie a changé entre les deux essais. Montrer le cumul de
           // la première sans jamais y ajouter la quantité corrigée refusée.
-          const lue = await fetch(`/api/cultures/${cultureData.id}`, { cache: "no-store" })
-            .then((r) => r.ok ? r.json() : null).catch(() => null)
-          if (lue?.id === cultureData.id) {
-            appliquer((c) => ({ ...c, recoltes: lue.recoltes, totalRecolte: lue.totalRecolte, totalRecolteParUnite: lue.totalRecolteParUnite }))
-          }
+          await relirePesees()
         }
         // Unité de la ferme changée depuis l'affichage : la quantité tapée reste, l'unité montrée devient la bonne,
         // pour toutes les cultures de l'espèce. Le rendement affiché comptait dans l'ancienne : 20 tiges/m² ne
@@ -410,10 +433,14 @@ export default function SaisieRecoltePage() {
 
       const creee = await response.json()
       const uniteEnregistree = compterPesee(creee)
+      if (response.headers.has(ENTETE_DEJA_CREE)) dejaFaite = true
+      const actuelle = dejaFaite ? (await relirePesees()).find((p) => p.id === creee.id) : undefined
+      const corrigee = actuelle && actuelle.quantite !== quantiteLue ? actuelle : null
+      const poids = corrigee?.quantite ?? quantiteLue
 
       toast({
-        title: "Récolte enregistrée",
-        description: `${formatNombre(quantiteLue, 3)} ${libelleUniteQuantite(uniteEnregistree, quantiteLue)} de ${especeNom}`,
+        title: corrigee ? "Récolte déjà enregistrée, corrigée depuis" : "Récolte enregistrée",
+        description: `${formatNombre(poids, 3)} ${libelleUniteQuantite(lireUniteQuantite(corrigee?.unite) ?? uniteEnregistree, poids)} de ${especeNom}`,
       })
 
       // Délai avant récolte d'un traitement encore en cours : la récolte est
