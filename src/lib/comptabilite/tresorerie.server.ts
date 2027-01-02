@@ -367,8 +367,9 @@ export async function enregistrerSolde(userId: string, auteur: string | null, d:
     const enPlace = () => tx.soldeTresorerie.findFirst({ where: { userId, compteId, jour: versDate(d.jour), remplaceLe: null }, orderBy: { createdAt: 'desc' } })
     if (d.poche.type === 'nouveau') {
       // Deux comptes de même nom s'additionneraient : le premier a pu être créé par un envoi dont la réponse s'est perdue.
+      // Seuls ceux que la fenêtre aurait pu créer : ni un compte Stripe, ni un compte dans une autre devise, qui prendrait ce montant pour le sien.
       const nom = d.poche.nom.toLocaleLowerCase('fr')
-      const ouvert = (await tx.compteBancaire.findMany({ where: { userId, archive: false }, select: { id: true, nom: true }, orderBy: { createdAt: 'asc' } })).find((c) => c.nom.trim().toLocaleLowerCase('fr') === nom)
+      const ouvert = (await tx.compteBancaire.findMany({ where: { userId, archive: false, devise, connexionStripeId: null }, select: { id: true, nom: true }, orderBy: { createdAt: 'asc' } })).find((c) => c.nom.trim().toLocaleLowerCase('fr') === nom)
       if (ouvert) {
         compteId = ouvert.id
         const s = await enPlace()

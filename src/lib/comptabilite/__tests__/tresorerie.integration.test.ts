@@ -342,7 +342,10 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     expect((await envoi(relever, { ...neuf(40), jour: '2027-01-04' }))[1].actuel).toEqual({ id: null, compte: designe })
     expect((await envoi(relever, { ...neuf(72.86), poche: { type: 'banque', id: compte.id }, vu: corrige }))[0]).toBe(201)
     expect([await prisma.compteBancaire.count({ where: { userId } }), (await tresorerie()).depart.total]).toEqual([1, 7286])
-    // Un autre nom, ou un compte archivé du même nom : c'est bien un nouveau compte.
+    // Un autre nom, un compte du même nom dans une autre devise, ou archivé : c'est bien un nouveau compte.
+    const francs = await prisma.compteBancaire.create({ data: { userId, nom: 'Compte suisse', devise: 'CHF' } })
+    expect((await envoi(relever, neuf(5, 'Compte suisse')))[0]).toBe(201)
+    expect(await prisma.soldeTresorerie.count({ where: { compteId: francs.id } })).toBe(0)
     expect((await envoi(relever, neuf(10, 'Livret')))[0]).toBe(201)
     await prisma.compteBancaire.update({ where: { id: compte.id }, data: { archive: true } })
     expect((await envoi(relever, neuf(20)))[0]).toBe(201)
