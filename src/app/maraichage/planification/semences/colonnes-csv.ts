@@ -41,12 +41,15 @@ export function lignesCsvSemences<L extends LigneSemences>(
   libelles: { mode: (ligne: L) => string; statut: (ligne: L) => string },
 ) {
   const besoin = (unite: string) => `Besoin (${unite}), ${appliquerMarge ? "marge comprise" : "sans marge"}`
+  // Ce que les semis déjà faits laissent à semer : reste moins stock redonne la colonne « À commander ».
+  const reste = (unite: string, geste = "semer") => `Reste à ${geste} (${unite})`
   const q = (ligne: L) => selonMarge(ligne, appliquerMarge)
   const enGrammes = (ligne: L) => ligne.grainesNecessaires > 0
   /** Compté à la pièce, faute de grammes : plants d'un semis direct dosé en plants/m². */
   const aLaPiece = (ligne: L) => !enGrammes(ligne) && ligne.besoinCaieux > 0
   const poids: Colonne<L>[] = [
     [besoin("g"), (b) => (enGrammes(b) ? arrondirGrammes(q(b).grammes, "dessus") : "")],
+    [reste("g"), (b) => (enGrammes(b) ? arrondirGrammes(q(b).reste.grammes, "dessus") : "")],
     ["Stock (g)", (b) => (b.stockActuel > 0 ? arrondirGrammes(b.stockActuel, "proche") : b.stockSource === "non_convertible" ? "" : 0)],
     ["Origine du poids en stock", (b) => ORIGINE_POIDS[b.stockSource ?? "aucune"]],
     ["À commander (g)", (b) => (enGrammes(b) ? arrondirGrammes(q(b).grammesACommander, "dessus") : "")],
@@ -56,11 +59,13 @@ export function lignesCsvSemences<L extends LigneSemences>(
       ...poids,
       ["Graines comptées en stock", (b) => b.stockNbGraines],
       [besoin("plants"), (b) => (aLaPiece(b) ? q(b).unites : "")],
+      [reste("plants", "planter"), (b) => (aLaPiece(b) ? q(b).reste.unites : "")],
       ["Plants en stock", (b) => b.stockPlants],
       ["À commander (plants)", (b) => (aLaPiece(b) ? q(b).unitesACommander : "")],
     ],
     plants: [
       [besoin("graines"), (b) => q(b).graines],
+      [reste("graines"), (b) => q(b).reste.graines],
       ["Graines comptées en stock", (b) => b.stockNbGraines],
       ["À commander (graines)", (b) => q(b).grainesACommander],
       ...poids,
@@ -68,6 +73,7 @@ export function lignesCsvSemences<L extends LigneSemences>(
     ],
     bulbilles: [
       [besoin("bulbilles, caïeux ou tubercules"), (b) => q(b).unites],
+      [reste("bulbilles, caïeux ou tubercules", "planter"), (b) => q(b).reste.unites],
       ["Stock (bulbilles, caïeux ou tubercules)", (b) => b.stockPlants],
       ["À commander (bulbilles, caïeux ou tubercules)", (b) => q(b).unitesACommander],
     ],

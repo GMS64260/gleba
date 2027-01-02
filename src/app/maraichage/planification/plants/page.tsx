@@ -37,6 +37,10 @@ interface BesoinPlant {
   stockActuel: number
   /** Première ligne de la variété : plants du stock déjà pris par des plantations d'avant la semaine 1. */
   stockPrisAvant?: number
+  /** Part de `nbPlants` déjà en place. */
+  dejaPlantes?: number
+  /** Ce qui reste à planter n'a ni quantité ni dimensions. */
+  aPreciser: boolean
   aCommander: number
   cultures: { plancheId: string; plancheRef?: string | null; surface: number; nbPlants: number }[]
 }
@@ -94,9 +98,21 @@ const columns: ColumnDef<BesoinPlant>[] = [
   {
     accessorKey: "nbPlants",
     header: "Nb plants",
-    cell: ({ getValue }) => {
+    cell: ({ row, getValue }) => {
       const val = getValue() as number
-      return val > 0 ? <span className="font-medium">{val.toLocaleString()}</span> : "-"
+      if (!(val > 0)) return "-"
+      const plantes = row.original.dejaPlantes ?? 0
+      return (
+        <>
+          <span className="font-medium">{val.toLocaleString()}</span>
+          {/* Le besoin de la saison reste affiché ; ce qui est en place ne se commande plus (QA-184). */}
+          {plantes > 0 && (
+            <span className="block text-xs text-slate-500">
+              {plantes >= val ? "déjà plantés" : `dont ${plantes.toLocaleString()} déjà plantés`}
+            </span>
+          )}
+        </>
+      )
     },
   },
   {
@@ -124,7 +140,7 @@ const columns: ColumnDef<BesoinPlant>[] = [
     cell: ({ row }) => {
       const val = row.original.aCommander
       // Aucun plant calculé : dimensions ou quantité absentes, le besoin est inconnu, pas couvert.
-      if (row.original.nbPlants <= 0) {
+      if (row.original.aPreciser) {
         return (
           <Badge
             variant="outline"
@@ -200,14 +216,15 @@ function PlantsContent() {
 
   const handleExport = (lignes: BesoinPlant[]) => {
     telechargerCsv(`plants-necessaires-${annee}.csv`, [
-      ["Espèce", "Variété", "Semaine plantation", "Nb plants", "Stock", "À commander", "Planches"],
+      ["Espèce", "Variété", "Semaine plantation", "Nb plants", "Déjà plantés", "Stock", "À commander", "Planches"],
       ...lignes.map((b) => [
         b.especeNom ?? b.especeId,
         b.varieteNom ?? b.varieteId ?? "",
         b.semainePlantation?.toString() || "",
         b.nbPlants || "",
+        b.dejaPlantes ?? 0,
         b.stockActuel,
-        b.nbPlants > 0 ? b.aCommander : "à préciser",
+        b.aPreciser ? "à préciser" : b.aCommander,
         b.cultures.map((c) => c.plancheId || "sans planche").join(", "),
       ]),
     ])
@@ -293,7 +310,8 @@ function PlantsContent() {
             Cette page liste les plants à produire ou à acheter pour les cultures repiquées (hors semis
             direct, bulbes et caïeux). Le nombre de plants est celui enregistré sur la fiche de la culture ;
             à défaut, il est calculé à partir de la longueur, du nombre de rangs et de l&apos;espacement.
-            «&nbsp;À commander&nbsp;» ajoute 10&nbsp;% de marge pour les pertes, puis déduit le stock de plants.
+            «&nbsp;À commander&nbsp;» laisse de côté les plantations faites, ajoute 10&nbsp;% de marge pour les
+            pertes, puis déduit le stock de plants.
           </p>
         </div>
 

@@ -8,6 +8,9 @@
  * Le calcul rend alors 0 g et un nombre d'unités. Ces onglets n'affichaient que
  * les grammes : « 0 g » nécessaire, « — » à commander, statut « Manquant ».
  */
+import type { ResteASemer } from "@/lib/planification"
+import { formatGrammes } from "@/lib/semences/grammes"
+
 export interface BesoinEnUnites {
   quantite: number
   aCommander: number
@@ -58,6 +61,8 @@ export interface QuantitesSemences<Statut extends string = string> {
   grainesACommanderSansMarge: number | null
   statut: Statut
   statutSansMarge: Statut
+  /** Une partie des cultures est semée ou plantée : ce qui reste à faire, seul opposé au stock. */
+  reste?: ResteASemer
 }
 
 /**
@@ -66,6 +71,31 @@ export interface QuantitesSemences<Statut extends string = string> {
  * seulement : un besoin compté en graines gardait ses 15 %.
  */
 export function selonMarge<S extends string>(b: QuantitesSemences<S>, appliquerMarge: boolean) {
+  return { ...quantitesSelonMarge(b, appliquerMarge), reste: resteSelonMarge(b, appliquerMarge) }
+}
+
+/** Ce qui reste à semer : le besoin entier tant que rien n'est fait. */
+function resteSelonMarge(b: QuantitesSemences, appliquerMarge: boolean) {
+  if (b.reste) return appliquerMarge ? b.reste.avecMarge : b.reste.sansMarge
+  const { grammes, graines, unites } = quantitesSelonMarge(b, appliquerMarge)
+  return { grammes, graines, unites }
+}
+
+/**
+ * « déjà en culture », « reste 29 graines à semer » : sous le besoin de la saison,
+ * de quoi comprendre pourquoi la commande ne le couvre pas (QA-185).
+ */
+export function mentionReste(b: QuantitesSemences & { mode: string }, appliquerMarge: boolean): string | null {
+  if (!b.reste) return null
+  if (b.reste.cultures === 0) return "déjà en culture"
+  const { grammes, graines, unites } = resteSelonMarge(b, appliquerMarge)
+  if (graines) return `reste ${formatGraines(graines)} à semer`
+  if (grammes > 0) return `reste ${formatGrammes(grammes)} à semer`
+  if (unites > 0) return b.mode === "bulbe_caieu" ? `reste ${unites.toLocaleString("fr-FR")} à planter` : `reste ${formatPlants(unites)} à planter`
+  return "en partie en culture"
+}
+
+function quantitesSelonMarge<S extends string>(b: QuantitesSemences<S>, appliquerMarge: boolean) {
   return appliquerMarge
     ? { grammes: b.grainesNecessaires, grammesACommander: b.aCommander, graines: b.besoinGraines, grainesACommander: b.grainesACommander, unites: b.besoinCaieux, unitesACommander: b.caieuxACommander, statut: b.statut }
     : { grammes: b.grainesNecessairesSansMarge, grammesACommander: b.aCommanderSansMarge, graines: b.besoinGrainesSansMarge, grainesACommander: b.grainesACommanderSansMarge, unites: b.besoinCaieuxSansMarge, unitesACommander: b.caieuxACommanderSansMarge, statut: b.statutSansMarge }

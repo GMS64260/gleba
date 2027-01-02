@@ -66,6 +66,12 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('stock de plants à la jonction 
     // Une semaine plus tard, à besoin et stock inchangés, rien ne bouge.
     le('2027-01-10')
     expect((await lire(2027)).stats.totalACommander).toBe(62)
+    // Cochée faite, elle ne prend plus rien au stock compté après elle, comme le lundi (QA-184).
+    await db.userStockVariete.updateMany({ where: { userId }, data: { stockPlants: 48 } })
+    for (const date of ['2027-01-03', '2027-01-04']) {
+      await db.culture.update({ where: { id: premier.id }, data: { datePlantation: jour(date), plantationFaite: true } })
+      expect((await lire(2027)).stats.totalACommander).toBe(62)
+    }
   })
 
   it('un repiquage encore à venir de la campagne précédente se sert aussi avant, pas une plantation faite', async () => {
