@@ -1335,7 +1335,7 @@ export function TraitesHorsGrille(props: {
           <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-100 bg-white/80 p-2 text-sm">
             <span>
               {jourAffiche(c.date)} · {c.traite} · {c.animal?.nom || c.animal?.identifiant || c.lot?.nom || "animal ou lot non nommé"} ·{" "}
-              {formatNombre(Number(c.quantiteLitres), 2)} L dans {c.lotFromage?.numeroLot}
+              {formatNombre(Number(c.quantiteLitres), 3)} L dans {c.lotFromage?.numeroLot}
             </span>
             {props.onRectifier && (
               <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => props.onRectifier?.(c as Collecte)}>
@@ -2098,7 +2098,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
                           type="checkbox"
                           disabled={bloquee}
                           aria-describedby={bloquee ? `traite-bloquee-${c.id}` : undefined}
-                          aria-label={`Utiliser la collecte du ${jourAffiche(c.date)}, ${c.traite}, ${formatNombre(Number(c.quantiteLitres), 2)} L`}
+                          aria-label={`Utiliser la collecte du ${jourAffiche(c.date)}, ${c.traite}, ${formatNombre(Number(c.quantiteLitres), 3)} L`}
                           checked={selection.has(c.id)}
                           onChange={(e) => {
                             const next = new Set(selection)
@@ -2118,7 +2118,7 @@ export function DialogCreationLot(props: { open: boolean; onOpenChange: (b: bool
                           </span>
                         )}
                       </td>
-                      <td className="p-2 text-right font-semibold">{formatNombre(Number(c.quantiteLitres), 2)} L</td>
+                      <td className="p-2 text-right font-semibold">{formatNombre(Number(c.quantiteLitres), 3)} L</td>
                     </tr>
                     )
                   })}

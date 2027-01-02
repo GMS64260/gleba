@@ -869,7 +869,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Total consommé</CardDescription>
-              <CardTitle className="text-2xl">{formatNombre(statsView.totalKg, 1)} kg</CardTitle>
+              <CardTitle className="text-2xl">{formatNombre(statsView.totalKg, 3)} kg</CardTitle>
             </CardHeader>
             <CardContent className="pb-3 px-4">
               <p className="text-xs text-muted-foreground">{statsView.nbEnregistrements} enregistrements</p>
@@ -879,7 +879,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
             <Card key={a.alimentId}>
               <CardHeader className="pb-1 pt-3 px-4">
                 <CardDescription className="text-xs">{a.nom}</CardDescription>
-                <CardTitle className="text-2xl">{formatNombre(a.totalKg, 1)} kg</CardTitle>
+                <CardTitle className="text-2xl">{formatNombre(a.totalKg, 3)} kg</CardTitle>
               </CardHeader>
               <CardContent className="pb-3 px-4">
                 <p className="text-xs text-muted-foreground">{a.count} distributions</p>
@@ -1003,7 +1003,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
                     <TableCell>{jourAffiche(c.date)}</TableCell>
                     <TableCell className="font-medium">{c.aliment.nom}</TableCell>
                     <TableCell>{c.animal ? (c.animal.nom || c.animal.identifiant || `Animal #${c.animal.id}`) : c.lot?.nom || (c.lot ? `Lot #${c.lot.id}` : "Global")}</TableCell>
-                    <TableCell className="text-right font-bold">{formatNombre(c.quantite, 2)} kg</TableCell>
+                    <TableCell className="text-right font-bold">{formatNombre(c.quantite, 3)} kg</TableCell>
                     <TableCell className="text-muted-foreground text-sm max-w-[200px] truncate">{c.notes || "-"}</TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
@@ -1656,20 +1656,22 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
     injectionId: string,
     corps: { statut?: "a_faire" | "realisee" | "annulee"; dateRealisee?: string | null; annulation?: DemandeAnnulationSoin; etatVu?: string },
     titre: string,
-  ): Promise<boolean> => {
+  ): Promise<"enregistree" | "a_relire" | "refusee"> => {
+    let aRelire = false
     try {
       const res = await validerSoin(`/api/elevage/soins/${soinId}/injections`, { injectionId, ...corps })
       if (!res.ok) {
         const { motif, change } = await refusValidationSoin(res)
+        aRelire = change
         if (change) fetchData()
         throw new Error(motif || "Mise à jour impossible")
       }
       toast({ title: titre })
       fetchData()
-      return true
+      return "enregistree"
     } catch (error) {
       toast({ variant: "destructive", title: "Erreur", description: error instanceof Error ? error.message : "Mise à jour impossible" })
-      return false
+      return aRelire ? "a_relire" : "refusee"
     }
   }
 
@@ -1726,13 +1728,14 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
       toast({ variant: "destructive", title: "Date invalide", description: "Saisissez la date et l'heure de l'injection." })
       return
     }
-    const ok = await envoyerInjection(
+    const suite = await envoyerInjection(
       datationInjection.soinId,
       datationInjection.injectionId,
       { statut: "realisee", dateRealisee: date.toISOString(), etatVu: datationInjection.vu },
       datationInjection.marquerFaite ? "Injection enregistrée" : "Date de l'injection corrigée",
     )
-    if (ok) setDatationInjection(null)
+    // Changée ailleurs, l'injection se reprend depuis la liste relue : laissée ouverte, la fenêtre serait refusée sans fin.
+    if (suite !== "refusee") setDatationInjection(null)
   }
 
   // Bug testeur 2026-05-31 — arrivée depuis « + Soin » d'une fiche animale :

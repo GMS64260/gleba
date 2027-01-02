@@ -16,6 +16,7 @@
  * avec `ecarts`, que l'écran montre avant de redemander.
  */
 
+// Exercice clos : n'écrit que des planches ; `lib/kpi` n'est importé que pour périmer les repères.
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import prisma from "@/lib/prisma"

@@ -15,7 +15,7 @@ import { requireAdmin } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import type { UniteQuantite } from "@/lib/recolte/projection"
 import { formatMontantDevise } from "@/lib/format-utils"
-import { ajouterQuantite, formatQuantiteParUnite, type QuantiteParUnite } from "@/lib/recolte/quantites"
+import { ajouterQuantite, formatQuantitesPesees, type QuantiteParUnite } from "@/lib/recolte/quantites"
 import { reconstituerEffectifsLots } from "@/lib/elevage/effectif"
 import { chargerAttentesConsolidees } from "@/lib/elevage/attentes-query"
 import { remiseVente } from "@/lib/elevage/attentes"
@@ -189,7 +189,7 @@ export default async function ConsultationUserPage({ params }: PageProps) {
         { label: "Cultures", value: `${culturesCount}` },
         { label: "Planches", value: `${planchesCount}` },
         { label: "Récoltes", value: `${recoltesCount}` },
-        { label: `Récolté ${annee}`, value: formatQuantiteParUnite(recolteAnnee) },
+        { label: `Récolté ${annee}`, value: formatQuantitesPesees(recolteAnnee) },
       ],
     },
     {

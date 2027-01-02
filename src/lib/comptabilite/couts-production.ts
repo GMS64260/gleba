@@ -21,7 +21,7 @@ import { ErreurDevisesIncompatibles, verifierDeviseCalcul } from './totaux-devis
 import { uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
 import {
   ajouterQuantite,
-  arrondirQuantites,
+  arrondirQuantitesPesees,
   fusionnerQuantites,
   partKg,
   type QuantiteParUnite,
@@ -178,7 +178,7 @@ export function productionTotaleParUnite(
   productionEspeces: QuantiteParUnite,
   vergerKg: number,
 ): QuantiteParUnite {
-  return arrondirQuantites(fusionnerQuantites(productionEspeces, { kg: vergerKg }))
+  return arrondirQuantitesPesees(fusionnerQuantites(productionEspeces, { kg: vergerKg }))
 }
 
 export async function computeCoutsProduction(userId: string, year: number) {
@@ -645,7 +645,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
   const especesRevenus = potagerRevenusRecoltes
   const especesCouts = coutsDesEspeces
   const especesMarge = especesRevenus - especesCouts
-  const productionEspecesParUnite = arrondirQuantites(fusionnerQuantites(...parEspece.map((e) => e.productionParUnite)))
+  const productionEspecesParUnite = arrondirQuantitesPesees(fusionnerQuantites(...parEspece.map((e) => e.productionParUnite)))
   const totauxEspeces = {
     revenus: round2(especesRevenus),
     coutTotal: round2(especesCouts),
@@ -713,7 +713,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
         revenus: round2(vergerRevenus),
         couts: round2(vergerCouts),
         marge: round2(vergerRevenus - vergerCouts),
-        production: round2(vergerProduction),
+        production: auGramme(vergerProduction),
         heures: Math.round(vergerHeures * 10) / 10,
         ...analyse('verger', vergerRevenus, vergerCouts, vergerHeures * 60, payeesAuVerger),
       },

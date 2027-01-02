@@ -35,7 +35,7 @@ import { jourLocalISO } from "@/lib/jour-civil"
 import { MESSAGE_RECOLTE_FUTURE } from "@/lib/interventions/date-realisee"
 import {
   ajouterQuantite,
-  formatQuantiteParUnite,
+  formatQuantitesPesees,
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
 import { libelleUniteRendement } from "@/lib/validations/espece"
@@ -769,7 +769,7 @@ export default function SaisieRecoltePage() {
                 {/* Une session peut mêler des kilos et des tiges : on ventile
                     plutôt que d'additionner. */}
                 <span className="text-green-600">
-                  {formatQuantiteParUnite(
+                  {formatQuantitesPesees(
                     recentRecoltes.reduce<QuantiteParUnite>(
                       (acc, r) => ajouterQuantite(acc, r.unite, r.quantite),
                       {},

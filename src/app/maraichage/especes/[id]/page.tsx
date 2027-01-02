@@ -96,7 +96,7 @@ import {
   uniteQuantiteRecolte,
   type UniteQuantite,
 } from "@/lib/recolte/projection"
-import { formatQuantite, formatQuantiteParUnite, saisieQuantite } from "@/lib/recolte/quantites"
+import { formatQuantite, formatQuantitesPesees, saisieQuantite } from "@/lib/recolte/quantites"
 import { formaterStockGrainesVariete } from "@/lib/stocks/affichage-stock-variete"
 import { StarRating } from "@/components/avis/StarRating"
 import { AvisDialog } from "@/components/avis/AvisDialog"
@@ -1628,7 +1628,7 @@ export default function EditEspecePage() {
                       <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-sm">
                         <span className="font-medium text-emerald-800">
                           Réalisé en {realiseAnnee.annee} :{" "}
-                          {formatQuantiteParUnite(realiseAnnee.parUnite)}
+                          {formatQuantitesPesees(realiseAnnee.parUnite)}
                         </span>
                         {(() => {
                           const objectif = monRendement?.objectifAnnuel ?? null

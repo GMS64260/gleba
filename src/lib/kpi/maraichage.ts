@@ -29,7 +29,7 @@ import { estEnPlace } from '@/lib/cultures/en-place'
 import { type UniteQuantite } from '@/lib/recolte/projection'
 import {
   ajouterQuantite,
-  arrondirQuantites,
+  arrondirQuantitesPesees,
   partKg,
   type QuantiteParUnite,
 } from '@/lib/recolte/quantites'
@@ -215,7 +215,7 @@ async function computeKpiMaraichage(
   const ventiler = (
     lignes: Array<{ unite: string | null; _sum: { quantite: number | null } }>,
   ): QuantiteParUnite =>
-    arrondirQuantites(
+    arrondirQuantitesPesees(
       lignes.reduce<QuantiteParUnite>(
         (acc, ligne) =>
           ajouterQuantite(acc, (ligne.unite ?? 'kg') as UniteQuantite, ligne._sum.quantite ?? 0),

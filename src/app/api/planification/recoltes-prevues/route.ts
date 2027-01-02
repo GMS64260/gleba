@@ -9,7 +9,7 @@ import { requireAuthApi, getUserId } from '@/lib/auth-utils'
 import { lireAnnee } from '@/lib/api/annee'
 import { getRecoltesPrevuesDetail } from '@/lib/planification'
 import { getRecoltesAnneeAggregat, getRecoltesRealiseesAnneeIso } from '@/lib/kpi/recoltes-annee'
-import { arrondirQuantites, fusionnerQuantites, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { arrondirQuantites, arrondirQuantitesPesees, fusionnerQuantites, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -96,16 +96,17 @@ export async function GET(request: NextRequest) {
     const arrondi = (n: number) => Math.round(n * 100) / 100
     const projectionRotationsKg = detailPrevues.projectionSuggestionsKg
     const projectionKg = arrondi(detailPrevues.projectionCreeesKg + projectionRotationsKg)
-    const totalAttenduKg = arrondi(aggregat.realiseesKg + projectionKg)
     const projectionParUnite = arrondirQuantites(
       fusionnerQuantites(
         detailPrevues.projectionCreeesParUnite,
         detailPrevues.projectionSuggestionsParUnite,
       ),
     )
-    const totalAttenduParUnite = arrondirQuantites(
+    // Le réalisé est au gramme, la prévision au centième : le total affiché est leur somme, à vérifier à l'œil.
+    const totalAttenduParUnite = arrondirQuantitesPesees(
       fusionnerQuantites(aggregat.realiseesParUnite, projectionParUnite),
     )
+    const totalAttenduKg = partKg(totalAttenduParUnite)
 
     return NextResponse.json({
       data,

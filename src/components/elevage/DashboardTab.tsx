@@ -983,7 +983,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
                     (perte de rendement ~30% normale entre vif et carcasse). */}
                 <p className={`text-xs ${kpiSubtleClass("neutre")}`}>
                   {data.stats.poidsCarcasseAnnee > 0
-                    ? `${formatNombre(data.stats.poidsCarcasseAnnee, 1)} kg carcasse`
+                    ? `${formatNombre(data.stats.poidsCarcasseAnnee, 3)} kg carcasse`
                     : data.stats.abattagesAnnee > 0
                       ? "Poids carcasse à compléter"
                       : "—"}

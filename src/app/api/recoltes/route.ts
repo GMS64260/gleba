@@ -13,7 +13,7 @@ import { createRecolteSchema } from '@/lib/validations/recolte'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { type UniteQuantite } from '@/lib/recolte/projection'
-import { ajouterQuantite, arrondirQuantites, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { ajouterQuantite, arrondirQuantitesPesees, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { chargerPrixVentesMoyens, valoriserLot } from '@/lib/recolte/valorisation'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
@@ -229,7 +229,7 @@ export async function GET(request: NextRequest) {
           : null,
     }))
 
-    const statsParUnite = arrondirQuantites(
+    const statsParUnite = arrondirQuantitesPesees(
       stats.reduce<QuantiteParUnite>(
         (acc, ligne) =>
           ajouterQuantite(acc, (ligne.unite ?? 'kg') as UniteQuantite, ligne._sum.quantite || 0),

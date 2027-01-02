@@ -56,7 +56,7 @@ import { IrrigationAdvisor } from "@/components/meteo"
 import { format, startOfWeek, endOfWeek, addWeeks } from "date-fns"
 import { fr } from "date-fns/locale"
 import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
-import { formatQuantiteParUnite, saisieQuantite, type QuantiteParUnite } from "@/lib/recolte/quantites"
+import { formatQuantiteParUnite, formatQuantitesPesees, saisieQuantite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 
@@ -557,7 +557,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 {loadingStats
                   ? "..."
                   : stats
-                    ? formatQuantiteParUnite(stats.recoltesAnneeParUnite ?? {})
+                    ? formatQuantitesPesees(stats.recoltesAnneeParUnite ?? {})
                     : "—"}
               </CardTitle>
             </CardHeader>
@@ -569,7 +569,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 <p className={`text-xs ${kpiSubtleClass("revenu")} mb-0.5`}>
                   + {formatQuantiteParUnite(stats?.recoltesProjectionParUnite ?? {})} à venir
                   {stats?.recoltesTotalAttenduParUnite
-                    ? ` (total attendu ${formatQuantiteParUnite(stats.recoltesTotalAttenduParUnite)})`
+                    ? ` (total attendu ${formatQuantitesPesees(stats.recoltesTotalAttenduParUnite)})`
                     : ""}
                 </p>
               )}
@@ -580,7 +580,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
               )}
               {!stats ? null : aucuneRecolteN ? (
                 <p className={`text-xs ${kpiSubtleClass("revenu")} italic`}>
-                  Saison à venir (N-1 : {formatQuantiteParUnite(stats?.recoltesAnneePrecedenteParUnite ?? {})})
+                  Saison à venir (N-1 : {formatQuantitesPesees(stats?.recoltesAnneePrecedenteParUnite ?? {})})
                 </p>
               ) : premiereAnnee ? (
                 <p className={`text-xs ${kpiSubtleClass("revenu")} italic`}>

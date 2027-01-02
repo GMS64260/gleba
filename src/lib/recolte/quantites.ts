@@ -111,7 +111,7 @@ export function quantitesNonNulles(
  *
  * Un poids se lit au gramme, comme le stock le tient : au centième, un reste de
  * 9,715 kg s'annonçait « 9,72 kg », et vendre ce maximum affiché était refusé
- * (FB-SG53WS). Un total passe par `formatQuantiteParUnite`, au centième.
+ * (FB-SG53WS). Un total de pesées passe par `formatQuantitesPesees`, une estimation par `formatQuantiteParUnite`.
  */
 export function formatQuantite(quantite: number, unite: UniteQuantite): string {
   const nombre = quantite.toLocaleString('fr-FR', {
@@ -148,6 +148,17 @@ export function formatQuantiteParUnite(acc: QuantiteParUnite): string {
   const entrees = quantitesNonNulles(arrondirQuantites(acc))
   if (entrees.length === 0) return formatQuantite(0, 'kg')
   return entrees.map(({ unite, quantite }) => formatQuantite(quantite, unite)).join(' + ')
+}
+
+/**
+ * Total de quantités réellement pesées (récolté, en stock, vendu, livré, perdu) : au gramme, comme les lots.
+ * Arrondis chacun au centième, 29,475 kg en stock, 7,875 vendus et 8,125 livrés faisaient 45,49 kg sous un
+ * total de 45,48 (fiche du 2027-01-02). `formatQuantiteParUnite` reste celui des estimations.
+ */
+export function formatQuantitesPesees(acc: QuantiteParUnite): string {
+  const pesees = arrondirQuantitesPesees(acc)
+  const entrees = ORDRE_UNITES.flatMap((unite) => (pesees[unite] ? [formatQuantite(pesees[unite]!, unite)] : []))
+  return entrees.length ? entrees.join(' + ') : formatQuantite(0, 'kg')
 }
 
 /**

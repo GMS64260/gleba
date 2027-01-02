@@ -77,7 +77,7 @@ import {
 import {
   ajouterQuantite,
   formatQuantite,
-  formatQuantiteParUnite,
+  formatQuantitesPesees,
   saisieQuantite,
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
@@ -934,9 +934,9 @@ export default function RecoltesPage() {
                 <p className="text-sm text-green-700">En stock</p>
               </div>
               <p className="text-2xl font-bold text-green-800">
-                {formatQuantiteParUnite(stockParUnite)}
+                {formatQuantitesPesees(stockParUnite)}
               </p>
-              {Object.keys(boutiqueParUnite).length > 0 && <p className="text-xs text-green-700">et {formatQuantiteParUnite(boutiqueParUnite)} en boutique</p>}
+              {Object.keys(boutiqueParUnite).length > 0 && <p className="text-xs text-green-700">et {formatQuantitesPesees(boutiqueParUnite)} en boutique</p>}
               <p className="text-xs text-green-600">Valeur : {formatMontant(stockValeur)}</p>
               {stockMethode && (
                 <p className="text-[11px] text-green-700/80">{stockMethode}</p>
@@ -960,7 +960,7 @@ export default function RecoltesPage() {
                 <p className="text-sm text-blue-700">Vendu</p>
               </div>
               <p className="text-2xl font-bold text-blue-800">
-                {formatQuantiteParUnite(venduParUnite)}
+                {formatQuantitesPesees(venduParUnite)}
               </p>
               <p className="text-xs text-blue-600">{venduRecoltes.length} vente(s)</p>
             </CardContent>
@@ -994,21 +994,21 @@ export default function RecoltesPage() {
                 <p className="text-sm text-orange-700">Pertes</p>
               </div>
               <p className="text-2xl font-bold text-orange-800">
-                {formatQuantiteParUnite(ventiler(perteRecoltes))}
+                {formatQuantitesPesees(ventiler(perteRecoltes))}
               </p>
               {consoPersoRecoltes.length > 0 && (
                 <p className="mt-1 text-xs text-orange-700/80">
-                  dont conso perso à part : {formatQuantiteParUnite(ventiler(consoPersoRecoltes))}
+                  dont conso perso à part : {formatQuantitesPesees(ventiler(consoPersoRecoltes))}
                 </p>
               )}
               {donRecoltes.length > 0 && (
                 <p className="mt-1 text-xs text-orange-700/80">
-                  dons à part : {formatQuantiteParUnite(ventiler(donRecoltes))}
+                  dons à part : {formatQuantitesPesees(ventiler(donRecoltes))}
                 </p>
               )}
               {ecartRecoltes.length > 0 && (
                 <p className="mt-1 text-xs text-orange-700/80">
-                  écarts d&apos;inventaire à part : {formatQuantiteParUnite(ventiler(ecartRecoltes))}
+                  écarts d&apos;inventaire à part : {formatQuantitesPesees(ventiler(ecartRecoltes))}
                 </p>
               )}
             </CardContent>

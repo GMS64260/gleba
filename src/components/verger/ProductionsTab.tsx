@@ -947,12 +947,12 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{formatNombre(stock.present, 2)} kg</p>
-            {stock.perime > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.perime, 2)} kg périmés</p>}
-            {stock.sousDelai > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.sousDelai, 2)} kg récoltés avant la fin d’un délai</p>}
-            {stock.bloque > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.bloque, 2)} kg de lots bloqués</p>}
-            {stock.marche > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.marche, 2)} kg emportés au marché</p>}
-            {stock.reserve > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.reserve, 2)} kg promis à la boutique</p>}
+            <p className="text-2xl font-bold">{formatNombre(stock.present, 3)} kg</p>
+            {stock.perime > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.perime, 3)} kg périmés</p>}
+            {stock.sousDelai > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.sousDelai, 3)} kg récoltés avant la fin d’un délai</p>}
+            {stock.bloque > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.bloque, 3)} kg de lots bloqués</p>}
+            {stock.marche > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.marche, 3)} kg emportés au marché</p>}
+            {stock.reserve > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.reserve, 3)} kg promis à la boutique</p>}
           </CardContent>
         </Card>
         <Card data-testid="stock-a-vendre">
@@ -963,7 +963,7 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{formatNombre(stock.vendable, 2)} kg</p>
+            <p className="text-2xl font-bold">{formatNombre(stock.vendable, 3)} kg</p>
             <p className="text-xs text-muted-foreground">
               {stock.valeur > 0 || stock.lotsSansPrix === 0
                 ? `${formatNombre(stock.valeur, 2)} ${symbole} estimés${stock.lotsSansPrix > 0 ? `, hors ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""} sans prix` : ""}`
@@ -979,7 +979,7 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{formatNombre(venduKg, 2)} kg</p>
+            <p className="text-2xl font-bold">{formatNombre(venduKg, 3)} kg</p>
             <RevenusProductions direct={ventesDirectes} commercial={livraisonsFruits.map(r => r.vente)} className="text-xs text-muted-foreground" />
           </CardContent>
         </Card>
@@ -991,7 +991,7 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{formatNombre(perteKg, 2)} kg</p>
+            <p className="text-2xl font-bold">{formatNombre(perteKg, 3)} kg</p>
           </CardContent>
         </Card>
         <Card>

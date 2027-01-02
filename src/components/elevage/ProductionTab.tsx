@@ -2303,13 +2303,13 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Poids vif total</CardDescription>
-              <CardTitle className="text-2xl">{formatNombre(poidsVifTotal, 1)} kg</CardTitle>
+              <CardTitle className="text-2xl">{formatNombre(poidsVifTotal, 3)} kg</CardTitle>
             </CardHeader>
           </Card>
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Poids carcasse</CardDescription>
-              <CardTitle className="text-2xl">{formatNombre(poidsCarcasseTotal, 1)} kg</CardTitle>
+              <CardTitle className="text-2xl">{formatNombre(poidsCarcasseTotal, 3)} kg</CardTitle>
             </CardHeader>
           </Card>
           <Card className="bg-gradient-to-br from-emerald-500 to-emerald-600 text-white">

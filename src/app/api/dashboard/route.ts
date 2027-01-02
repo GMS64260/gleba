@@ -14,6 +14,7 @@ import { type UniteQuantite } from "@/lib/recolte/projection"
 import {
   ajouterQuantite,
   arrondirQuantites,
+  arrondirQuantitesPesees,
   partKg,
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
@@ -103,7 +104,7 @@ export async function GET(request: NextRequest) {
     })
 
     moisNoms.forEach((nom, i) => {
-      const reel = arrondirQuantites(monthData[i])
+      const reel = arrondirQuantitesPesees(monthData[i])
       const prev = arrondirQuantites(monthDataPrev[i])
       monthlyHarvest.push({
         mois: nom,
@@ -165,7 +166,7 @@ export async function GET(request: NextRequest) {
 
     const harvestBySpecies = recoltesParEspece.map((r) => ({
       espece: r.especeId,
-      quantite: Math.round((r._sum.quantite || 0) * 100) / 100,
+      quantite: Math.round((r._sum.quantite || 0) * 1000) / 1000,
       // L'unité voyage avec le nombre : sans elle, la barre d'une espèce en
       // tiges serait lue comme des kilos par le graphique.
       unite: (r.unite ?? 'kg') as UniteQuantite,

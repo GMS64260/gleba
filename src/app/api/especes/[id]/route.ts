@@ -20,7 +20,7 @@ import {
 } from '@/lib/referentiel-communaute'
 import { rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { type UniteQuantite } from '@/lib/recolte/projection'
-import { arrondirQuantites, ajouterQuantite, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { arrondirQuantitesPesees, ajouterQuantite, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { calculerStocksNet } from '@/lib/stocks-helpers'
 import { SELECT_FOURNISSEUR_SANS_BANQUE, masquerFournisseurPrive } from '@/lib/comptabilite/fournisseur-public'
 import { ASSOCIATION_ACTIVE } from '@/lib/associations-alertes'
@@ -133,7 +133,7 @@ export async function GET(
     const stockNet = stocksNet[espece.id]
     const monStock = stockNet ? { ...stockNet, inventaire, dateInventaire } : null
 
-    const realiseParUnite = arrondirQuantites(
+    const realiseParUnite = arrondirQuantitesPesees(
       recoltesAnnee.reduce<QuantiteParUnite>(
         (acc, ligne) =>
           ajouterQuantite(acc, (ligne.unite ?? 'kg') as UniteQuantite, ligne._sum.quantite ?? 0),

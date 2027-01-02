@@ -87,8 +87,8 @@ it("une part confiée à la boutique reste en stock : le lot compte une fois, av
   expect(await screen.findByRole("tab", { name: "Stock (1)" })).toBeTruthy()
   expect(screen.getByRole("tab", { name: "Sorties (0)" })).toBeTruthy()
   expect(within(await screen.findByTestId("recoltes-en-boutique")).getByText("dont 4,375 kg en boutique")).toBeTruthy()
-  // La carte donne des totaux, arrondis au centième comme celui de la ferme.
-  expect(screen.getByText("et 4,38 kg en boutique")).toBeTruthy()
+  // La carte totalise des pesées : au gramme, comme la ligne du lot (QA-174).
+  expect(screen.getByText("et 4,375 kg en boutique")).toBeTruthy()
 })
 
 it("confié en entier à la boutique, rien de vendu : le lot se voit en boutique, pas dans Sorties", async () => {

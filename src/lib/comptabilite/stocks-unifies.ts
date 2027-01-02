@@ -36,7 +36,7 @@ import {
   projectionRecolte,
   type UniteQuantite,
 } from '@/lib/recolte/projection'
-import { partKg, formatQuantiteParUnite } from '@/lib/recolte/quantites'
+import { partKg, formatQuantitesPesees } from '@/lib/recolte/quantites'
 import { prixReferenceKg, PRIX_REF_OEUF_UNITAIRE } from '@/lib/stocks/prix-reference'
 import { valeurStockGraines } from '@/lib/semences/cout-semis'
 import {
@@ -897,7 +897,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
   const parStatutTexte: Record<string, string> = {}
   for (const [statut, ventilation] of Object.entries(parStatutVentile)) {
     parStatut[statut] = partKg(ventilation)
-    parStatutTexte[statut] = formatQuantiteParUnite(ventilation)
+    parStatutTexte[statut] = formatQuantitesPesees(ventilation)
   }
   return {
     data: stocks,
@@ -907,7 +907,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       annee: year,
       aDesRecoltes: recoltesAnnee.length > 0,
       totalRecoltesAnnee: partKg(totalVentile),
-      totalRecoltesAnneeTexte: formatQuantiteParUnite(totalVentile),
+      totalRecoltesAnneeTexte: formatQuantitesPesees(totalVentile),
       parStatut,
       parStatutTexte,
     },

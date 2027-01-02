@@ -950,11 +950,11 @@ export default function DetailArbrePage() {
                   <span>Récoltes de cet arbre</span>
                   {recoltesArbre.length > 0 && (
                     <span className="text-sm font-normal text-muted-foreground">
-                      Total {formatNombre(recoltesArbre.reduce((s, r) => s + (r.quantite || 0), 0), 2)} kg
+                      Total {formatNombre(recoltesArbre.reduce((s, r) => s + (r.quantite || 0), 0), 3)} kg
                       {" · "}
                       {recoltesArbre.length} récolte{recoltesArbre.length > 1 ? "s" : ""}
                       {" · "}
-                      {formatNombre(recoltesArbre.reduce((s, r) => s + (recolteArbreAVenir(r) ? 0 : resteLotRecolteArbre(r)), 0), 2)} kg en stock
+                      {formatNombre(recoltesArbre.reduce((s, r) => s + (recolteArbreAVenir(r) ? 0 : resteLotRecolteArbre(r)), 0), 3)} kg en stock
                     </span>
                   )}
                 </CardTitle>
