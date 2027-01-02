@@ -8,6 +8,7 @@
  */
 import { CODE_FICHE_CHANGEE, empreinteVue } from '@/lib/api/etat-vu'
 import { CODE_MODIFIE_AILLEURS } from '@/lib/api/version-lue'
+import { jourAffiche } from '@/lib/jour-civil'
 
 type SoinVu = { type: string; produit?: string | null; dose?: string | null; voie?: string | null; animalId: number | null; lotId: number | null }
 
@@ -18,9 +19,18 @@ export const vueInjection = (soin: SoinVu, injection: { statut: string; datePrev
 
 export const MESSAGE_SOIN_CHANGE = 'Ce soin a été modifié depuis son affichage (animal, lot, produit ou date). Rien n’a été enregistré : vérifiez-le dans la liste relue, puis validez-le de nouveau.'
 
-/** Motif d'une validation refusée ; `change` : le soin a été corrigé ailleurs, la liste est à relire. */
+/**
+ * Le soin affiché « à faire » est déjà fait : second appui, réponse perdue puis nouvel essai, ou validation sur
+ * un autre poste. « Validez-le de nouveau » enverrait chercher un soin qui a quitté la liste : on dit ce qui est noté.
+ */
+export const CODE_SOIN_DEJA_FAIT = 'SOIN_DEJA_FAIT'
+export const messageDejaFait = (quoi: 'Ce soin' | 'Cette injection', date: Date | null, cible?: string | null): string =>
+  `${quoi} est déjà noté${quoi === 'Ce soin' ? '' : 'e'} fait${quoi === 'Ce soin' ? '' : 'e'}${date ? ` le ${jourAffiche(date)}` : ''}${cible ? `, pour ${cible}` : ''}. Rien d’autre n’a été enregistré.`
+
+/** Motif d'une validation refusée ; `change` : le soin n'est plus celui de l'écran, la liste est à relire. */
 export async function refusValidationSoin(reponse: Response): Promise<{ motif: string; change: boolean }> {
   const corps = await reponse.json().catch(() => null) as { error?: unknown; code?: unknown } | null
-  const change = corps?.code === CODE_MODIFIE_AILLEURS || corps?.code === CODE_FICHE_CHANGEE
-  return { motif: change ? MESSAGE_SOIN_CHANGE : typeof corps?.error === 'string' ? corps.error : '', change }
+  const dejaFait = corps?.code === CODE_SOIN_DEJA_FAIT
+  const change = dejaFait || corps?.code === CODE_MODIFIE_AILLEURS || corps?.code === CODE_FICHE_CHANGEE
+  return { motif: change && !dejaFait ? MESSAGE_SOIN_CHANGE : typeof corps?.error === 'string' ? corps.error : '', change }
 }

@@ -73,3 +73,21 @@ describe("validation d'un soin qui écarte un lait déjà transformé", () => {
     expect(alerte).not.toHaveBeenCalled()
   })
 })
+
+// Contre-relecture du 2027-01-02 : le second appui portait la version d'avant le premier et s'entendait dire « modifié ».
+describe("deux appuis sur « Fait »", () => {
+  const corps = { id: 41, fait: true, versionLue: 3 }
+  it("pendant l'envoi : un seul enregistrement, la même réponse lisible pour les deux", async () => {
+    reponses.push(Response.json({ data: { id: 41 } }))
+    const [a, b] = await Promise.all([valider("/api/elevage/soins", corps), valider("/api/elevage/soins", corps)])
+    expect(envois).toEqual([corps])
+    expect([await a.json(), await b.json()]).toEqual([{ data: { id: 41 } }, { data: { id: 41 } }])
+  })
+
+  it("un autre soin, ou le même une fois la réponse rendue, part bien", async () => {
+    reponses.push(...[1, 2, 3].map((n) => Response.json({ n })))
+    await Promise.all([valider("/api/elevage/soins", corps), valider("/api/elevage/soins", { ...corps, id: 42 })])
+    await valider("/api/elevage/soins", corps)
+    expect(envois.map((e) => e.id)).toEqual([41, 42, 41])
+  })
+})

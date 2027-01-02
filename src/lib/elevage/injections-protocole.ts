@@ -38,7 +38,7 @@
 
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { CODE_FICHE_CHANGEE } from '@/lib/api/etat-vu'
-import { MESSAGE_SOIN_CHANGE, vueInjection } from '@/lib/elevage/vue-soin'
+import { CODE_SOIN_DEJA_FAIT, MESSAGE_SOIN_CHANGE, messageDejaFait, vueInjection } from '@/lib/elevage/vue-soin'
 import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { calendrierInjections, derniereInjectionActive, ajouterJours, type InjectionEtat } from './injections'
@@ -233,8 +233,14 @@ export async function daterInjection(
       ? injections.find((i) => i.numero === datation.numero)
       : undefined
   if (!cible) return { ok: false, status: 404, error: 'Injection introuvable' }
-  const changee = (s: typeof soin, i: InjectionLigne): Extract<ResultatEcriture<never>, { ok: false }> | null => (options.etatVu !== undefined && options.etatVu !== vueInjection(s, i)
-    ? { ok: false, status: 409, error: MESSAGE_SOIN_CHANGE, code: CODE_FICHE_CHANGEE } : null)
+  const changee = (s: typeof soin, i: InjectionLigne): Extract<ResultatEcriture<never>, { ok: false }> | null => {
+    if (options.etatVu === undefined || options.etatVu === vueInjection(s, i)) return null
+    // Seul l'état a changé : l'injection affichée « à faire » a été faite entre-temps.
+    if (datation.statut === 'realisee' && i.statut === 'realisee' && options.etatVu === vueInjection(s, { ...i, statut: 'a_faire' })) {
+      return { ok: false, status: 409, error: messageDejaFait('Cette injection', i.dateRealisee), code: CODE_SOIN_DEJA_FAIT }
+    }
+    return { ok: false, status: 409, error: MESSAGE_SOIN_CHANGE, code: CODE_FICHE_CHANGEE }
+  }
   // Avant toute autre question (délais, motif), puis de nouveau sous le verrou.
   const perimee = changee(soin, cible)
   if (perimee) return perimee

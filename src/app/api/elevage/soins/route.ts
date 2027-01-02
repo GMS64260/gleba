@@ -26,7 +26,7 @@ import { Prisma, type SoinAnimal } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue, reponseFicheModifiee, versionFichePerimee } from '@/lib/api/version-fiche'
-import { vueInjection } from '@/lib/elevage/vue-soin'
+import { CODE_SOIN_DEJA_FAIT, messageDejaFait, vueInjection } from '@/lib/elevage/vue-soin'
 import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
@@ -198,6 +198,16 @@ async function creer(request: NextRequest) {
   }
 }
 
+/** Le soin qu'on valide est déjà fait : dit quand et pour qui, il a pu changer de bête ou de lot entre-temps. */
+async function reponseDejaFait(soin: SoinAnimal) {
+  const [animal, lot] = await Promise.all([
+    soin.animalId ? prisma.animal.findUnique({ where: { id: soin.animalId }, select: { nom: true, identifiant: true } }) : null,
+    soin.lotId ? prisma.lotAnimaux.findUnique({ where: { id: soin.lotId }, select: { nom: true } }) : null,
+  ])
+  const cible = animal?.nom || animal?.identifiant || (lot?.nom ? `le lot ${lot.nom}` : null)
+  return NextResponse.json({ error: messageDejaFait('Ce soin', soin.date, cible), code: CODE_SOIN_DEJA_FAIT, versionActuelle: soin.version }, { status: 409 })
+}
+
 export async function PATCH(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -218,7 +228,7 @@ export async function PATCH(request: NextRequest) {
     })
     if (!existing) return NextResponse.json({ error: 'Soin non trouvé' }, { status: 404 })
     // Avant toute autre question (délais, motif) : elle porterait sur un autre soin que celui affiché. Rejugé sous verrou.
-    if (versionFichePerimee(lecture.version, existing)) return reponseFicheModifiee('Soin', existing.version)
+    if (versionFichePerimee(lecture.version, existing)) return fait && existing.fait ? reponseDejaFait(existing) : reponseFicheModifiee('Soin', existing.version)
 
     // C9 (revue réglementaire du 2026-11-12) : décocher « fait » rendait les
     // doses, levait les délais d'attente et sortait l'acte du registre, en un

@@ -52,6 +52,9 @@ describe.skipIf(!BASE_JETABLE)('validation du soin affiché', () => {
     expect(relue.titre).toContain('Aulnes')
     await lire(await env(modifier, 'PATCH', { id, fait: true, date: iso(0), versionLue: relue.action!.version }), 200)
     expect(await f.etat(id)).toMatchObject({ lotId: f.aulnes.id, fait: true })
+    // Second appui ou réponse perdue : le message dit ce qui est noté, au lieu d'envoyer chercher un soin sorti de la liste.
+    const encore = await lire(await env(modifier, 'PATCH', { id, fait: true, date: iso(0), versionLue: relue.action!.version }), 409)
+    expect(encore).toMatchObject({ code: 'SOIN_DEJA_FAIT', error: expect.stringMatching(/^Ce soin est déjà noté fait le .+, pour le lot Aulnes\./) })
     // Écran resté ouvert d'une version d'avant : sans version, rien n'est comparé.
     const ancien = await f.creerSoin()
     await lire(await env(modifier, 'PATCH', { id: ancien.id, fait: true, date: iso(0) }), 200)
@@ -64,12 +67,14 @@ describe.skipIf(!BASE_JETABLE)('validation du soin affiché', () => {
     expect(lignes).toHaveLength(3)
     const fiche = (await lire(await env(lireSoins, 'GET', undefined, 'elevage/soins?annee=all&limit=10'), 200)).data.find((s: { id: number }) => s.id === id)
     expect(fiche.injections.map((i: { vu: string }) => i.vu)).toEqual(lignes.map((l) => l.vu))
+    // La tournée porte la même empreinte que les autres listes et que le serveur.
+    expect((await f.agenda(id)).flatMap((e) => (e.action!.injectionId ? [e.action!.vu] : []))).toEqual(lignes.map((l) => l.vu))
     const faite = (n: number, vu = lignes[n].vu) => f.injecter(id, { injectionId: lignes[n].injectionId, statut: 'realisee', dateRealisee: new Date().toISOString(), etatVu: vu })
     // « Tout fait » envoie les injections ensemble : la première ne périme pas la deuxième.
     const ensemble = await Promise.all([faite(0), faite(1)])
     expect(ensemble.map((r) => r.status)).toEqual([200, 200])
     // Déjà faite : le geste d'un écran ancien ne change pas sa date.
-    await lire(await faite(0), 409)
+    expect(await lire(await faite(0), 409)).toMatchObject({ code: 'SOIN_DEJA_FAIT', error: expect.stringContaining('Cette injection est déjà notée faite le') })
     await lire(await env(modifier, 'PATCH', { id, lotId: f.aulnes.id }), 200)
     expect(await lire(await faite(2), 409)).toMatchObject({ code: 'FICHE_CHANGEE' })
     const reste = (await f.taches(id)).filter((l) => l.statutInjection === 'a_faire')
