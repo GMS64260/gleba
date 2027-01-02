@@ -23,6 +23,7 @@ import { classerEcheanceSoin, jourCivil, joursAvantEcheance } from '@/lib/elevag
 import { CATEGORIES_TACHE, nomAnimal, nomLot } from '@/lib/elevage/cible'
 import { nommerCibles } from '@/lib/elevage/cible.server'
 import { libelleTypeSoin } from '@/lib/elevage/types-soin'
+import { vueInjection } from '@/lib/elevage/vue-soin'
 import { libelleRetard } from '@/lib/accueil/classement'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { hrefEcheanceAdministrative, LIBELLES_CATEGORIE, type EcheanceATraiter } from '@/lib/elevage/echeances-administratives'
@@ -53,7 +54,8 @@ export type EcheanceElevage = {
   gravite: GraviteEcheance
   // QA caprin cms1v3fso — permet à la Tournée d'agir directement sur
   // l'échéance (valider une injection, marquer un soin fait).
-  action?: { soinId?: number; injectionId?: string; stockMedicamentId?: string; href?: string }
+  // `version` du soin, ou `vu` de l'injection : renvoyés avec la validation.
+  action?: { soinId?: number; version?: number; injectionId?: string; vu?: string; stockMedicamentId?: string; href?: string }
   /** Échéance administrative : de quoi la clore depuis le calendrier. */
   administrative?: EcheanceATraiter
 }
@@ -128,6 +130,7 @@ export async function chargerSoinsAttendus(
     select: {
       id: true,
       type: true,
+      version: true,
       datePrevue: true,
       animal: { select: { id: true, nom: true, identifiant: true } },
       lot: { select: { id: true, nom: true } },
@@ -140,6 +143,8 @@ export async function chargerSoinsAttendus(
     nombreInjections: number
     soinFait: boolean
     soinDatePrevue: Date | null
+    version: number
+    statut: string
     datePrevue: Date
     produit: string | null
     type: string
@@ -160,7 +165,7 @@ export async function chargerSoinsAttendus(
              WHERE protocole.soin_id = i.soin_id AND protocole.statut <> 'annulee'
            )::int AS "nombreInjections",
            i.date_prevue AS "datePrevue",
-           s.fait AS "soinFait", s.date_prevue AS "soinDatePrevue",
+           s.fait AS "soinFait", s.date_prevue AS "soinDatePrevue", s.version, i.statut,
            s.produit, s.type, s.dose, s.voie,
            s.fin_attente_lait AS "finAttenteLait", s.fin_attente_viande AS "finAttenteViande",
            s.fin_attente_oeufs AS "finAttenteOeufs",
@@ -199,7 +204,7 @@ export async function chargerSoinsAttendus(
       titre: `${libelle} — ${cible}`,
       detail: libelleRetard(-jr),
       gravite: retard ? 'urgent' : 'info',
-      action: { soinId: s.id },
+      action: { soinId: s.id, version: s.version },
     } })
   }
   // QA cmsqlj7bn — un soin planifié à injection unique produisait DEUX
@@ -243,7 +248,7 @@ export async function chargerSoinsAttendus(
       titre: `${libelle} — ${cible}`,
       detail: details.join(' · ') || libelleRetard(-jr),
       gravite: retard ? 'urgent' : jr <= 1 ? 'attention' : 'info',
-      action: { soinId: injection.soinId, ...(protocole ? { injectionId: injection.id } : {}) },
+      action: { soinId: injection.soinId, ...(protocole ? { injectionId: injection.id, vu: vueInjection(injection, injection) } : { version: injection.version }) },
     } })
   }
   return attendus

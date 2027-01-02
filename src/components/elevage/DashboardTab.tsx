@@ -7,6 +7,7 @@
 
 import { jourAffiche, jourLocalISO } from "@/lib/jour-civil"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
+import { refusValidationSoin } from "@/lib/elevage/vue-soin"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
 import { signalerFromagesEcartes } from '@/lib/elevage/signalement-fromages'
 import * as React from "react"
@@ -190,6 +191,9 @@ interface AttenteItem {
 
 interface SoinItem {
   id: number
+  version?: number
+  /** Empreinte d'une injection de protocole (`vueInjection`). */
+  vu?: string
   injectionId?: string | null
   statutInjection?: string | null
   numeroInjection?: number | null
@@ -420,8 +424,8 @@ export function DashboardTab({ year }: DashboardTabProps) {
         soinsDus.map((soin) =>
           soin.injectionId
             ? validerSoin(`/api/elevage/soins/${soin.id}/injections`,
-                { injectionId: soin.injectionId, statut: 'realisee', dateRealisee: new Date().toISOString() }, libelleSoin(soin), garder)
-            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: jourLocalISO(new Date()) }, libelleSoin(soin), garder)
+                { injectionId: soin.injectionId, statut: 'realisee', dateRealisee: new Date().toISOString(), etatVu: soin.vu }, libelleSoin(soin), garder)
+            : validerSoin('/api/elevage/soins', { id: soin.id, fait: true, date: jourLocalISO(new Date()), versionLue: soin.version }, libelleSoin(soin), garder)
         )
       )
       const res = resultats.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
@@ -431,9 +435,8 @@ export function DashboardTab({ year }: DashboardTabProps) {
       if (echecs > 0) {
         // Premier motif donné par le serveur (délais d'attente manquants…) :
         // « Rechargement… » seul ne disait pas quoi corriger.
-        const corps = await refuses[0].json().catch(() => null)
-        const motif = typeof corps?.error === 'string' ? corps.error : 'Ces soins restent à faire.'
-        toast({ variant: 'destructive', title: `${echecs} soin${echecs > 1 ? 's' : ''} non enregistré${echecs > 1 ? 's' : ''}`, description: motif })
+        const { motif } = await refusValidationSoin(refuses[0])
+        toast({ variant: 'destructive', title: `${echecs} soin${echecs > 1 ? 's' : ''} non enregistré${echecs > 1 ? 's' : ''}`, description: motif || 'Ces soins restent à faire.' })
         fetchSoins()
       } else {
         // Seuls les soins dus ont été envoyés, pas toute la liste chargée (D270).
@@ -455,7 +458,8 @@ export function DashboardTab({ year }: DashboardTabProps) {
   // annonçait « reporté » alors que l'injection restait à sa date. Elles sont
   // écartées du report, et le message le dit.
   const reporterSoins = async (corps: { days: number } | { date: string }, libelle: string) => {
-    const ids = [...new Set(soins.filter((s) => !s.injectionId).map((s) => s.id))]
+    const entiers = soins.filter((s) => !s.injectionId)
+    const ids = [...new Set(entiers.map((s) => s.id))]
     const nbInjections = soins.filter((s) => s.injectionId).length
     const noteInjections = nbInjections > 0
       ? `${nbInjections} injection(s) de protocole en cours ne se reportent pas ici : redatez-les depuis leur soin.`
@@ -468,9 +472,11 @@ export function DashboardTab({ year }: DashboardTabProps) {
       const res = await fetch('/api/soins/bulk-report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids, ...corps }),
+        // Les soins tels que la liste les montre : corrigés ailleurs depuis, ils ne se décalent pas à l'aveugle.
+        body: JSON.stringify({ ids, versions: Object.fromEntries(entiers.map((s) => [s.id, s.version])), ...corps }),
       })
       const json = await res.json().catch(() => ({}))
+      if (res.status === 409) fetchSoins()
       if (!res.ok) throw new Error(json.error || 'Report impossible')
       toast({ title: `${json.updated ?? ids.length} soin(s) reporté(s) ${libelle}`, description: noteInjections })
       fetchSoins()
@@ -492,16 +498,17 @@ export function DashboardTab({ year }: DashboardTabProps) {
   const [soinDetail, setSoinDetail] = React.useState<SoinItem | null>(null)
 
   // Toggle soin fait
-  const toggleSoin = async (id: number, fait: boolean, echeance?: string | null) => {
+  const toggleSoin = async (soin: SoinItem) => {
+    const { id, fait } = soin
     // Échéance ancienne : la date réelle est demandée, pas l'instant du clic.
-    const dateFait = fait ? undefined : dateRealisationPourFait(echeance)
+    const dateFait = fait ? undefined : dateRealisationPourFait(soin.date)
     if (dateFait === null) return
     try {
-      const soin = soins.find((s) => s.id === id && !s.injectionId)
-      const response = await validerSoin('/api/elevage/soins', { id, fait: !fait, date: dateFait }, soin && libelleSoin(soin))
+      const response = await validerSoin('/api/elevage/soins', { id, fait: !fait, date: dateFait, versionLue: soin.version }, libelleSoin(soin))
       if (!response.ok) {
-        const corps = await response.json().catch(() => null)
-        throw new Error(typeof corps?.error === 'string' ? corps.error : '')
+        const { motif, change } = await refusValidationSoin(response)
+        if (change) fetchSoins()
+        throw new Error(motif)
       }
       setSoins(prev => prev.filter(s => s.id !== id))
       toast({ title: "Soin marqué comme fait" })
@@ -513,7 +520,7 @@ export function DashboardTab({ year }: DashboardTabProps) {
   }
 
   const validerSoinOuInjection = async (soin: SoinItem) => {
-    if (!soin.injectionId) return toggleSoin(soin.id, soin.fait, soin.date)
+    if (!soin.injectionId) return toggleSoin(soin)
     const dateInjection = dateRealisationPourFait(soin.date, 'Cette injection')
     if (dateInjection === null) return
     try {
@@ -521,10 +528,12 @@ export function DashboardTab({ year }: DashboardTabProps) {
         injectionId: soin.injectionId,
         statut: 'realisee',
         dateRealisee: dateInjection,
+        etatVu: soin.vu,
       }, libelleSoin(soin))
       if (!response.ok) {
-        const corps = await response.json().catch(() => null)
-        throw new Error(typeof corps?.error === 'string' ? corps.error : '')
+        const { motif, change } = await refusValidationSoin(response)
+        if (change) fetchSoins()
+        throw new Error(motif)
       }
       toast({ title: "Injection enregistrée" })
       fetchSoins()

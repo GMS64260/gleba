@@ -37,6 +37,8 @@
  */
 
 import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { CODE_FICHE_CHANGEE } from '@/lib/api/etat-vu'
+import { MESSAGE_SOIN_CHANGE, vueInjection } from '@/lib/elevage/vue-soin'
 import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { calendrierInjections, derniereInjectionActive, ajouterJours, type InjectionEtat } from './injections'
@@ -216,6 +218,8 @@ export async function daterInjection(
     annulation?: unknown
     /** Personne connectée ; le titulaire du compte par défaut. */
     acteurId?: string
+    /** Empreinte de l'injection que l'écran montrait (`vueInjection`) ; absente, rien n'est comparé. */
+    etatVu?: string
   } = {},
 ): Promise<ResultatEcriture<Prisma.SoinAnimalGetPayload<Record<string, never>> & { injections: InjectionLigne[] }>> {
   const delaisInvalides = refusDelaisInvalides(datation.delais)
@@ -229,6 +233,11 @@ export async function daterInjection(
       ? injections.find((i) => i.numero === datation.numero)
       : undefined
   if (!cible) return { ok: false, status: 404, error: 'Injection introuvable' }
+  const changee = (s: typeof soin, i: InjectionLigne): Extract<ResultatEcriture<never>, { ok: false }> | null => (options.etatVu !== undefined && options.etatVu !== vueInjection(s, i)
+    ? { ok: false, status: 409, error: MESSAGE_SOIN_CHANGE, code: CODE_FICHE_CHANGEE } : null)
+  // Avant toute autre question (délais, motif), puis de nouveau sous le verrou.
+  const perimee = changee(soin, cible)
+  if (perimee) return perimee
 
   const statut = datation.statut ?? cible.statut
   if (statut !== 'realisee' && datation.dateRealisee) {
@@ -286,6 +295,8 @@ export async function daterInjection(
       // ces mêmes délais.
       const courant = await tx.soinAnimal.findFirst({ where: { id: soinId, userId } })
       if (!courant) throw new RefusSousVerrou({ ok: false, status: 404, error: 'Soin introuvable' })
+      const corrigee = changee(courant, cibleCourante)
+      if (corrigee) throw new RefusSousVerrou(corrigee)
       let delais = delaisFinaux(courant, datation.delais)
       const reference = delaisFournis ? await chargerReferenceDelais(tx, userId, courant) : null
       const retenus = reference && retenirDelais(reference, delais)

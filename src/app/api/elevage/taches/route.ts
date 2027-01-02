@@ -19,6 +19,7 @@ import { pondeusesParJour } from '@/lib/elevage/pondeuses-datees.server'
 import { jourLocalISO } from '@/lib/jour-civil'
 import { chargerFenetresMiseBas } from '@/lib/elevage/fenetre-mise-bas'
 import { remiseVente } from '@/lib/elevage/attentes'
+import { vueInjection } from '@/lib/elevage/vue-soin'
 import { sqlSoinAnimalPresent, whereSoinAnimalPresent, injectionsHorsSoinsListes } from '@/lib/elevage/soins-a-faire'
 import {
   compterEcheancesSoins,
@@ -226,6 +227,7 @@ export async function GET(request: NextRequest) {
       nombreInjections: number
       soinFait: boolean
       soinDatePrevue: Date | null
+      version: number
       datePrevue: Date
       dateRealisee: Date | null
       statut: string
@@ -250,7 +252,7 @@ export async function GET(request: NextRequest) {
                WHERE protocole.soin_id = i.soin_id AND protocole.statut <> 'annulee'
              )::int AS "nombreInjections",
              i.date_prevue AS "datePrevue", i.date_realisee AS "dateRealisee", i.statut,
-             s.fait AS "soinFait", s.date_prevue AS "soinDatePrevue",
+             s.fait AS "soinFait", s.date_prevue AS "soinDatePrevue", s.version,
              s.type, s.description, s.produit, s.dose, s.voie, s.cout,
              s.fin_attente_lait AS "finAttenteLait", s.fin_attente_viande AS "finAttenteViande",
              s.fin_attente_oeufs AS "finAttenteOeufs",
@@ -389,6 +391,8 @@ export async function GET(request: NextRequest) {
         ...soinsSansInjections
           .map(s => ({
         id: s.id,
+        // Partent avec « Fait » : le soin validé est celui qui était affiché.
+        version: s.version,
         // Un soin fait se range au jour de sa réalisation.
         date: s.fait ? s.date : (s.datePrevue || s.date),
         dateReelle: s.date,
@@ -411,6 +415,8 @@ export async function GET(request: NextRequest) {
       })),
         ...injections.map((i) => ({
           id: i.soinId,
+          version: i.version,
+          vu: vueInjection(i, i),
           injectionId: i.injectionId,
           numeroInjection: i.numero,
           nombreInjections: i.nombreInjections,

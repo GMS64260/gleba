@@ -7,6 +7,7 @@
 
 import { ListeRepliable } from "@/components/ui/liste-repliable"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
+import { refusValidationSoin } from "@/lib/elevage/vue-soin"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
 import * as React from "react"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
@@ -58,6 +59,9 @@ import { formatNombre } from "@/lib/format-utils"
 
 interface SoinTask {
   id: number
+  version?: number
+  /** Empreinte d'une injection de protocole (`vueInjection`). */
+  vu?: string
   injectionId?: string | null
   numeroInjection?: number | null
   nombreInjections?: number | null
@@ -336,9 +340,9 @@ export function CalendrierTab() {
     })
 
   // Toggle soin fait
-  const toggleSoin = async (id: number, fait: boolean, echeance?: string | null) => {
+  const toggleSoin = async (soin: SoinTask, fait: boolean) => {
     // Échéance ancienne : la date réelle est demandée, pas l'instant du clic.
-    const dateFait = fait ? undefined : dateRealisationPourFait(echeance)
+    const dateFait = fait ? undefined : dateRealisationPourFait(soin.datePrevue ?? soin.date)
     if (dateFait === null) return
     let annulation: DemandeAnnulationSoin | null = null
     if (fait) {
@@ -346,12 +350,13 @@ export function CalendrierTab() {
       if (!annulation) return
     }
     try {
-      const response = await validerSoin('/api/elevage/soins', { id, fait: !fait, date: dateFait, ...(annulation ? { annulation } : {}) })
+      const response = await validerSoin('/api/elevage/soins', { id: soin.id, fait: !fait, date: dateFait, versionLue: soin.version, ...(annulation ? { annulation } : {}) })
       if (!response.ok) {
         // Le serveur dit pourquoi (délais d'attente manquants, motif de
         // réouverture…) : le taire laissait un « Erreur » sans issue.
-        const corps = await response.json().catch(() => null)
-        throw new Error(typeof corps?.error === 'string' ? corps.error : '')
+        const { motif, change } = await refusValidationSoin(response)
+        if (change) fetchData()
+        throw new Error(motif)
       }
       toast({ title: fait ? "Soin rouvert" : "Soin marqué fait" })
       fetchData()
@@ -365,7 +370,7 @@ export function CalendrierTab() {
   }
 
   const toggleInjection = async (soin: SoinTask, fait: boolean) => {
-    if (!soin.injectionId) return toggleSoin(soin.id, fait, soin.datePrevue ?? soin.date)
+    if (!soin.injectionId) return toggleSoin(soin, fait)
     const dateInjection = fait ? null : dateRealisationPourFait(soin.date, 'Cette injection')
     if (!fait && dateInjection === null) return
     let annulation: DemandeAnnulationSoin | null = null
@@ -378,11 +383,13 @@ export function CalendrierTab() {
         injectionId: soin.injectionId,
         statut: fait ? 'a_faire' : 'realisee',
         dateRealisee: dateInjection,
+        etatVu: soin.vu,
         ...(annulation ? { annulation } : {}),
       })
       if (!response.ok) {
-        const corps = await response.json().catch(() => null)
-        throw new Error(typeof corps?.error === 'string' ? corps.error : '')
+        const { motif, change } = await refusValidationSoin(response)
+        if (change) fetchData()
+        throw new Error(motif)
       }
       toast({ title: fait ? "Injection rouverte" : "Injection enregistrée" })
       fetchData()

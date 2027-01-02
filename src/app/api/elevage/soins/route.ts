@@ -25,7 +25,8 @@ import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { Prisma, type SoinAnimal } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue, reponseFicheModifiee, versionFichePerimee } from '@/lib/api/version-fiche'
+import { vueInjection } from '@/lib/elevage/vue-soin'
 import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
@@ -160,7 +161,7 @@ export async function GET(request: NextRequest) {
     })
 
     return NextResponse.json({
-      data: soins.map((soin) => ({ ...soin, injections: injectionsParSoin.get(soin.id) ?? [] })),
+      data: soins.map((soin) => ({ ...soin, injections: (injectionsParSoin.get(soin.id) ?? []).map((i) => ({ ...i, vu: vueInjection(soin, i) })) })),
       stats: { soinsAVenir },
       // `total` est le nombre réel de soins de la période : rendu égal à la
       // longueur de la page, il cachait à l'écran qu'un carnet de plus de 500
@@ -216,6 +217,8 @@ export async function PATCH(request: NextRequest) {
       where: { id, userId: session.user.id },
     })
     if (!existing) return NextResponse.json({ error: 'Soin non trouvé' }, { status: 404 })
+    // Avant toute autre question (délais, motif) : elle porterait sur un autre soin que celui affiché. Rejugé sous verrou.
+    if (versionFichePerimee(lecture.version, existing)) return reponseFicheModifiee('Soin', existing.version)
 
     // C9 (revue réglementaire du 2026-11-12) : décocher « fait » rendait les
     // doses, levait les délais d'attente et sortait l'acte du registre, en un

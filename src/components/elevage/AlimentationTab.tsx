@@ -6,6 +6,7 @@ import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { PAS_LISTE } from "@/lib/api/plafond-liste"
 import { SuiteListe } from "@/components/ui/suite-liste"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
+import { refusValidationSoin } from "@/lib/elevage/vue-soin"
 import { useDevise } from "@/hooks/use-devise"
 
 /**
@@ -1063,6 +1064,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
 
 interface Soin {
   id: number
+  version?: number
   date: string
   type: string
   description: string | null
@@ -1099,6 +1101,8 @@ interface Soin {
     datePrevue: string
     dateRealisee: string | null
     statut: "a_faire" | "realisee" | "annulee"
+    /** Ce que la ligne montrait (`vueInjection`), renvoyé avec le geste. */
+    vu?: string
   }[]
   animal: {
     id: number
@@ -1239,7 +1243,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
   const editingSoinIdRef = React.useRef<number | null>(null)
   editingSoinIdRef.current = editingSoinId
   const [datationInjection, setDatationInjection] = React.useState<
-    { soinId: number; injectionId: string; numero: number; valeur: string; marquerFaite: boolean } | null
+    { soinId: number; injectionId: string; numero: number; valeur: string; marquerFaite: boolean; vu?: string } | null
   >(null)
 
   const [formData, setFormData] = React.useState(soinFormVide)
@@ -1650,14 +1654,15 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
   const envoyerInjection = async (
     soinId: number,
     injectionId: string,
-    corps: { statut?: "a_faire" | "realisee" | "annulee"; dateRealisee?: string | null; annulation?: DemandeAnnulationSoin },
+    corps: { statut?: "a_faire" | "realisee" | "annulee"; dateRealisee?: string | null; annulation?: DemandeAnnulationSoin; etatVu?: string },
     titre: string,
   ): Promise<boolean> => {
     try {
       const res = await validerSoin(`/api/elevage/soins/${soinId}/injections`, { injectionId, ...corps })
       if (!res.ok) {
-        const body = await res.json().catch(() => null)
-        throw new Error(body?.error || "Mise à jour impossible")
+        const { motif, change } = await refusValidationSoin(res)
+        if (change) fetchData()
+        throw new Error(motif || "Mise à jour impossible")
       }
       toast({ title: titre })
       fetchData()
@@ -1670,7 +1675,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
 
   const changerInjection = async (
     soinId: number,
-    injection: { id: string; numero: number; datePrevue: string; statut?: "a_faire" | "realisee" | "annulee" },
+    injection: { id: string; numero: number; datePrevue: string; statut?: "a_faire" | "realisee" | "annulee"; vu?: string },
     statut: "a_faire" | "realisee" | "annulee",
   ) => {
     if (statut === "realisee") {
@@ -1680,10 +1685,10 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
       // délai d'attente. Une injection du jour reste validée en un clic.
       const prevue = new Date(injection.datePrevue)
       if (Date.now() - prevue.getTime() > 24 * 3_600_000) {
-        setDatationInjection({ soinId, injectionId: injection.id, numero: injection.numero, valeur: versDateHeureLocale(prevue), marquerFaite: true })
+        setDatationInjection({ soinId, injectionId: injection.id, numero: injection.numero, valeur: versDateHeureLocale(prevue), marquerFaite: true, vu: injection.vu })
         return
       }
-      await envoyerInjection(soinId, injection.id, { statut, dateRealisee: new Date().toISOString() }, "Injection enregistrée")
+      await envoyerInjection(soinId, injection.id, { statut, dateRealisee: new Date().toISOString(), etatVu: injection.vu }, "Injection enregistrée")
       return
     }
     let annulation: DemandeAnnulationSoin | null = null
@@ -1698,18 +1703,19 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
     await envoyerInjection(
       soinId,
       injection.id,
-      { statut, dateRealisee: null, ...(annulation ? { annulation } : {}) },
+      { statut, dateRealisee: null, etatVu: injection.vu, ...(annulation ? { annulation } : {}) },
       statut === "annulee" ? "Injection annulée" : "Injection rouverte",
     )
   }
 
-  const ouvrirDatation = (soinId: number, injection: { id: string; numero: number; datePrevue: string; dateRealisee: string | null }) => {
+  const ouvrirDatation = (soinId: number, injection: { id: string; numero: number; datePrevue: string; dateRealisee: string | null; vu?: string }) => {
     setDatationInjection({
       soinId,
       injectionId: injection.id,
       numero: injection.numero,
       valeur: versDateHeureLocale(injection.dateRealisee ?? injection.datePrevue),
       marquerFaite: false,
+      vu: injection.vu,
     })
   }
 
@@ -1723,7 +1729,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
     const ok = await envoyerInjection(
       datationInjection.soinId,
       datationInjection.injectionId,
-      { statut: "realisee", dateRealisee: date.toISOString() },
+      { statut: "realisee", dateRealisee: date.toISOString(), etatVu: datationInjection.vu },
       datationInjection.marquerFaite ? "Injection enregistrée" : "Date de l'injection corrigée",
     )
     if (ok) setDatationInjection(null)
@@ -1929,10 +1935,11 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
       if (!annulation) return
     }
     try {
-      const response = await validerSoin('/api/elevage/soins', { id, fait: !fait, date: dateFait, ...(annulation ? { annulation } : {}) })
+      const response = await validerSoin('/api/elevage/soins', { id, fait: !fait, date: dateFait, versionLue: soinCoche?.version, ...(annulation ? { annulation } : {}) })
       if (!response.ok) {
-        const corps = await response.json().catch(() => null)
-        throw new Error(corps?.error || 'Mise à jour impossible')
+        const { motif, change } = await refusValidationSoin(response)
+        if (change) fetchData()
+        throw new Error(motif || 'Mise à jour impossible')
       }
       fetchData()
     } catch (error) {
