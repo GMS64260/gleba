@@ -229,3 +229,22 @@ describe('getBesoinsSemences (BUG-21 prorata multi-cultures)', () => {
     })
   })
 })
+
+describe('champignons : leurs sacs ne sont ni des plants ni des graines', () => {
+  it('une culture de 24 ballots de pleurotes ne fait acheter ni graines ni plants', async () => {
+    vi.clearAllMocks()
+    for (const table of [mocked.planche, mocked.variete, mocked.userStockVariete, mocked.iTP]) table.findMany.mockResolvedValue([])
+    const sansPlanche = (id: number, especeId: string) => ({
+      ...cultureDirecte(id, especeId, { nom: 'B1', longueur: 10, largeur: 3 }, { dates: ['2026-03-02', '2026-03-20', '2026-05-01'] }),
+      plancheId: null, planche: null, quantite: 24, dateSemis: new Date('2026-03-01T00:00:00.000Z'), semisFait: false, plantationFaite: false,
+    })
+    mocked.culture.findMany.mockResolvedValue([sansPlanche(1, 'pleurote'), sansPlanche(2, 'laitue')])
+    mocked.espece.findMany.mockResolvedValue([
+      { id: 'pleurote', type: 'champignon', couleur: null, modeSemis: null, famille: null },
+      { id: 'laitue', type: 'legume', couleur: null, modeSemis: 'plant_repique', famille: null },
+    ])
+
+    expect((await getBesoinsSemences('u1', 2026)).map((b) => b.especeId)).toEqual(['laitue'])
+    expect((await getBesoinsPlants('u1', 2026)).map((b) => b.especeId)).toEqual(['laitue'])
+  })
+})

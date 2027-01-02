@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
 import { Leaf, Salad, TreeDeciduous, Cherry, Sprout, Flower, Flower2, Grape } from "lucide-react"
+import { IconeChampignon } from "@/components/icone-champignon"
 
 import { DataTable } from "@/components/tables/DataTable"
 import { Badge } from "@/components/ui/badge"
@@ -36,6 +37,7 @@ const ESPECE_TYPES = [
   // Ticket FB-PMWX8O — production florale.
   { value: "fleur", label: "Fleurs", icon: Flower },
   { value: "engrais_vert", label: "Engrais verts", icon: Sprout },
+  { value: "champignon", label: "Champignons", icon: IconeChampignon },
   { value: "arbre_fruitier", label: "Arbres fruitiers", icon: TreeDeciduous },
   { value: "petit_fruit", label: "Petits fruits", icon: Cherry },
   { value: "liane", label: "Lianes", icon: Grape },

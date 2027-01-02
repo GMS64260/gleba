@@ -30,20 +30,24 @@ Ce logiciel est distribué sous licence **GNU Affero General Public License v3.0
 - Retirer les mentions de copyright
 - Utiliser sans partager les modifications
 
-## Modèles 3D de plantes
+## Modèles 3D de plantes, d’animaux et de champignons
 
-Les modèles 3D de plantes affichés par la vue 3D ne font pas partie du code : ils sont servis
-à part, sous `/dl/plan-3d/modeles/`, et distribués sous
+Les modèles 3D de la vue 3D et de la galerie des champignons ne font pas partie du code : ils sont
+servis à part, sous `/dl/plan-3d/` (`modeles/`, `animaux/`, `champignons/`), et distribués sous
 [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/deed.fr).
 Vous pouvez les réutiliser et les modifier, y compris dans un cadre commercial, à condition de
 signaler vos modifications et de citer Gleba, par exemple :
 
 ```
 Modèles de plantes : Gleba (https://gleba.fr), CC BY 4.0
+Modèles d’animaux : Gleba (https://gleba.fr), CC BY 4.0
+Champignons et supports 3D de Gleba (https://gleba.fr), CC BY 4.0
 ```
 
-Le texte complet et les crédits sont dans
-[`LICENCE.txt`](https://gleba.fr/dl/plan-3d/modeles/LICENCE.txt).
+Le texte complet et les crédits sont dans le fichier `LICENCE.txt` de chaque dossier :
+[plantes](https://gleba.fr/dl/plan-3d/modeles/LICENCE.txt),
+[animaux](https://gleba.fr/dl/plan-3d/animaux/LICENCE.txt) et
+[champignons](https://gleba.fr/dl/plan-3d/champignons/LICENCE.txt).
 
 Les photographies du sol, du ciel et des bâtiments, dans `public/models/`, viennent de Poly Haven
 et d'ambientCG sous CC0 1.0. Leurs auteurs sont cités dans les fichiers `CREDITS.md` de ces dossiers.

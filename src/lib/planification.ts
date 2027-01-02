@@ -39,7 +39,7 @@ import { etapeCycleRotation } from './rotation/etape-cycle'
 import { evaluerOccupationPlanche } from './planche-validation'
 import { lireVivaceEspeces, selectCulturesOccupation, vivaceACreer } from './planches/occupation'
 import { debutOccupation, estVivaceEnPlace, finDeCycle, finRecolteDepuisItp, type CycleCulture } from './cultures/fenetre-recolte'
-import { nbPlantsCulture } from './cultures/quantite-plants'
+import { compteDesSupports, nbPlantsCulture } from './cultures/quantite-plants'
 import { dateJourSeul, jourCivilStocke } from './jour-civil'
 import { surfaceCultureM2 } from './culture-surface'
 import { ensurePlaceholderVariete } from './varietes'
@@ -1477,6 +1477,7 @@ export async function getBesoinsSemences(
         tauxGermination: true,
         margeSecuritePct: true,
         densite: true,
+        type: true,
         famille: { select: { couleur: true } },
       },
     }),
@@ -1554,7 +1555,8 @@ export async function getBesoinsSemences(
 
   const accMap = new Map<string, Acc>()
   for (const culture of culturesPrevues) {
-    if (!culture.especeId) continue
+    // Un champignon s'ensemence au mycélium : ses sacs ne sont ni des plants ni des graines à commander.
+    if (!culture.especeId || compteDesSupports(especeMap.get(culture.especeId)?.type)) continue
     const key = `${culture.especeId}|${culture.varieteId || ''}`
     if (culture.prelevementSeul && !accMap.has(key)) continue
 
@@ -1818,15 +1820,16 @@ export async function getBesoinsPlants(
   ]
   const especesRef = await prisma.espece.findMany({
     where: { id: { in: especeIdsPrevues } },
-    select: { id: true, modeSemis: true, densite: true },
+    select: { id: true, type: true, modeSemis: true, densite: true },
   })
   const modeMap = new Map(especesRef.map(e => [e.id, e.modeSemis]))
+  const sansPlants = new Set(especesRef.filter((e) => compteDesSupports(e.type)).map((e) => e.id))
 
   // Filtrer les cultures avec plantation (hors bulbe/caïeu et semis direct)
   // Celles d'avant la semaine 1, ou sorties de la liste, ne font pas de ligne : elles ne prennent que du stock.
   const sansLigne = (c: CulturePrevue) => c.prelevementSeul || (c.semainePlantation === null && !c.planteeAvant)
   const culturesAvecPlantation = culturesPrevues.filter((c) => {
-    if (!c.especeId || (sansLigne(c) && !c.prisAuStock?.plantation.includes('plants'))) return false
+    if (!c.especeId || sansPlants.has(c.especeId) || (sansLigne(c) && !c.prisAuStock?.plantation.includes('plants'))) return false
     const mode = modeMap.get(c.especeId)
     return mode !== 'bulbe_caieu' && mode !== 'graine_directe'
   })

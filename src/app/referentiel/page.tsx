@@ -37,6 +37,7 @@ const TYPES = [
   { value: "aromatique", label: "Aromatiques" },
   { value: "fleur", label: "Fleurs" },
   { value: "engrais_vert", label: "Engrais verts" },
+  { value: "champignon", label: "Champignons" },
   { value: "arbre_fruitier", label: "Arbres fruitiers" },
   { value: "petit_fruit", label: "Petits fruits" },
   { value: "liane", label: "Lianes" },

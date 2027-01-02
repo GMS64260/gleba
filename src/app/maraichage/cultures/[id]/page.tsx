@@ -41,7 +41,7 @@ import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/et
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { cultureUpdateFormSchemaPour, type UpdateCultureInput } from "@/lib/validations"
 import { estimerNombrePlantsStrict } from "@/lib/assistant-helpers"
-import { AIDE_QUANTITE_PLANTS, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
+import { aideQuantitePlants, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
 import { nomAffichableItpAvecFenetre } from "@/lib/itp-label"
 import { AvisItpPlanche } from "@/components/cultures/AvisItpPlanche"
 import { origineBadge } from "@/lib/especes/affichage"
@@ -95,7 +95,7 @@ export default function EditCulturePage() {
   // D418 — un membre en Consultation voyait un formulaire actif, puis un refus
   // 403 à l'enregistrement : la lecture seule s'annonce avant la saisie.
   const lectureSeule = !useExploitation().peutEcrire
-  const [especes, setEspeces] = React.useState<{ id: string; nom?: string | null }[]>([])
+  const [especes, setEspeces] = React.useState<{ id: string; nom?: string | null; type?: string | null }[]>([])
   const [varietes, setVarietes] = React.useState<{ id: string; nom: string | null; especeId: string }[]>([])
   const [itps, setItps] = React.useState<ITPData[]>([])
   const [planches, setPlanches] = React.useState<{ id: string; nom?: string; longueur: number | null; type?: string | null }[]>([])
@@ -169,6 +169,7 @@ export default function EditCulturePage() {
   })
 
   const selectedEspece = form.watch("especeId")
+  const typeEspece = especes.find((e) => e.id === selectedEspece)?.type
   const selectedPlanche = form.watch("plancheId")
   const selectedItp = form.watch("itpId")
   const watchedNbRangs = form.watch("nbRangs")
@@ -182,7 +183,7 @@ export default function EditCulturePage() {
 
   // Listes de choix : non lues, elles se disent et se relancent, sans fermer la fiche.
   const lireListes = React.useCallback(() => lireListesDeChoix({
-    "espèces": { url: "/api/especes?pageSize=500", recevoir: (json) => setEspeces(lignesDe<{ id: string; nom?: string | null }>(json)) },
+    "espèces": { url: "/api/especes?pageSize=500", recevoir: (json) => setEspeces(lignesDe<{ id: string; nom?: string | null; type?: string | null }>(json)) },
     "planches": { url: "/api/planches?pageSize=500", recevoir: (json) => setPlanches(lignesDe<{ id: string; nom?: string; longueur: number | null; type?: string | null }>(json)) },
   }).then(setListesNonLues), [])
 
@@ -1128,8 +1129,8 @@ export default function EditCulturePage() {
                     name="quantite"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel title={AIDE_QUANTITE_PLANTS} className="cursor-help">
-                          {libelleQuantitePlants(quantiteManuelle)} ⓘ
+                        <FormLabel title={aideQuantitePlants(typeEspece)} className="cursor-help">
+                          {libelleQuantitePlants(quantiteManuelle, typeEspece)} ⓘ
                         </FormLabel>
                         <FormControl>
                           <ChampNombre

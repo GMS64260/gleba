@@ -49,7 +49,7 @@ import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { cultureFormSchema, type CreateCultureInput } from "@/lib/validations"
 import type { AjustementOccupation } from "@/lib/planche-validation"
 import { estimerNombrePlantsStrict } from "@/lib/assistant-helpers"
-import { AIDE_QUANTITE_PLANTS, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
+import { aideQuantitePlants, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
 import { RotationAdviceCompact } from "@/components/planche"
 import { ManqueSemisVariete } from "@/components/semences/AlerteManqueSemis"
 import { EspeceCombobox, type EspeceOption } from "@/components/especes/EspeceCombobox"
@@ -690,6 +690,7 @@ export default function NewCulturePage() {
 
   const watchedVariete = form.watch("varieteId")
   const watchedQuantite = form.watch("quantite")
+  const typeEspece = especes.find((e) => e.id === selectedEspece)?.type
   const especeSaisie = especes.find((e) => e.id === selectedEspece) as
     | React.ComponentProps<typeof ManqueSemisVariete>["espece"]
     | undefined
@@ -893,7 +894,7 @@ export default function NewCulturePage() {
                           options={especes}
                           value={field.value || null}
                           onChange={(id) => field.onChange(id || "")}
-                          defaultTypes={["legume", "aromatique", "fleur", "engrais_vert"]}
+                          defaultTypes={["legume", "aromatique", "fleur", "engrais_vert", "champignon"]}
                           recentStorageKey="espece-recents-maraichage"
                           placeholder="Rechercher une espèce…"
                         />
@@ -1342,8 +1343,8 @@ export default function NewCulturePage() {
                     name="quantite"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel title={AIDE_QUANTITE_PLANTS} className="cursor-help">
-                          {libelleQuantitePlants(quantiteManuelle)} ⓘ
+                        <FormLabel title={aideQuantitePlants(typeEspece)} className="cursor-help">
+                          {libelleQuantitePlants(quantiteManuelle, typeEspece)} ⓘ
                         </FormLabel>
                         <FormControl>
                           <ChampNombre

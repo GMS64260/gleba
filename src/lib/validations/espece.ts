@@ -12,6 +12,7 @@ export const ESPECE_TYPES = [
   'aromatique',
   'fleur',
   'engrais_vert',
+  'champignon',
   'arbre_fruitier',
   'petit_fruit',
   'liane',
@@ -23,6 +24,7 @@ export const ESPECE_TYPE_LABELS: Record<typeof ESPECE_TYPES[number], string> = {
   aromatique: 'Aromatique',
   fleur: 'Fleur',
   engrais_vert: 'Engrais vert',
+  champignon: 'Champignon',
   arbre_fruitier: 'Arbre fruitier',
   petit_fruit: 'Petit fruit',
   liane: 'Liane fruitière',
@@ -85,6 +87,7 @@ export const ESPECE_TYPE_DESCRIPTIONS: Record<typeof ESPECE_TYPES[number], strin
   aromatique: 'Conduite sur planche, récoltée en petites quantités et valorisée au kilo fort.',
   fleur: 'Fleurs coupées ou séchées : conduite sur planche, comme un légume.',
   engrais_vert: 'Couvert semé pour le sol : rendement en biomasse, aucune récolte commercialisée.',
+  champignon: 'Cultivé sur sacs, ballots, bûches ou caissettes, sans planche : ensemencement, récolte, stock et vente au kilo.',
   arbre_fruitier: 'Verger : se plante en arbre, jamais sur une planche. Rendement par arbre.',
   petit_fruit: 'Arbustes à petits fruits (framboisier, cassissier), rattachés au verger.',
   liane: 'Plantes grimpantes fruitières conduites sur support (kiwi, vigne, kiwaï), rattachées au verger. Rendement par pied.',
@@ -103,6 +106,9 @@ export const ESPECE_TYPE_DESCRIPTIONS: Record<typeof ESPECE_TYPES[number], strin
  * doit passer par cette constante, sans quoi un type ajouté ici disparaît
  * silencieusement d'un écran.
  *
+ * `champignon` en fait partie sans se conduire sur planche (demande du 2027-01-02) : il s'ensemence, se
+ * récolte, se stocke et se vend comme un légume.
+ *
  * `ornement` en est exclu volontairement : il porte les ligneux d'agrément du
  * verger (Albizia, Bambou, Frêne, Tilleul), qui ne se conduisent pas sur planche.
  */
@@ -111,6 +117,7 @@ export const ESPECE_TYPES_MARAICHAGE = [
   'aromatique',
   'fleur',
   'engrais_vert',
+  'champignon',
 ] as const
 
 /**

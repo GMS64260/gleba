@@ -38,7 +38,7 @@ import { validateCultureDates } from "@/lib/validations/date-validation"
 import { Checkbox } from "@/components/ui/checkbox"
 import { cocherApresSaisieManuelle, etapeDejaRealisable } from "@/lib/cultures/deja-fait"
 import { nbPlantsCulture } from "@/lib/cultures/quantite-plants"
-import { AIDE_QUANTITE_PLANTS, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
+import { aideQuantitePlants, libelleQuantitePlants, useQuantiteManuelle } from "@/hooks/use-quantite-manuelle"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { apresChangementDeChoix } from "@/lib/saisie/changement-de-choix"
 
@@ -93,6 +93,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
   const [essaiDetail, setEssaiDetail] = React.useState(0)
 
   const [especeId, setEspeceId] = React.useState("")
+  const typeEspece = especes.find((e) => e.id === especeId)?.type
   const [varieteId, setVarieteId] = React.useState<string | null>(null)
   const [itpId, setItpId] = React.useState<string | null>(null)
   const [dateSemis, setDateSemis] = React.useState<string>("")
@@ -443,7 +444,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
       onOpenChange={(o) => { if (!o) setEspeceACreer(null) }}
       nomInitial={especeACreer?.nom ?? ""}
       typeInitial={especeACreer?.type ?? "legume"}
-      typesProposes={["legume", "aromatique", "fleur", "engrais_vert", "petit_fruit"]}
+      typesProposes={["legume", "aromatique", "fleur", "engrais_vert", "champignon", "petit_fruit"]}
       onConfirm={handleConfirmEspece}
     />
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -460,7 +461,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
                 options={especes}
                 value={especeId || null}
                 onChange={(id) => setEspeceId(id || "")}
-                defaultTypes={["legume", "aromatique", "fleur", "engrais_vert"]}
+                defaultTypes={["legume", "aromatique", "fleur", "engrais_vert", "champignon"]}
                 recentStorageKey="espece-recents-garden"
                 placeholder="Rechercher une espèce…"
                 onCreate={handleCreateEspece}
@@ -588,7 +589,7 @@ export function NewCultureDialog({ open, onOpenChange, plancheId, plancheNom, pl
               <ChampNombre entier min="1" className="mt-1" value={espacement ?? ""} onChange={e => setEspacement(e.target.value ? parseInt(e.target.value) : null)} />
             </div>
             <div>
-              <Label className="text-xs" title={AIDE_QUANTITE_PLANTS}>{libelleQuantitePlants(quantiteManuelle)}</Label>
+              <Label className="text-xs" title={aideQuantitePlants(typeEspece)}>{libelleQuantitePlants(quantiteManuelle, typeEspece)}</Label>
               <ChampNombre
                 className="mt-1"
                 value={quantite ?? ""}

@@ -15,6 +15,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, Leaf, Droplets, TreeDeciduous, Cherry, Grape, Salad, Sprout, Flower, Flower2 } from "lucide-react"
+import { IconeChampignon } from "@/components/icone-champignon"
 
 import { DataTable } from "@/components/tables/DataTable"
 import { Button } from "@/components/ui/button"
@@ -69,6 +70,7 @@ const ESPECE_TYPES = [
   // entière, pas un sous-cas des légumes.
   { value: 'fleur', label: 'Fleurs', icon: Flower, arbresOnly: false },
   { value: 'engrais_vert', label: 'Engrais verts', icon: Sprout, arbresOnly: false },
+  { value: 'champignon', label: 'Champignons', icon: IconeChampignon, arbresOnly: false },
 ] as const
 
 // Types pour le mode arbres (filtrés)
@@ -272,7 +274,7 @@ const columns: ColumnDef<EspeceWithRelations>[] = [
   },
 ]
 
-const validTypes = ['legume', 'arbre_fruitier', 'petit_fruit', 'liane', 'aromatique', 'fleur', 'engrais_vert']
+const validTypes = ['legume', 'arbre_fruitier', 'petit_fruit', 'liane', 'aromatique', 'fleur', 'engrais_vert', 'champignon']
 
 function EspecesPageContent() {
   const router = useRouter()
@@ -572,6 +574,14 @@ function EspecesPageContent() {
             </h1>
           </div>
         </div>
+        {!isArbresMode && (
+          <Button asChild variant="outline" size="sm">
+            <Link href="/maraichage/especes/champignons-3d">
+              <IconeChampignon className="h-4 w-4 mr-2" aria-hidden="true" />
+              Champignons en 3D
+            </Link>
+          </Button>
+        )}
       </PageToolbar>
 
       {/* Content */}
