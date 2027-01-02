@@ -9,6 +9,8 @@ import { exigerArticleLu, sansNomLu } from './lot-de-document'
 import { formatNombre } from '@/lib/format-utils'
 import { livraisonFuture, finJourLivraison, dateEffetStockCommercial } from './dates-stock'
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
+import { CONSEIL_RETOUR_POSTERIEUR, revenuDepuis } from './solde-date'
+import { dateIsoFacture } from '@/lib/facture-regles'
 import { sortirStockRuche, verrouillerStockRuche } from '@/lib/elevage/stock-ruche'
 import type { ProduitRuche, UniteProduitRuche } from '@/lib/elevage/produits-ruche'
 import { poidsPiecesSansPeseeKg } from '@/lib/elevage/cave-fromage'
@@ -167,20 +169,23 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
       // d'avant-hier ne pouvait plus prendre des œufs alors vendables et passés
       // depuis à J+21, et répondait « stock insuffisant ».
       const lots = await computeStockOeufsParLots(userId, dateLimite, tx)
+      // Œufs revenus après ce jour : pas encore là pour cette livraison.
+      const revenu = (lot: (typeof lots.data)[number]) => revenuDepuis(lot.mouvements, dateIsoFacture(origine.date))
       for (const lot of lots.data.filter((p) => p.statut === 'commercialisable' && p.datePonte <= dateLimite)) {
         if (restant <= 0) break
-        const quantite = Math.min(restant, lot.restant)
+        const quantite = Math.min(restant, lot.restant - revenu(lot))
+        if (quantite <= 0) continue
         const m = await tx.mouvementStockOeuf.create({ data: { userId, productionId: lot.id, date: origine.date, type: 'vente', quantite, notes } })
         await tx.mouvementStockCommercial.create({ data: { ...trace, quantite, ponteId: lot.id, mouvementOeufId: m.id } })
         restant -= quantite
       }
-      if (restant > 0) throw new ErreurCommerciale('Stock d’œufs commercialisables insuffisant à cette date.')
+      if (restant > 0) throw new ErreurCommerciale(`Stock d’œufs commercialisables insuffisant à cette date.${lots.data.some((lot) => revenu(lot) > 0) ? ` ${CONSEIL_RETOUR_POSTERIEUR}` : ''}`)
     } else if (a.type === 'ruche') {
       const operationId = await sortirStockRuche(tx, { userId, produit: a.id as ProduitRuche, unite: a.unite as UniteProduitRuche, date: dateLimite, quantite: l.quantite, type: 'vente', notes })
       const mouvements = await tx.mouvementStockRuche.findMany({ where: { userId, operationId }, include: { production: { select: { unite: true } } } })
       for (const m of mouvements) await tx.mouvementStockCommercial.create({ data: { ...trace, rucheId: m.productionId, mouvementRucheId: m.id, quantite: m.quantite, unite: m.production.unite } })
     } else if (a.type === 'fromage') {
-      const { stock } = await verrouillerEtVerifierStockFromage(tx, userId, a.id, l.quantite, 0)
+      const { stock } = await verrouillerEtVerifierStockFromage(tx, userId, a.id, l.quantite, 0, undefined, false, origine.date)
       const poidsKg = poidsPiecesSansPeseeKg(stock, l.quantite)
       const m = await tx.mouvementFromage.create({ data: { userId, lotFromageId: a.id, date: origine.date, type: 'sortie_vente', nbPieces: l.quantite, poidsKg, notes } })
       trace.fromageId = a.id; trace.mouvementFromageId = m.id; trace.poidsKg = poidsKg

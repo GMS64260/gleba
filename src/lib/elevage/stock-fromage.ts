@@ -4,6 +4,8 @@ import {verrouillerStockCommercial} from '@/lib/stocks/verrou-commercial'
 import type { Prisma } from '@prisma/client'
 import { EPSILON_KG, arrondirKg, poidsPiecesSansPeseeKg, stockLotFromage, type StockLotFromage } from './cave-fromage'
 import { formatNombre } from '@/lib/format-utils'
+import { dateIsoFacture, formatJourPiece } from '@/lib/facture-regles'
+import { CONSEIL_RETOUR_POSTERIEUR } from '@/lib/commercial/solde-date'
 
 export class StockFromageError extends Error {
   constructor(message: string, public readonly status = 409) {
@@ -48,12 +50,14 @@ export async function verrouillerEtVerifierStockFromage(
   poidsKg: number,
   sessionCaisseId?:string,
   poidsExplicite = false,
+  /** Jour de la sortie : le lot doit la couvrir ce jour-là aussi. Absent pour une caisse, dont la vente est un fait passé. */
+  date?: Date,
 ) {
   await verrouillerLotFromage(tx, userId, lotFromageId)
 
   const lot = await tx.lotFromage.findFirst({
     where: { id: lotFromageId, userId },
-    include: { mouvements: { select: { nbPieces: true, poidsKg: true, type: true } } },
+    include: { mouvements: { select: { nbPieces: true, poidsKg: true, type: true, date: true } } },
   })
   if (!lot) throw new StockFromageError('Lot de fromage introuvable dans votre cave.', 404)
 
@@ -70,7 +74,7 @@ export async function verrouillerEtVerifierStockFromage(
   const poidsASortirKg = sansPesee ? arrondirKg(poidsPiecesSansPeseeKg(stock, nbPieces)) : poidsKg
   // Plus aucun poids libre : le refus dit ce que ces pièces devraient peser.
   const poidsDemande = sansPesee && poidsASortirKg <= 0 ? arrondirKg((nbPieces * Number(lot.poidsTotalKg)) / lot.nbPieces) : poidsASortirKg
-  const refus = refusStockFromage(stock, nbPieces, poidsDemande)
+  const refus = refusStockFromage(stock, nbPieces, poidsDemande) ?? (date ? refusStockFromageALaDate(lot, nbPieces, poidsDemande, date) : null)
   if (refus) throw new StockFromageError(refus)
 
   return { lot, stock, poidsKg: poidsASortirKg }
@@ -129,6 +133,25 @@ export function refusStockFromage(stock: StockLotFromage, nbPieces: number, poid
   }
   if (poidsKg > stock.restantKg + EPSILON_KG) {
     return `Stock insuffisant : ${formatNombre(stock.restantKg, 3)} kg en cave, ${formatNombre(poidsKg, 3)} kg demandé(s).`
+  }
+  return null
+}
+
+/**
+ * Refus d'une sortie antidatée que le lot ne couvrait pas ce jour-là, ou à un mouvement suivant : des pièces
+ * livrées puis rendues le lendemain ne sortent pas en perte la veille (fiche du 2027-01-02). `null` sans retour
+ * postérieur : le stock d'aujourd'hui décide alors seul.
+ */
+export function refusStockFromageALaDate(
+  lot: Omit<LotAvecSorties, 'mouvements'> & { mouvements: ReadonlyArray<LotAvecSorties['mouvements'][number] & { date: Date }> },
+  nbPieces: number, poidsKg: number, date: Date,
+): string | null {
+  const jour = dateIsoFacture(date), jourDe = (m: { date: Date }) => dateIsoFacture(m.date)
+  const suivants = lot.mouvements.filter((m) => jourDe(m) > jour)
+  if (!suivants.some((m) => m.nbPieces < 0 || Number(m.poidsKg) < 0)) return null
+  for (const k of [jour, ...new Set(suivants.map(jourDe))].sort()) {
+    const refus = refusStockFromage(stockDuLotFromage({ ...lot, mouvements: lot.mouvements.filter((m) => jourDe(m) <= k) }), nbPieces, poidsKg)
+    if (refus) return `Au ${formatJourPiece(k)} : ${refus} ${CONSEIL_RETOUR_POSTERIEUR}`
   }
   return null
 }

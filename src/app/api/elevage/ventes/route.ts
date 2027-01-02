@@ -23,6 +23,7 @@ import { lireAnnee } from '@/lib/api/annee'
 import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import {
   StockFromageError,
+  refusStockFromageALaDate,
   refusVenteFromage,
   INFO_FROMAGE_REVENU_EN_AFFINAGE,
   recalerEtatLotFromage,
@@ -394,7 +395,10 @@ async function creer(request: NextRequest) {
           session.user.id,
           fromageSortie.lotFromageId,
           fromageSortie.nbPieces,
-          fromageSortie.poidsKg
+          fromageSortie.poidsKg,
+          undefined,
+          false,
+          date || new Date(),
         )
         // Pièces d'un lot déjà sorti en partie au poids : même poids que par un
         // bon ou une commande, sinon le lot se viderait avant sa dernière pièce.
@@ -917,9 +921,14 @@ export async function PATCH(request: NextRequest) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:fromage:${courante.lotFromageId}`}))`
         const lot = await tx.lotFromage.findFirst({
           where: { id: courante.lotFromageId, userId },
-          select: { dateFabrication: true, dlc: true },
+          select: { dateFabrication: true, dlc: true, nbPieces: true, poidsTotalKg: true, mouvements: { select: { nbPieces: true, poidsKg: true, type: true, date: true, venteProduitId: true } } },
         })
-        const refusDate = lot ? refusVenteFromage(lot, updateData.date) : null
+        // Avancée avant un retour, la vente prendrait des pièces qui n'étaient pas en cave : jugée sans sa propre sortie.
+        const sienne = (m: { venteProduitId: number | null }) => m.venteProduitId === courante.id
+        const sortie = lot?.mouvements.filter(sienne) ?? []
+        const refusDate = lot && (refusVenteFromage(lot, updateData.date) ?? (updateData.date < courante.date
+          ? refusStockFromageALaDate({ ...lot, mouvements: lot.mouvements.filter((m) => !sienne(m)) }, sortie.reduce((s, m) => s + m.nbPieces, 0), sortie.reduce((s, m) => s + Number(m.poidsKg ?? 0), 0), updateData.date)
+          : null))
         if (refusDate) throw new StockFromageError(refusDate)
       }
       if (!courante.factureId) {

@@ -49,6 +49,17 @@ export function disponibleDepuis(stockCourant: number, mouvements: readonly Mouv
   return soldeMinimalDepuis(stockCourant, mouvements, jour).quantite
 }
 
+/**
+ * Part du reste d'aujourd'hui qui n'était pas encore là le jour `jour` : rendue ensuite, par un retour. PUR. Zéro
+ * sans retour postérieur, quel que soit le lot. Sert aux œufs, à la ruche et à la cave, dont une sortie se répartit
+ * sur plusieurs lots : douze œufs cassés « le 1er » en prenaient trois revenus du marché le 2 (fiche du 2027-01-02).
+ */
+export const revenuDepuis = (mouvements: readonly MouvementDate[], jour: string): number =>
+  Math.max(0, -soldeMinimalDepuis(0, mouvements, jour).quantite)
+
+/** Ajouté au refus d'une sortie antidatée quand un retour plus récent explique l'écart avec le stock affiché. */
+export const CONSEIL_RETOUR_POSTERIEUR = 'Ce qui est revenu en stock après cette date ne compte pas : indiquez la date réelle de la sortie.'
+
 interface LigneLivree { description: string; quantite: number; unite: string; articleStockType?: string | null; articleStockId?: string | null }
 
 const COLONNE = { recolte: 'recolteId', fruit: 'fruitId', bois: 'boisId', transforme: 'lotTransformeId' } as const

@@ -2,6 +2,8 @@ import { lotsReservesCaisse, lotsArticleCaisse, resteLot, atomesLot, consommerLo
 import {verrouillerStockCommercial} from '@/lib/stocks/verrou-commercial'
 import type { Prisma } from "@prisma/client"
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
+import { CONSEIL_RETOUR_POSTERIEUR, revenuDepuis } from '@/lib/commercial/solde-date'
+import { dateIsoFacture } from '@/lib/facture-regles'
 import { randomUUID } from "node:crypto"
 import { chargerBlocages } from "@/lib/blocage/blocage.server"
 import {
@@ -144,10 +146,13 @@ async function ventilerSortieFifo(
   // Une vente corrigée après le blocage d'une récolte garde ce qu'elle en avait
   // déjà pris : le reporter ailleurs perdrait la trace du destinataire.
   const servis = new Map<number, number>()
+  const jour = dateIsoFacture(input.date)
+  let avancee = false
   if (input.venteProduitId) {
     const dejaSortis = { userId: input.userId, venteProduitId: input.venteProduitId }
-    for (const m of await tx.mouvementStockRuche.findMany({ where: dejaSortis, select: { productionId: true, quantite: true } })) {
+    for (const m of await tx.mouvementStockRuche.findMany({ where: dejaSortis, select: { productionId: true, quantite: true, date: true } })) {
       servis.set(m.productionId, (servis.get(m.productionId) ?? 0) + m.quantite)
+      if (jour < dateIsoFacture(m.date)) avancee = true
     }
     await tx.mouvementStockRuche.deleteMany({ where: dejaSortis })
   }
@@ -163,7 +168,7 @@ async function ventilerSortieFifo(
       ...(input.productionId != null && { id: input.productionId }),
     },
     orderBy: [{ date: "asc" }, { id: "asc" }],
-    include: { mouvementsStock: { select: { quantite: true } } },
+    include: { mouvementsStock: { select: { quantite: true, date: true } } },
   })
 
   const reserves = await lotsReservesCaisse(tx, input.userId, input.sessionCaisseId)
@@ -184,17 +189,20 @@ async function ventilerSortieFifo(
     const propre = propres?.find(l => l.rucheId === production.id)
     if (propres && !propre) return []
     const physique = Math.max(0, (production.quantite - dejaSorti - reserve) * facteur)
-    return [{ production, unite, facteur, propre, retenue: retraits.has(production.id) && input.productionId == null, libre: propre ? Math.min(physique, resteLot(propre) * facteur) : physique, pris: 0 }]
+    // Revenu après ce jour : pas encore là pour cette sortie. Ce qu'une caisse a emporté est un fait passé.
+    const revenu = propre ? 0 : revenuDepuis(production.mouvementsStock, jour) * facteur
+    const present = revenu > EPSILON ? (production.quantite - dejaSorti) * facteur - revenu : Infinity
+    return [{ production, unite, facteur, propre, present, retenue: retraits.has(production.id) && input.productionId == null, libre: propre ? Math.min(physique, resteLot(propre) * facteur) : physique, pris: 0 }]
   })
-  const prendre = (s: (typeof sources)[number], max: number) => {
-    const grammes = Math.min(restantGrammes, max, s.libre - s.pris)
+  const prendre = (s: (typeof sources)[number], max: number, aLaDate = true) => {
+    const grammes = Math.min(restantGrammes, max, s.libre - s.pris, aLaDate ? s.present - s.pris : Infinity)
     if (grammes <= EPSILON) return
     s.pris += grammes
     restantGrammes -= grammes
   }
   // D'abord les récoltes que cette vente avait prises, puis les plus anciennes :
   // corriger un prix ou un nom ne change pas ce que ce client a reçu.
-  for (const s of sources) prendre(s, (servis.get(s.production.id) ?? 0) * s.facteur)
+  for (const s of sources) prendre(s, (servis.get(s.production.id) ?? 0) * s.facteur, avancee)
   for (const s of sources) if (!s.retenue) prendre(s, Infinity)
   for (const s of sources) {
     if (s.pris <= EPSILON) continue
@@ -224,7 +232,8 @@ async function ventilerSortieFifo(
       `Stock de ${input.produit.replaceAll("_", " ")} insuffisant : ` +
       `${quantiteFormatee(disponible)} ${input.unite} disponible(s), ` +
       `${quantiteFormatee(input.quantite)} ${input.unite} demandé(s).` +
-      (retraits.size && input.productionId == null ? " Les récoltes bloquées ne comptent pas ; pour en détruire une, désignez-la." : ""),
+      (retraits.size && input.productionId == null ? " Les récoltes bloquées ne comptent pas ; pour en détruire une, désignez-la." : "") +
+      (sources.some((s) => s.present !== Infinity) ? ` ${CONSEIL_RETOUR_POSTERIEUR}` : ""),
     )
   }
 }

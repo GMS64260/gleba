@@ -3,6 +3,7 @@ import { tauxEtrangerALaFacture } from '@/lib/comptabilite/taux-avoir'
 import { controlerLignesAvoir, type LigneMontants } from '@/lib/comptabilite/plafonds-avoir'
 import { ErreurCommerciale, arrondir, montantsLigne } from '@/lib/commercial/regles'
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial } from '@/lib/commercial/stock'
+import { refusStockElevage } from '@/lib/commercial/http'
 import { lireEcartsStatutBio, phraseEcartsStatutBio } from '@/lib/commercial/statut-lignes'
 import { exigerStockALaDate } from '@/lib/commercial/solde-date'
 import { corpsRefusFromage } from '@/lib/commercial/refus-fromage'
@@ -448,6 +449,8 @@ async function creer(request: NextRequest) {
     // Fromage au lait écarté (422 confirmable) ou à DLC dépassée (409).
     const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
     if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
+    const refusElevage = refusStockElevage(error)
+    if (refusElevage) return refusElevage
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('POST /api/comptabilite/factures error:', error)
     return NextResponse.json(
@@ -702,6 +705,8 @@ export async function PATCH(request: NextRequest) {
     if (clos) return clos
     const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
     if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
+    const refusElevage = refusStockElevage(error)
+    if (refusElevage) return refusElevage
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('PATCH /api/comptabilite/factures error:', error)
     return NextResponse.json(

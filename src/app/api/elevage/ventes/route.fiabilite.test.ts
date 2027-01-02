@@ -204,13 +204,13 @@ describe('Fiabilité des ventes élevage', () => {
     ['avant la fabrication du lot', '2026-09-30', 'fabriqué le 01/10/2026'],
   ])('refuse de redater une vente de fromage %s, sans toucher la vente ni la cave (FOOD-01)', async (_cas, jour, extrait) => {
     Object.assign(courante, { type: 'fromage', unite: 'piece', quantite: 2, lotFromageId: 'lot-1' })
-    m.lotFromage.mockResolvedValue({ dateFabrication: new Date('2026-10-01'), dlc: new Date('2026-10-30') })
+    m.lotFromage.mockResolvedValue({ dateFabrication: new Date('2026-10-01'), dlc: new Date('2026-10-30'), nbPieces: 4, poidsTotalKg: 2, mouvements: [] })
     const res = await PATCH(request('PATCH', { id: 11, date: jour }))
     expect(res.status).toBe(409)
     expect((await res.json()).error).toContain(extrait)
     expect(m.lotFromage).toHaveBeenCalledWith({
       where: { id: 'lot-1', userId: 'review' },
-      select: { dateFabrication: true, dlc: true },
+      select: expect.objectContaining({ dateFabrication: true, dlc: true }),
     })
     expect(m.venteUpdate).not.toHaveBeenCalled()
     expect(m.mouvementFromageUpdate).not.toHaveBeenCalled()
@@ -219,7 +219,7 @@ describe('Fiabilité des ventes élevage', () => {
 
   it('redate une vente de fromage le jour même de la DLC', async () => {
     Object.assign(courante, { type: 'fromage', unite: 'piece', quantite: 2, lotFromageId: 'lot-1' })
-    m.lotFromage.mockResolvedValue({ dateFabrication: new Date('2026-10-01'), dlc: new Date('2026-10-30') })
+    m.lotFromage.mockResolvedValue({ dateFabrication: new Date('2026-10-01'), dlc: new Date('2026-10-30'), nbPieces: 4, poidsTotalKg: 2, mouvements: [] })
     expect((await PATCH(request('PATCH', { id: 11, date: '2026-10-30' }))).status).toBe(200)
     expect(m.mouvementFromageUpdate).toHaveBeenCalledTimes(1)
   })

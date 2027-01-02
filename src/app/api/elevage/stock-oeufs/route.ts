@@ -12,6 +12,8 @@ import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { apresDemain, MESSAGE_SORTIE_STOCK_FUTURE } from '@/lib/interventions/date-realisee'
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 import { dateReelle } from '@/lib/validations/jour-reel'
+import { dateIsoFacture } from "@/lib/facture-regles"
+import { CONSEIL_RETOUR_POSTERIEUR, quandLeLotManque, soldeMinimalDepuis } from "@/lib/commercial/solde-date"
 
 const sortieSchema = z.object({
   productionId: z.coerce.number().int().positive(),
@@ -70,7 +72,7 @@ async function creer(request: NextRequest) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:stock-oeufs:${session.user.id}`}))`
   const production = await tx.productionOeuf.findFirst({
     where: { id: input.productionId, userId: session.user.id },
-    include: { mouvementsStock: { select: { quantite: true } } },
+    include: { mouvementsStock: { select: { quantite: true, date: true } } },
   })
   if (!production) return NextResponse.json({ error: "Lot de ponte introuvable" }, { status: 404 })
   const blocage = ['autoconsommation', 'don'].includes(input.type) ? await refusSortieBloquee(tx, session.user.id, 'oeufs', production.id, input.date ?? new Date()) : null
@@ -91,6 +93,14 @@ async function creer(request: NextRequest) {
   if (input.quantite > restant) {
     return NextResponse.json(
       { error: `Sortie impossible : ${restant} œuf(s) seulement restent dans ce lot.` },
+      { status: 422 },
+    )
+  }
+  // Le lot doit couvrir la sortie à sa date et à chaque mouvement suivant, comme une récolte livrée.
+  const manque = soldeMinimalDepuis(restant, production.mouvementsStock, dateIsoFacture(dateSortie))
+  if (input.quantite > manque.quantite) {
+    return NextResponse.json(
+      { error: `Sortie impossible à cette date : ce lot n’avait que ${Math.max(0, manque.quantite)} œuf(s) ${quandLeLotManque(manque, dateSortie)}, pour ${restant} aujourd’hui. ${CONSEIL_RETOUR_POSTERIEUR}`, champ: 'date' },
       { status: 422 },
     )
   }
