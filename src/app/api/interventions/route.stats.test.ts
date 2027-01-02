@@ -184,6 +184,14 @@ describe('GET /api/interventions — heures et coût réalisés', () => {
       }
     })
 
+    // La base se lit avec un jour de marge : la saisie de la veille masquait l'étape, puis le filtre la retirait.
+    it('une saisie hors de la période demandée n’en efface pas l’étape', async () => {
+      lireCultures([{ ...cueilli, dateRecolte: null, dateSemis: new Date('2026-03-01T00:00:00Z'), semisFait: true }])
+      mocks.intervention.findMany.mockResolvedValue([saisie('2026-02-28', true, { type: 'semis' })])
+      expect((await lignes('&dateFrom=2026-03-01&dateTo=2026-03-31')).lignes).toEqual(['culture 2026-03-01 faite'])
+      expect((await lignes('&dateFrom=2026-02-01&dateTo=2026-03-31')).lignes).toEqual(['intervention 2026-02-28 faite'])
+    })
+
     it('ni une autre culture ni un autre travail ne masque l’étape', async () => {
       lireCultures([cueilli])
       for (const plus of [{ cultureId: 9 }, { type: 'desherbage' }]) {

@@ -133,6 +133,17 @@ describe('Versement interrompu', () => {
     expect(envois.map((e) => e.etatVu)).toEqual(['etat-FEVES-68', 'etat-FEVES-86'])
   })
 
+  it('remboursement préparé, pièce corrigée ailleurs : le montant saisi reste, pas le reste à payer', async () => {
+    await saisir(async (_, init) => init?.method === 'POST'
+      ? Response.json({ error: 'Cette pièce a changé', code: 'FICHE_CHANGEE' }, { status: 409 }) : suivi(5))
+    fireEvent.click(screen.getByRole('checkbox', { name: /remboursement réellement effectué/ }))
+    fireEvent.change(screen.getByLabelText('Montant remboursé'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le remboursement' }))
+    await screen.findByRole('alert')
+    expect((screen.getByLabelText('Montant remboursé') as HTMLInputElement).value).toBe('2')
+    expect((screen.getByLabelText('Mode de règlement') as HTMLSelectElement).value).toBe('')
+  })
+
   it.each(['POST', 'PATCH', 'DELETE'])(
     'le retour tardif d’une écriture %s ne rouvre pas la facture précédente',
     async methode => {

@@ -216,7 +216,11 @@ export function ReglementsDialog({
             if (memePiece()) {
               setMode('')
               await charger()
-              if (memePiece()) setRefus(d.error)
+              if (memePiece()) {
+                // Le montant d'un remboursement ne vient pas du reste à payer : il reste celui qui a été saisi.
+                if (remboursement) setMontant(montant)
+                setRefus(d.error)
+              }
             }
             onChange?.()
             return

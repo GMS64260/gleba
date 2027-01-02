@@ -699,7 +699,10 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       resetForm()
       fetchData()
     } else {
-      toast({ variant: 'destructive', title: 'Erreur', description: result.body?.error || 'Échec' })
+      // Le motif du second refus remplace, dans la saisie encore ouverte, celui qu'on vient de lever.
+      const description = result.body?.error || "La saisie forcée n’a pas été enregistrée."
+      setProductionSubmitError(description)
+      toast({ variant: 'destructive', title: 'Erreur', description })
     }
     setForceConfirm(null)
   }

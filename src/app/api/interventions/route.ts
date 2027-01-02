@@ -499,32 +499,6 @@ export async function GET(request: NextRequest) {
       ...soinEntries,
     ]
 
-    // Le même passage noté deux fois (étape de la culture, puis intervention saisie, plus complète) ne fait qu'une
-    // ligne. On sème et on plante une culture une fois : le jour noté peut différer du jour prévu. On la récolte
-    // plusieurs fois : là, le jour compte aussi, sinon prévoir une seconde récolte masquait la première, déjà pesée
-    // (fiche du 2027-01-02). Un travail seulement prévu ne remplace jamais une étape faite.
-    const passage = (e: { cultureId: number | null; type: string; date: Date }) =>
-      `${e.cultureId}-${e.type}${e.type === 'recolte' ? `-${jourCivilStocke(e.date)}` : ''}`
-    const saisies = new Map<string, boolean>()
-    for (const m of formattedManual) if (m.cultureId && m.type) saisies.set(passage(m), m.fait || saisies.get(passage(m)) === true)
-    allEntries = allEntries.filter((e) => {
-      if (e.source !== 'culture') return true
-      const saisieFaite = saisies.get(passage(e))
-      return saisieFaite === undefined || (e.fait && !saisieFaite)
-    })
-
-    // Apply type filter on merged data
-    if (type) {
-      allEntries = allEntries.filter((e) => e.type === type)
-    }
-
-    // Apply fait filter on merged data
-    if (fait === 'true') {
-      allEntries = allEntries.filter((e) => e.fait === true)
-    } else if (fait === 'false') {
-      allEntries = allEntries.filter((e) => e.fait === false)
-    }
-
     // Filtre de période, en journées civiles LOCALES.
     //
     // QA cmsqmoqno (2026-08-12) : le registre filtré perdait des lignes en
@@ -557,6 +531,33 @@ export async function GET(request: NextRequest) {
       if (to !== null) {
         allEntries = allEntries.filter((e) => jourLocalDe(new Date(e.date)) <= to)
       }
+    }
+
+    // Le même passage noté deux fois (étape de la culture, puis intervention saisie, plus complète) ne fait qu'une
+    // ligne. On sème et on plante une culture une fois : le jour noté peut différer du jour prévu. On la récolte
+    // plusieurs fois : là, le jour compte aussi, sinon prévoir une seconde récolte masquait la première, déjà pesée
+    // (fiche du 2027-01-02). Un travail seulement prévu ne remplace jamais une étape faite. Après le filtre de
+    // période : lue avec un jour de marge, une saisie de la veille masquait l'étape, puis sortait à son tour.
+    const passage = (e: { cultureId: number | null; type: string; date: Date }) =>
+      `${e.cultureId}-${e.type}${e.type === 'recolte' ? `-${jourCivilStocke(e.date)}` : ''}`
+    const saisies = new Map<string, boolean>()
+    for (const m of allEntries) if (m.source === 'intervention' && m.cultureId && m.type) saisies.set(passage(m), m.fait || saisies.get(passage(m)) === true)
+    allEntries = allEntries.filter((e) => {
+      if (e.source !== 'culture') return true
+      const saisieFaite = saisies.get(passage(e))
+      return saisieFaite === undefined || (e.fait && !saisieFaite)
+    })
+
+    // Apply type filter on merged data
+    if (type) {
+      allEntries = allEntries.filter((e) => e.type === type)
+    }
+
+    // Apply fait filter on merged data
+    if (fait === 'true') {
+      allEntries = allEntries.filter((e) => e.fait === true)
+    } else if (fait === 'false') {
+      allEntries = allEntries.filter((e) => e.fait === false)
     }
 
     // Sort by date desc

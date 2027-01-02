@@ -192,8 +192,12 @@ export async function sortirStockCommercial(tx: Tx, userId: string, lignes: Lign
   await controlerPromessesBoutique(tx, userId, promesses)
 }
 
-/** Retour physique explicite, tracé et répétable sans ajouter deux fois les quantités. */
-export async function retournerStockCommercial(tx: Tx, userId: string, origine: { documentId?: string; factureId?: number; commandeBoutiqueId?: number }) {
+/**
+ * Retour physique explicite, tracé et répétable sans ajouter deux fois les quantités. `dateRetour` : le jour
+ * choisi, s'il n'est pas d'aujourd'hui ; œufs, ruche et cave le portent aussi. Redaté après coup dans le seul
+ * journal commercial, le retour du 1er tombait le 2 dans les trois ateliers (fiche du 2027-01-02).
+ */
+export async function retournerStockCommercial(tx: Tx, userId: string, origine: { documentId?: string; factureId?: number; commandeBoutiqueId?: number; dateRetour?: Date }) {
   const filtreOrigine = filtreOrigineStock(origine)
   await verrouillerStockCommercial(tx, userId)
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:stock-oeufs:${userId}`}))`
@@ -207,7 +211,7 @@ export async function retournerStockCommercial(tx: Tx, userId: string, origine: 
     if (m.produitBoutiqueId && m.stockSuivi) await tx.produitBoutique.updateMany({ where: { id: m.produitBoutiqueId, stockDispo: { not: null } }, data: { stockDispo: { increment: m.quantite } } })
     const instantRetour = new Date()
     const data: Prisma.MouvementStockCommercialUncheckedCreateInput = {
-      date: instantRetour, createdAt: instantRetour,
+      date: origine.dateRetour ?? instantRetour, createdAt: instantRetour,
       userId, documentId: m.documentId, factureId: m.factureId, ligneDocumentId: m.ligneDocumentId, ligneFactureId: m.ligneFactureId,
       commandeBoutiqueId: m.commandeBoutiqueId, ligneCommandeBoutiqueId: m.ligneCommandeBoutiqueId,
       origineRetourId: m.id, articleStockType: m.articleStockType, articleStockId: m.articleStockId, sourceNom: m.sourceNom,
@@ -215,14 +219,14 @@ export async function retournerStockCommercial(tx: Tx, userId: string, origine: 
       recolteId: m.recolteId, fruitId: m.fruitId, boisId: m.boisId, produitBoutiqueId: m.produitBoutiqueId, ponteId: m.ponteId, rucheId: m.rucheId, fromageId: m.fromageId, lotTransformeId: m.lotTransformeId,
     }
     const notes = m.commandeBoutiqueId != null ? 'Retour en stock de la commande annulée' : 'Retour en stock du document commercial'
-    if (m.ponteId) data.mouvementOeufId = (await tx.mouvementStockOeuf.create({ data: { userId, productionId: m.ponteId, type: 'retour_commercial', quantite: -m.quantite, notes } })).id
+    if (m.ponteId) data.mouvementOeufId = (await tx.mouvementStockOeuf.create({ data: { userId, productionId: m.ponteId, date: origine.dateRetour, type: 'retour_commercial', quantite: -m.quantite, notes } })).id
     if (m.rucheId) {
       await verrouillerStockRuche(tx, userId, m.articleStockId as ProduitRuche)
-      data.mouvementRucheId = (await tx.mouvementStockRuche.create({ data: { userId, productionId: m.rucheId, operationId: `retour:${m.id}`, type: 'retour_commercial', quantite: -m.quantite, notes } })).id
+      data.mouvementRucheId = (await tx.mouvementStockRuche.create({ data: { userId, productionId: m.rucheId, operationId: `retour:${m.id}`, date: origine.dateRetour && finJourLivraison(origine.dateRetour), type: 'retour_commercial', quantite: -m.quantite, notes } })).id
     }
     if (m.fromageId) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:fromage:${m.fromageId}`}))`
-      data.mouvementFromageId = (await tx.mouvementFromage.create({ data: { userId, lotFromageId: m.fromageId, date: new Date(), type: 'retour_commercial', nbPieces: -m.quantite, poidsKg: -(m.poidsKg ?? 0), notes } })).id
+      data.mouvementFromageId = (await tx.mouvementFromage.create({ data: { userId, lotFromageId: m.fromageId, date: origine.dateRetour ?? instantRetour, type: 'retour_commercial', nbPieces: -m.quantite, poidsKg: -(m.poidsKg ?? 0), notes } })).id
       await recalerEtatLotFromage(tx, userId, m.fromageId, 'retour')
     }
     await tx.mouvementStockCommercial.create({ data })

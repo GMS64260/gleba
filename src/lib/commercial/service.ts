@@ -297,18 +297,17 @@ export async function agirSurDocument(userId: string, id: string, action: string
       await sortirStockCommercial(tx, userId, d.lignes, { documentId: d.id, numero: d.numero, date: dateCivile(livraison), confirmerLaitEcarte: confirmations.laitEcarte === true, confirmerStockPromis: confirmations.stockPromis === true })
     }
     if (action === 'retourner') {
-      const avantRetour = new Date()
-      await retournerStockCommercial(tx, userId, { documentId: d.id })
       // Retour d'un autre jour qu'aujourd'hui (bon saisi par erreur, marchandise
       // revenue la semaine passée) : ses mouvements portent ce jour-là. Daté du
       // jour de saisie, il interdisait de refaire le bon à sa vraie date (revue
       // du 2026-12-31, RETOUR).
       const jourRetour = confirmations.dateRetour, aujourdhui = dateIsoFacture(new Date())
-      if (jourRetour && jourRetour !== aujourdhui) {
-        if (jourRetour > aujourdhui) throw new ErreurCommerciale('Indiquez la date réelle du retour, aujourd’hui ou avant', 400)
-        if (d.dateLivraison && jourRetour < dateIsoFacture(d.dateLivraison)) throw new ErreurCommerciale(`Ce bon a été livré le ${formatJourPiece(d.dateLivraison)} : son retour ne peut pas le précéder.`, 400)
-        await tx.mouvementStockCommercial.updateMany({ where: { userId, documentId: d.id, origineRetourId: { not: null }, createdAt: { gte: avantRetour } }, data: { date: dateCivile(jourRetour) } })
+      const autreJour = jourRetour && jourRetour !== aujourdhui ? jourRetour : null
+      if (autreJour) {
+        if (autreJour > aujourdhui) throw new ErreurCommerciale('Indiquez la date réelle du retour, aujourd’hui ou avant', 400)
+        if (d.dateLivraison && autreJour < dateIsoFacture(d.dateLivraison)) throw new ErreurCommerciale(`Ce bon a été livré le ${formatJourPiece(d.dateLivraison)} : son retour ne peut pas le précéder.`, 400)
       }
+      await retournerStockCommercial(tx, userId, { documentId: d.id, dateRetour: autreJour ? dateCivile(autreJour) : undefined })
     }
     if (action === 'livrer' && sertUnAutreClient(d)) {
       data.commandeClient = { disconnect: true }
