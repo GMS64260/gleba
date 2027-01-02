@@ -67,7 +67,7 @@ function Formulaire({ collection, forme, support, onFermer }: { collection: Coll
   // La sienne, créée en légume faute de mieux : ses sacs passeraient pour des plants à semer.
   const aRanger = connue && connue.type !== "champignon" ? connue : undefined
   const nomSupport = collection.supports.get(support)!.nom
-  const changer = (change: Partial<Saisie>) => { setRefus(null); setSaisie(s => ({ ...s, ...change })) }
+  const changer = (change: Partial<Saisie>) => setSaisie(s => ({ ...s, ...change }))
 
   const enregistrer = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -109,7 +109,7 @@ function Formulaire({ collection, forme, support, onFermer }: { collection: Coll
 
   return (
     <DialogContent className="max-w-md">
-      <form onSubmit={enregistrer} noValidate className="space-y-4">
+      <form onSubmit={enregistrer} onChange={() => setRefus(null)} noValidate className="space-y-4">
         <DialogHeader>
           <DialogTitle>{forme.nom}, {nomSupport.toLowerCase()}</DialogTitle>
           <DialogDescription>
@@ -134,7 +134,7 @@ function Formulaire({ collection, forme, support, onFermer }: { collection: Coll
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <Label htmlFor={`${id}-date`}>Ensemencement *</Label>
-            <Input id={`${id}-date`} type="date" className="mt-1" value={saisie.ensemencement} onChange={e => changer({ ensemencement: e.target.value, fait: cocherApresSaisieManuelle(e.target.value) })} />
+            <Input id={`${id}-date`} type="date" required className="mt-1" value={saisie.ensemencement} onChange={e => changer({ ensemencement: e.target.value, fait: cocherApresSaisieManuelle(e.target.value) })} />
             {etapeDejaRealisable(saisie.ensemencement) && (
               <label className="mt-2 flex min-h-6 items-center gap-2 text-sm">
                 <Checkbox checked={saisie.fait} onCheckedChange={v => changer({ fait: v === true })} />Déjà fait
