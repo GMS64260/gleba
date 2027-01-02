@@ -20,6 +20,8 @@ import { parcelleRefusee } from '@/lib/parcelles/appartenance'
 import { surfaceRetenue } from '@/lib/planches/surface'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 import { SELECT_FERTILISANT_LU } from '@/lib/fertilisation/apports'
+import { CODE_FICHE_CHANGEE } from '@/lib/api/etat-vu'
+import { ecartsPlanche, lireValeursLues, phraseEcarts } from '@/lib/planches/valeurs-lues'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -172,7 +174,7 @@ export async function PUT(
     )
 
     // Mise à jour
-    const planche = await prisma.planche.update({
+    const ecrire = (db: Pick<typeof prisma, 'planche'>) => db.planche.update({
       where: { id: existing.id },
       data: {
         ...data,
@@ -185,6 +187,19 @@ export async function PUT(
         },
       },
     })
+    // La fiche envoie la valeur qu'elle montrait : corrigée ailleurs depuis, elle se relit avant d'être remplacée.
+    const lu = lireValeursLues(body)
+    const planche = Object.keys(lu).length === 0 ? await ecrire(prisma) : await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM planches WHERE id = ${existing.id} FOR UPDATE`
+      const ecarts = ecartsPlanche(await tx.planche.findUniqueOrThrow({ where: { id: existing.id } }), data, lu)
+      return ecarts.length ? { ecarts } : ecrire(tx)
+    })
+    if ('ecarts' in planche) {
+      return NextResponse.json(
+        { error: `Cette planche a changé depuis l’ouverture de la page (${phraseEcarts(planche.ecarts)}). Rien n’a été enregistré : vérifiez la valeur affichée, puis recommencez si besoin.`, code: CODE_FICHE_CHANGEE, ecarts: planche.ecarts },
+        { status: 409 },
+      )
+    }
 
     invalidateKpi(session!.user.id)
     // Sol et système d'arrosage de la planche nourrissent le conseil d'irrigation.

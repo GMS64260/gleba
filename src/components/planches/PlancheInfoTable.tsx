@@ -13,6 +13,7 @@ import { libelleIrrigation } from "@/lib/planches/libelle-irrigation"
 import { comparerTexte } from "@/lib/recherche/texte"
 import { Droplets, Ruler, MapPin, Loader2, Satellite, Pencil, RotateCw } from "lucide-react"
 import { alertDialog } from "@/lib/global-dialog"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { formatNombre } from "@/lib/format-utils"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
@@ -151,9 +152,17 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
           // Non fournis par SoilGrids : la valeur saisie reste.
           phSol: soilEstimate.ph ?? undefined,
           carboneOrg: soilEstimate.carboneOrg ?? undefined,
+          // Une analyse saisie au bureau pendant l'estimation n'est pas remplacée sans être vue.
+          lu: { typeSol: planche.typeSol, retentionEau: planche.retentionEau, argile: planche.argile, limon: planche.limon, sable: planche.sable, phSol: planche.phSol, carboneOrg: planche.carboneOrg },
         }),
       })
-      if (!res.ok) throw new Error("Erreur")
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null)
+        if (payload?.code !== CODE_FICHE_CHANGEE) throw new Error("Erreur")
+        onUpdate()
+        await alertDialog(payload.error)
+        return
+      }
       setSoilEstimate(null)
       onUpdate()
     } catch {
@@ -166,13 +175,15 @@ export function PlancheInfoTable({ planche, onUpdate, onRenamed }: PlancheInfoTa
       const res = await fetch(`/api/planches/${encodeURIComponent(planche.id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [field]: value }),
+        // La valeur affichée part aussi : corrigée ailleurs depuis, elle n'est pas remplacée sans être vue.
+        body: JSON.stringify({ [field]: value, lu: { [field]: planche[field as keyof typeof planche] } }),
       })
 
       if (!res.ok) {
         // Le renommage peut légitimement échouer sur un doublon : afficher le
         // message de l'API plutôt qu'une erreur générique.
         const payload = await res.json().catch(() => null)
+        if (payload?.code === CODE_FICHE_CHANGEE) onUpdate()
         throw new Error(payload?.error || 'Erreur sauvegarde')
       }
 
