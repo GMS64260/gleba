@@ -173,7 +173,7 @@ it("QA-185 : sous le besoin de la saison, l'écran et le fichier disent ce qui r
   expect(faite.textContent).toContain("OK")
   expect(partielle.textContent).toContain("92 graines")
   expect(partielle.textContent).toContain("reste 46 graines à semer")
-  expect(partielle.textContent).toContain("dont 12 graines déjà semées")
+  expect(partielle.textContent).toMatch(/35 graines.*dont 12 graines déjà semées.*et 80 plants en stock/)
   expect((await ligne("Tomate")).textContent).not.toMatch(/en culture|reste|déjà/)
   exporter()
   // De quoi refaire la commande : 46 à semer, 35 en stock dont 12 déjà semées (le calcul est prouvé en base).

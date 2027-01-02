@@ -264,31 +264,34 @@ function uniteLabel(u: BesoinSemence["uniteDose"]): string {
 
 // Stock opposé au besoin. Les graines comptées, leur poids estimé et
 // l'avertissement « graines/g manquant » restent lisibles sous la quantité.
-function CelluleStock({ b }: { b: BesoinSemence }) {
+function CelluleStock({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarge: boolean }) {
   const unites = besoinEnUnites(b)
   const sousLigne = (texte: string, alerte = false) => (
     <div className={`text-xs ${alerte ? "text-amber-600" : "text-muted-foreground"}`}>{texte}</div>
   )
-  // Des plants prêts ne remplacent pas des graines : ils se disent à part.
-  const plantsPrets = b.mode === "plant_repique" && b.stockPlants > 0
-    ? sousLigne(`et ${formatPlants(b.stockPlants)} en stock`)
-    : null
+  // Des plants prêts ne remplacent pas des graines : ils se disent à part, après ce que les semis ont pris.
+  const suite = (
+    <>
+      <MentionStockPris b={b} appliquerMarge={appliquerMarge} />
+      {b.mode === "plant_repique" && b.stockPlants > 0 && sousLigne(`et ${formatPlants(b.stockPlants)} en stock`)}
+    </>
+  )
   if (unites && b.mode === "plant_repique") {
     return (
       <div>
         <div>{b.stockUnites > 0 ? formatGraines(b.stockUnites) : "—"}</div>
         {b.stockSource === "mesure" && sousLigne(`${formatGrammes(b.stockActuel, "proche")} en stock : graines/g manquant pour les compter`, true)}
-        {plantsPrets}
+        {suite}
       </div>
     )
   }
-  if (unites) return <>{b.stockPlants > 0 ? formatPlants(b.stockPlants) : "—"}</>
+  if (unites) return <div>{b.stockPlants > 0 ? formatPlants(b.stockPlants) : "—"}{suite}</div>
   if (b.stockSource === "estime" && b.stockNbGraines) {
     return (
       <div>
         {b.besoinGraines !== null && <div>{formatGraines(b.stockNbGraines)}</div>}
         {sousLigne(libelleStockEstime(b.stockActuel, b.stockNbGraines))}
-        {plantsPrets}
+        {suite}
       </div>
     )
   }
@@ -296,7 +299,7 @@ function CelluleStock({ b }: { b: BesoinSemence }) {
     <div>
       <div>{formatGrammes(b.stockActuel, "proche")}</div>
       {b.stockSource === "non_convertible" && b.stockMessage && sousLigne(b.stockMessage, true)}
-      {plantsPrets}
+      {suite}
     </div>
   )
 }
@@ -408,7 +411,7 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
       accessorKey: "stockActuel",
       header: "Stock",
       meta: QUANTITE,
-      cell: ({ row }) => <><CelluleStock b={row.original} /><MentionStockPris b={row.original} appliquerMarge={appliquerMarge} /></>,
+      cell: ({ row }) => <CelluleStock b={row.original} appliquerMarge={appliquerMarge} />,
     },
     {
       accessorKey: "aCommander",
@@ -462,7 +465,7 @@ function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
       accessorKey: "stockActuel",
       header: "Stock",
       meta: QUANTITE,
-      cell: ({ row }) => <><CelluleStock b={row.original} /><MentionStockPris b={row.original} appliquerMarge={appliquerMarge} /></>,
+      cell: ({ row }) => <CelluleStock b={row.original} appliquerMarge={appliquerMarge} />,
     },
     {
       accessorKey: "aCommander",
