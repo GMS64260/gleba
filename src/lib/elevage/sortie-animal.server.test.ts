@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { garantirAttenteViandeFiche, refusRemiseActif } from './sortie-animal.server'
+import { garantirAttenteViandeFiche, garantirRemiseActifPossible, refusRemiseActif } from './sortie-animal.server'
 
 const verifierAttenteViande = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/elevage/attente-viande', () => ({ verifierAttenteViande }))
@@ -21,6 +21,37 @@ describe('refusRemiseActif', () => {
       where: { userId: 'u1', animalId: 7, type: 'animal_vivant', annule: { not: true } },
     }))
     expect(await refusRemiseActif(db(null, { id: 4 }), 'u1', 7)).toContain('annulez l’abattage')
+  })
+})
+
+describe('une sortie enregistrée ne se remplace pas (QA-160)', () => {
+  const j = (d: string) => new Date(`2027-01-${d}T00:00:00Z`)
+  const vendue = { id: 7, statut: 'vendu', dateSortie: j('02') }
+  const garder = (base: ReturnType<typeof db>, avant: { id: number; statut: string; dateSortie: Date | null }, statut: unknown, suite?: { dateSortie?: Date | null; statutLu?: unknown }) =>
+    garantirRemiseActifPossible(base as unknown as Parameters<typeof garantirRemiseActifPossible>[0], 'u1', avant, statut, suite)
+
+  it('refuse un décès, un autre statut ou un autre jour tant que la vente ou l’abattage est actif', async () => {
+    const vente = db({ id: 3, date: j('02') }, null)
+    await expect(garder(vente, vendue, 'mort', { dateSortie: j('02') })).rejects.toMatchObject({ status: 409, code: 'SORTIE_ACTIVE', message: expect.stringContaining('déjà sorti le 02/01/2027 par une vente') })
+    await expect(garder(vente, vendue, undefined, { dateSortie: j('01') })).rejects.toMatchObject({ code: 'SORTIE_ACTIVE' })
+    await expect(garder(vente, vendue, 'vendu', { dateSortie: null })).rejects.toMatchObject({ code: 'SORTIE_ACTIVE' })
+    await expect(garder(db(null, { id: 4, date: j('02') }), { ...vendue, statut: 'abattu' }, 'mort')).rejects.toMatchObject({ message: expect.stringContaining('par un abattage') })
+  })
+
+  it('laisse la même sortie, le reste de la fiche, et le retour à l’acte d’une fiche déjà contredite', async () => {
+    const vente = db({ id: 3, date: j('02') }, null)
+    await garder(vente, vendue, 'vendu', { dateSortie: j('02') })
+    await garder(vente, vendue, undefined)
+    await garder(vente, { ...vendue, statut: 'mort', dateSortie: j('04') }, 'vendu', { dateSortie: j('02') })
+  })
+
+  it('un décès ouvert sur un animal actif n’écrase pas une sortie notée à la main depuis ; renvoyé, il passe', async () => {
+    const mort = { id: 7, statut: 'mort', dateSortie: j('02') }
+    await expect(garder(db(null, null), mort, 'mort', { dateSortie: j('05'), statutLu: 'actif' })).rejects.toMatchObject({ code: 'SORTIE_DEJA_ENREGISTREE', message: expect.stringContaining('« mort » le 02/01/2027') })
+    await garder(db(null, null), mort, 'mort', { dateSortie: j('02'), statutLu: 'actif' })
+    // Sans état lu (interface de programmation), la correction d'une sortie notée à la main reste permise.
+    await garder(db(null, null), mort, 'mort', { dateSortie: j('05') })
+    await garder(db(null, null), { ...mort, statut: 'actif', dateSortie: null }, 'mort', { dateSortie: j('05'), statutLu: 'actif' })
   })
 })
 

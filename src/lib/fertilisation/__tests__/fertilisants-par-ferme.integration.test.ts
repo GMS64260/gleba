@@ -23,6 +23,7 @@ vi.mock('@/lib/auth-utils', async (original) => {
 
 import { DELETE, GET, PATCH, POST } from '@/app/api/stocks/fertilisants/route'
 import { GET as lireStocks, PATCH as noterStock } from '@/app/api/stocks/route'
+import { computeStocksUnifies } from '@/lib/comptabilite/stocks-unifies'
 import { PATCH as modifierIntervention, POST as creerIntervention } from '@/app/api/interventions/route'
 import { GET as exporter } from '@/app/api/export/route'
 import { POST as importerFichier } from '@/app/api/import/route'
@@ -83,6 +84,49 @@ describe.skipIf(!active)('Fertilisants propres à chaque ferme, PostgreSQL', () 
       await prisma.user.deleteMany({ where: { id: { in: comptes } } })
       await prisma.fertilisant.deleteMany({ where: { nom: { contains: marque } } })
     } finally { await prisma.$disconnect() }
+  })
+
+  // Fiche du 2027-01-01 : fiche ouverte au bureau, azote corrigé au téléphone, puis note enregistrée au bureau.
+  // Fiche du 2027-01-01 : 1 kg en alerte ; compté à zéro, le fertilisant disparaissait des stocks et des alertes.
+  it('épuisé, un fertilisant reste en alerte jusqu’au réassort ; jamais compté ou retiré des listes, il n’y est pas', async () => {
+    const userId = await membre(); entrer(userId)
+    const [compte, jamais, retire] = await Promise.all(['Compté fictif', 'Jamais compté', 'Retiré fictif'].map(async (nom) => (await creer({ nom, n: 1 })).corps.data as Fiche))
+    await prisma.userStockFertilisant.create({ data: { userId, fertilisantId: jamais.id, stockMin: 5 } })
+    const compter = async (id: string, stock: number) => expect((await noterStock(requete('/api/stocks', 'PATCH', { type: 'fertilisant', id, stock }))).status).toBe(200)
+    const lignes = async () => (await computeStocksUnifies(userId)).data.filter((x) => x.categorie === 'Fertilisants').map((x) => [x.nom, x.stock, x.alerteBas])
+    await compter(retire.id, 0)
+    await modifier({ id: retire.id, actif: false })
+    await compter(compte.id, 1)
+    expect(await lignes()).toEqual([['Compté fictif', 1, true]])
+    await compter(compte.id, 0)
+    expect(await lignes()).toEqual([['Compté fictif', 0, true]])
+    await compter(compte.id, 10)
+    expect(await lignes()).toEqual([['Compté fictif', 10, false]])
+  })
+
+  it('une note corrigée ne ramène pas l’azote corrigé ailleurs ; le même champ corrigé deux fois se refuse', async () => {
+    entrer(await membre())
+    const { corps: { data: f } } = await creer({ nom: 'Purin fictif', type: 'liquide', n: 4, p: 2, k: 3, densite: 1.25, nDisponiblePct: 50 })
+    const relire = async () => prisma.fertilisant.findUniqueOrThrow({ where: { id: f.id }, select: { n: true, p: true, description: true } })
+    expect((await modifier({ id: f.id, n: '8', lues: { n: 4 } })).statut).toBe(200)
+    expect((await modifier({ id: f.id, description: 'Bidon bleu', lues: { description: null } })).statut).toBe(200)
+    expect(await relire()).toEqual({ n: 8, p: 2, description: 'Bidon bleu' })
+    // Une seconde correction de l'azote, partie de 4 % : refusée, avec la fiche du moment.
+    const refus = await modifier({ id: f.id, n: '5', p: '1', lues: { n: 4, p: 2 } })
+    expect(refus).toMatchObject({ statut: 409, corps: { code: 'FICHE_CHANGEE', data: { n: 8, p: 2, description: 'Bidon bleu' } } })
+    expect(refus.corps.data).not.toHaveProperty('nomNormalise')
+    expect(await relire()).toEqual({ n: 8, p: 2, description: 'Bidon bleu' })
+    // Deux corrections du même champ au même instant : une seule passe.
+    const ensemble = await Promise.all(['6', '7'].map((n) => modifier({ id: f.id, n, lues: { n: 8 } })))
+    expect(ensemble.map((r) => r.statut).sort()).toEqual([200, 409])
+    // Réponse perdue puis renvoyée, ou même correction sur deux appareils : la fiche vaut déjà cela, rien à refuser.
+    const { n: actuel } = await relire()
+    expect((await modifier({ id: f.id, n: String(actuel), lues: { n: 8 } })).statut).toBe(200)
+    // Une note vide et une note absente sont la même ; une ancienne nature en texte libre se corrige.
+    await prisma.fertilisant.update({ where: { id: f.id }, data: { description: '', type: 'Organique' } })
+    expect((await modifier({ id: f.id, description: 'Cuve neuve', type: 'liquide', lues: { description: null, type: 'Organique' } })).statut).toBe(200)
+    // Sans valeur lue (assistant, écran d'avant) : comme avant.
+    expect((await modifier({ id: f.id, n: '4' })).statut).toBe(200)
   })
 
   it('chaque ferme crée le même nom de son côté, sans voir la fiche de l’autre', async () => {

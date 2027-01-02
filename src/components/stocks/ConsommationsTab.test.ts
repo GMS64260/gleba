@@ -158,3 +158,53 @@ describe("Sorties de stock : don ou consommation d'un lot sous délai avant réc
     expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2")
   })
 })
+
+/** Fiche du 2027-01-01 : le don prenait le lot hors date en laissant le lot frais, sans un mot. */
+describe("Sorties de stock : lots hors date", () => {
+  const QUESTION = "Les lots encore à date ne suffisent pas : cette sortie prendrait 1 kg du lot récolté le 28/12/2026, à écouler avant le 31/12/2026."
+  const envois: Array<Record<string, unknown>> = []
+  const saisir = async (repondre: (corps: Record<string, unknown>) => Response) => {
+    envois.length = 0
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        const corps = JSON.parse(String(init.body))
+        envois.push(corps)
+        return repondre(corps)
+      }
+      if (url.startsWith("/api/especes")) return Response.json({ data: [{ id: "carotte", nom: "Carotte", prixKg: null, uniteRendement: "kg" }] })
+      if (url.startsWith("/api/destinations")) return Response.json({ data: [{ id: "Don", description: "Don" }] })
+      return lireSorties()
+    }))
+    render(React.createElement(ConsommationsTab))
+    fireEvent.click(await screen.findByRole("button", { name: /Nouvelle sortie/ }))
+    await waitFor(() => expect(screen.getByRole("option", { name: /Carotte/ })).toBeTruthy())
+    fireEvent.change(screen.getByLabelText("Espèce *"), { target: { value: "carotte" } })
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "4" } })
+    fireEvent.submit(screen.getByLabelText("Espèce *").closest("form")!)
+  }
+  const refus = () => Response.json({ error: QUESTION, code: "RECOLTE_PERIMEE", peremptionVue: "1:fictif" }, { status: 422 })
+
+  it("le lot hors date est nommé avant d'enregistrer, et la réponse porte ce qui a été montré", async () => {
+    m.confirmDialog.mockResolvedValue(true)
+    await saisir((corps) => (corps.confirmerPeremption ? Response.json({ id: 9, lots: [{ id: 41 }] }, { status: 201 }) : refus()))
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Sortie enregistrée" })))
+    expect(m.confirmDialog).toHaveBeenCalledWith(QUESTION, expect.objectContaining({ title: "Lot hors date", cancelLabel: "Ne rien enregistrer" }))
+    expect(envois).toEqual([expect.objectContaining({ quantite: 4 }), expect.objectContaining({ quantite: 4, confirmerPeremption: true, peremptionVue: "1:fictif" })])
+    expect(envois[0]).not.toHaveProperty("confirmerPeremption")
+  })
+
+  it("sans confirmation, rien n'est enregistré et la saisie reste ouverte", async () => {
+    m.confirmDialog.mockResolvedValue(false)
+    await saisir(refus)
+    await waitFor(() => expect(m.confirmDialog).toHaveBeenCalled())
+    expect(envois).toHaveLength(1)
+    expect(m.toast).not.toHaveBeenCalled()
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("4")
+  })
+
+  it("le lot hors date resté en stock se dit après l'enregistrement", async () => {
+    await saisir(() => Response.json({ id: 9, lots: [{ id: 41 }], avertissementPeremption: "Prise dans les lots encore à date : il reste 2 kg hors date en stock." }, { status: 201 }))
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Sortie enregistrée", description: expect.stringContaining("il reste 2 kg hors date en stock"), duration: 30_000 })))
+    expect(m.confirmDialog).not.toHaveBeenCalled()
+  })
+})

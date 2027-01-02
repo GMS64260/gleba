@@ -243,6 +243,8 @@ export interface FecInputReglement {
   /** Contrepartie qui n'est ni un client ni un fournisseur : la dette d'un prêt. */
   compteTiers?: { num: string; lib: string }
   annuleLe: Date | null
+  /** « rejet » : le paiement a bien existé, la banque l'a rejeté. Sinon l'extourne corrige une erreur de saisie. */
+  natureAnnulation?: string | null
 }
 export interface FecInputMouvementInterne {
   id: string; date: Date; montant: number; sens: 'sortie' | 'entree'; piece: string
@@ -439,7 +441,8 @@ export function genererFec(input: {
       const entre = encaissement ? montant > 0 : montant < 0
       const somme = Math.abs(montant)
       ecritures.push({ journal, date, pieceRef: r.piece || 'REG-' + r.id,
-        libelle: (annulation ? 'Annulation de saisie · ' : '') + 'Règlement · ' + r.libelle,
+        // Un chèque rejeté n'est pas une erreur de saisie : le libellé de l'extourne le dit (fiche du 2026-12-31).
+        libelle: (annulation ? (r.natureAnnulation === 'rejet' ? 'Rejet du paiement · ' : 'Annulation de saisie · ') : '') + 'Règlement · ' + r.libelle,
         lignes: [
           { compteNum: tresorerie.num, compteLib: tresorerie.lib, debit: entre ? somme : 0, credit: entre ? 0 : somme },
           { compteNum: tiersCompte, compteLib: r.compteTiers?.lib ?? (encaissement ? 'Créances clients' : 'Dettes fournisseurs'), debit: entre ? 0 : somme, credit: entre ? somme : 0, tiers: r.tiers },

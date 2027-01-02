@@ -294,9 +294,8 @@ export async function composerAujourdhui(
   }
 
   // ── Tâches du calendrier : du jour, déjà passées ou en retard ─────────
-  // Une tâche prévue plus tôt dans la semaine, ou une récolte dont la fenêtre
-  // court encore, n'est pas « en retard » (`retardJours` à 0) mais reste à
-  // faire : sans elle, la liste annonçait « Rien d'urgent » dès le lendemain.
+  // Une récolte dont la fenêtre court encore n'est pas « en retard »
+  // (`retardJours` à 0) mais reste à faire : sans elle, la liste annonçait « Rien d'urgent » dès le lendemain.
   // En jours civils : l'échéance d'une facture née d'un bon de livraison est
   // stockée à midi, et un écart d'instants lui ôtait un jour (FB-AOQO4Y).
   const joursDepuis = (date: string) => {
@@ -343,7 +342,7 @@ export async function composerAujourdhui(
         action: {
           libelle: "Fait",
           href: "/taches",
-          mutation: mutationEtapeCulture(s.id, "semis", [s.especeNom, s.plancheId].filter(Boolean).join(" · ")),
+          mutation: mutationEtapeCulture(s.id, "semis", [s.especeNom, s.plancheId].filter(Boolean).join(" · "), s.version),
         },
         retardJours: s.retardJours,
         plancheIds: s.plancheRefId ? [s.plancheRefId] : [],
@@ -360,7 +359,7 @@ export async function composerAujourdhui(
         action: {
           libelle: "Fait",
           href: "/taches",
-          mutation: mutationEtapeCulture(p.id, "plantation", [p.especeNom, p.plancheId].filter(Boolean).join(" · ")),
+          mutation: mutationEtapeCulture(p.id, "plantation", [p.especeNom, p.plancheId].filter(Boolean).join(" · "), p.version),
         },
         retardJours: p.retardJours,
         plancheIds: p.plancheRefId ? [p.plancheRefId] : [],

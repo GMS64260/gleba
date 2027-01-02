@@ -73,6 +73,16 @@ const boitePlanche = (p: Planche3D): Boite => {
   return { x: (p.posX ?? 0) + l / 2, z: (p.posY ?? 0) + long / 2, l, p: long, rotation: p.rotation2D ?? 0, h: hauteur("serre", Math.min(l, long)) }
 }
 
+/** Emprise des planches dans le repère d'un ouvrage, pour celles qu'il couvre au moins en partie. */
+export function planchesSous(o: Objet3D, planches: readonly Planche3D[]) {
+  const abri = boiteObjet(o)
+  return planches.flatMap(p => {
+    const coins = [-1, 1].flatMap(u => [-1, 1].map(v => { const [x, , z] = pointDe(boitePlanche(p), u, v, 0); return versLocal(abri, x, z) }))
+    const [x, z] = [0, 1].map(i => coins.map(c => c[i])), e = { x0: Math.min(...x), x1: Math.max(...x), z0: Math.min(...z), z1: Math.max(...z) }
+    return e.x1 > -abri.l / 2 && e.x0 < abri.l / 2 && e.z1 > -abri.p / 2 && e.z0 < abri.p / 2 ? [e] : []
+  })
+}
+
 /** Ouvrages qui couvrent le milieu d'une planche, du plus petit au plus grand. */
 export function ouvragesDe(planche: Planche3D, objets: readonly Objet3D[]) {
   const { x, z } = boitePlanche(planche)

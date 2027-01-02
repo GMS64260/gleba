@@ -41,6 +41,23 @@ describe.skipIf(!active)('TVA d’un bon livré', () => {
   }
   const facturer = (ids: string[], confirmations: object = {}) => facturerDocuments(userId, ids, jourDans(30), confirmations)
 
+  // Fiche du 2026-12-31 : la facture d'un devis du 31 décembre le citait « du 2027-01-03 » et disait la livraison faite ce jour-là.
+  it('un devis facturé directement est cité à sa date, et sa livraison prévue ne devient pas une livraison faite', async () => {
+    await ferme('reel-normal')
+    const prevue = jourDans(3)
+    const { id } = await creerDocument(userId, randomUUID(), { ...contenu(prevue, [{ description: 'Miel', prixUnitaire: 100, tauxTVA: 5.5 }]), type: 'devis', date: jourDans(0), dateValidite: jourDans(10) } as unknown as ContenuDocument)
+    await agirSurDocument(userId, id, 'emettre')
+    await agirSurDocument(userId, id, 'accepter')
+    const facture = await facturer([id])
+    const lue = await prisma.facture.findUniqueOrThrow({ where: { id: facture.id }, include: { lignes: true } })
+    const devis = await prisma.documentCommercial.findUniqueOrThrow({ where: { id } })
+    expect(lue.dateLivraison).toBeNull()
+    expect(lue.lignes[0].description).toBe(`${devis.numero} du ${jourDans(0)} : Miel`)
+    expect(lue.lignes[0].description).not.toContain(prevue)
+    // Le devis garde sa prévision : c'est la facture qui ne la présente plus comme faite.
+    expect(dateIsoFacture(devis.dateLivraison!)).toBe(prevue)
+  })
+
   it('livré au réel puis facturé en franchise : la TVA de la livraison reste due, sans confirmation', async () => {
     await ferme('reel-normal')
     const id = await livrer(jourDans(-10))

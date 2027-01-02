@@ -16,7 +16,11 @@ vi.mock('@/lib/auth-utils', () => ({
 import db from '@/lib/prisma'
 import { GET as LIRE, POST as PESER } from '@/app/api/recoltes/route'
 import { DELETE as SUPPRIMER, PATCH as CHANGER, PUT as CORRIGER } from '@/app/api/recoltes/[id]/route'
-import { avecEtatVu, vueRecolte, vueVente } from '@/lib/api/etat-vu'
+import { avecEtatVu, vueCultureAffichee, vueRecolte, vueVente } from '@/lib/api/etat-vu'
+import { GET as LISTER_CULTURES } from '@/app/api/cultures/route'
+import { DELETE as SUPPRIMER_CULTURE, PATCH as COCHER_ETAPE } from '@/app/api/cultures/[id]/route'
+import { GET as LIRE_PESEES, POST as ANNULER_RECOLTE } from '@/app/api/cultures/[id]/annuler-recolte/route'
+import { POST as TOUT_COCHER } from '@/app/api/cultures/bulk-fait/route'
 import { bloquerLot } from '@/lib/blocage/blocage.server'
 import { nomDuLot } from '@/lib/blocage/nom-lot.server'
 import { POST as SORTIR_DU_STOCK } from '@/app/api/consommations/route'
@@ -75,6 +79,30 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     await db.culture.update({ where: { id: c.id }, data: { dateRecolte: midi(-6) } })
     await lire(await CORRIGER(req(`recoltes/${premiere.id}`, 'PUT', { date: jour(-1), quantite: 2, notes: null }), params(premiere.id)))
     expect((await etat(c.id)).debut).toBe(jour(-6))
+  })
+
+  // Fiche du 2027-01-01 : culture terminée le 30, 2,25 kg pesés le 1er depuis un téléphone qui l'avait gardée en mémoire.
+  it('une culture terminée ne reçoit plus de pesée au-delà de sa fin, à la saisie comme à la correction', async () => {
+    const c = await culture(), refus = expect.stringContaining('Cette culture est terminée depuis le')
+    await peser(c.id, 1.25, -6)
+    await db.culture.update({ where: { id: c.id }, data: { terminee: 'x', termineeLe: midi(-3) } })
+    // Rattrapage d'avant la fin, et pesée du dernier jour : acceptés.
+    await peser(c.id, 0.75, -4)
+    const derniere = await peser(c.id, 1, -3)
+    expect(await lire(await PESER(req('recoltes', 'POST', { especeId, cultureId: c.id, quantite: 2.25, date: jour() })), 400)).toMatchObject({ champ: 'date', error: refus })
+    const corriger = async (id: number, corps: object, statut: number) => lire(await CORRIGER(req(`recoltes/${id}`, 'PUT', corps), params(id)), statut)
+    expect(await corriger(derniere.id, { date: jour(-2) }, 400)).toMatchObject({ champ: 'date', error: refus })
+    await corriger(derniere.id, { date: jour(-4) }, 200)
+    await corriger(derniere.id, { date: jour(-3) }, 200)
+    // Une récolte d'une autre culture ne s'y rattache pas non plus.
+    const ailleurs = await peser((await culture()).id, 2, -1)
+    expect(await corriger(ailleurs.id, { cultureId: c.id }, 400)).toMatchObject({ error: refus })
+    expect(await db.recolte.aggregate({ where: { cultureId: c.id }, _sum: { quantite: true } })).toMatchObject({ _sum: { quantite: 3 } })
+    // Lot ancien déjà daté d'après la fin : sa note se corrige toujours. Une vivace laissée en place (« v ») se récolte encore.
+    const ancien = await db.recolte.create({ data: { userId: auth.id, especeId, cultureId: c.id, quantite: 1, unite: 'kg', date: midi(-1) } })
+    await corriger(ancien.id, { notes: 'Pesée fictive' }, 200)
+    await db.culture.update({ where: { id: c.id }, data: { terminee: 'v' } })
+    await peser(c.id, 1, 0)
   })
 
   it('choisi à la main le jour même de la pesée (plan libéré par la fiche de la culture), il reste aussi', async () => {
@@ -167,6 +195,42 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
   const lot = (id: number) => db.recolte.findUniqueOrThrow({ where: { id } })
 
   // QA-22 : la vente directe au 30 était refusée sous un blocage du 29, mais la vente du 28 se redatait au 30.
+  // Fiche du 2027-01-01 : « Radis - 2,5 kg » au téléphone, le lot rattaché aux poireaux au bureau, vendu au prix des radis.
+  it('vendre ou sortir : la réponse vaut pour le lot lu ; corrigé vers une autre culture, rien n’est écrit', async () => {
+    const poireau = `poireau-${auth.id.slice(0, 8)}`
+    await db.espece.create({ data: { id: poireau, nom: 'Poireau fictif', userId: auth.id } })
+    const radis = await culture()
+    const poireaux = await db.culture.create({ data: { userId: auth.id, especeId: poireau, annee: radis.annee, dateSemis: midi(-60), semisFait: true, dateRecolte: midi(0) } })
+    const lot = await peser(radis.id, 2.5, 0)
+    const { version: lue } = await db.recolte.findUniqueOrThrow({ where: { id: lot.id } })
+    await lire(await CORRIGER(req(`recoltes/${lot.id}`, 'PUT', { date: jour(), quantite: 2.5, notes: null, versionLue: lue, cultureId: poireaux.id, especeId: poireau }), params(lot.id)))
+    const avant = await db.recolte.findUniqueOrThrow({ where: { id: lot.id } })
+    expect(avant).toMatchObject({ especeId: poireau, version: lue + 1 })
+
+    const vente = { statut: 'vendu', dateVente: jour(), prixKg: 4, prixTotal: 10, quantiteVendue: 2.5, clientNom: 'Marché fictif', creerFacture: true }
+    const refus = await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { ...vente, versionLue: lue }), params(lot.id)), 409)
+    expect(refus).toMatchObject({ code: 'LOT_CHANGE', versionActuelle: lue + 1 })
+    expect(refus.error).toMatch(/Poireau fictif, 2,5 kg, récolté le .*Rien n’est vendu/)
+    for (const statut of ['perte', 'don', 'consomme']) {
+      const sortie = await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { statut, quantiteSortie: 1, versionLue: lue }), params(lot.id)), 409)
+      expect(sortie).toMatchObject({ code: 'LOT_CHANGE', error: expect.stringContaining('Rien n’est sorti du stock') })
+    }
+    expect(await db.recolte.findUniqueOrThrow({ where: { id: lot.id } })).toEqual(avant)
+    expect(await db.recolte.count({ where: { userId: auth.id } })).toBe(1)
+    expect(await db.venteManuelle.count({ where: { userId: auth.id } })).toBe(0)
+    expect(await db.facture.count({ where: { userId: auth.id } })).toBe(0)
+    await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { ...vente, versionLue: 'hier' }), params(lot.id)), 400)
+
+    // Le lot relu se vend ; une part vendue ne fait pas croire le reste corrigé.
+    await lire(await CHANGER(req(`recoltes/${lot.id}`, 'PATCH', { ...vente, creerFacture: false, quantiteVendue: 1, prixTotal: 4, versionLue: lue + 1 }), params(lot.id)))
+    const reste = await db.recolte.findFirstOrThrow({ where: { userId: auth.id, statut: 'en_stock' } })
+    await lire(await CHANGER(req(`recoltes/${reste.id}`, 'PATCH', { statut: 'perte', quantiteSortie: 1.5, versionLue: reste.version }), params(reste.id)))
+    // Une application qui n'envoie pas de version garde le comportement d'avant.
+    const autre = await peser(radis.id, 2, 0)
+    await lire(await CORRIGER(req(`recoltes/${autre.id}`, 'PUT', { date: jour(), quantite: 2, notes: 'Calibre' }), params(autre.id)))
+    await lire(await CHANGER(req(`recoltes/${autre.id}`, 'PATCH', { ...vente, creerFacture: false, quantiteVendue: 2, prixTotal: 8 }), params(autre.id)))
+  })
+
   it('une vente déjà notée ne se redate pas dans le blocage du lot ; la ramener avant reste permis', async () => {
     const c = await culture()
     const r = await peser(c.id, 2, -5)
@@ -283,6 +347,101 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { statut: 'vendu', dateVente: jour(-3), notes: 'Calibre contrôlé' }), params(r.id)))
   })
 
+  // Fiche du 2026-12-31 : la confirmation de suppression restée ouverte au bureau emportait la pesée faite au champ.
+  it('supprimer une culture : la réponse vaut pour les récoltes montrées ; pesée depuis, rien n’est supprimé', async () => {
+    const c = await culture()
+    await peser(c.id, 2, -2)
+    const lue = async () => ((await lire(await LISTER_CULTURES(req('cultures?pageSize=50')))).data as Array<{ id: number; version?: number; recoltes?: unknown[]; totalRecolte?: number; totalRecolteParUnite?: Record<string, number> }>).find((x) => x.id === c.id)
+    const vu = vueCultureAffichee(await lue())
+    expect(vu).not.toBeNull()
+    // Au champ, une seconde pesée pendant que la question reste ouverte au bureau.
+    await peser(c.id, 2.875, -1)
+    // Le cumul pesé de la culture garde le gramme (fiche du 2026-12-31 : 3,125 kg lus « 3,13 kg »).
+    expect([(await lue())?.totalRecolte, (await lue())?.totalRecolteParUnite]).toEqual([4.875, { kg: 4.875 }])
+    const refus = await lire(await SUPPRIMER_CULTURE(req(avecEtatVu(`cultures/${c.id}`, vu!), 'DELETE'), params(c.id)), 409)
+    expect(refus.code).toBe('FICHE_CHANGEE')
+    expect(refus.error).toBe(`La culture #${c.id} a changé depuis que la question s’est affichée : rien n’a été supprimé. Elle porte maintenant 2 récoltes : 2 kg, 2,875 kg.`)
+    expect([await db.culture.count({ where: { id: c.id } }), await db.recolte.count({ where: { cultureId: c.id } })]).toEqual([1, 2])
+    // Sur la culture relue, avec ses deux récoltes, la suppression passe.
+    await lire(await SUPPRIMER_CULTURE(req(avecEtatVu(`cultures/${c.id}`, vueCultureAffichee(await lue())!), 'DELETE'), params(c.id)))
+    expect([await db.culture.count({ where: { id: c.id } }), await db.recolte.count({ where: { cultureId: c.id } })]).toEqual([0, 0])
+    // Sans rien dire de ce qu'il voyait (assistant, ancien écran), l'appelant garde le comportement d'avant.
+    const autre = await culture()
+    await lire(await SUPPRIMER_CULTURE(req(`cultures/${autre.id}`, 'DELETE'), params(autre.id)))
+    expect(await db.culture.count({ where: { id: autre.id } })).toBe(0)
+  })
+
+  // Fiche du 2026-12-31 (Tâches) : la question d'annulation restée ouverte supprimait aussi la pesée qui avait
+  // remplacé, entre-temps, celle déjà retirée au bureau.
+  it('annuler une récolte : la réponse vaut pour les pesées montrées ; retirée puis repesée, rien n’est annulé', async () => {
+    const c = await culture()
+    const premiere = await peser(c.id, 2.5, -2)
+    const montrees = await lire(await LIRE_PESEES(req(`cultures/${c.id}/annuler-recolte`), params(c.id)))
+    expect(montrees.lots.map((l: { quantite: number }) => l.quantite)).toEqual([2.5])
+    // Au bureau, la pesée est retirée ; au champ, une autre est notée.
+    await lire(await SUPPRIMER(req(`recoltes/${premiere.id}`, 'DELETE'), params(premiere.id)))
+    await peser(c.id, 3.75, -1)
+    const refus = await lire(await ANNULER_RECOLTE(req(avecEtatVu(`cultures/${c.id}/annuler-recolte`, montrees.vu), 'POST'), params(c.id)), 409)
+    expect(refus.code).toBe('FICHE_CHANGEE')
+    expect(refus.error).toMatch(/rien n’a été annulé\. La culture porte maintenant un lot : 3,75 kg\./)
+    expect(await db.recolte.count({ where: { cultureId: c.id } })).toBe(1)
+    // Sur les pesées relues, l'annulation passe.
+    const relues = await lire(await LIRE_PESEES(req(`cultures/${c.id}/annuler-recolte`), params(c.id)))
+    await lire(await ANNULER_RECOLTE(req(avecEtatVu(`cultures/${c.id}/annuler-recolte`, relues.vu), 'POST'), params(c.id)))
+    expect([await db.recolte.count({ where: { cultureId: c.id } }), (await etat(c.id)).faite]).toEqual([0, false])
+  })
+
+  // Fiche du 2026-12-31 (Tâches) : le semis de radis coché au téléphone validait les navets qui les avaient remplacés.
+  it('cocher une étape : la version de la ligne affichée est contrôlée ; culture remplacée depuis, rien n’est coché', async () => {
+    const c = await db.culture.create({ data: { userId: auth.id, especeId, annee: Number(jour().slice(0, 4)), dateSemis: midi(0), semisFait: false } })
+    // Au bureau, la culture est remplacée : sa version avance.
+    await db.culture.update({ where: { id: c.id }, data: { notes: 'Remplacée par une autre espèce', version: { increment: 1 } } })
+    const refus = await lire(await COCHER_ETAPE(req(`cultures/${c.id}`, 'PATCH', { semisFait: true, versionLue: c.version }), params(c.id)), 409)
+    expect(refus.code).toBe('MODIFIE_AILLEURS')
+    expect((await db.culture.findUniqueOrThrow({ where: { id: c.id } })).semisFait).toBe(false)
+    // Sur la ligne relue, l'étape se coche ; sans version (ancien écran), aussi.
+    const cochee = await lire(await COCHER_ETAPE(req(`cultures/${c.id}`, 'PATCH', { semisFait: true, versionLue: c.version + 1 }), params(c.id)))
+    expect([cochee.semisFait, cochee.version]).toEqual([true, c.version + 2])
+    await lire(await COCHER_ETAPE(req(`cultures/${c.id}`, 'PATCH', { semisFait: false }), params(c.id)))
+  })
+
+  // Fiche du 2026-12-31, « Tout fait » : la culture remplacée ailleurs n'est pas cochée avec les autres.
+  it('tout cocher : seule la culture que la liste montrait encore est cochée, l’autre est rendue refusée', async () => {
+    const annee = Number(jour().slice(0, 4))
+    const [a, b] = await Promise.all([0, 1].map(() => db.culture.create({ data: { userId: auth.id, especeId, annee, dateSemis: midi(0), semisFait: false } })))
+    // Au bureau, la seconde est remplacée : sa version avance.
+    await db.culture.update({ where: { id: b.id }, data: { notes: 'Remplacée par une autre espèce', version: { increment: 1 } } })
+    const rendu = await lire(await TOUT_COCHER(req('cultures/bulk-fait', 'POST', { ids: [a.id, b.id], type: 'semis', versions: { [a.id]: a.version, [b.id]: b.version } })))
+    expect(rendu.updated).toBe(1)
+    expect(rendu.refusees).toEqual([{ id: b.id, error: 'Culture corrigée ou remplacée sur un autre poste depuis l’affichage : elle n’a pas été cochée. Vérifiez sa ligne.' }])
+    expect((await db.culture.findMany({ where: { id: { in: [a.id, b.id] } }, orderBy: { id: 'asc' }, select: { semisFait: true } })).map((c) => c.semisFait)).toEqual([true, false])
+    // Sans versions (ancien écran), tout se coche comme avant.
+    expect((await lire(await TOUT_COCHER(req('cultures/bulk-fait', 'POST', { ids: [b.id], type: 'semis' })))).updated).toBe(1)
+  })
+
+  // Fiche du 2026-12-31 : la péremption d'un lot vendu, ramenée avant sa vente, était acceptée sans un mot.
+  it('la péremption d’un lot vendu ne passe avant sa vente qu’après confirmation, et la vente reste', async () => {
+    const c = await culture()
+    const r = await peser(c.id, 2, -9)
+    await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { datePeremption: jour(-1) }), params(r.id)))
+    await lire(await vendre(r.id, -2))
+    const corrigee = { date: jour(-9), quantite: 2, notes: null, datePeremption: new Date(`${jour(-3)}T00:00:00.000Z`).toISOString() }
+    const question = await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', corrigee), params(r.id)), 409)
+    expect(question).toMatchObject({ code: 'PEREMPTION_AVANT_VENTE', champ: 'datePeremption' })
+    expect(question.error).toMatch(/Ce lot a été vendu le .* La vente reste enregistrée telle quelle/)
+    expect(jourDe((await lot(r.id)).datePeremption)).toBe(jour(-1))
+    // Confirmée : la date est corrigée, la vente et son jour ne bougent pas.
+    await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { ...corrigee, confirmerPeremption: true }), params(r.id)))
+    const apres = await lot(r.id)
+    expect([jourDe(apres.datePeremption), apres.statut, jourDe(apres.dateVente)]).toEqual([jour(-3), 'vendu', jour(-2)])
+    // Par l'autre chemin de correction (PATCH), la même question.
+    expect(await lire(await CHANGER(req(`recoltes/${r.id}`, 'PATCH', { datePeremption: jour(-4) }), params(r.id)), 409)).toMatchObject({ code: 'PEREMPTION_AVANT_VENTE' })
+    expect(jourDe((await lot(r.id)).datePeremption)).toBe(jour(-3))
+    // Une péremption qui ne contredit pas la vente ne demande rien ; le jour même de la vente non plus.
+    await lire(await CORRIGER(req(`recoltes/${r.id}`, 'PUT', { ...corrigee, datePeremption: new Date(`${jour(-2)}T00:00:00.000Z`).toISOString() }), params(r.id)))
+    expect(jourDe((await lot(r.id)).datePeremption)).toBe(jour(-2))
+  })
+
   // Contre-relecture : donner hors délai puis corriger la date contournait la confirmation demandée au don.
   it('un lot donné redaté dans un délai garde la trace de la correction', async () => {
     const c = await culture()
@@ -329,7 +488,7 @@ describe.skipIf(!active)('récolte de légumes corrigée, vendue, facturée', ()
     const refus = await lire(await sortir({ destinationId: 'Don' }), 409)
     expect(refus).toMatchObject({ code: 'DAR_A_CONFIRMER', traitements: [{ produit: 'Produit fictif' }] })
     // Personne n'a choisi de lot ici : le message dit lequel la sortie prendrait.
-    expect(refus.error).toMatch(/^Délai avant récolte en cours sur le lot que cette sortie prendrait, le plus ancien en stock\. .*Produit fictif/)
+    expect(refus.error).toMatch(/^Délai avant récolte en cours sur un lot que cette sortie prendrait dans le stock\. .*Produit fictif/)
     // Rien n'est sorti : ni en-tête, ni part de lot.
     expect(await db.consommation.count({ where: { userId: auth.id } })).toBe(0)
     expect(await lot(r.id)).toMatchObject({ statut: 'en_stock', quantite: 5 })

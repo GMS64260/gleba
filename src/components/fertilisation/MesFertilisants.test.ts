@@ -210,8 +210,26 @@ describe("page Mes fertilisants", () => {
     await waitFor(() => expect(stables.toast).toHaveBeenCalledWith({ title: "Fertilisant modifié", description: "Compost du tas nord" }))
     const [{ methode, corps }] = ecritures()
     expect(methode).toBe("PATCH")
-    expect(corps).toMatchObject({ id: "c1", nom: "Compost du tas nord", n: "0.9", k: "", densite: "0.6" })
-    expect(corps).not.toHaveProperty("type")
+    // Seul le champ changé part, avec la valeur que la fiche montrait.
+    expect(corps).toEqual({ id: "c1", k: "", lues: { k: MIEN.k } })
+  })
+
+  // Fiche du 2027-01-01 : la note enregistrée au bureau ramenait l'azote corrigé entre-temps au téléphone.
+  it("corrigée ailleurs sur le même champ : rien n'est écrasé, la saisie reste et le choix se confirme", async () => {
+    rendre()
+    fireEvent.click(await screen.findByRole("button", { name: "Modifier Compost du tas nord" }))
+    const dialogue = await screen.findByRole("dialog", { name: "Modifier le fertilisant" })
+    const champ = (nom: string) => dialogue.querySelector<HTMLInputElement>(`[name="${nom}"]`)!
+    fireEvent.change(champ("n"), { target: { value: "5" } })
+    reponseEcriture = () => Response.json({ error: "Cette fiche a été modifiée ailleurs.", code: "FICHE_CHANGEE", data: { ...MIEN, n: 8.5, p: 2, type: "engrais_organique" } }, { status: 409 })
+    fireEvent.submit(dialogue.querySelector("form")!)
+    expect(propre((await within(dialogue).findByRole("alert")).textContent)).toContain("nature, maintenant « Engrais organique » ; azote, maintenant « 8,5 » ; phosphore, maintenant « 2 ». Rien n’a été enregistré. Votre saisie est gardée")
+    // Le phosphore corrigé ailleurs s'affiche ; l'azote garde la saisie.
+    expect([champ("n").value, champ("p").value]).toEqual(["5", "2"])
+    reponseEcriture = () => Response.json({ data: { ...MIEN, n: 5, p: 2 } })
+    fireEvent.submit(dialogue.querySelector("form")!)
+    await waitFor(() => expect(ecritures()).toHaveLength(2))
+    expect(ecritures()[1].corps).toEqual({ id: "c1", n: "5", lues: { n: 8.5 } })
   })
 
   it("retire une fiche après confirmation, et dit si elle a été effacée ou seulement retirée des listes", async () => {

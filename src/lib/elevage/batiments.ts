@@ -3,6 +3,7 @@
  * bête, avec quels soins à faire et quels délais d'attente. Module pur, partagé
  * par le serveur et les écrans (page Bâtiments, fiche du lot, vue 3D).
  */
+import type { Allure } from '@/lib/elevage/allures'
 import { formatNombre } from '@/lib/format-utils'
 import { mesuresOuvrage } from '@/lib/jardin/ouvrages-plan'
 
@@ -41,6 +42,11 @@ export interface LotLoge extends LotResume {
   attentes: AttenteLot[] | null
 }
 
+/** Un lot dans son bâtiment : la vue 3D y dessine ses bêtes. */
+export interface LotAuBatiment extends LotLoge {
+  allures?: Allure[]
+}
+
 export interface BatimentElevage {
   /** `ObjetJardin.id` : le même que sur le plan 2D et dans la vue 3D. */
   id: number
@@ -50,7 +56,7 @@ export interface BatimentElevage {
   longueur: number
   /** Assez grand pour s'ouvrir en coupe dans la vue 3D. */
   ouvrable: boolean
-  lots: LotLoge[]
+  lots: LotAuBatiment[]
 }
 
 export interface ElevageDesBatiments {

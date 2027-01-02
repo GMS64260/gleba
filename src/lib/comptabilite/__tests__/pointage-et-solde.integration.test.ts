@@ -230,14 +230,15 @@ describe.skipIf(!active)('jour et mode de paiement d’une pièce', () => {
         return { jour: jour(preparation.donnees.paiement?.date), montant: Number(/(?:PrepaidAmount[^>]*|TotalPrepaidAmount)>([\d.]+)</.exec(xml)?.[1] ?? 0) }
       }))
     }
-    const rien = [{ jour: null, montant: 0 }, { jour: null, montant: 0 }]
+    /** Pas payée à l'émission, mais les 14,76 € reçus ce jour-là se déduisent : une avance (fiche du 2027-01-01). */
+    const avance = [{ jour: null, montant: 14.76 }, { jour: null, montant: 14.76 }]
 
     it.each([['le 20 puis le 1er', versements], ['le 1er puis le 20', [...versements].reverse()]])('deux versements saisis %s : soldée le 20, non payée à l’émission', async (_ordre, saisies) => {
       const userId = await ferme()
       const facture = await aCredit(userId)
       for (const [montant, date, mode] of saisies) await regler({ type: 'Facture', id: facture.id }, montant, date, mode)
       expect(await etat(facture.id)).toEqual({ statut: 'payee', le: '2026-06-20', mode: 'virement', ventes: [true] })
-      expect(await payeALEmission(userId, facture.id)).toEqual(rien)
+      expect(await payeALEmission(userId, facture.id)).toEqual(avance)
     })
 
     it('réglée en deux fois le jour de la facture : payée à l’émission', async () => {
@@ -253,7 +254,7 @@ describe.skipIf(!active)('jour et mode de paiement d’une pièce', () => {
       const facture = await aCredit(userId)
       for (const [montant, date, mode] of versements) await regler({ type: 'Facture', id: facture.id }, montant, date, mode)
       await prisma.facture.update({ where: { id: facture.id }, data: { datePaiement: new Date('2026-06-01') } })
-      expect(await payeALEmission(userId, facture.id)).toEqual(rien)
+      expect(await payeALEmission(userId, facture.id)).toEqual(avance)
       expect((await etat(facture.id)).le).toBe('2026-06-01')
     })
 
@@ -279,11 +280,11 @@ describe.skipIf(!active)('jour et mode de paiement d’une pièce', () => {
       for (const [montant, date, mode] of versements) await regler({ type: 'Facture', id: facture.id }, montant, date, mode)
       const avoir = await crediter(facture.id, '2026-06-25', 13.99, 0.77)
       expect(await etat(facture.id)).toMatchObject({ statut: 'payee', le: '2026-06-01', mode: 'especes' })
-      expect(await payeALEmission(userId, facture.id)).toEqual(rien)
+      expect(await payeALEmission(userId, facture.id)).toEqual(avance)
       // Le remboursement du trop-perçu ne change ni le jour ni le mode du solde.
       await regler({ type: 'Facture', id: facture.id }, '14.76', '2026-06-30', 'CB', { remboursement: true })
       expect(await etat(facture.id)).toMatchObject({ statut: 'payee', le: '2026-06-01', mode: 'especes' })
-      expect(await payeALEmission(userId, facture.id)).toEqual(rien)
+      expect(await payeALEmission(userId, facture.id)).toEqual(avance)
       await appeler(modifierFacture, 'comptabilite/factures', 'PATCH', { id: avoir.id, statut: 'annulee' })
       expect(await etat(facture.id)).toMatchObject({ statut: 'emise', le: null })
     })
@@ -295,7 +296,7 @@ describe.skipIf(!active)('jour et mode de paiement d’une pièce', () => {
       expect(await miroir(userId, vente.id)).toMatchObject({ paye: true, modeReglement: 'Virement' })
       const facture = await facturer(vente)
       expect(await etat(facture.id)).toEqual({ statut: 'payee', le: '2026-06-20', mode: 'virement', ventes: [true] })
-      expect(await payeALEmission(userId, facture.id)).toEqual(rien)
+      expect(await payeALEmission(userId, facture.id)).toEqual(avance)
     })
 
     it('annoter la vente d’une facture soldée par un avoir ne la rouvre pas', async () => {

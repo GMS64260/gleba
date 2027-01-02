@@ -23,6 +23,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { confirmDialog } from "@/lib/global-dialog"
 import { useFiliereSelection, filiereMatch } from "@/lib/elevage/filiere-context"
 import { exigerReponse, LISTE_NON_CHARGEE } from "@/lib/elevage/liste-non-chargee"
@@ -33,6 +34,8 @@ import { jourCivilStocke, jourAffiche } from "@/lib/jour-civil"
 
 type Reservation = {
   id: string
+  /** Version de fiche, renvoyée à la modification et à la suppression. */
+  version?: number
   acquereurNom: string
   acquereurEmail: string | null
   acquereurTel: string | null
@@ -231,8 +234,12 @@ export function ReservationsSubTab() {
 
   const supprimer = async (r: Reservation) => {
     if (!(await confirmDialog(`Supprimer la réservation de ${r.acquereurNom} ?`))) return
-    const res = await fetch(`/api/elevage/reservations?id=${r.id}`, { method: "DELETE" })
-    if (res.ok) fetchData(); else toast({ variant: "destructive", title: "Réservation non supprimée", description: (await res.json().catch(() => null))?.error })
+    const res = await fetch(avecEtatVu(`/api/elevage/reservations?id=${r.id}`, vueVersion(r)), { method: "DELETE" })
+    if (res.ok) { fetchData(); return }
+    const refus = await res.json().catch(() => null)
+    const changee = refus?.code === CODE_FICHE_CHANGEE
+    toast({ variant: "destructive", title: changee ? "Réservation modifiée ailleurs" : "Réservation non supprimée", description: refus?.error })
+    if (changee) fetchData()
   }
 
   // Portées proposées au choix : limitées à la filière de l'atelier courant.

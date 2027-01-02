@@ -16,6 +16,16 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 import { dateReelle } from '@/lib/validations/jour-reel'
+import { apresDemain, MESSAGE_COMPTAGE_FUTUR } from '@/lib/interventions/date-realisee'
+
+/** Jour d'un comptage : aujourd'hui au plus tard. Même champ pour les semences, les plants et les fertilisants. */
+export const jourDeComptage = () => dateReelle().refine((d) => !(d instanceof Date) || !apresDemain(d), MESSAGE_COMPTAGE_FUTUR)
+
+/** Comptage d'un fertilisant : zéro se compte, vide efface le relevé. */
+export const stockFertilisantSchema = z.object({
+  stock: z.number({ error: 'Indiquez une quantité en kilos.' }).finite().min(0, 'Une quantité comptée ne peut pas être négative.').nullable(),
+  dateStock: jourDeComptage().optional(),
+})
 
 /** Quantités reçues d'un client : nombre positif, entier pour les plants. */
 export const stockVarieteSchema = z.object({
@@ -23,12 +33,48 @@ export const stockVarieteSchema = z.object({
   // Nombre de graines comptées : entier, indépendant du poids en grammes.
   stockNbGraines: z.number().int().min(0).max(2147483647, 'Le nombre de graines ne peut pas dépasser 2 147 483 647').nullable().optional(),
   stockPlants: z.number().int().min(0).nullable().optional(),
-  dateStock: dateReelle().nullable().optional(),
+  dateStock: jourDeComptage().nullable().optional(),
 })
 
 export type StockVarieteSaisi = z.infer<typeof stockVarieteSchema>
 
 type Db = PrismaClient | Prisma.TransactionClient
+
+/** Les trois quantités d'une variété, comptées chacune de son côté. */
+export const MESURES_STOCK = ['graines', 'nbGraines', 'plants'] as const
+export type MesureStock = (typeof MESURES_STOCK)[number]
+
+/** Colonnes que lit `datesDeComptage`. */
+export const SELECT_COMPTAGES = {
+  stockGraines: true, stockNbGraines: true, stockPlants: true, dateStock: true, dateStockNbGraines: true, dateStockPlants: true,
+} as const
+
+type LigneComptee = {
+  stockGraines?: number | null
+  stockNbGraines?: number | null
+  stockPlants?: number | null
+  dateStock?: Date | null
+  dateStockNbGraines?: Date | null
+  dateStockPlants?: Date | null
+}
+
+/**
+ * Jour du comptage de chaque quantité, `null` pour celle qui n'est pas comptée.
+ * Une seule date servait aux trois : peser des graines rajeunissait les plants
+ * de la même variété (fiche du 2027-01-02). Une ligne écrite avant les deux
+ * colonnes propres garde la date commune.
+ */
+export function datesDeComptage(ligne: LigneComptee | null | undefined): Record<MesureStock, Date | null> {
+  return {
+    graines: ligne?.stockGraines == null ? null : ligne.dateStock ?? null,
+    nbGraines: ligne?.stockNbGraines == null ? null : ligne.dateStockNbGraines ?? ligne.dateStock ?? null,
+    plants: ligne?.stockPlants == null ? null : ligne.dateStockPlants ?? ligne.dateStock ?? null,
+  }
+}
+
+/** La plus récente de ces dates. */
+export const dernierComptage = (...dates: (Date | null)[]): Date | null =>
+  dates.reduce((a, b) => (!a || (b && b > a) ? b : a), null)
 
 /** Vrai si l'appelant a fourni une quantité (même `null`) ou une date. */
 export function porteUnStockVariete(saisie: StockVarieteSaisi): boolean {
@@ -59,7 +105,8 @@ export function separerStockVariete<T extends StockVarieteSaisi>(
  * - deux quantités vides sans ligne existante n'en créent pas (le formulaire de
  *   la fiche envoie `null`/`null` dès que ses champs sont vides : sans cette
  *   garde, chaque variété éditée recevait une ligne vide datée du jour) ;
- * - une date seule met à jour la date d'une ligne existante.
+ * - chaque quantité a sa date : n'est daté que ce qui vient d'être compté ;
+ * - une date seule met à jour la date des quantités déjà comptées.
  */
 export async function enregistrerStockVariete(
   db: Db,
@@ -84,7 +131,9 @@ export async function enregistrerStockVariete(
         stockGraines: graines ?? null,
         stockNbGraines: nbGraines ?? null,
         stockPlants: plants ?? null,
-        dateStock: saisie.dateStock ?? new Date(),
+        ...((graines ?? null) !== null ? { dateStock: saisie.dateStock ?? new Date() } : {}),
+        ...((nbGraines ?? null) !== null ? { dateStockNbGraines: saisie.dateStock ?? new Date() } : {}),
+        ...((plants ?? null) !== null ? { dateStockPlants: saisie.dateStock ?? new Date() } : {}),
       },
     })
   }
@@ -92,17 +141,38 @@ export async function enregistrerStockVariete(
   // texte renvoyait les mêmes 5 g et redatait l'inventaire à aujourd'hui, l'alerte de stock ancien
   // disparaissait sans que rien n'ait été recompté (fiche du 2026-12-31). Un recomptage passe par
   // Stocks, qui date son envoi : même à quantité égale, lui actualise la date.
-  const inchange = (graines === undefined || graines === existant.stockGraines)
-    && (nbGraines === undefined || nbGraines === existant.stockNbGraines)
-    && (plants === undefined || plants === existant.stockPlants)
-  if (inchange && saisie.dateStock === undefined) return existant
+  const change = {
+    graines: graines !== undefined && graines !== existant.stockGraines,
+    nbGraines: nbGraines !== undefined && nbGraines !== existant.stockNbGraines,
+    plants: plants !== undefined && plants !== existant.stockPlants,
+  }
+  const sansDate = saisie.dateStock === undefined
+  if (sansDate && !change.graines && !change.nbGraines && !change.plants) return existant
+  const dateSeule = graines === undefined && nbGraines === undefined && plants === undefined
+  const date = saisie.dateStock ?? new Date()
+  /** Recompté (même à quantité égale si l'envoi est daté), ou seule sa date se corrige. */
+  const aDater = (fourni: unknown, compte: unknown, aChange: boolean) => (dateSeule ? compte != null : fourni !== undefined && (!sansDate || aChange))
+  // Ligne d'avant les dates propres : la date commune passe aux quantités qu'elle datait avant que celle du poids bouge.
+  // Écriture conditionnelle : un comptage fait au même moment sur un autre appareil garde la sienne.
+  const dateeDuPoids = aDater(graines, existant.stockGraines, change.graines)
+  if (dateeDuPoids && existant.dateStock) {
+    const dateStock = existant.dateStock
+    if (existant.stockNbGraines != null && existant.dateStockNbGraines == null) {
+      await db.userStockVariete.updateMany({ where: { userId, varieteId, dateStockNbGraines: null }, data: { dateStockNbGraines: dateStock } })
+    }
+    if (existant.stockPlants != null && existant.dateStockPlants == null) {
+      await db.userStockVariete.updateMany({ where: { userId, varieteId, dateStockPlants: null }, data: { dateStockPlants: dateStock } })
+    }
+  }
   return db.userStockVariete.update({
     where,
     data: {
       ...(graines !== undefined ? { stockGraines: graines } : {}),
       ...(nbGraines !== undefined ? { stockNbGraines: nbGraines } : {}),
       ...(plants !== undefined ? { stockPlants: plants } : {}),
-      dateStock: saisie.dateStock ?? new Date(),
+      ...(dateeDuPoids ? { dateStock: date } : {}),
+      ...(aDater(nbGraines, existant.stockNbGraines, change.nbGraines) ? { dateStockNbGraines: date } : {}),
+      ...(aDater(plants, existant.stockPlants, change.plants) ? { dateStockPlants: date } : {}),
     },
   })
 }
@@ -130,6 +200,8 @@ type StockUtilisateur = {
   stockNbGraines: number | null
   stockPlants: number | null
   dateStock: Date | null
+  dateStockNbGraines?: Date | null
+  dateStockPlants?: Date | null
 } | null | undefined
 
 /**
@@ -153,6 +225,6 @@ export function serialiserVariete<T extends ColonnesStockHistoriques>(
     userStockGraines: userStock?.stockGraines ?? null,
     userStockNbGraines: userStock?.stockNbGraines ?? null,
     userStockPlants: userStock?.stockPlants ?? null,
-    userStockDate: userStock?.dateStock ?? null,
+    userStockDate: dernierComptage(...Object.values(datesDeComptage(userStock))),
   }
 }

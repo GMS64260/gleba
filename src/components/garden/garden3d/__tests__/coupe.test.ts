@@ -137,7 +137,7 @@ describe("coupe d'un ouvrage", () => {
 })
 
 describe("intérieur d'un bâtiment", () => {
-  const USAGES: Usage[] = ["volailles", "betail", "logis", "froid", "reserve"]
+  const USAGES: Usage[] = ["volailles", "betail", "clapier", "logis", "froid", "reserve"]
 
   it("tient entre ses murs, quel que soit son usage", () => {
     for (const [l, p] of BATIMENTS) for (const usage of USAGES) for (const id of [1, 2]) {
@@ -171,7 +171,7 @@ describe("intérieur d'un bâtiment", () => {
   it("se meuble d'après le nom du bâtiment", () => {
     const attendus: [string | null, Usage][] = [
       ["Poulailler", "volailles"], ["Poulailler mobile n° 2", "volailles"], ["Abri des oies", "volailles"],
-      ["Chèvrerie", "betail"], ["Écurie", "betail"], ["Clapier", "betail"], ["Étable", "betail"],
+      ["Chèvrerie", "betail"], ["Écurie", "betail"], ["Clapier", "clapier"], ["Lapins et cobayes", "clapier"], ["Étable", "betail"],
       ["Hangar et chambre froide", "froid"], ["Maison", "logis"], ["Gîte du verger", "logis"],
       ["Hangar", "reserve"], ["Abri outils", "reserve"], ["Grange", "reserve"], [null, "reserve"], ["", "reserve"],
     ]

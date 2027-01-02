@@ -26,4 +26,13 @@ describe('sortiesAPart : un lot soldé par un bon reste visible', () => {
       { id: 7, statut: 'vendu', unite: 'kg', quantite: 5, stockDisponibleCommercial: 0 },
     ])).toEqual([])
   })
+
+  // Fiche du 2026-12-31 : confier 4,375 kg à la boutique les disait « livrés ou facturés » avant toute commande.
+  it('la part confiée à la boutique et pas encore vendue n’est pas une sortie ; ce qu’elle a vendu en est une', () => {
+    const lot = { id: 8, statut: 'en_stock', unite: 'kg', quantite: 10.5, stockDisponibleCommercial: 6.125 }
+    expect(sortiesAPart([{ ...lot, stockBoutique: 4.375 }])).toEqual([])
+    expect(sortiesAPart([{ ...lot, stockBoutique: 3.375 }]).map((s) => [s.poste, s.quantite])).toEqual([['livré', 1]])
+    // Confié en entier, rien de vendu : rien n'est sorti.
+    expect(sortiesAPart([{ ...lot, stockDisponibleCommercial: 0, stockBoutique: 10.5 }])).toEqual([])
+  })
 })

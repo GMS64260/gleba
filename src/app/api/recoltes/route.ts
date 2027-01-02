@@ -12,15 +12,18 @@ import { creerRecoltes } from '@/lib/recolte/creation'
 import { createRecolteSchema } from '@/lib/validations/recolte'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
-import { type UniteQuantite } from '@/lib/recolte/projection'
-import { ajouterQuantite, arrondirQuantites, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { lireUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
+import { ajouterQuantite, arrondirQuantitesPesees, formatQuantite, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { posteDuLot } from '@/lib/recolte/sorties-a-part'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { chargerPrixVentesMoyens, valoriserLot } from '@/lib/recolte/valorisation'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
+import { stockBoutiqueDuLot } from '@/lib/comptabilite/conciliation-recoltes'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 import { chargerMonnaiesVentesBrutes, monnaieVenteBrute } from '@/lib/comptabilite/devise-ecritures'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import { repartirAvoirsParLot } from '@/lib/comptabilite/avoirs-bois'
 import { STATUTS_FACTURE_HORS_VENTES } from '@/lib/kpi/compta'
@@ -108,7 +111,7 @@ export async function GET(request: NextRequest) {
       prisma.recolte.findMany({
         where,
         include: {
-          produitsBoutique: { select: { id: true } },
+          produitsBoutique: { select: { id: true, stockDispo: true, unite: true } },
           espece: {
             include: { famille: true },
           },
@@ -207,6 +210,8 @@ export async function GET(request: NextRequest) {
       ...(sortiesParLot.has(r.id) ? { sorties: sortiesParLot.get(r.id) } : {}),
       blocage: blocages.get(r.id) ?? null,
       horsStock: horsStock.has(r.id),
+      // Part confiée à la boutique et pas encore vendue, dans l'unité du lot ; `null` : elle n'en dit rien.
+      stockBoutique: r.statut === 'en_stock' ? stockBoutiqueDuLot(r.unite, r.produitsBoutique) : null,
       // Facture annulée ou couverte par des avoirs : la vente peut s'annuler, le lot revient en stock.
       factureCouverte: couvertes.has(r.factureId!),
       valorisation:
@@ -225,7 +230,7 @@ export async function GET(request: NextRequest) {
           : null,
     }))
 
-    const statsParUnite = arrondirQuantites(
+    const statsParUnite = arrondirQuantitesPesees(
       stats.reduce<QuantiteParUnite>(
         (acc, ligne) =>
           ajouterQuantite(acc, (ligne.unite ?? 'kg') as UniteQuantite, ligne._sum.quantite || 0),
@@ -236,6 +241,9 @@ export async function GET(request: NextRequest) {
     // Espèce et variété embarquées : jamais l'id de l'auteur d'une entrée
     // partagée par un autre compte (revue 2026-10-20).
     return NextResponse.json({
+      // Même portée que Stocks > Consommations : la perte d'un lot déjà livré part d'ici vers la même adresse,
+      // et sa clé doit survivre au rechargement (fiche du 2026-12-31 : la même casse déduite deux fois).
+      porteeSortie: porteeDeCreation('sortie', session!),
       data: masquerReferentielsEmbarques(recoltesValorisees, session!.user.id),
       total,
       page,
@@ -260,7 +268,24 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/recoltes
-export const POST = creationRejouable(creer)
+// La pesée gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire ni l'annoncer
+// enregistrée. Triée ou vendue en partie, puis retirée du stock, elle laisse ses parts sorties : la repeser
+// ajoutait au stock ce qui avait déjà été compté (fiche du 2027-01-02).
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const pesee = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps : null
+    if (typeof pesee?.id !== 'number' || (await prisma.recolte.count({ where: { id: pesee.id, userId } })) > 0) return true
+    // Ses parts ne la citent plus une fois supprimée, mais gardent son instant de saisie (`sortirDesLots`, vente partielle).
+    const parts = typeof pesee.createdAt === 'string'
+      ? await prisma.recolte.findMany({ where: { userId, createdAt: new Date(pesee.createdAt) }, orderBy: { id: 'asc' }, select: { quantite: true, unite: true, statut: true } }) : []
+    if (!parts.length) return false
+    // Nommée : sur un écran qui pèse plusieurs cultures, l'envoi resté sans réponse n'est pas toujours celui qu'on a sous les yeux.
+    const espece = pesee.espece && typeof pesee.espece === 'object' && !Array.isArray(pesee.espece) ? pesee.espece : null
+    const nom = typeof espece?.nom === 'string' ? espece.nom : typeof pesee.especeId === 'string' ? pesee.especeId : 'légumes'
+    const poids = typeof pesee.quantite === 'number' ? `${formatQuantite(pesee.quantite, lireUniteQuantite(pesee.unite) ?? 'kg')} de ${nom}` : nom
+    return { reste: `La pesée de ${poids} avait bien été enregistrée, puis elle a été retirée en partie : il en reste ${parts.map((p) => `${formatQuantite(p.quantite, (p.unite ?? 'kg') as UniteQuantite)} (${posteDuLot(p.statut)})`).join(' et ')}. Elle n’est pas refaite. Vérifiez ses lots dans Récoltes, puis corrigez le poids si besoin : un nouvel appui enregistre ce qui est saisi.` }
+  },
+})
 
 async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -277,7 +302,7 @@ async function creer(request: NextRequest) {
     const uniteAttendue = typeof corps?.uniteAttendue === 'string' ? corps.uniteAttendue : undefined
     const resultat = await creerRecoltes(session!.user.id, [{ ...validation.data, ...(uniteAttendue ? { unite: uniteAttendue } : {}) }])
     if (!resultat.ok) {
-      return NextResponse.json({ error: resultat.error, ...('champ' in resultat ? { champ: resultat.champ } : {}) }, { status: 400 })
+      return NextResponse.json({ error: resultat.error, ...('champ' in resultat ? { champ: resultat.champ } : {}), ...('unite' in resultat ? { unite: resultat.unite } : {}) }, { status: 400 })
     }
     return NextResponse.json(masquerReferentielsEmbarques(resultat.recoltes[0], session!.user.id), { status: 201 })
   } catch (error) {

@@ -29,6 +29,7 @@ export function useSaisieDelaisAttente() {
   const [saisie, setSaisie] = React.useState<Partial<Record<DelaiAttente, string>>>({})
   // Une question à la fois : une validation groupée peut en poser plusieurs.
   const [file] = React.useState<{ current: Promise<unknown> }>(() => ({ current: Promise.resolve() }))
+  const [enCours] = React.useState(() => new Map<string, Promise<Response>>())
 
   const demander = React.useCallback((manquants: DelaiAttente[], libelle?: string) => {
     const question = file.current.then(
@@ -47,9 +48,14 @@ export function useSaisieDelaisAttente() {
    * réponse (le refus d'origine si la saisie est abandonnée). `signaler` reçoit
    * la réponse d'une validation réussie : par défaut, une alerte tout de suite ;
    * une validation groupée les garde pour n'en ouvrir qu'une.
+   * Un second appui pendant l'envoi reçoit la même réponse : envoyé à part, il était refusé comme périmé.
    */
   const validerSoin = React.useCallback(
     async (url: string, corps: Record<string, unknown>, libelle?: string, signaler: (reponse: unknown) => void = signalerFromagesEcartes): Promise<Response> => {
+      // À la minute : deux appuis successifs ne portent pas la même milliseconde.
+      const cle = `${url} ${JSON.stringify(corps, (champ, v) => (champ === "dateRealisee" && typeof v === "string" ? v.slice(0, 16) : v))}`
+      const deja = enCours.get(cle)
+      if (deja) return (await deja).clone()
       const envoyer = async (delais: Record<string, number> = {}) => {
         const reponse = await fetch(url, {
           method: "PATCH",
@@ -62,14 +68,23 @@ export function useSaisieDelaisAttente() {
         if (reponse.ok) signaler(await reponse.clone().json().catch(() => null))
         return reponse
       }
-      const reponse = await envoyer()
-      if (reponse.status !== 422) return reponse
-      const manquants = delaisManquantsDuRefus(reponse.status, await reponse.clone().json().catch(() => null))
-      if (!manquants) return reponse
-      const delais = await demander(manquants, libelle)
-      return delais ? envoyer(delais) : reponse
+      const valider = async () => {
+        const reponse = await envoyer()
+        if (reponse.status !== 422) return reponse
+        const manquants = delaisManquantsDuRefus(reponse.status, await reponse.clone().json().catch(() => null))
+        if (!manquants) return reponse
+        const delais = await demander(manquants, libelle)
+        return delais ? envoyer(delais) : reponse
+      }
+      const envoi = valider()
+      enCours.set(cle, envoi)
+      try {
+        return (await envoi).clone()
+      } finally {
+        enCours.delete(cle)
+      }
     },
-    [demander],
+    [demander, enCours],
   )
 
   const fermer = (delais: Record<string, number> | null) => {

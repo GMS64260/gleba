@@ -40,6 +40,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { SelectNatif } from "@/components/ui/select-natif"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { changerEncaissement, type Encaissement } from "@/lib/comptabilite/encaissement-vente"
 import { MODULE_COMPTA_LABELS } from "@/lib/comptabilite/modules"
 import { CHAMPS_DE_SUIVI_SAISIS_VENTE, type ChampSuiviSaisiVente } from "@/lib/comptabilite/ecriture-derivee"
@@ -154,7 +155,7 @@ interface Transaction {
    * son suivi (règlement, pièce, notes) se modifie ici, montant et date non.
    * Calculé par l'API (`chargerSuiviDesLignes`).
    */
-  ecriture?: { id: number; suivi: Record<ChampSuiviVente, string | null> } | null
+  ecriture?: { id: number; suivi: Record<ChampSuiviVente, string | null>; vu?: string } | null
   /** Facture qui porte une vente dérivée facturée : le règlement s'y suit. */
   facture?: { id: number; numero: string } | null
 }
@@ -409,6 +410,15 @@ function TransactionsPageInner() {
     pjUrl: "",
     pjFilename: "",
   })
+  // La date proposée est celle du jour où l'on ouvre Saisie, pas celle du chargement de la page : ouverte la
+  // veille, la page datait du 31 décembre la première dépense du 1er janvier (fiche du 2026-12-31). Une date
+  // choisie et un brouillon commencé sont gardés.
+  const dateChoisie = React.useRef(false)
+  React.useEffect(() => {
+    if (activeTab !== "saisie" || dateChoisie.current) return
+    const aujourdhui = todayLocalISO()
+    setFormData((prev) => prev.date === aujourdhui || prev.categorie || prev.description || prev.montant || prev.quantite || prev.prixUnitaire ? prev : { ...prev, date: aujourdhui })
+  }, [activeTab])
   const [pjUploading, setPjUploading] = React.useState(false)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
 
@@ -483,8 +493,7 @@ function TransactionsPageInner() {
       ? "/api/comptabilite/ventes-manuelles"
       : "/api/comptabilite/depenses-manuelles"
 
-  const openEdit = (t: Transaction) => {
-    const initial = {
+  const valeursDe = (t: Transaction): typeof editFormVide => ({
       ...editFormVide,
       date: jourCivilStocke(t.date) ?? "",
       description: t.description ?? "",
@@ -503,7 +512,10 @@ function TransactionsPageInner() {
       modeReglement: t.modeReglement ?? "",
       numeroPiece: t.numeroPiece ?? "",
       tauxTVA: t.tauxTVA == null ? "" : String(t.tauxTVA),
-    }
+  })
+
+  const openEdit = (t: Transaction) => {
+    const initial = valeursDe(t)
     setEditForm(initial)
     editInitial.current = initial
     setEditing(t)
@@ -514,6 +526,30 @@ function TransactionsPageInner() {
     const { paye, ...mode } = changerEncaissement({ paye: f.paye === "true", modeReglement: f.modeReglement }, choix)
     return { ...f, ...mode, ...(paye === undefined ? {} : { paye: String(paye) }) }
   })
+
+  /**
+   * Écriture corrigée ailleurs pendant que la fenêtre était ouverte : rien n'est enregistré. La fenêtre prend ses
+   * valeurs du moment, montant compris, et garde ce qui a été changé ici : on confirme en le voyant.
+   */
+  const reprendreEdition = async (ouverte: Transaction) => {
+    const lues = await lireDonnees(false)
+    if (!lues) {
+      toast({ variant: "destructive", title: "Écriture modifiée ailleurs", description: "Rien n’a été enregistré, et la liste n’a pas pu être relue. Votre saisie est gardée : réessayez une fois la connexion revenue." })
+      return
+    }
+    const relue = lues.find((t) => t.source === ouverte.source && t.sourceId === ouverte.sourceId && t.corrigeable)
+    if (!relue) {
+      setEditing(null)
+      toast({ variant: "destructive", title: "Écriture modifiée ailleurs", description: "Rien n’a été enregistré. Elle n’est plus dans cette liste : sa date ou son atelier a changé, ou elle a été supprimée." })
+      return
+    }
+    const avant = editInitial.current, actuelles = valeursDe(relue)
+    setEditForm((f) => ({ ...actuelles, ...Object.fromEntries((Object.keys(actuelles) as Array<keyof typeof editFormVide>).filter((champ) => f[champ].trim() !== avant[champ].trim()).map((champ) => [champ, f[champ]])) }))
+    editInitial.current = actuelles
+    setEditing(relue)
+    const montant = `Son montant est ${relue.montant === ouverte.montant ? "toujours" : "maintenant"} de ${formatTransaction(relue.montant, relue)}.`
+    toast({ variant: "destructive", title: "Écriture modifiée ailleurs", description: `Rien n’a été enregistré. ${montant} Vos changements sont gardés : vérifiez, puis enregistrez de nouveau.`, duration: 20_000 })
+  }
 
   const saveEdit = async () => {
     if (!editing || isSavingEdit || saisieInvalide()) return
@@ -571,13 +607,14 @@ function TransactionsPageInner() {
         setEditing(null)
         return
       }
-      const res = await fetch(endpointFor(editing), {
+      const res = await fetch(editing.vu ? avecEtatVu(endpointFor(editing), editing.vu) : endpointFor(editing), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
+        if (data.code === CODE_FICHE_CHANGEE) return await reprendreEdition(editing)
         throw new Error(data.error || "Correction refusée")
       }
       toast({
@@ -657,13 +694,23 @@ function TransactionsPageInner() {
     setIsSavingSuivi(true)
     setErreurSuivi(null)
     try {
-      const res = await fetch(suivant.comptable === true ? "/api/comptabilite/depenses-manuelles" : "/api/comptabilite/ventes-manuelles", {
+      const adresse = suivant.comptable === true ? "/api/comptabilite/depenses-manuelles" : "/api/comptabilite/ventes-manuelles"
+      const res = await fetch(suivant.ecriture.vu ? avecEtatVu(adresse, suivant.ecriture.vu) : adresse, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
+        if (data.code === CODE_FICHE_CHANGEE) {
+          // Montant changé à la source pendant que la fenêtre était ouverte : elle le montre, et garde ce qui y est saisi.
+          const ouverte = suivant, relue = (await lireDonnees(false))?.find((t) => t.source === ouverte.source && t.sourceId === ouverte.sourceId && t.ecriture)
+          if (relue) setSuivant(relue)
+          setErreurSuivi(relue
+            ? `Cette écriture a été modifiée ailleurs : rien n’a été enregistré. Son montant est ${relue.montant === ouverte.montant ? "toujours" : "maintenant"} de ${formatTransaction(relue.montant, relue)}. Votre saisie est gardée : vérifiez, puis enregistrez de nouveau.`
+            : "Cette écriture a été modifiée ailleurs : rien n’a été enregistré. Fermez cette fenêtre et relisez la liste.")
+          return
+        }
         const champsInvalides = data?.details?.fieldErrors as Record<string, string[]> | undefined
         const premier = champsInvalides ? Object.keys(champsInvalides)[0] : undefined
         setErreurSuivi(
@@ -828,7 +875,8 @@ function TransactionsPageInner() {
   // `squelette` à faux : relecture après un règlement (D374). Le tableau reste
   // monté, donc la fenêtre des règlements ouverte dans sa ligne aussi, et
   // l'utilisateur relit le versement et le reste à payer qu'elle vient de recharger.
-  const lireDonnees = React.useCallback(async (squelette: boolean) => {
+  /** Rend les lignes lues ; `undefined` si une liste n'a pas été lue, ou si une autre lecture a pris la suite. */
+  const lireDonnees = React.useCallback(async (squelette: boolean): Promise<Transaction[] | undefined> => {
     const numero = ++demandeDonnees.current
     if (squelette) setIsLoading(true)
     const params = new URLSearchParams({ year: selectedYear.toString() })
@@ -847,7 +895,7 @@ function TransactionsPageInner() {
       // Même exercice et même atelier que les deux listes (D231).
       lire(`/api/comptabilite/sources?${params}`),
     ])
-    if (numero !== demandeDonnees.current) return
+    if (numero !== demandeDonnees.current) return undefined
     // Une liste non lue se vide et le dit : ni « aucun revenu », ni les lignes
     // de l'exercice précédent. Après un règlement, la liste affichée reste.
     if (revenusLus || squelette) {
@@ -868,6 +916,7 @@ function TransactionsPageInner() {
       toast({ variant: "destructive", title: "Erreur", description: "Impossible de charger toutes les données" })
     }
     setIsLoading(false)
+    return revenusLus && depensesLues ? [...revenusLus.data, ...depensesLues.data] : undefined
   }, [selectedYear, selectedModule, toast])
   const fetchData = React.useCallback(() => lireDonnees(true), [lireDonnees])
   const relireApresReglement = React.useCallback(() => { void lireDonnees(false) }, [lireDonnees])
@@ -987,12 +1036,15 @@ function TransactionsPageInner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si la transaction est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
 
       if (res.ok) {
         toast({
           title: "Enregistré",
           description: [`${formType === "vente" ? "Vente" : "Dépense"} ajoutée.`, rangeeAilleurs(formData.date, selectedYear)].filter(Boolean).join(" "),
         })
+        dateChoisie.current = false
         setFormData({
           date: todayLocalISO(),
           categorie: "",
@@ -1018,11 +1070,18 @@ function TransactionsPageInner() {
         throw new Error(data.error || `Erreur ${res.status}`)
       }
     } catch (err) {
+      // Réponse non reçue : la transaction est peut-être enregistrée. Ressaisie après rechargement, le même
+      // achat inscrivait deux dettes et deux charges (fiche du 2026-12-31). La liste se relit derrière la saisie.
+      const sansReponse = envoiIncertain(err)
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: err instanceof Error ? err.message : "Impossible d'enregistrer",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? `La ${formType === "vente" ? "vente" : "dépense"} est peut-être enregistrée : la liste se relit, vérifiez-la (et son numéro de pièce) avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page.`
+          : err instanceof Error ? err.message : "Impossible d'enregistrer",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) fetchData()
     } finally {
       setIsSubmitting(false)
     }
@@ -1487,7 +1546,7 @@ function TransactionsPageInner() {
                         min={bornesDates.min}
                         max={bornesDates.max}
                         value={formData.date}
-                        onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                        onChange={(e) => { dateChoisie.current = true; setFormData({ ...formData, date: e.target.value }) }}
                         required
                       />
                     </div>

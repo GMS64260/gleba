@@ -75,9 +75,11 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { lireConflitVersion, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueFicheElevage } from "@/lib/api/etat-vu"
 import { formatNombre, demainLocalISO, symboleDevise, todayLocalISO } from '@/lib/format-utils'
 import { useDevise } from "@/hooks/use-devise"
 import { ImportAnimauxCsv } from './ImportAnimauxCsv'
@@ -498,7 +500,9 @@ function AnimauxSubTab({ year }: { year: number }) {
       setChoixNonLus([...(especesRes.ok ? [] : ["espèces"]), ...(lotsRes.ok ? [] : ["lots"]), ...(parcellesRes.ok ? [] : ["parcelles"]), ...(racesRes.ok ? [] : ["races"])])
 
       if (animauxRes.ok) {
-        const liste: Animal[] = (await animauxRes.json()).data
+        const lu = await animauxRes.json()
+        if (lu.porteeVente) garderSousPortee('/api/elevage/ventes', lu.porteeVente)
+        const liste: Animal[] = lu.data
         if (!actuelle()) return
         setAnimaux(liste)
         if (!cheptelRes) setCheptelComplet(liste)
@@ -746,13 +750,16 @@ function AnimauxSubTab({ year }: { year: number }) {
   const confirmDelete = async () => {
     if (!animalToDelete) return
     try {
-      const res = await fetch(`/api/elevage/animaux/${animalToDelete.id}`, { method: 'DELETE' })
+      // L'état de la fiche affichée part avec la demande : corrigée depuis sur un autre poste, elle reste.
+      const res = await fetch(avecEtatVu(`/api/elevage/animaux/${animalToDelete.id}`, vueFicheElevage(animalToDelete)), { method: 'DELETE' })
       if (res.ok) {
         toast({ title: "Animal supprimé" })
         fetchData()
       } else {
         const p = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de supprimer l'animal" })
+        const changee = p?.code === CODE_FICHE_CHANGEE
+        if (changee) fetchData()
+        toast({ variant: "destructive", title: changee ? "Animal modifié ailleurs" : "Erreur", description: p?.error || "Impossible de supprimer l'animal" })
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
@@ -858,13 +865,25 @@ function AnimauxSubTab({ year }: { year: number }) {
           nExploitationDestination: venteForm.nExploitationDestination.trim() || null,
         }),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si la vente est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(venteRes.status)) throw new TypeError("Réponse de passerelle")
       if (!venteRes.ok) throw new Error(await motifRefus(venteRes, "Impossible d'enregistrer la vente"))
       toast({ title: "Vente enregistrée", description: `${venteDialog.nom || venteDialog.identifiant || ''} marque comme vendu` })
       setVenteDialog(null)
       setVenteForm(nouvelleVente())
       fetchData()
     } catch (e) {
-      toast({ variant: "destructive", title: "Vente non enregistrée", description: e instanceof Error ? e.message : "Impossible d'enregistrer la vente" })
+      // Réponse non reçue : la vente est peut-être enregistrée. La liste se relit derrière la saisie.
+      const sansReponse = envoiIncertain(e)
+      toast({
+        variant: "destructive",
+        title: sansReponse ? "Réponse non reçue" : "Vente non enregistrée",
+        description: sansReponse
+          ? "La vente est peut-être enregistrée : la liste se relit, vérifiez-la avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander."
+          : e instanceof Error ? e.message : "Impossible d'enregistrer la vente",
+        ...(sansReponse ? { duration: 30_000 } : {}),
+      })
+      if (sansReponse) fetchData()
     } finally {
       setIsSavingVente(false)
     }
@@ -891,12 +910,18 @@ function AnimauxSubTab({ year }: { year: number }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           statut: 'mort',
+          // L'état affiché à l'ouverture : vendu ou mort ailleurs depuis, l'animal garde cette sortie (QA-160).
+          statutLu: mortDialog.statut,
           dateSortie: mortForm.date,
           causeSortie: mortForm.cause || 'Mort',
           ...(noteSortie !== undefined ? { noteSortie } : {}),
         }),
       })
-      if (!res.ok) throw new Error(await motifRefus(res, "Impossible d'enregistrer le décès"))
+      if (!res.ok) {
+        // Déjà sorti : la liste se relit derrière la fenêtre, qui garde la saisie.
+        if (res.status === 409) fetchData()
+        throw new Error(await motifRefus(res, "Impossible d'enregistrer le décès"))
+      }
       toast({ title: "Décès enregistré", description: `${mortDialog.nom || mortDialog.identifiant || ''} marqué comme mort` })
       setMortDialog(null)
       setMortForm({ date: todayLocalISO(), cause: "", notes: "" })
@@ -2177,7 +2202,7 @@ function LotsSubTab() {
   // Le lot se ferme alors sur confirmation, daté : le registre porte leur sortie.
   const fermerLot = async (
     lot: Lot,
-    corps: { statut: 'reforme' | 'termine'; dateReforme?: string; forcerCloture?: true },
+    corps: { statut: 'reforme' | 'termine'; dateReforme?: string; forcerCloture?: true; effectifConfirme?: number },
     textes: { fait: string; echec: string; bouton: string },
   ) => {
     try {
@@ -2192,13 +2217,15 @@ function LotsSubTab() {
         return
       }
       const p = await res.json().catch(() => null)
-      if (p?.code === 'LOT_NON_SOLDE' && !corps.forcerCloture && !lot.nominatifsActifs) {
-        const n = Number(p.effectifRestant)
+      if (p?.code === 'LOT_NON_SOLDE' && !(p.nominatifsActifs ?? lot.nominatifsActifs)) {
+        const n = Number(p.effectifRestant), avant = corps.effectifConfirme
+        // Le lot a été corrigé ailleurs pendant la question : l'accord valait pour l'autre nombre.
+        if (avant !== undefined) fetchData()
         const accord = await confirmDialog(
-          `Le lot ${lot.nom || `#${lot.id}`} compte encore ${n} tête${n > 1 ? 's' : ''} sans sortie enregistrée (perte, vente…). Si vous continuez, ${n > 1 ? 'elles sortent' : 'elle sort'} du registre avec le lot, à la date d’aujourd’hui.`,
+          `${avant !== undefined ? `L’effectif a changé pendant votre réponse : vous aviez confirmé pour ${avant} tête${avant > 1 ? 's' : ''}. ` : ''}Le lot ${lot.nom || `#${lot.id}`} compte encore ${n} tête${n > 1 ? 's' : ''} sans sortie enregistrée (perte, vente…). Si vous continuez, ${n > 1 ? 'elles sortent' : 'elle sort'} du registre avec le lot, à la date d’aujourd’hui.`,
           { title: "Il reste des animaux dans ce lot", confirmLabel: textes.bouton, variant: "warning" },
         )
-        if (accord) await fermerLot(lot, { ...corps, dateReforme: todayLocalISO(), forcerCloture: true }, textes)
+        if (accord) await fermerLot(lot, { ...corps, dateReforme: todayLocalISO(), forcerCloture: true, effectifConfirme: n }, textes)
         return
       }
       toast({ variant: "destructive", title: "Erreur", description: p?.error || textes.echec })
@@ -2250,13 +2277,16 @@ function LotsSubTab() {
       `Supprimer définitivement le lot ${lot.nom || `#${lot.id}`} ? Les animaux déjà sortis (vendus, abattus, morts) restent dans votre registre, sans rattachement à ce lot. Cette action est irréversible.`,
     ))) return
     try {
-      const res = await fetch(`/api/elevage/lots?id=${lot.id}`, { method: 'DELETE' })
+      const res = await fetch(avecEtatVu(`/api/elevage/lots?id=${lot.id}`, vueFicheElevage(lot)), { method: 'DELETE' })
       if (res.ok) {
         toast({ title: "Lot supprimé" })
         fetchData()
       } else {
         const p = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Suppression impossible", description: p?.error || "Le lot est lié à des données." })
+        // Modifié depuis la question : la liste relue montre le lot du moment, la décision se reprend dessus.
+        const changee = p?.code === CODE_FICHE_CHANGEE
+        if (changee) fetchData()
+        toast({ variant: "destructive", title: changee ? "Lot modifié ailleurs" : "Suppression impossible", description: p?.error || "Le lot est lié à des données." })
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur", description: "Erreur réseau" })

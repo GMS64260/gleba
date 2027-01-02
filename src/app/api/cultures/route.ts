@@ -34,7 +34,7 @@ import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { appliquerDecalageItp, decalageItpPourLecteur } from '@/lib/calendrier-climat'
 import { zoneEffectiveUser } from '@/lib/terroir'
 import { type UniteQuantite } from '@/lib/recolte/projection'
-import { ajouterQuantite, arrondirQuantites, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { ajouterQuantite, arrondirQuantitesPesees, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { quantiteCultureACreer } from '@/lib/cultures/quantite-plants'
 import { lireAnneeFiltre, lireParametresListe } from '@/lib/cultures/pagination-liste'
@@ -210,8 +210,9 @@ export async function GET(request: NextRequest) {
       // Calcul de l'état
       etat: etatCulture(culture),
       // Total récolté : part en kilos (nom et sens historiques) + ventilation.
-      totalRecolte: partKg(arrondirQuantites(recolteParUnite)),
-      totalRecolteParUnite: arrondirQuantites(recolteParUnite),
+      // Au gramme : c'est un cumul de pesées, pas une estimation.
+      totalRecolte: partKg(arrondirQuantitesPesees(recolteParUnite)),
+      totalRecolteParUnite: arrondirQuantitesPesees(recolteParUnite),
       // Calcul du type
       type: culture.espece?.vivace
         ? 'Vivace'
@@ -247,7 +248,15 @@ export async function GET(request: NextRequest) {
 /** La place lue avant le verrou a été prise par une création concurrente. */
 class OccupationPriseEntreTemps extends Error {}
 
-export const POST = creationRejouable(creer)
+// La culture gardée sous sa clé peut avoir été supprimée depuis : ressaisie, elle est alors créée de nouveau.
+// Sa portée part avec les lectures des écrans qui la créent (`GET /api/planches`, `GET /api/especes`) :
+// réponse perdue, formulaire rechargé, le même semis ressaisi comptait deux fois (fiche du 2026-12-31).
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.culture.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { error, session } = await requireAuthApi()

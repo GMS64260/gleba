@@ -24,6 +24,8 @@ import { finDeCycle } from '@/lib/cultures/fenetre-recolte'
 
 const CULTURE_SELECT = {
   id: true,
+  // Version de la fiche : l'écran la renvoie quand il coche une étape.
+  version: true,
   especeId: true,
   varieteId: true,
   plancheId: true,
@@ -96,8 +98,9 @@ export async function getTachesPotager(
   // QA 2026-09-28 — la saison 2027 affichait « 10 dont 10 en retard » un
   // 28/09/2026 : « en retard » signifiait « avant le lundi de la semaine
   // AFFICHÉE », donc tout le printemps d'une saison future. Une tâche n'est en
-  // retard que si sa date est déjà passée AUJOURD'HUI (jour civil local) et
-  // antérieure à la semaine affichée.
+  // retard que si sa date est déjà passée AUJOURD'HUI (jour civil local).
+  // Cette borne ne sert qu'à ajouter celles d'avant la semaine affichée ; celles
+  // de la semaine portent leur retard elles aussi (`retardSemaine`).
   const aujourdhui = new Date()
   aujourdhui.setHours(0, 0, 0, 0)
   const borneRetard = start < aujourdhui ? start : aujourdhui
@@ -218,6 +221,7 @@ export async function getTachesPotager(
   function formatSemis(c: typeof semisSemaine[number], retard: number) {
     return {
       id: c.id,
+      version: c.version,
       type: 'semis' as const,
       especeId: c.especeId,
       especeNom: c.espece?.nom ?? c.especeId,
@@ -238,6 +242,7 @@ export async function getTachesPotager(
   function formatPlantation(c: typeof plantationsSemaine[number], retard: number) {
     return {
       id: c.id,
+      version: c.version,
       type: 'plantation' as const,
       especeId: c.especeId,
       especeNom: c.espece?.nom ?? c.especeId,
@@ -256,6 +261,7 @@ export async function getTachesPotager(
   function formatRecolte(c: typeof recoltesSemaine[number], retard: number) {
     return {
       id: c.id,
+      version: c.version,
       type: 'recolte' as const,
       especeId: c.especeId,
       especeNom: c.espece?.nom ?? c.especeId,
@@ -282,27 +288,32 @@ export async function getTachesPotager(
   const refRetard = new Date()
   refRetard.setHours(0, 0, 0, 0)
 
+  // Une tâche due dans la semaine affichée est en retard dès le lendemain, comme
+  // celles d'avant : le semis d'hier le perdait dès qu'on revenait sur sa semaine,
+  // et le total passait de 6 à 2 (fiche du 2027-01-02). Faite, ou dépassée par une
+  // étape suivante, elle n'attend plus rien : même règle que les requêtes ci-dessus.
+  const retardSemaine = (echeance: Date | null, reglee: boolean) => (reglee || !echeance ? 0 : joursRetard(echeance, refRetard))
+
   // Tâches en retard en premier, puis tâches de la semaine
   const semis = [
     ...semisRetard.map(c => formatSemis(c, joursRetard(c.dateSemis!, refRetard))),
-    ...semisSemaine.map(c => formatSemis(c, 0)),
+    ...semisSemaine.map(c => formatSemis(c, retardSemaine(c.dateSemis, c.semisFait || c.plantationFaite || c.recolteFaite))),
   ]
 
   const plantations = [
     ...plantationsRetard.map(c => formatPlantation(c, joursRetard(c.datePlantation!, refRetard))),
-    ...plantationsSemaine.map(c => formatPlantation(c, 0)),
+    ...plantationsSemaine.map(c => formatPlantation(c, retardSemaine(c.datePlantation, c.plantationFaite || c.recolteFaite))),
   ]
 
   const recoltes = [
     // La récolte reste à faire pendant sa fenêtre, mais n'est en retard
     // qu'après sa fin. Sans fenêtre, le début reste la seule échéance connue.
     ...recoltesRetard.map(c => formatRecolte(c, joursRetard(finDeCycle(c)!, refRetard))),
-    ...recoltesSemaine.map(c => formatRecolte(c, 0)),
+    ...recoltesSemaine.map(c => formatRecolte(c, retardSemaine(finDeCycle(c), c.recolteFaite))),
   ]
 
   // Un arrosage n'est jamais en retard : le besoin se recalcule chaque jour.
-  const enRetardTotal = semisRetard.length + plantationsRetard.length
-    + recoltes.filter(r => r.retardJours > 0).length
+  const enRetardTotal = [...semis, ...plantations, ...recoltes].filter(t => t.retardJours > 0).length
 
   return {
     semis,

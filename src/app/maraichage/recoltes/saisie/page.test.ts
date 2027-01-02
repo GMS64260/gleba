@@ -8,7 +8,8 @@ import SaisieRecoltePage from "./page"
 
 vi.mock("@/components/shell/AppHeader", () => ({ AppHeader: () => null, PageToolbar: () => null }))
 vi.mock("@/components/avis/PartagerRecolte", () => ({ BoutonPartagerRecolte: () => null }))
-vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }))
+const avis = vi.hoisted(() => vi.fn())
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: avis }) }))
 
 function culture(id: number, nom = `Culture fictive ${id}`) {
   return {
@@ -218,6 +219,50 @@ describe("Saisie de récolte : accès paginé aux cultures", () => {
   })
 })
 
+// Fiche du 2026-12-31 : la réponse lente de la première pesée vidait la cagette suivante, déjà tapée.
+describe("Saisie de récolte : réponse lente", () => {
+  const envoyerLentement = async () => {
+    let repondre!: (r: Response) => void
+    post.mockReturnValueOnce(new Promise<Response>((ok) => { repondre = ok }))
+    render(createElement(SaisieRecoltePage))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "501" } })
+    await soumettre()
+    return () => repondre(Response.json({ id: 900, unite: "kg" }, { status: 201 }))
+  }
+  const quantite = () => (screen.getByLabelText(/Quantité/) as HTMLInputElement).value
+
+  it("la saisie suivante, tapée pendant l'envoi pour une autre culture, n'est pas vidée au retour", async () => {
+    const repondre = await envoyerLentement()
+    // Pendant l'envoi : une autre culture, cherchée puis choisie, et le poids de sa cagette.
+    chercher("Ancienne témoin")
+    await screen.findByRole("option", { name: "#1 · Ancienne témoin" })
+    fireEvent.change(liste(), { target: { value: "1" } })
+    expect(liste().value).toBe("1")
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "3,75" } })
+    repondre()
+    await screen.findByText("Total session (1 saisie)")
+    expect(quantite()).toBe("3,75")
+    expect(liste().value).toBe("1")
+  })
+
+  it("la même culture, un autre poids tapé pendant l'envoi : il reste ; rien de retapé : le champ se vide", async () => {
+    const repondre = await envoyerLentement()
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "4,5" } })
+    repondre()
+    await screen.findByText("Total session (1 saisie)")
+    expect(quantite()).toBe("4,5")
+    cleanup()
+    post.mockReset().mockResolvedValue(Response.json({ id: 901, unite: "kg" }))
+    render(createElement(SaisieRecoltePage))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "501" } })
+    await soumettre()
+    await screen.findByText("Total session (1 saisie)")
+    expect(quantite()).toBe("")
+  })
+})
+
 describe("Reprise d’une pesée sur l’écran", () => {
   afterEach(() => window.localStorage.clear())
 
@@ -250,6 +295,49 @@ describe("Reprise d’une pesée sur l’écran", () => {
     expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 18 kg/)
   })
 
+  // Fiche du 2026-12-31 : 3,125 kg pesés s'affichaient « Déjà récolté : 3,13 kg » et le reste 11,88 kg.
+  it("le cumul pesé et le reste estimé gardent le gramme", async () => {
+    post.mockResolvedValueOnce(Response.json({ id: 900, unite: "kg" }, { status: 201 }))
+    ouvrir(false)
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    fireEvent.change(screen.getByLabelText("Date récolte"), { target: { value: "2026-11-18" } })
+    fireEvent.change(screen.getByLabelText(/Quantité/), { target: { value: "3,125" } })
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
+    await screen.findByText("Total session (1 saisie)")
+    expect(screen.getByText(/Déjà récolté/).textContent).toMatch(/: 3,125 kg/)
+    expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 16,875 kg/)
+  })
+
+  // Reprise de la fiche du 2027-01-01 : 2 kg/m² ne sont pas 2 bottes/m².
+  it("unité changée ailleurs : la quantité reste, et l'ancien rendement ne sert plus d'estimation", async () => {
+    post.mockResolvedValueOnce(Response.json({ error: "Cette culture se récolte en botte.", unite: "botte" }, { status: 400 }))
+    ouvrir(false)
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 20 kg/)
+    await soumettre()
+    await screen.findByText(/Pas d’estimation : le rendement de cette espèce ou la surface/)
+    expect(screen.queryByText(/Restant estimé/)).toBeNull()
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2")
+    post.mockResolvedValueOnce(Response.json({ id: 901, unite: "botte" }, { status: 201 }))
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
+    await screen.findByText("Total session (1 saisie)")
+    const envoyees = fetchMock.mock.calls.filter(([, options]) => options?.method === "POST").map(([, options]) => JSON.parse(options!.body as string).uniteAttendue)
+    expect(envoyees).toEqual(["kg", "botte"])
+  })
+
+  it("unité changée ailleurs : une quantité proposée par l'estimation s'efface, 20 kg ne deviennent pas 20 bottes", async () => {
+    post.mockResolvedValueOnce(Response.json({ error: "Cette culture se récolte en botte.", unite: "botte" }, { status: 400 }))
+    ouvrir(false)
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    const champ = screen.getByLabelText(/Quantité/) as HTMLInputElement
+    await waitFor(() => expect(champ.value).toBe("20"))
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer la récolte" }))
+    await waitFor(() => expect(champ.value).toBe(""))
+  })
+
   it("compte aussi la première cagette après la perte de sa réponse puis le choix d’en ajouter une seconde", async () => {
     post.mockRejectedValueOnce(new TypeError("Pas de connexion au serveur. Réessayez."))
       .mockResolvedValueOnce(Response.json({ id: 900, unite: "kg" }, {
@@ -267,5 +355,63 @@ describe("Reprise d’une pesée sur l’écran", () => {
     expect(screen.getByText(/Déjà récolté/).textContent).toMatch(/: 4 kg/)
     expect(screen.getByText(/Restant estimé/).textContent).toMatch(/: 16 kg/)
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  // Fiche du 2027-01-02 : 1,625 kg corrigés à 2,625 kg au bureau, le téléphone affichait encore 1,625 kg.
+  it.each([[false, 1, "3"], [true, 2, "5"]] as const)("relit le poids corrigé ailleurs quand l'envoi était déjà enregistré (seconde pesée : %s)", async (seconde, saisies, total) => {
+    post.mockResolvedValueOnce(Response.json({ id: 900, unite: "kg", quantite: 2 }, {
+      status: 201, headers: { "x-creation-deja-faite": new Date().toISOString() },
+    })).mockResolvedValueOnce(Response.json({ id: 901, unite: "kg", quantite: 2 }, { status: 201 }))
+    ouvrir(false, seconde)
+    const simulacre = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url, options) => url === "/api/cultures/5"
+      ? Promise.resolve(Response.json({ id: 5, recoltes: [{ id: 900, quantite: 3, unite: "kg" }, ...(seconde ? [{ id: 901, quantite: 2, unite: "kg" }] : [])], totalRecolte: Number(total), totalRecolteParUnite: { kg: Number(total) } }))
+      : simulacre(url, options))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    await soumettre()
+    await waitFor(() => expect(screen.getByText(/Déjà récolté/).textContent).toContain(`: ${total} kg`))
+    expect(screen.getByText(`Total session (${saisies} saisie${saisies > 1 ? "s" : ""})`).parentElement?.textContent).toContain(`${total} kg`)
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("")
+    // La première cagette a été corrigée ; la seconde, qui vient de partir, garde son poids.
+    expect(avis).toHaveBeenLastCalledWith(seconde
+      ? { title: "Récolte enregistrée", description: "2 kg de Radis" }
+      : { title: "Récolte déjà enregistrée, corrigée depuis", description: "3 kg de Radis" })
+  })
+
+  // Fiche du 2027-01-02 : annulée dans Tâches, la pesée était confirmée et son poids restait affiché.
+  it("pesée retirée au bureau : le refus reste affiché, le cumul est relu et la saisie gardée", async () => {
+    post.mockResolvedValueOnce(Response.json({ error: "Votre envoi précédent a été annulé depuis.", code: "ENVOI_ANNULE" }, { status: 409 }))
+    ouvrir(true)
+    const simulacre = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url, options) => url === "/api/cultures/5"
+      ? Promise.resolve(Response.json({ id: 5, recoltes: [], totalRecolte: 0, totalRecolteParUnite: {} }))
+      : simulacre(url, options))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    expect(screen.getByText(/Déjà récolté/).textContent).toMatch(/: 2 kg/)
+    await soumettre()
+    expect((await screen.findByRole("alert")).textContent).toContain("annulé depuis")
+    await waitFor(() => expect(screen.queryByText(/Déjà récolté/)).toBeNull())
+    expect(screen.queryByText(/Total session/)).toBeNull()
+    expect((screen.getByLabelText(/Quantité/) as HTMLInputElement).value).toBe("2")
+  })
+
+  it("une pesée vendue en partie depuis garde son poids entier : personne ne l'a corrigée", async () => {
+    post.mockResolvedValueOnce(Response.json({ id: 900, unite: "kg", quantite: 2 }, {
+      status: 201, headers: { "x-creation-deja-faite": new Date().toISOString() },
+    }))
+    ouvrir(false)
+    const simulacre = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url, options) => url === "/api/cultures/5"
+      ? Promise.resolve(Response.json({ id: 5, recoltes: [{ id: 900, quantite: 0.5, unite: "kg" }, { id: 950, quantite: 1.5, unite: "kg", recolteOrigineId: 900 }], totalRecolte: 2, totalRecolteParUnite: { kg: 2 } }))
+      : simulacre(url, options))
+    await pret()
+    fireEvent.change(liste(), { target: { value: "5" } })
+    await soumettre()
+    await screen.findByText("Total session (1 saisie)")
+    await waitFor(() => expect(avis).toHaveBeenLastCalledWith({ title: "Récolte enregistrée", description: "2 kg de Radis" }))
+    expect(screen.getByText("Total session (1 saisie)").parentElement?.textContent).toContain("2 kg")
+    expect(screen.getByText(/Déjà récolté/).textContent).toMatch(/: 2 kg/)
   })
 })

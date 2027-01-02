@@ -4,7 +4,8 @@ import prisma from "@/lib/prisma"
 import { requireAuthApi } from "@/lib/auth-utils"
 import { UblValidationError } from "@/lib/facture-ubl"
 import { genererPdfFacture } from "@/lib/facture-pdf"
-import { entetesRapportExport, preparerExportFacture } from "@/lib/facture-structuree"
+import { entetesRapportExport, preparerExportFacture } from '@/lib/facture-structuree'
+import { manquesDUnePieceEmise } from '@/lib/comptabilite/rattachement-client'
 import { PROFIL_CII, buildCiiInvoice } from "@/lib/facturx/cii"
 
 /**
@@ -41,12 +42,12 @@ export async function GET(request: NextRequest, { params }: Params) {
     xml = buildCiiInvoice(preparation.donnees)
   } catch (err) {
     if (err instanceof UblValidationError) {
-      return NextResponse.json({ error: "Facture incomplète pour l’export Factur-X", details: err.issues }, { status: 422 })
+      return NextResponse.json({ error: "Facture incomplète pour l’export Factur-X", details: manquesDUnePieceEmise(facture, err.issues) }, { status: 422 })
     }
     throw err
   }
 
-  const pdf = await genererPdfFacture(facture, preparation.emetteur, { facturX: { xml, profil: PROFIL_CII } })
+  const pdf = await genererPdfFacture(facture, preparation.emetteur, { facturX: { xml, profil: PROFIL_CII }, paiement: preparation.paiement, encaissement: preparation.encaissement })
   const nom = `${facture.numero.replace(/[^a-zA-Z0-9_-]/g, "_")}-facturx.pdf`
   return new NextResponse(new Uint8Array(pdf), {
     status: 200,

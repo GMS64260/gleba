@@ -21,10 +21,14 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { confirmDialog } from "@/lib/global-dialog"
+import { avecEtatVu, CODE_FICHE_CHANGEE, vueCultureAffichee } from "@/lib/api/etat-vu"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
+import { CULTURE_MODIFIEE_AILLEURS, REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import { masquerActionPlantation } from "@/components/potager/CulturesTab"
 import { etatCulture } from "@/lib/cultures/etat"
 import { jourMoisCourt } from "@/lib/cultures/champ-date"
+import { compteDesSupports } from "@/lib/cultures/quantite-plants"
 
 // Types d'états pour le filtre
 const CULTURE_ETATS = [
@@ -47,6 +51,9 @@ const FIELD_LABELS: Record<string, string> = {
 // Type pour les cultures avec relations
 interface CultureWithRelations {
   id: number
+  /** Version de la fiche et lots récoltés, servis par la liste : la suppression dit ce qu'elle a vu. */
+  version?: number
+  recoltes?: Array<{ id: number; quantite?: number | null }>
   especeId: string
   varieteId: string | null
   plancheId: string | null
@@ -65,6 +72,7 @@ interface CultureWithRelations {
   espece: {
     id: string
     nom: string | null
+    type?: string
     famille: { id: string; couleur: string | null } | null
   }
   variete: { id: string; nom: string | null; isPlaceholder?: boolean } | null
@@ -272,12 +280,14 @@ function createColumns(
     {
       accessorKey: "quantite",
       header: "Plants",
-      cell: ({ getValue }) => {
+      cell: ({ getValue, row }) => {
         // BUG-11 : la liste affiche la valeur stored (synchro avec le
         // formulaire, qui met null désormais si inputs incomplets). « — »
         // signale explicitement « calcul impossible » plutôt que faux zéro.
         const v = getValue() as number | null
-        return v != null ? v.toLocaleString() : "—"
+        if (v == null) return "—"
+        // Des sacs, ballots ou bûches : sous le titre « Plants », le nombre seul tromperait.
+        return compteDesSupports(row.original.espece?.type) ? `${v.toLocaleString()} support${v > 1 ? "s" : ""}` : v.toLocaleString()
       },
     },
     {
@@ -329,6 +339,8 @@ function CulturesPageInner() {
   const [data, setData] = React.useState<CultureWithRelations[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
   const updatesInFlight = React.useRef(new Set<number>())
+  // Versions des cultures affichées : l'étape cochée dit celle de sa ligne.
+  const versionsCultures = useVersionsLues()
   const [updatingIds, setUpdatingIds] = React.useState<ReadonlySet<number>>(new Set())
   const [pageIndex, setPageIndex] = React.useState(0)
   const [pageCount, setPageCount] = React.useState(0)
@@ -407,6 +419,7 @@ function CulturesPageInner() {
         return
       }
       setData(Array.isArray(result.data) ? result.data : [])
+      versionsCultures.retenir(Array.isArray(result.data) ? result.data : [])
       setPageCount(pages)
       setErreurChargement(false)
     } catch {
@@ -429,7 +442,7 @@ function CulturesPageInner() {
     } finally {
       if (demande === demandeRef.current) setIsLoading(false)
     }
-  }, [pageIndex, selectedEtat, toast, varieteId, plancheFiltre, anneeFiltre, debouncedSearch, tri])
+  }, [pageIndex, selectedEtat, toast, varieteId, plancheFiltre, anneeFiltre, debouncedSearch, tri, versionsCultures])
 
   // Toujours la lecture du filtre affiché : une réponse tardive relançait celle
   // de l'onglet quitté entre-temps.
@@ -444,17 +457,23 @@ function CulturesPageInner() {
       const response = await fetch(`/api/cultures/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [field]: value }),
+        body: JSON.stringify({ [field]: value, ...versionsCultures.joindre(id) }),
       })
       if (!response.ok) {
         // QA cmsio768u — le serveur refuse (409) une régression qui
         // contredirait les récoltes enregistrées : son message est la seule
         // explication actionnable, « Impossible de mettre à jour » ne dit rien.
         const detail = await response.json().catch(() => null)
+        // Corrigée ou remplacée sur un autre poste depuis l'affichage : rien n'est changé, la liste se relit.
+        if (detail?.code === CODE_FICHE_MODIFIEE) {
+          void relire.current(true)
+          throw new Error(CULTURE_MODIFIEE_AILLEURS)
+        }
         throw new Error(detail?.error || 'Erreur')
       }
 
       const { warnings, ...culture }: Partial<CultureWithRelations> & { warnings?: string[] } = await response.json()
+      versionsCultures.adopter(id, culture.version)
       const avertissements = avertissementsReponse({ warnings })
       // Garder les relations du GET et reprendre les dates confirmées par le PATCH.
       setData(prev => prev.map(c => {
@@ -481,13 +500,13 @@ function CulturesPageInner() {
       toast({
         variant: 'destructive',
         title: 'Changement refusé',
-        description: error instanceof Error ? error.message : 'Impossible de mettre à jour',
+        description: error instanceof TypeError ? REPONSE_PERDUE : error instanceof Error ? error.message : 'Impossible de mettre à jour',
       })
     } finally {
       updatesInFlight.current.delete(id)
       setUpdatingIds(new Set(updatesInFlight.current))
     }
-  }, [toast])
+  }, [toast, versionsCultures])
 
   // Anti-rebond de la recherche (300 ms), comme la liste des espèces.
   React.useEffect(() => {
@@ -533,14 +552,21 @@ function CulturesPageInner() {
     const annonce = nbRecoltes > 0
       ? `Supprimer la culture #${row.id} ?\n\n${nbRecoltes > 1 ? `Ses ${nbRecoltes} récoltes seront supprimées` : "Sa récolte sera supprimée"} avec elle. Si une récolte est vendue, la suppression sera refusée : supprimez d'abord sa vente.`
       : `Supprimer la culture #${row.id} ?`
+    // Ce que la question montre : la réponse ne vaut que pour cette culture et ces récoltes-là.
+    const vu = vueCultureAffichee(row)
     if (!(await confirmDialog(annonce))) return
 
     try {
-      const response = await fetch(`/api/cultures/${row.id}`, {
+      const response = await fetch(vu ? avecEtatVu(`/api/cultures/${row.id}`, vu) : `/api/cultures/${row.id}`, {
         method: "DELETE",
       })
       if (!response.ok) {
         const payload = await response.json().catch(() => null)
+        // Pesée ou correction faite depuis : rien n'est supprimé, la liste se relit.
+        if (payload?.code === CODE_FICHE_CHANGEE) {
+          fetchData()
+          throw new Error(`${payload.error} La liste vient d’être relue : vérifiez la culture, puis recommencez si c’est toujours voulu.`)
+        }
         throw new Error(payload?.error || "Impossible de supprimer la culture")
       }
       toast({

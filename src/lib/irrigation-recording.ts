@@ -29,6 +29,49 @@ export async function culturesEncoreEnPlace(userId: string, cultureIds: unknown[
   return { connues: cultures.length, ids: demandees.filter((id) => enPlace.has(id)) }
 }
 
+/** Arrosage noté pour une planche que la culture a quittée depuis l'affichage. */
+export const CODE_CULTURE_DEPLACEE = "CULTURE_DEPLACEE"
+
+export interface CultureDeplacee {
+  id: number
+  nom: string
+  /** Planche affichée à la saisie, puis planche du moment ; null : sans planche. */
+  de: string | null
+  vers: string | null
+}
+
+/**
+ * L'écran dit sur quelle planche il montrait chaque culture. Le téléphone notait 35 L « sur la serre du
+ * levant » pendant que le bureau déplaçait les radis au couchant : l'eau s'inscrivait au couchant sans un
+ * mot (fiche du 2027-01-01). Tant qu'une culture est restée sur la planche affichée, l'arrosage de cette
+ * planche se note avec elle ; si toutes l'ont quittée, rien ne se note, et `deplacees` dit où elles sont.
+ * Une culture dont la planche n'est pas dite (ancien écran, assistant) est gardée telle quelle.
+ */
+export async function trierParPlancheVue(
+  userId: string,
+  cultureIds: number[],
+  planchesVues: Readonly<Record<string, string | null>>,
+): Promise<{ ids: number[]; deplacees: CultureDeplacee[]; planches: Record<number, string | null> }> {
+  const cultures = await prisma.culture.findMany({
+    where: { userId, id: { in: cultureIds } },
+    select: { id: true, plancheId: true, planche: { select: { nom: true } }, especeId: true, espece: { select: { nom: true } } },
+  })
+  const planches = Object.fromEntries(cultures.map((c) => [c.id, c.plancheId ?? null]))
+  const vueDe = (c: { id: number }) => planchesVues[String(c.id)]
+  const bougees = cultures.filter((c) => vueDe(c) !== undefined && (c.plancheId ?? null) !== vueDe(c))
+  if (!bougees.length) return { ids: cultureIds, deplacees: [], planches }
+  const gardees = new Set(cultures.filter((c) => !bougees.includes(c)).map((c) => vueDe(c)).filter((v): v is string => typeof v === 'string'))
+  const sansReste = bougees.filter((c) => { const vue = vueDe(c); return vue == null || !gardees.has(vue) })
+  if (!sansReste.length) return { ids: cultureIds.filter((id) => !bougees.some((c) => c.id === id)), deplacees: [], planches }
+  const vues = [...new Set(sansReste.map(vueDe).filter((v): v is string => typeof v === 'string'))]
+  const noms = new Map((vues.length ? await prisma.planche.findMany({ where: { userId, id: { in: vues } }, select: { id: true, nom: true } }) : []).map((p) => [p.id, p.nom]))
+  return {
+    ids: [],
+    deplacees: sansReste.map((c) => { const vue = vueDe(c); return { id: c.id, nom: c.espece?.nom ?? c.especeId, de: vue == null ? null : noms.get(vue) ?? 'une planche supprimée', vers: c.planche?.nom ?? null } }),
+    planches,
+  }
+}
+
 interface EnregistrerArrosageParams {
   userId: string
   cultureIds: number[]

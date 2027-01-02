@@ -91,7 +91,8 @@ describe('injections : calendrier et dates réelles (tickets vigie2cc83585 / cmu
       datePrevue: J(`2026-07-${String(9 + n).padStart(2, '0')}T00:00:00Z`),
       dateRealisee: J(`2026-07-${String(9 + n).padStart(2, '0')}T00:00:00Z`),
     }))
-    mocks.queryRaw.mockResolvedValueOnce(apres).mockResolvedValueOnce(apres)
+    // Naissance de l'animal (inconnue), puis les injections avant et après recalage.
+    mocks.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce(apres).mockResolvedValueOnce(apres)
     const res = await mettreAJourProtocoleSoin('u', 233, { date: J('2026-07-10T00:00:00Z'), intervalleInjectionsHeures: 24 })
     expect(res.ok).toBe(true)
     const derniereMaj = mocks.soinUpdate.mock.calls.at(-1)![0].data
@@ -150,8 +151,8 @@ describe('injections : calendrier et dates réelles (tickets vigie2cc83585 / cmu
     mocks.soinFindFirst.mockResolvedValue(soinUbrolexin)
     const avant = [{ id: 'i1', numero: 1, statut: 'realisee', datePrevue: J('2026-09-28T00:00:00Z'), dateRealisee: J('2026-10-01T20:13:15Z') }]
     const apres = [{ ...avant[0], dateRealisee: J('2026-07-10T08:00:00Z') }]
-    // Lecture de garde, relecture sous le verrou (CR-SOI-01), puis état après écriture.
-    mocks.queryRaw.mockResolvedValueOnce(avant).mockResolvedValueOnce(avant).mockResolvedValueOnce(apres)
+    // Lecture de garde, relecture sous le verrou (CR-SOI-01), naissance de l'animal (inconnue), puis état après écriture.
+    mocks.queryRaw.mockResolvedValueOnce(avant).mockResolvedValueOnce(avant).mockResolvedValueOnce([]).mockResolvedValueOnce(apres)
     const res = await daterInjection('u', 233, { injectionId: 'i1', dateRealisee: J('2026-07-10T08:00:00Z') })
     expect(res.ok).toBe(true)
     const data = mocks.soinUpdate.mock.calls[0][0].data

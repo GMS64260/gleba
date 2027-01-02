@@ -8,6 +8,7 @@ import { prochaineOccurrence } from '@/lib/elevage/recurrence-tache'
 import { fuseauDuTerritoire } from '@/lib/capteurs/connecteurs'
 import { Prisma } from '@prisma/client'
 import { dateReelle } from '@/lib/validations/jour-reel'
+import { vueConsigne } from '@/lib/elevage/consigne-tournee'
 
 const completeSchema = z.object({
   tacheId: z.string().min(1),
@@ -15,6 +16,8 @@ const completeSchema = z.object({
   dateRealisation: dateReelle().optional(),
   notes: z.string().max(2000).nullable().optional(),
   clientOperationId: z.string().uuid(),
+  /** Ce que la consigne disait quand « Fait » a été coché ; absent d'un ancien écran, rien n'est comparé. */
+  vu: z.string().max(400).optional(),
 })
 
 export async function GET(request: NextRequest) {
@@ -65,13 +68,23 @@ export async function POST(request: NextRequest) {
   }
   const tache = await relire()
   if (!tache?.actif || tache.prochaineEcheance.getTime() !== d.dateEcheance.getTime()) return conflit(tache)
+  // La case cochée vaut pour la consigne lue. « Cuve nord » cochée hors connexion validait « cuve sud », qui
+  // l'avait remplacée au bureau à la même échéance (fiche du 2026-12-31) : la consigne du moment reste à
+  // faire, et le refus la nomme à la personne qui synchronise. Code d'un refus que la file sait clore.
+  if (d.vu !== undefined && d.vu !== vueConsigne(tache)) {
+    return NextResponse.json({
+      error: `Cette consigne a été modifiée depuis que vous l’avez cochée : elle demande maintenant « ${tache.titre} ». Rien n’est validé, elle reste à faire. Vérifiez la tournée avant de la cocher à nouveau.`,
+      code: 'ECHEANCE_DEPLACEE',
+    }, { status: 409 })
+  }
 
   try {
     const data = await prisma.$transaction(async (tx) => {
       // Si la tâche change après sa lecture, annuler toute la transaction.
       // L'ancien acquittement ne doit ni écraser ni désactiver la nouvelle échéance.
+      // `updatedAt` : la consigne comparée plus haut est encore celle-là au moment d'écrire.
       const where = {
-        id: tache.id, userId, actif: true, prochaineEcheance: d.dateEcheance, recurrenceJours: tache.recurrenceJours,
+        id: tache.id, userId, actif: true, prochaineEcheance: d.dateEcheance, recurrenceJours: tache.recurrenceJours, updatedAt: tache.updatedAt,
       }
       if (tache.recurrenceJours) {
         const ferme = await tx.exploitation.findUnique({ where: { userId }, select: { territoire: true } })

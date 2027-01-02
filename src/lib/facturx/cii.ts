@@ -143,9 +143,10 @@ export function buildCiiInvoice(donnees: DonneesFactureStructuree): string {
   const origine = donnees.factureOrigine
     ? `<ram:InvoiceReferencedDocument><ram:IssuerAssignedID>${xml(donnees.factureOrigine.numero)}</ram:IssuerAssignedID><ram:FormattedIssueDateTime><qdt:DateTimeString format="102">${date102Facture(donnees.factureOrigine.date)}</qdt:DateTimeString></ram:FormattedIssueDateTime></ram:InvoiceReferencedDocument>`
     : ""
-  // Facture déjà payée (cadre x2, BR-FR-CO-09) : montant payé = TTC, net à payer 0.
-  const dejaPaye = donnees.paiement ? `<ram:TotalPrepaidAmount>${montant(donnees.paiement.montant)}</ram:TotalPrepaidAmount>` : ""
-  const netAPayer = donnees.paiement ? 0 : donnees.totalGross
+  // Facture déjà payée (cadre x2, BR-FR-CO-09) : montant payé = TTC, net à payer 0. Une avance laisse le reste à payer (BR-CO-16).
+  const recu = donnees.paiement?.montant ?? donnees.avance
+  const dejaPaye = recu !== undefined ? `<ram:TotalPrepaidAmount>${montant(recu)}</ram:TotalPrepaidAmount>` : ""
+  const netAPayer = donnees.paiement ? 0 : Math.round((donnees.totalGross - (donnees.avance ?? 0)) * 100) / 100
 
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +

@@ -4,6 +4,7 @@
  * donc même trace (`enregistrerArrosageCultures` : dernier arrosage, ligne
  * d'intervention). Module client, sans dépendance serveur.
  */
+import { confirmDialog } from '@/lib/global-dialog'
 
 /**
  * Ce qu'il faut pour annuler exactement un arrosage noté : sans quantité, la
@@ -13,7 +14,7 @@ export type AnnulationArrosage =
   | { dateEffective: string; avant: Record<number, string | null>; tracesCompletees?: Array<{ id: number; avant: string | null; apres: string }> }
   | { interventionId: number; versionLue?: number }
 
-/** `perimee` : aucune de ces cultures n'est plus en place, la liste affichée est à relire. */
+/** `perimee` : la ligne affichée n'est plus la bonne (culture retirée ou déplacée), la liste est à relire et sa saisie à fermer. */
 type Resultat<T> = ({ ok: true } & T) | { ok: false; erreur: string; perimee?: boolean }
 
 function signalerMiseAJour(source: string) {
@@ -35,8 +36,40 @@ async function envoyer(corps: Record<string, unknown>, erreurParDefaut: string, 
     throw new Error(cause instanceof Error && cause.message.startsWith('Confirmation ') ? cause.message : `${erreurParDefaut} : pas de connexion au serveur.`)
   })
   const reponse = await res.json().catch(() => null)
-  if (!res.ok) throw Object.assign(new Error(reponse?.error || erreurParDefaut), { perimee: reponse?.code === "CULTURE_PLUS_EN_PLACE", corrige: reponse?.code === "ARROSAGE_CORRIGE" })
+  if (!res.ok) throw Object.assign(new Error(reponse?.error || erreurParDefaut), {
+    perimee: reponse?.code === "CULTURE_PLUS_EN_PLACE",
+    corrige: reponse?.code === "ARROSAGE_CORRIGE",
+    ...(reponse?.code === "CULTURE_DEPLACEE" ? { deplacement: { message: reponse.error, deplacees: reponse.deplacees ?? [], planchesActuelles: reponse.planchesActuelles ?? {} } satisfies Deplacement } : {}),
+  })
   return reponse
+}
+
+/** Planche que l'écran montrait pour chaque culture : `null` pour une culture sans planche. */
+export type PlanchesVues = Record<number, string | null>
+/** Une ligne « à arroser » : toutes ses cultures sont sur la même planche. */
+export const surPlanche = (cultureIds: number[], plancheId: string | null | undefined): PlanchesVues =>
+  Object.fromEntries(cultureIds.map((id) => [id, plancheId ?? null]))
+
+interface Deplacement {
+  message: string
+  deplacees: Array<{ id: number; nom: string; de: string | null; vers: string | null }>
+  planchesActuelles: PlanchesVues
+}
+
+/** La culture a changé de planche depuis l'affichage : la personne dit où l'eau a été versée. */
+async function demanderPlanche({ message, deplacees }: Deplacement, litres: number | null | undefined): Promise<{ oui: boolean; planche: string | null; suite: string }> {
+  const vers = [...new Set(deplacees.map((c) => c.vers))], de = [...new Set(deplacees.map((c) => c.de))]
+  const planche = vers.length === 1 ? vers[0] : null
+  const volume = litres ? `${litres.toLocaleString('fr-FR', { maximumFractionDigits: 3 })} L` : null
+  // Retirée de toute planche : il ne reste que la culture à nommer.
+  const lieu = planche ? `sur ${planche}` : vers.every((v) => v === null) ? (deplacees.length > 1 ? 'pour ces cultures' : 'pour cette culture') : 'là où ces cultures sont maintenant'
+  const ailleurs = de.length === 1 ? de[0] : null
+  const oui = await confirmDialog(
+    `${message} L’arrosage${volume ? ` de ${volume}` : ''} a-t-il bien été fait ${lieu} ?`
+      + (ailleurs ? ` Si l’eau est allée sur ${ailleurs}, ne notez rien ici : cet arrosage se saisit dans Interventions, sur cette planche.` : ''),
+    { title: 'Culture déplacée', confirmLabel: planche ? `Noter sur ${planche}` : 'Noter quand même', cancelLabel: 'Ne rien noter', variant: 'warning' },
+  )
+  return { oui, planche, suite: ailleurs ? ` Si l’eau est allée sur ${ailleurs}, notez ${volume ? `les ${volume}` : 'cet arrosage'} dans Interventions, sur cette planche.` : '' }
 }
 
 /**
@@ -50,10 +83,12 @@ export async function noterArrosage(
   source = "noter-arrosage",
   /** Portée opaque servie avec la culture (`porteeArrosage`) : sans elle, la reprise ne vaut que dans la page ouverte. */
   porteeArrosage?: string,
-): Promise<Resultat<{ annulation: AnnulationArrosage }>> {
+  /** Planche affichée pour chaque culture (`surPlanche`) : déplacée depuis, la question se pose avant d'écrire. */
+  planchesVues?: PlanchesVues,
+): Promise<Resultat<{ annulation: AnnulationArrosage; plancheNom?: string }>> {
   try {
     const r = await envoyer(
-      { cultureIds, marquerArrosage: true, notes: notes?.trim() || null, ...(litres ? { litres } : {}) },
+      { cultureIds, marquerArrosage: true, notes: notes?.trim() || null, ...(litres ? { litres } : {}), ...(planchesVues ? { planchesVues } : {}) },
       "Impossible de noter l'arrosage",
       // Avec ses litres, une intervention est créée : seul un POST porte la clé
       // qui empêche un second essai de compter deux fois les mêmes litres.
@@ -65,6 +100,17 @@ export async function noterArrosage(
     if (litres) return { ok: true, annulation: { interventionId: r.interventionId, ...(Number.isInteger(r.version) ? { versionLue: r.version } : {}) } }
     return { ok: true, annulation: { dateEffective: r.dateEffective, avant: r.derniereIrrigationAvant ?? {}, tracesCompletees: r.tracesCompletees ?? [] } }
   } catch (e) {
+    const deplacement = (e as { deplacement?: Deplacement } | null)?.deplacement
+    if (deplacement) {
+      const { oui, planche, suite } = await demanderPlanche(deplacement, litres)
+      if (oui) {
+        const note = await noterArrosage(cultureIds, notes, litres, source, porteeArrosage, { ...planchesVues, ...deplacement.planchesActuelles })
+        return note.ok && planche ? { plancheNom: planche, ...note } : note
+      }
+      // La ligne montre encore l'ancienne planche : la liste se relit, et la recommencer reposerait la même question.
+      signalerMiseAJour("culture-deplacee")
+      return { ok: false, perimee: true, erreur: `Rien n’est noté.${suite}` }
+    }
     const perimee = (e as { perimee?: boolean } | null)?.perimee === true
     // Les listes affichées proposent encore cette culture : elles se relisent.
     if (perimee) signalerMiseAJour("culture-retiree")

@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   observationFindMany: vi.fn(),
   operationFindMany: vi.fn(),
   historiqueFindMany: vi.fn(),
+  cultures: [] as object[],
+  planches: [] as object[],
 }))
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
@@ -42,8 +44,8 @@ vi.mock("@/lib/prisma", () => ({
     intervention: { findMany: mocks.interventionFindMany },
     observationSante: { findMany: mocks.observationFindMany },
     operationArbre: { findMany: mocks.operationFindMany },
-    culture: { findMany: async () => [], findFirst: async () => null },
-    planche: { findMany: async () => [], findFirst: async () => null },
+    culture: { findMany: async () => mocks.cultures, findFirst: async () => null },
+    planche: { findMany: async () => mocks.planches, findFirst: async () => null },
     arbre: { findMany: async () => [], findFirst: async () => null },
     parcelleGeo: { findFirst: async () => null },
     registrePhytoHistorique: { findMany: mocks.historiqueFindMany },
@@ -134,6 +136,16 @@ describe("export CSV du registre phytosanitaire", () => {
     expect(valeur(ligne, "Dose (valeur)")).toBe("1,5")
     expect(valeur(ligne, "Surface traitée (ha)")).toBe("0,05")
     expect(valeur(ligne, "Unité de dose")).toBe('"L/ha"')
+  })
+
+  it("une planche citée par son ancien nom reste le lieu, même si la culture a changé de planche", async () => {
+    mocks.cultures = [{ id: 9, espece: { id: "tomate", nom: "Tomate" }, variete: null, planche: { nom: "Couchant", parcelleGeoId: null } }]
+    mocks.planches = [{ id: "p-levant", nom: "Levant", parcelleGeoId: null }]
+    mocks.interventionFindMany.mockResolvedValue([intervention({ cultureId: 9, plancheId: "Levant" })])
+    const { lignes, iEntete } = await exporter()
+    mocks.cultures = []; mocks.planches = []
+    expect(lignes[iEntete + 1]).toContain('"Levant"')
+    expect(lignes[iEntete + 1]).not.toContain("Couchant")
   })
 
   it("le nom et l'AMM enregistrés priment sur le référentiel actuel (C4)", async () => {

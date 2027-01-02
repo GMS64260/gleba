@@ -34,6 +34,7 @@ vi.mock('@/lib/kpi', () => ({
 }))
 vi.mock('@/lib/kpi/recoltes-annee', () => ({
   getRecoltesAnneeAggregat: async () => ({ realiseesKg: 0, projectionKg: 0, totalAttenduKg: 0, realiseesParUnite: {} }),
+  getRecoltesRealiseesAnneeIso: async () => ({ realiseesKg: 0, realiseesParUnite: {} }),
 }))
 vi.mock('@/lib/prisma', () => ({
   default: {

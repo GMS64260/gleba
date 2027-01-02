@@ -81,7 +81,7 @@ async function creer(request: NextRequest) {
       // Un ajustement retire du stock comme une perte ou un don : il ne peut pas
       // en retirer plus qu'il n'en reste (50 pièces sur 3 restantes laissaient un
       // solde de -47, le lot toujours « prêt »).
-      const { lot, stock, poidsKg: poidsASortirKg } = await verrouillerEtVerifierStockFromage(tx, session.user.id, d.lotFromageId, d.nbPieces, poidsKg)
+      const { lot, stock, poidsKg: poidsASortirKg } = await verrouillerEtVerifierStockFromage(tx, session.user.id, d.lotFromageId, d.nbPieces, poidsKg, undefined, false, d.date)
       const blocage = d.type === 'sortie_don' ? await refusSortieBloquee(tx, session.user.id, 'fromage', lot.id, d.date) : null
       if (blocage) throw new StockFromageError(blocage)
       const refusDate = refusSortieAvantFabrication(lot, d.date)

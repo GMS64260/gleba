@@ -24,11 +24,20 @@ import { useToast } from "@/hooks/use-toast"
 import { FAMILLES_STOCK, manqueLigne, METHODES_COUT, NOTES_GLEBA, TRAITEMENTS, valeurInventaire, valeurLigne, type ComparaisonStocks, type FamilleStock, type LigneInventaire, type MethodeCout, type Traitement } from "@/lib/comptabilite/inventaire-stocks"
 import type { FicheInventaire } from "@/lib/comptabilite/inventaire-stocks.server"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
-import { formatNombre } from "@/lib/format-utils"
+import { formatPrixUnitaire } from "@/lib/comptabilite/prix-unitaire"
+import { formatNombre, symboleDevise } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
 import { jourAffiche } from "@/lib/jour-civil"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { Champ, enTexte, envoyerSaisie, montantEn, Refus, useEnvoi, useSaisieNonEnregistree } from "./patrimoine-commun"
+
+/**
+ * Coût unitaire d'une ligne, avec ses décimales utiles (jusqu'à quatre en euros) : au centime, 500 graines
+ * à 0,0048 € s'affichaient « à 0,00 € » à côté de leurs 2,40 € (fiche du 2026-12-31). La valeur de la
+ * ligne, elle, reste au centime.
+ */
+const coutUnitaireEn = (cout: number, devise: string) =>
+  devise === "EUR" || devise === "XPF" ? `${formatPrixUnitaire(cout, devise)} ${symboleDevise(devise)}` : `${formatNombre(cout, 4)} ${devise}`
 
 type Changer = (cle: string, x: Partial<LigneInventaire>) => void
 /** Les autres traitements n'ont de sens que pour leur famille ; un achat ou une récolte se compte, ou pas. */
@@ -158,7 +167,7 @@ const Article = React.memo(function Article({ l, devise, memeJour, peutEcrire, c
       </div>
       {!ouvert && (
         <p className="flex flex-wrap items-baseline gap-x-4 text-sm text-muted-foreground">
-          <span className="min-w-0 break-words">{compte ? `${formatNombre(l.compte ?? 0, 3)} ${l.unite} à ${montantEn(l.cout ?? 0, devise)}. ${l.note || METHODES_COUT[l.methode].libelle}` : l.note}</span>
+          <span className="min-w-0 break-words">{compte ? `${formatNombre(l.compte ?? 0, 3)} ${l.unite} à ${coutUnitaireEn(l.cout ?? 0, devise)}. ${l.note || METHODES_COUT[l.methode].libelle}` : l.note}</span>
           {peutEcrire && <button type="button" className="py-2 text-primary underline underline-offset-2 sm:py-0.5" aria-label={`Modifier ${l.nom}`} onClick={() => setOuvert(true)}>Modifier</button>}
         </p>
       )}
@@ -247,7 +256,7 @@ function Fige({ i }: { i: FicheInventaire }) {
         <CardHeader className="pb-1"><CardTitle className="text-lg">Articles comptés</CardTitle></CardHeader>
         <CardContent>
           {comptees.length === 0 && <p className="text-sm text-muted-foreground">Aucun stock ce jour-là.</p>}
-          <ul className="divide-y">{affichage.visibles.map((l) => <li key={l.cle} className="flex items-start justify-between gap-3 py-2"><div className="min-w-0"><p className="break-words">{l.nom}</p><p className="break-words text-sm text-muted-foreground">{formatNombre(l.compte ?? 0, 3)} {l.unite} à {montantEn(l.cout ?? 0, i.devise)}, {METHODES_COUT[l.methode].libelle.toLowerCase()}{l.note && ` · ${l.note}`}</p></div><p className="shrink-0 tabular-nums">{montantEn(valeurLigne(l) / 100, i.devise)}</p></li>)}</ul>
+          <ul className="divide-y">{affichage.visibles.map((l) => <li key={l.cle} className="flex items-start justify-between gap-3 py-2"><div className="min-w-0"><p className="break-words">{l.nom}</p><p className="break-words text-sm text-muted-foreground">{formatNombre(l.compte ?? 0, 3)} {l.unite} à {coutUnitaireEn(l.cout ?? 0, i.devise)}, {METHODES_COUT[l.methode].libelle.toLowerCase()}{l.note && ` · ${l.note}`}</p></div><p className="shrink-0 tabular-nums">{montantEn(valeurLigne(l) / 100, i.devise)}</p></li>)}</ul>
           <AfficherPlus {...affichage} nom="articles" />
           {hors.length > 0 && <details className="text-sm"><summary className="cursor-pointer py-2 text-primary">Hors stock ({hors.length})</summary><ul className="space-y-1 text-muted-foreground">{hors.map((l) => <li key={l.cle}>{nommer(l)}{l.note && ` : ${l.note}`}</li>)}</ul></details>}
         </CardContent>

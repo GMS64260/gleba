@@ -12,6 +12,10 @@ import { stockDuLotFromage } from '@/lib/elevage/stock-fromage'
 import { stockRestantLotOeufs } from '@/lib/elevage/stock-oeufs'
 import { FENETRE_BILAN_LAIT_JOURS } from '@/lib/elevage/bilan-lait'
 import { formatNombre } from '@/lib/format-utils'
+import { verdictDarLegume } from '@/lib/recolte/dar'
+import { chargerVerdictsDarFruits, chargerVerdictsDarTransformes } from '@/lib/verger/dar'
+import { resteAvecBoutique, stockBoutiqueDuLot } from '@/lib/comptabilite/conciliation-recoltes'
+import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
 import { SUFFIXE_LOT_DESIGNE } from '@/lib/stocks/sortie-lots'
 import { cibleDe, SELECT_LOT_CIBLE } from '@/lib/verger/cible'
@@ -44,10 +48,16 @@ async function lireLot(tx: Tx, userId: string, ref: RefLot): Promise<{ lot: LotT
     case 'recolte': {
       const vise = await tx.recolte.findFirstOrThrow({ where: { id, userId }, select: { recolteOrigineId: true } })
       const racine = vise.recolteOrigineId ?? id
-      const parts = await tx.recolte.findMany({ where: { userId, OR: [{ id: racine }, { recolteOrigineId: racine }] }, orderBy: { id: 'asc' }, select: { id: true, date: true, unite: true, quantite: true, statut: true, stockDisponibleCommercial: true, produitsBoutique: { where: { userId }, select: { stockDispo: true } } } })
+      const parts = await tx.recolte.findMany({ where: { userId, OR: [{ id: racine }, { recolteOrigineId: racine }] }, orderBy: { id: 'asc' }, select: { id: true, date: true, unite: true, quantite: true, statut: true, stockDisponibleCommercial: true, produitsBoutique: { where: { userId }, select: { stockDispo: true, unite: true } } } })
+      // Publiée en boutique : son stock vit sur le produit quand le lot est hors du stock de la ferme. Une part
+      // seulement confiée à la boutique laisse le reste à la ferme : les deux emplacements justifient le lot.
+      // Les 6,125 kg restés à la ferme étaient dits « sans sortie enregistrée » (fiche du 2026-12-31).
+      const confiees = parts.some((p) => p.statut === 'en_stock' && p.produitsBoutique.length)
+      const horsStock = new Set(confiees ? await chargerIdsRecoltesHorsStock(userId, tx) : [])
       const restant = parts.filter((p) => p.statut === 'en_stock')
-        // Publiée en boutique : son stock vit sur le produit.
-        .reduce((n, p) => n + (p.produitsBoutique.length ? p.produitsBoutique.reduce((s, b) => s + (b.stockDispo ?? 0), 0) : p.stockDisponibleCommercial ?? p.quantite), 0)
+        .reduce((n, p) => n + (p.produitsBoutique.length
+          ? resteAvecBoutique(p, stockBoutiqueDuLot(p.unite, p.produitsBoutique), horsStock.has(p.id))
+          : p.stockDisponibleCommercial ?? p.quantite), 0)
       const r = lot({ date: jour(parts[0].date), unite: parts[0].unite ?? 'kg', produit: parts.reduce((n, p) => n + p.quantite, 0), restant }, parts.map((p) => p.id))
       return { ...r, lot: { ...r.lot, id: String(racine) } }
     }
@@ -342,6 +352,18 @@ export async function chargerTraceLot(userId: string, demande: RefLot, clientsVi
     for (const s of suivis) {
       const message = (await messagesBlocages(tx, userId, s.ref.type, [s.ref.id])).get(s.ref.id)
       if (message) retenus[cleLot(s.ref)] = message
+      // Cueilli pendant le délai d'un traitement, parfois noté bien après la vente : le lot le dit, parti ou non
+      // (fiche du 2027-01-01).
+      else if (s.ref.type === 'recolte') {
+        const r = await tx.recolte.findFirst({ where: { id: Number(s.ref.id), userId }, select: { id: true, date: true, cultureId: true, culture: { select: { plancheId: true, planche: { select: { parcelleGeoId: true } } } } } })
+        const delai = r && await verdictDarLegume(tx, userId, { id: r.id, date: r.date, cultureId: r.cultureId, plancheId: r.culture?.plancheId ?? null, parcelleId: r.culture?.planche?.parcelleGeoId ?? null })
+        if (delai?.blocages.length) retenus[cleLot(s.ref)] = delai.blocages.join(' ')
+      } else if (s.ref.type === 'fruit' || s.ref.type === 'transforme') {
+        const id = Number(s.ref.id)
+        const fruits = s.ref.type === 'fruit' ? await tx.recolteArbre.findMany({ where: { id, userId }, select: { id: true, arbreId: true, lotArbresId: true, parcelleId: true, date: true } }) : []
+        const delai = (s.ref.type === 'fruit' ? await chargerVerdictsDarFruits(tx, userId, fruits) : await chargerVerdictsDarTransformes(tx, userId, [id])).get(id)
+        if (delai?.blocages.length) retenus[cleLot(s.ref)] = delai.blocages.join(' ')
+      }
     }
     const journal = await tx.blocageLot.findMany({ where: { userId, OR: [...lots, ...sources].map((l) => ({ [COLONNES[l.lot.type]]: { in: l.ids } })) as Prisma.BlocageLotWhereInput[] }, orderBy: { createdAt: 'desc' } })
 

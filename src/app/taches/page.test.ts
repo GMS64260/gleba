@@ -23,6 +23,10 @@ const taches = (partiel: Record<string, unknown> = {}) => ({
 let lecture: () => Response
 let creer: () => Response
 let marquer: () => Response
+/** Pesées servies à l'ouverture de la question d'annulation, et réponse à l'annulation. */
+let pesees: () => Response
+let annuler: () => Response
+const envois: Array<{ url: string; methode: string; corps: unknown }> = []
 let recoltesCreees: number
 
 beforeEach(() => {
@@ -32,10 +36,21 @@ beforeEach(() => {
   creer = () => Response.json({ id: 1 }, { status: 201 })
   marquer = () => Response.json({ id: 9 })
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  envois.length = 0
+  pesees = () => Response.json({ lots: [{ id: 7, quantite: 2.5, unite: "kg" }], vu: "vu-fictif-1" })
+  annuler = () => Response.json({ success: true, recoltesSupprimees: 1 })
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith("/api/taches?")) return lecture()
     if (url === "/api/recoltes") { recoltesCreees += 1; return creer() }
-    if (url.startsWith("/api/cultures/")) return marquer()
+    if (url.includes("/annuler-recolte")) {
+      if (!init?.method) return pesees()
+      envois.push({ url, methode: init.method, corps: null })
+      return annuler()
+    }
+    if (url.startsWith("/api/cultures/")) {
+      envois.push({ url, methode: init?.method ?? "GET", corps: typeof init?.body === "string" ? JSON.parse(init.body) : null })
+      return marquer()
+    }
     throw new Error(`Requête inattendue : ${url}`)
   }))
 })
@@ -141,7 +156,7 @@ describe("Tâches : récolte notée", () => {
   })
 
   it("après un refus, la même saisie se renvoie : le verrou est rendu", async () => {
-    creer = panne
+    creer = () => Response.json({ error: "Refus fictif" }, { status: 400 })
     lecture = () => Response.json(taches({ recoltes: [tache(9, "recolte", "Tomate")] }))
     render(React.createElement(TachesPage))
     await screen.findByText("Tomate")
@@ -150,6 +165,25 @@ describe("Tâches : récolte notée", () => {
     fireEvent.change(champ, { target: { value: "2,5" } })
     fireEvent.keyDown(champ, { key: "Enter" })
     await dernierMessage("Erreur")
+    creer = () => Response.json({ id: 1 }, { status: 201 })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await dernierMessage("Récolte enregistrée")
+    expect(recoltesCreees).toBe(2)
+  })
+
+  // Fiche du 2026-12-31 : une erreur du serveur peut suivre l'écriture. Elle n'est plus dite comme un refus :
+  // « Confirmation en attente », et la même quantité se renvoie.
+  it("après une erreur du serveur : « Confirmation en attente », pas un refus, et la même saisie se renvoie", async () => {
+    creer = panne
+    lecture = () => Response.json(taches({ recoltes: [tache(9, "recolte", "Tomate")] }))
+    render(React.createElement(TachesPage))
+    await screen.findByText("Tomate")
+    await cliquer(/Noter/)
+    const champ = await screen.findByLabelText("Quantité récoltée")
+    fireEvent.change(champ, { target: { value: "2,5" } })
+    fireEvent.keyDown(champ, { key: "Enter" })
+    await dernierMessage("Confirmation en attente")
+    expect(m.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Erreur" }))
     creer = () => Response.json({ id: 1 }, { status: 201 })
     fireEvent.keyDown(champ, { key: "Enter" })
     await dernierMessage("Récolte enregistrée")
@@ -225,5 +259,105 @@ describe("Tâches : arrosage d'une culture qui n'est plus en place", () => {
     await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "destructive", description: expect.stringContaining("plus en place") })))
     await waitFor(() => expect(screen.queryByText("B4")).toBeNull())
     expect(screen.queryByRole("dialog")).toBeNull()
+  })
+})
+
+// Fiche du 2026-12-31 : la question d'annulation ne montrait aucune pesée et, restée ouverte, supprimait aussi
+// celle qui avait remplacé, entre-temps, la pesée déjà retirée au bureau.
+describe("Tâches : annuler une récolte", () => {
+  const ouvrir = async () => {
+    lecture = () => Response.json(taches({ recoltes: [{ ...tache(9, "recolte", "Tomate"), fait: true }] }))
+    render(React.createElement(TachesPage))
+    await screen.findByText("Tomate")
+    await cliquer(/Annuler/)
+    await screen.findByText("Annuler cette récolte ?")
+  }
+
+  it("montre les pesées qui partiront, et la réponse ne vaut que pour elles", async () => {
+    await ouvrir()
+    expect((await screen.findByTestId("pesees-annulees")).textContent).toBe("Un lot en stock sera retiré : 2,5 kg.")
+    await cliquer("Annuler la récolte")
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0]).toMatchObject({ methode: "POST", url: "/api/cultures/9/annuler-recolte?vu=vu-fictif-1" })
+  })
+
+  it("pesées changées depuis la question : rien n'est annulé, elles se relisent dans la fenêtre restée ouverte", async () => {
+    await ouvrir()
+    await screen.findByTestId("pesees-annulees")
+    annuler = () => Response.json({ error: "Cette récolte a changé depuis que la question s’est affichée : rien n’a été annulé.", code: "FICHE_CHANGEE" }, { status: 409 })
+    pesees = () => Response.json({ lots: [{ id: 9, quantite: 3.75, unite: "kg" }], vu: "vu-fictif-2" })
+    await cliquer("Annuler la récolte")
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Annulation refusée" })))
+    await waitFor(() => expect(screen.getByTestId("pesees-annulees").textContent).toBe("Un lot en stock sera retiré : 3,75 kg."))
+    // La nouvelle réponse part avec ce que la fenêtre montre maintenant.
+    annuler = () => Response.json({ success: true, recoltesSupprimees: 1 })
+    await cliquer("Annuler la récolte")
+    await waitFor(() => expect(envois).toHaveLength(2))
+    expect(envois[1].url).toBe("/api/cultures/9/annuler-recolte?vu=vu-fictif-2")
+  })
+
+  it("un lot déjà vendu est dit : l'annulation n'annonce pas qu'elle le retirera", async () => {
+    pesees = () => Response.json({ lots: [{ id: 7, quantite: 2.5, unite: "kg", statut: "en_stock" }, { id: 8, quantite: 1, unite: "kg", statut: "vendu" }], vu: "vu-fictif-3" })
+    await ouvrir()
+    expect((await screen.findByTestId("pesees-annulees")).textContent).toBe("Un lot déjà vendu, consommé ou perdu empêche cette annulation : 1 kg. Elle sera refusée tant qu'il existe, et rien ne sera retiré.")
+  })
+
+  it("pesées illisibles : rien ne peut être annulé sans les voir", async () => {
+    pesees = () => Response.json({ error: "Erreur" }, { status: 500 })
+    await ouvrir()
+    expect((await screen.findByRole("alert")).textContent).toContain("n'ont pas pu être lues")
+    expect((screen.getByRole("button", { name: "Annuler la récolte" }) as HTMLButtonElement).disabled).toBe(true)
+    expect(envois).toHaveLength(0)
+  })
+})
+
+// Fiche du 2026-12-31 : le semis de radis coché au téléphone validait les navets qui les avaient remplacés au bureau.
+describe("Tâches : cocher une étape", () => {
+  it("envoie la version de la ligne affichée, et adopte celle que le serveur rend pour toutes les lignes de la culture", async () => {
+    lecture = () => Response.json(taches({ semis: [{ ...tache(5, "semis", "Radis"), version: 1 }], plantations: [{ ...tache(5, "plantation", "Radis"), version: 1 }] }))
+    marquer = () => Response.json({ id: 5, version: 2 })
+    render(React.createElement(TachesPage))
+    await screen.findAllByText("Radis")
+    fireEvent.click((await screen.findAllByRole("button", { name: /Fait|Marquer/ }))[0])
+    await waitFor(() => expect(envois).toHaveLength(1))
+    expect(envois[0]).toMatchObject({ methode: "PATCH", url: "/api/cultures/5", corps: { versionLue: 1 } })
+    // La ligne suivante de la même culture part avec la version rendue, pas l'ancienne.
+    await waitFor(() => expect(m.toast).toHaveBeenCalled())
+    fireEvent.click((await screen.findAllByRole("button", { name: /Fait|Marquer/ }))[0])
+    await waitFor(() => expect(envois).toHaveLength(2))
+    expect(envois[1].corps).toMatchObject({ versionLue: 2 })
+  })
+
+  // Contre-relecture du 2027-01-01 : le second appui partait avec l'ancienne version et se voyait répondre
+  // « modifiée sur un autre poste », alors que c'était le geste de la même personne.
+  it("double appui, ou semis puis plantation sans attendre : le second geste attend le premier et part avec sa version", async () => {
+    lecture = () => Response.json(taches({ semis: [{ ...tache(5, "semis", "Radis"), version: 1 }], plantations: [{ ...tache(5, "plantation", "Radis"), version: 1 }] }))
+    let repondre!: (r: Response) => void
+    const premiere = new Promise<Response>((fin) => { repondre = fin })
+    let appels = 0
+    marquer = (() => { appels += 1; return appels === 1 ? premiere : Response.json({ id: 5, version: 3 }) }) as unknown as () => Response
+    render(React.createElement(TachesPage))
+    await screen.findAllByText("Radis")
+    const boutons = await screen.findAllByRole("button", { name: /Fait|Marquer/ })
+    fireEvent.click(boutons[0])
+    fireEvent.click(boutons[1])
+    await waitFor(() => expect(envois).toHaveLength(1))
+    // Le second n'est pas parti : il attend la version que le premier rendra.
+    await new Promise((fin) => setTimeout(fin, 30))
+    expect(envois).toHaveLength(1)
+    repondre(Response.json({ id: 5, version: 2 }))
+    await waitFor(() => expect(envois).toHaveLength(2))
+    expect(envois.map((e) => (e.corps as { versionLue?: number }).versionLue)).toEqual([1, 2])
+    expect(m.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Culture modifiée ailleurs" }))
+  })
+
+  it("culture remplacée ailleurs : rien n'est coché, la liste se relit et le dit", async () => {
+    lecture = () => Response.json(taches({ semis: [{ ...tache(5, "semis", "Radis"), version: 1 }] }))
+    marquer = () => Response.json({ error: "Culture modifiée ailleurs", code: "MODIFIE_AILLEURS", versionActuelle: 2 }, { status: 409 })
+    render(React.createElement(TachesPage))
+    await screen.findByText("Radis")
+    fireEvent.click((await screen.findAllByRole("button", { name: /Fait|Marquer/ }))[0])
+    await waitFor(() => expect(m.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Culture modifiée ailleurs" })))
+    expect(m.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Fait !" }))
   })
 })

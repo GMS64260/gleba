@@ -1,3 +1,4 @@
+import { CODE_ENVOI_ANNULE, envoiAnnule, noterEnvoiAnnule } from '@/lib/api/cle-annulee'
 import { messageBlocage } from '@/lib/blocage/blocage'
 import { chargerBlocages } from '@/lib/blocage/blocage.server'
 import { z } from 'zod'
@@ -19,6 +20,7 @@ import { STATUTS_BIO, type StatutBio } from '@/lib/statut-bio'
 import { dateRecolteApi } from './creation-recolte'
 import { SELECT_LOT_CIBLE } from './cible'
 import { ErreurVerger } from './erreur'
+import { exigerFruitLu } from './fruit-lu'
 import { messageFruitsPerimes } from './saisie-transformation'
 import { prochainNumeroLotVerger } from './numero-lot'
 import { exigerHorsMarche, NATURE_TRANSFORMATION, restituerSortieVerger, verrouillerLotVerger } from './sortie-stock'
@@ -51,6 +53,8 @@ const saisieSchema = z.object({
     fruitId: z.number({ error: 'Lot de fruits invalide.' }).int().positive(),
     quantite: z.number({ error: 'Indiquez les kilos de fruits utilisés.' }).finite().positive('Indiquez les kilos de fruits utilisés.')
       .refine(q => quantiteCanonique(q) > 0, 'Indiquez les kilos de fruits utilisés.'),
+    /** Version du lot affiché : corrigé depuis (oranges devenues mangues), il ne se transforme pas. */
+    versionLue: z.number({ error: 'Version de fiche illisible.' }).int().min(0).optional(),
   }), { error: 'Choisissez au moins un lot de fruits.' }).min(1, 'Choisissez au moins un lot de fruits.').max(20),
 })
 
@@ -117,6 +121,9 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
   const lot = await prisma.$transaction(async tx => {
     await verrouillerStockCommercial(tx, userId)
     const precedent = await tx.lotTransforme.findUnique({ where: { userId_cleIdempotence: { userId, cleIdempotence: saisie.cleIdempotence } } })
+    if (!precedent && await envoiAnnule(tx, userId, saisie.cleIdempotence)) {
+      throw new ErreurVerger('Cette transformation avait bien été enregistrée, puis elle a été annulée depuis : elle n’est pas créée une seconde fois. Pour la refaire, enregistrez-la de nouveau.', 409, undefined, CODE_ENVOI_ANNULE)
+    }
     if (precedent) {
       const debits = await tx.mouvementStockCommercial.findMany({
         where: { userId, transformationId: precedent.id, nature: NATURE_TRANSFORMATION, fruitId: { not: null } }, select: { fruitId: true, quantite: true },
@@ -138,6 +145,9 @@ export async function creerLotTransforme(userId: string, brut: unknown) {
     for (const source of [...saisie.sources].sort((a, b) => a.fruitId - b.fruitId)) {
       const fruit = await verrouillerLotVerger(tx, userId, 'fruit', source.fruitId) as RecolteArbre | null
       if (!fruit) throw new ErreurVerger('Lot de fruits introuvable.', 404, 'sources')
+      if (source.versionLue !== undefined && source.versionLue !== fruit.version) {
+        exigerFruitLu(source, await tx.recolteArbre.findUniqueOrThrow({ where: { id: fruit.id, userId }, include: { arbre: true, lotArbres: { select: SELECT_LOT_CIBLE } } }), 'transforme')
+      }
       const nom = fruit.numLot ?? `du ${fruit.date.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })}`
       if (fruit.statut !== 'en_stock' || fruit.factureId) throw new ErreurVerger(`Le lot ${nom} n’est plus en stock.`, 409, 'sources')
       const blocage = blocages.get(fruit.id)
@@ -228,6 +238,7 @@ export async function annulerLotTransforme(userId: string, id: number) {
       await restituerSortieVerger(tx, userId, 'fruit', fruit, sortie)
     }
     await tx.lotTransforme.delete({ where: { id: lot.id } })
+    await noterEnvoiAnnule(tx, userId, lot.cleIdempotence)
     return { id: lot.id, produit: lot.produit, numLot: lot.numLot, fruitsRestitues: lot.sources.reduce((n, s) => n + s.quantite, 0) }
   })
   invalidateKpi(userId)
@@ -275,6 +286,9 @@ export async function noterPerteTransforme(userId: string, id: number, brut: unk
       }
       return deja
     }
+    if (await envoiAnnule(tx, userId, r.data.cleIdempotence)) {
+      throw new ErreurVerger(`Cette perte avait bien été enregistrée, puis elle a été annulée depuis : elle n’est pas notée une seconde fois. Il reste ${formatNombre(lot.stockDisponibleCommercial, 3)} ${lot.unite} de ce lot. Si la perte est réelle, enregistrez-la de nouveau.`, 409, undefined, CODE_ENVOI_ANNULE)
+    }
     if (stockEstDenombrable(lot.unite) && !Number.isInteger(quantite)) throw new ErreurVerger(`Un produit en ${lot.unite} se compte en quantité entière.`, 400, 'quantite')
     if (!stockCouvre(lot.stockDisponibleCommercial, quantite)) throw new ErreurVerger(`Il ne reste que ${formatNombre(lot.stockDisponibleCommercial, 3)} ${lot.unite} de ce lot.`, 409, 'quantite')
     if (dateIsoFacture(jour) < dateIsoFacture(lot.date) || dateIsoFacture(jour) > dateIsoFacture(new Date())) {
@@ -306,6 +320,7 @@ export async function annulerPerteTransforme(userId: string, id: number, perteId
     const perte = await tx.mouvementStockCommercial.findFirst({ where: { id: perteId, userId, lotTransformeId: id, nature: NATURE_PERTE } })
     if (!perte) return { dejaAnnulee: true }
     await tx.mouvementStockCommercial.delete({ where: { id: perte.id } })
+    await noterEnvoiAnnule(tx, userId, perte.cleIdempotence)
     await restituerAuLot(tx, userId, 'transforme', id, perte.quantite)
       .catch((erreur: unknown) => { throw erreur instanceof ErreurCommerciale ? new ErreurVerger(erreur.message, erreur.status) : erreur })
     return { dejaAnnulee: false }

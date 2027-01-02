@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { partAtelier, repartirCentimes, repartirMouvements, totaliser, type MouvementRecette, type PieceReglee } from './journal-encaissements'
+import { deroulerPiece, partAtelier, repartirCentimes, repartirMouvements, totaliser, type AvoirDePiece, type MouvementRecette, type PieceReglee } from './journal-encaissements'
 import { lignesDetail, lignesSousTotaux } from './journal-encaissements-export'
 import { periodesJournal } from './periodes-journal'
 
@@ -44,6 +44,97 @@ describe('répartition au centime', () => {
   it('ne coupe pas un franc CFP', () => {
     const francs = piece({ ttc: 10000, taxe: 500, unite: 100, ateliers: [{ module: 'potager', montant: 5000 }, { module: 'verger', montant: 5000 }] })
     for (const p of repartirMouvements(francs, [3300, 6700]).flatMap((m) => [m.taxe!, ...m.ateliers.flatMap((a) => [a.ttc, a.taxe!])])) expect(p % 100).toBe(0)
+  })
+})
+
+describe('avoirs d’une pièce', () => {
+  const avoir = (jour: string, ttc: number, taxe: number, parts: Array<[string, number, number?]> = [['autre', ttc]]): AvoirDePiece => ({ jour, ttc, taxe, ateliers: parts.map(([module, montant, t]) => ({ module: module as 'potager', montant, taxe: t })) })
+  const recu = (jour: string, montant: number, rejet = false) => ({ jour, montant, rejet })
+  /** Une ligne par règlement, et par avoir qui change quelque chose. */
+  const suivre = (fiche: PieceReglee, avoirs: AvoirDePiece[], faits: Array<ReturnType<typeof recu>>) => {
+    const etapes = deroulerPiece(avoirs, faits), parts = repartirMouvements(fiche, etapes.map((e) => e.montant), etapes.map((e) => e.deduits))
+    return parts.map((p, i) => ({ ...p, ttc: etapes[i].montant, avoir: !!etapes[i].avoir })).filter((p) => !p.avoir || p.taxe || p.ateliers.some((a) => a.ttc))
+  }
+  const par = (parts: ReturnType<typeof suivre>, module: string) => somme(parts.map((p) => p.ateliers.find((a) => a.module === module)?.ttc ?? 0))
+  const taxes = (parts: ReturnType<typeof suivre>) => parts.map((p) => [p.ttc, p.taxe])
+  // 21,10 € de légumes à 5,5 % et 24 € de matériel à 20 %.
+  const unSeulAtelier = piece({ ttc: 4510, taxe: 510, ateliers: [{ module: 'autre', montant: 4510 }] })
+  const deuxAteliers = piece({ ttc: 4510, taxe: 510, ateliers: [{ module: 'potager', montant: 2110, taxe: 110 }, { module: 'elevage', montant: 2400, taxe: 400 }] })
+  const materiel = (jour: string) => avoir(jour, 2400, 400, [['elevage', 2400, 400]])
+
+  it('rendre les 24 € d’un avoir à 20 % enlève ses 4 € de taxe, pas le prorata de la facture (QA-158)', () => {
+    for (const jour of ['2027-01-01', '2027-01-05']) expect(taxes(suivre(unSeulAtelier, [avoir(jour, 2400, 400)], [recu('2027-01-01', 4510), recu(jour, -2400)]))).toEqual([[4510, 510], [-2400, -400]])
+    // Payée après l'avoir : seuls les légumes restaient dus.
+    expect(taxes(suivre(unSeulAtelier, [avoir('2027-01-01', 2400, 400)], [recu('2027-01-02', 2110)]))).toEqual([[2110, 110]])
+  })
+
+  it('deux avoirs remboursés rendent à chaque atelier les centimes de leurs pièces (QA-157)', () => {
+    const facture = piece({ ttc: 3285, taxe: 0, ateliers: [{ module: 'potager', montant: 360 }, { module: 'verger', montant: 2925 }] }), jour = '2027-01-01'
+    const remise = avoir(jour, 150, 0, [['potager', 16], ['verger', 134]])
+    const parts = suivre(facture, [remise, { ...remise }], [822, 825, 825, 813, -150, -150].map((m) => recu(jour, m)))
+    expect(parts.slice(4).map((p) => p.ateliers.map((a) => a.ttc))).toEqual([[-16, -134], [-16, -134]])
+    expect([par(parts, 'potager'), par(parts, 'verger')]).toEqual([328, 2657])
+  })
+
+  it('payée en partie puis soldée par un avoir, la facture se corrige au jour de l’avoir, sans toucher au versement', () => {
+    const [versement, correction] = suivre(deuxAteliers, [materiel('2027-02-01')], [recu('2027-01-10', 2110)])
+    expect(versement).toMatchObject(repartirMouvements(deuxAteliers, [2110])[0])
+    expect(correction).toMatchObject({ ttc: 0, avoir: true })
+    expect([versement.taxe! + correction.taxe!, par([versement, correction], 'potager'), par([versement, correction], 'elevage')]).toEqual([110, 2110, 0])
+  })
+
+  it('un remboursement noté avant son avoir se corrige à la date de l’avoir, même l’année suivante', () => {
+    const parts = suivre(deuxAteliers, [materiel('2027-01-02')], [recu('2026-12-01', 4510), recu('2026-12-31', -2400)])
+    expect(parts.map((p) => p.ttc)).toEqual([4510, -2400, 0])
+    expect([somme(parts.map((p) => p.taxe)), par(parts, 'potager'), par(parts, 'elevage')]).toEqual([110, 2110, 0])
+  })
+
+  it('le remboursement du montant exact d’un avoir est le sien, même émis en second', () => {
+    const avoirs = [avoir('2027-01-01', 1055, 55), avoir('2027-01-01', 2400, 400)], jour = '2027-01-02'
+    expect(taxes(suivre(unSeulAtelier, avoirs, [recu(jour, 4510), recu(jour, -2400), recu(jour, -1055)]))).toEqual([[4510, 510], [-2400, -400], [-1055, -55]])
+  })
+
+  it('un chèque rejeté après le remboursement ne laisse que l’avoir rendu', () => {
+    const parts = suivre(deuxAteliers, [materiel('2027-01-02')], [recu('2027-01-01', 4510), recu('2027-01-03', -2400), recu('2027-01-10', -4510, true)])
+    expect(taxes(parts)).toEqual([[4510, 510], [-2400, -400], [-4510, -510]])
+    expect([par(parts, 'potager'), par(parts, 'elevage')]).toEqual([0, -2400])
+  })
+
+  it('un centime d’arrondi attend le versement suivant au lieu de faire une ligne', () => {
+    const facture = piece({ ttc: 3508, taxe: 183, ateliers: [{ module: 'potager', montant: 3508 }] }), remise = avoir('2027-01-10', 1002, 52, [['potager', 1002]])
+    expect(taxes(suivre(facture, [remise], [recu('2027-01-01', 2000)]))).toEqual([[2000, 104]])
+    const soldee = suivre(facture, [remise], [recu('2027-01-01', 2000), recu('2027-01-20', 506)])
+    expect([soldee.length, somme(soldee.map((p) => p.taxe))]).toEqual([2, 131])
+  })
+
+  it('en francs CFP, l’avoir ne coupe pas un franc', () => {
+    const francs = piece({ ttc: 10000, taxe: 500, unite: 100, ateliers: [{ module: 'potager', montant: 5000 }, { module: 'verger', montant: 5000 }] })
+    const parts = suivre(francs, [avoir('2027-01-02', 3300, 200, [['potager', 1650], ['verger', 1650]])], [recu('2027-01-01', 5000), recu('2027-01-03', 1700)])
+    for (const v of parts.flatMap((p) => [p.taxe!, ...p.ateliers.flatMap((a) => [a.ttc, a.taxe!])])) expect(Math.abs(v % 100)).toBe(0)
+    expect(somme(parts.map((p) => p.taxe))).toBe(300)
+  })
+
+  it('dans n’importe quel ordre, une pièce soldée retrouve ses pièces au centime', () => {
+    let graine = 157
+    const hasard = (max: number) => { graine = (graine * 48271) % 2147483647; return graine % max }
+    const jour = () => `2027-01-0${1 + hasard(9)}`
+    for (let essai = 0; essai < 500; essai++) {
+      const ttcs = [1 + hasard(5000), 1 + hasard(5000), 1 + hasard(5000)], modules = ['potager', 'verger', 'elevage'], restes = [...ttcs]
+      const total = somme(ttcs), dixieme = (v: number) => Math.round(v / 11), taxe = somme(ttcs.map(dixieme))
+      const avoirs = [1, 2, 3].slice(0, 1 + hasard(3)).map(() => {
+        const rendus = restes.map((r, i) => { const v = hasard(r + 1); restes[i] -= v; return v })
+        return avoir(jour(), somme(rendus), somme(rendus.map(dixieme)), modules.map((m, i) => [m, rendus[i], dixieme(rendus[i])]))
+      }).sort((a, b) => a.jour.localeCompare(b.jour))
+      // Payée en entier puis remboursée, ou réglée de ce qu'il reste dû, en deux fois.
+      const du = somme(restes), paye = hasard(2) ? total : du, premier = hasard(paye + 1)
+      const faits = [recu(jour(), premier), recu(jour(), paye - premier)].sort((a, b) => a.jour.localeCompare(b.jour))
+      if (paye > du) faits.push(recu('2027-01-09', du - paye))
+      const fiche = piece({ ttc: total, taxe, ateliers: modules.map((m, i) => ({ module: m as 'potager', montant: ttcs[i], taxe: dixieme(ttcs[i]) })) })
+      const parts = suivre(fiche, avoirs, faits)
+      for (const p of parts) { expect(somme(p.ateliers.map((a) => a.ttc))).toBe(p.ttc); expect(somme(p.ateliers.map((a) => a.taxe))).toBe(p.taxe) }
+      expect(modules.map((m) => par(parts, m))).toEqual(restes)
+      if (du > 0) expect(somme(parts.map((p) => p.taxe))).toBe(taxe - somme(avoirs.map((a) => a.taxe)))
+    }
   })
 })
 

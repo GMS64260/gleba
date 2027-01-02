@@ -26,8 +26,9 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { SelectNatif } from "@/components/ui/select-natif"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import type { FertilisantCatalogue } from "@/lib/fertilisation/apports"
-import { IDS_NATURES, NATURE_LIQUIDE, NATURES_FERTILISANT, nDisponibleParDefaut } from "@/lib/fertilisation/natures"
+import { IDS_NATURES, libelleNature, NATURE_LIQUIDE, NATURES_FERTILISANT, nDisponibleParDefaut } from "@/lib/fertilisation/natures"
 import { formatNombre } from "@/lib/format-utils"
 import { versChampNombre } from "@/lib/saisie/nombre"
 
@@ -51,6 +52,10 @@ const URL_FICHES = "/api/stocks/fertilisants"
 const CHAMPS = ["nom", "type", "n", "p", "k", "densite", "nDisponiblePct", "description"] as const
 type Champ = (typeof CHAMPS)[number]
 type Refus = { message: string; champ: Champ | null }
+/** Nom d'un champ dans une phrase. */
+const LIBELLES: Record<Champ, string> = {
+  nom: "nom", type: "nature", n: "azote", p: "phosphore", k: "potasse", densite: "densité", nDisponiblePct: "azote disponible", description: "note",
+}
 
 const estNature = (type: string | null | undefined) => (IDS_NATURES as readonly string[]).includes(type ?? "")
 const partProposee = (type: string) => versChampNombre(nDisponibleParDefaut(type))
@@ -70,7 +75,7 @@ function valeursDeDepart(fiche: FicheSaisie | null): Record<Champ, string> {
   }
 }
 
-export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, onFerme, onEnregistree }: {
+export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, onFerme, onEnregistree, onPerimee }: {
   ouvert: boolean
   fiche: FicheSaisie | null
   /** L'équipe Gleba peut ranger une fiche nouvelle au catalogue commun. */
@@ -83,6 +88,8 @@ export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, o
   retour?: () => HTMLElement | null
   onFerme: () => void
   onEnregistree: (fiche: FertilisantCatalogue) => void
+  /** La fiche montrée n'est plus celle du serveur : relire la liste d'où elle vient. */
+  onPerimee?: () => void
 }) {
   const origine = React.useRef<HTMLElement | null>(null)
   const creee = React.useRef(false)
@@ -113,6 +120,7 @@ export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, o
           <Formulaire
             fiche={fiche}
             admin={admin}
+            onPerimee={onPerimee}
             onEnregistree={(enregistree) => {
               creee.current = !fiche?.id
               onEnregistree(enregistree)
@@ -124,13 +132,16 @@ export function FicheFertilisantDialog({ ouvert, fiche, admin = false, retour, o
   )
 }
 
-function Formulaire({ fiche, admin, onEnregistree }: {
+function Formulaire({ fiche, admin, onEnregistree, onPerimee }: {
   fiche: FicheSaisie | null
   admin: boolean
+  onPerimee?: () => void
   onEnregistree: (fiche: FertilisantCatalogue) => void
 }) {
   const id = React.useId()
-  const depart = React.useMemo(() => valeursDeDepart(fiche), [fiche])
+  // La fiche telle que le serveur l'a servie : celle de l'ouverture, puis celle qu'un refus rend.
+  const [base, setBase] = React.useState(fiche)
+  const depart = React.useMemo(() => valeursDeDepart(base), [base])
   const [saisie, setSaisie] = React.useState(depart)
   const [partage, setPartage] = React.useState(false)
   const [envoi, setEnvoi] = React.useState(false)
@@ -159,15 +170,36 @@ function Formulaire({ fiche, admin, onEnregistree }: {
     setEnvoi(true)
     setRefus(null)
     try {
-      const corps: Record<string, unknown> = { ...saisie, type: saisie.type || null }
-      // Une ancienne nature en texte libre n'est renvoyée que si on la change.
-      if (modification && saisie.type === depart.type) delete corps.type
+      // Une correction n'envoie que ce qu'elle change, avec la valeur lue : la note corrigée ici ne ramène pas
+      // l'azote corrigé entre-temps au téléphone, et deux corrections du même champ ne s'écrasent pas.
+      const changes = CHAMPS.filter((champ) => !modification || saisie[champ] !== depart[champ])
+      const corps: Record<string, unknown> = Object.fromEntries(changes.map((champ) => [champ, champ === "type" ? saisie.type || null : saisie[champ]]))
+      if (modification) corps.lues = Object.fromEntries(changes.map((champ) => [champ, base?.[champ] ?? null]))
       const reponse = await fetch(URL_FICHES, {
         method: modification ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(modification ? { id: fiche?.id, ...corps } : { ...corps, ...(admin && partage ? { partage: true } : {}) }),
       })
       const json = await reponse.json().catch(() => null)
+      if (reponse.status === 409 && json?.code === CODE_FICHE_CHANGEE && json.data) {
+        // Les champs corrigés ailleurs prennent leur valeur du moment ; ceux changés ici gardent la saisie, y compris
+        // celle faite pendant l'envoi.
+        const actuelle = json.data as FertilisantCatalogue, relue = valeursDeDepart(actuelle)
+        const ailleurs = CHAMPS.filter((champ) => relue[champ] !== depart[champ]).map((champ) => {
+          const lue = champ === "type" ? (actuelle.type ? libelleNature(actuelle.type) : null) : typeof actuelle[champ] === "number" ? relue[champ].replace(".", ",") : actuelle[champ]
+          return `${LIBELLES[champ]}, maintenant ${lue ? `« ${lue} »` : "vide"}`
+        })
+        // La liste d'où vient la fiche date de la même lecture : fermée sans enregistrer, elle resservirait l'ancienne.
+        onPerimee?.()
+
+        setBase(actuelle)
+        setSaisie((avant) => ({ ...relue, ...Object.fromEntries(CHAMPS.filter((champ) => avant[champ] !== depart[champ]).map((champ) => [champ, avant[champ]])) }))
+        setRefus({
+          message: `Cette fiche a été modifiée ailleurs depuis son ouverture${ailleurs.length ? ` : ${ailleurs.join(" ; ")}` : ""}. Rien n’a été enregistré. Votre saisie est gardée : enregistrez de nouveau pour la retenir.`,
+          champ: null,
+        })
+        return
+      }
       if (!reponse.ok || !json?.data) {
         const champ = CHAMPS.find((c) => c === json?.champ) ?? null
         setRefus({ message: typeof json?.error === "string" ? json.error : "La fiche n’a pas pu être enregistrée. Réessayez.", champ })

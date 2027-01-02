@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import type { SaisieRecolte } from "@/lib/accueil/types"
+import { lireNombreSaisi } from "@/lib/saisie/nombre"
 
 import { CLASSES_BOUTON, CLASSES_BOUTON_PRINCIPAL } from "./boutons"
 
@@ -27,18 +28,27 @@ export function DialogueRecolte({ saisie, enCours, onFermer, onConfirmer, onTerm
   const [erreur, setErreur] = React.useState<string | null>(null)
   const champ = React.useRef<HTMLInputElement>(null)
 
+  // Une autre culture vide le champ ; la même, réécrite au rendu suivant ou passée dans une autre unité, garde
+  // ce qui est tapé : un refus effaçait sinon la quantité à corriger.
+  const culture = saisie?.cultureId ?? null
   React.useEffect(() => {
-    if (saisie) {
+    if (culture !== null) {
       setTexte("")
       setErreur(null)
       window.setTimeout(() => champ.current?.focus(), 50)
     }
-  }, [saisie])
+  }, [culture])
 
   const valider = (e: React.FormEvent) => {
     e.preventDefault()
-    const quantite = parseFloat(texte.replace(",", ".").trim())
-    if (!Number.isFinite(quantite) || quantite <= 0) {
+    // `parseFloat` lisait « 2,,5 » comme 2 : deux kilos enregistrés, la récolte terminée (fiche du 2026-12-31).
+    // Une saisie illisible est refusée telle quelle, elle reste dans le champ pour être corrigée.
+    const quantite = lireNombreSaisi(texte)
+    if (quantite !== null && !Number.isFinite(quantite)) {
+      setErreur(`« ${texte.trim()} » n’est pas une quantité lisible. Corrigez-la, par exemple 2,5.`)
+      return
+    }
+    if (quantite === null || quantite <= 0) {
       setErreur("Indiquez une quantité supérieure à zéro.")
       return
     }

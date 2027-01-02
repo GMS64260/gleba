@@ -60,6 +60,8 @@ export interface OptionsSuppressionSoin {
   rappels?: unknown
   /** Personne connectée qui supprime ; le titulaire du compte par défaut. */
   acteurId?: string
+  /** Lève si le soin, relu sous le verrou, n'est plus celui que la question montrait (`exigerFicheVue`). */
+  controlerVue?: (soin: { version: number }) => void
 }
 
 export async function supprimerSoin(userId: string, soinId: number, options: OptionsSuppressionSoin = {}) {
@@ -73,6 +75,7 @@ export async function supprimerSoin(userId: string, soinId: number, options: Opt
       await verrouillerReglements(tx, userId)
       const existing = await tx.soinAnimal.findFirst({ where: { id: soinId, userId } })
       if (!existing) throw new RefusSousVerrou({ ok: false, status: 404, error: 'Soin non trouvé' })
+      options.controlerVue?.(existing)
       const injections = await tx.injectionSoin.findMany({
         where: { soinId, userId },
         orderBy: { numero: 'asc' },

@@ -91,7 +91,7 @@ export interface EtatCollecteOeufs {
 export function refusModificationCollecteEntamee(
   avant: EtatCollecteOeufs,
   apres: EtatCollecteOeufs,
-  sorties: readonly { quantite: number; date: Date }[],
+  sorties: readonly { quantite: number; date: Date; type?: string | null }[],
   finJourSortie: (date: Date) => Date = (date) => date,
 ): string | null {
   if (sorties.length === 0) return null
@@ -106,8 +106,58 @@ export function refusModificationCollecteEntamee(
       return 'Des œufs de cette collecte sont sortis du stock avant cette date : la collecte ne peut pas être postérieure à sa première sortie.'
     }
   }
+  // Ponte ramenée en arrière : une vente déjà notée peut se retrouver après la limite de vente de ces œufs
+  // (21 jours), alors que la saisie directe de cette vente serait refusée (fiche du 2026-12-31). Même
+  // contrôle que la vente (`statutLotOeufs`). Les œufs revenus d'un bon rendu (mouvements négatifs) se
+  // déduisent, mais un retour n'est pas relié à sa vente : il compte d'abord pour les ventes restées dans
+  // la limite, et ne lève le refus que pour ce qui les dépasse (le retour entier d'une vente en règle ne
+  // couvrait pas une autre vente hors limite ; contre-relecture du 2027-01-01). Don, autoconsommation et
+  // perte ne sont pas concernés.
+  if (apres.date.getTime() < avant.date.getTime()) {
+    const ventes = sorties.filter((s) => s.type === 'vente' && s.quantite > 0)
+    const horsLimite = ventes.filter((s) => statutLotOeufs(apres.date, s.date) !== 'commercialisable')
+    const vendus = (liste: typeof ventes) => liste.reduce((total, s) => total + s.quantite, 0)
+    const revenus = Math.max(0, -sorties.reduce((total, s) => total + Math.min(0, s.quantite), 0) - (vendus(ventes) - vendus(horsLimite)))
+    if (vendus(horsLimite) > revenus) {
+      const vente = horsLimite.reduce((max, s) => (s.date > max.date ? s : max), horsLimite[0])
+      const jour = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('/')
+      return `Des œufs de cette collecte ont été vendus le ${jour(vente.date)} : pondus le ${jour(apres.date)}, ils ne se vendraient que jusqu'au ${jour(datesLotOeufs(apres.date).limiteVente)}. Corrigez d'abord cette vente (Élevage > Ventes, ou le bon de livraison qui a sorti ces œufs), ou gardez une date de ponte qui la permet.`
+    }
+  }
   if (apres.lotId !== avant.lotId || apres.animalId !== avant.animalId) {
     return "Des œufs de cette collecte sont déjà sortis du stock : son lot ne peut plus changer (traçabilité). Annulez d'abord les ventes concernées."
   }
   return null
 }
+
+/**
+ * Lot proposé d'office à l'ouverture d'une sortie de stock : le premier encore consommable, dans l'ordre reçu
+ * (date limite la plus proche d'abord). La fenêtre présélectionnait la ponte la plus ancienne, donc celle
+ * dont la date de consommation recommandée était dépassée, avec « Autoconsommation » (fiche du 2026-12-31).
+ * Aucun lot consommable : rien n'est présélectionné, le choix reste à faire.
+ */
+export function lotDeSortieParDefaut<L extends { statut: string }>(lots: readonly L[]): L | null {
+  return lots.find((lot) => lot.statut === "commercialisable" || lot.statut === "a_consumer") ?? null
+}
+
+/**
+ * Une sortie qui fait consommer des œufs (autoconsommation, don) d'une ponte hors date se confirme ; casse,
+ * destruction et ajustement restent libres. « Hors date » se juge au jour de la sortie saisie, pas au jour de
+ * la saisie : des œufs mangés le 5 et notés le 1er du mois suivant n'étaient pas hors date (contre-relecture
+ * du 2027-01-01). Même règle que le statut du lot (`statutLotOeufs`), lue au jour saisi comme pour une vente
+ * datée de ce jour : le jour de la date limite lui-même n'est pas « hors date ».
+ */
+export function sortieHorsDateAConfirmer(
+  lot: { statut: string; datePonte?: string | Date } | null | undefined,
+  type: string,
+  jourSortie?: string | null,
+  aujourdhui?: string,
+): boolean {
+  if (!lot || (type !== "autoconsommation" && type !== "don")) return false
+  const ponte = lot.datePonte != null ? new Date(lot.datePonte) : null
+  if (ponte && !Number.isNaN(ponte.getTime()) && jourSortie && aujourdhui && /^\d{4}-\d{2}-\d{2}$/.test(jourSortie) && jourSortie < aujourdhui) {
+    return statutLotOeufs(ponte, new Date(`${jourSortie}T00:00:00.000Z`)) === "perime"
+  }
+  return lot.statut === "perime"
+}
+

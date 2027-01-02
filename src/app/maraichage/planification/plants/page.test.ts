@@ -14,7 +14,7 @@ import PlantsPage from './page'
 
 const besoin = (especeNom: string, o: object) => ({
   especeId: especeNom, especeNom, especeCouleur: null, varieteId: null, varieteNom: null, semainePlantation: 19,
-  nbPlants: 0, stockActuel: 0, aCommander: 0, cultures: [{ plancheId: '', surface: 0, nbPlants: 0 }], ...o,
+  nbPlants: 0, stockActuel: 0, aPreciser: false, aCommander: 0, cultures: [{ plancheId: '', surface: 0, nbPlants: 0 }], ...o,
 })
 const afficher = (data: object[]) => {
   m.resultat = { data, stats: { nbEspeces: 1, totalPlants: 0, totalCultures: 1, totalACommander: 0, especesSansStock: 0, parSemaine: {} } }
@@ -30,13 +30,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('Plants nécessaires : une culture sans planche ni quantité', () => {
   it('a un besoin « À préciser », jamais « OK », à l’écran comme dans le fichier', () => {
-    const texte = afficher([besoin('Tomate', {})])
+    const texte = afficher([besoin('Tomate', { aPreciser: true })])
     expect(texte).toContain('sans planche')
     expect(texte).toContain('À préciser')
     expect(screen.queryAllByText('OK')).toHaveLength(0)
 
     fireEvent.click(screen.getByRole('button', { name: 'Export' }))
-    expect(m.csv.mock.calls[0][1][1]).toEqual(['Tomate', '', '19', '', 0, 'à préciser', 'sans planche'])
+    expect(m.csv.mock.calls[0][1][1]).toEqual(['Tomate', '', '19', '', 0, 0, 0, 'à préciser', 'sans planche'])
   })
 
   it('un besoin couvert par le stock reste « OK »', () => {
@@ -44,6 +44,37 @@ describe('Plants nécessaires : une culture sans planche ni quantité', () => {
     expect(screen.queryAllByText('OK').length).toBeGreaterThan(0)
     expect(texte).not.toContain('À préciser')
   })
+
+  // QA-134 : sans cette mention, 48 plants en stock sur 70 restaient inexpliqués.
+  it('dit quand des plants du stock sont déjà pris avant la semaine 1', () => {
+    const ligne = { nbPlants: 50, stockActuel: 48, aCommander: 7, cultures: [{ plancheId: 'P1', surface: 4, nbPlants: 50 }] }
+    expect(afficher([besoin('Laitue', { ...ligne, stockPrisAvant: 22 })])).toContain('dont 22 déjà pris avant la semaine 1')
+    cleanup()
+    expect(afficher([besoin('Laitue', ligne)])).not.toContain('semaine 1')
+  })
+})
+
+// QA-184 : les vingt tomates repiquées restaient à commander.
+it('garde le besoin de la saison et nomme ce qui est en place, à l’écran comme dans le fichier', () => {
+  const planche = (nbPlants: number) => ({ cultures: [{ plancheId: 'P1', surface: 4, nbPlants }] })
+  afficher([
+    besoin('Tomate', { nbPlants: 20, dejaPlantes: 20, ...planche(20) }),
+    besoin('Laitue', { nbPlants: 50, dejaPlantes: 30, stockActuel: 35, stockPlante: 30, aCommander: 17, ...planche(50) }),
+    besoin('Poireau', { nbPlants: 20, aCommander: 22, ...planche(20) }),
+    besoin('Céleri', { nbPlants: 20, dejaPlantes: 20, stockActuel: 20, stockPlante: 20, aPreciser: true, ...planche(20) }),
+  ])
+  const ligne = (nom: string) => screen.getAllByText(nom)[0].closest('tr')!.textContent
+  expect(ligne('Tomate')).toMatch(/20déjà plantés-OK/)
+  expect(ligne('Laitue')).toMatch(/50dont 30 déjà plantés35dont 30 déjà plantés17/)
+  expect(ligne('Poireau')).not.toMatch(/plantés|OK/)
+  expect(ligne('Céleri')).toMatch(/20déjà plantés20déjà plantésÀ préciser/)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+  const [titres, ...lignes] = m.csv.mock.calls[0][1] as unknown[][]
+  const colonnes = ['Espèce', 'Nb plants', 'Déjà plantés', 'Stock', 'Stock déjà planté', 'À commander'].map((t) => titres.indexOf(t))
+  expect(lignes.map((l) => colonnes.map((c) => l[c]))).toEqual([
+    ['Tomate', 20, 20, 0, 0, 0], ['Laitue', 50, 30, 35, 30, 17], ['Poireau', 20, 0, 0, 0, 22], ['Céleri', 20, 20, 20, 20, 'à préciser'],
+  ])
 })
 
 // Fiches du 2026-12-31 : « serre-b », affichée, rendait zéro résultat ; la carte disait « sans stock » avec 90 plants.
@@ -63,7 +94,7 @@ describe('Plants nécessaires : recherche par planche et récapitulatif', () => 
     fireEvent.click(screen.getByRole('button', { name: 'Export' }))
     const lignes = m.csv.mock.calls[0][1] as unknown[][]
     expect(lignes).toHaveLength(2)
-    expect(lignes[1]).toEqual(['Tomate', 'Cœur fictif', '14', 50, 15, 40, 'serre-b'])
+    expect(lignes[1]).toEqual(['Tomate', 'Cœur fictif', '14', 50, 0, 15, 0, 40, 'serre-b'])
   })
 
   it('une espèce en partie couverte est dite « en stock insuffisant », pas « sans stock »', () => {

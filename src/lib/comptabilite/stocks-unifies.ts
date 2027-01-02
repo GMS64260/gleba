@@ -18,7 +18,7 @@ import { chargerCaveEnStock } from '@/lib/elevage/stock-cave'
 import { arrondiEuros } from './arrondi'
 import prisma from '@/lib/prisma'
 import { disponibleCommercial, quantiteBois } from '@/lib/commercial/stock-types'
-import { concilierRecoltes } from './conciliation-recoltes'
+import { concilierRecoltes, stockBoutiqueDuLot } from './conciliation-recoltes'
 import { atelierProduitBoutique } from './ventes-en-ligne'
 import { libelleTypeBois } from '@/lib/verger/production-bois'
 import { calculerStockOeufs, chargerIdsRecoltesHorsStock, OEUFS_PAR_UNITE } from '@/lib/stocks-helpers'
@@ -36,7 +36,7 @@ import {
   projectionRecolte,
   type UniteQuantite,
 } from '@/lib/recolte/projection'
-import { partKg, formatQuantiteParUnite } from '@/lib/recolte/quantites'
+import { partKg, formatQuantitesPesees } from '@/lib/recolte/quantites'
 import { prixReferenceKg, PRIX_REF_OEUF_UNITAIRE } from '@/lib/stocks/prix-reference'
 import { valeurStockGraines } from '@/lib/semences/cout-semis'
 import {
@@ -140,10 +140,12 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
     }),
 
     // Fertilisants avec stock per-user
+    // Compté à zéro, un fertilisant est épuisé : il reste listé, et en alerte, jusqu'au réassort. Le dernier kilo
+    // parti, l'alerte disparaissait (fiche du 2027-01-01). Jamais compté (`null`) ou fiche retirée des listes : rien.
     prisma.userStockFertilisant.findMany({
       where: {
         userId,
-        stock: { gt: 0 },
+        OR: [{ stock: { gt: 0 } }, { stock: { lte: 0 }, fertilisant: { actif: true } }],
       },
       include: {
         fertilisant: true,
@@ -879,14 +881,23 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       sortiesParLot.set(m.recolteId, sorties)
     }
   }
+  // Part confiée à la boutique : son stock vit sur le produit lié (`stockBoutiqueDuLot`).
+  const enStockAnnee = recoltesAnnee.filter((r) => r.statut === 'en_stock').map((r) => r.id)
+  const produitsParLot = new Map<number, Array<{ stockDispo: number | null; unite: string }>>()
+  if (enStockAnnee.length) {
+    for (const { recolteId, ...produit } of await prisma.produitBoutique.findMany({ where: { userId, recolteId: { in: enStockAnnee } }, select: { recolteId: true, stockDispo: true, unite: true } })) {
+      if (recolteId != null) produitsParLot.set(recolteId, [...(produitsParLot.get(recolteId) ?? []), produit])
+    }
+  }
+  const horsStock = new Set<number>(produitsParLot.size ? await chargerIdsRecoltesHorsStock(userId) : [])
   const { parStatut: parStatutVentile, total: totalVentile } = concilierRecoltes(
-    recoltesAnnee.map((r) => ({ ...r, sorties: sortiesParLot.get(r.id) })),
+    recoltesAnnee.map((r) => ({ ...r, sorties: sortiesParLot.get(r.id), stockBoutique: stockBoutiqueDuLot(r.unite, produitsParLot.get(r.id)), horsStock: horsStock.has(r.id) })),
   )
   const parStatut: Record<string, number> = {}
   const parStatutTexte: Record<string, string> = {}
   for (const [statut, ventilation] of Object.entries(parStatutVentile)) {
     parStatut[statut] = partKg(ventilation)
-    parStatutTexte[statut] = formatQuantiteParUnite(ventilation)
+    parStatutTexte[statut] = formatQuantitesPesees(ventilation)
   }
   return {
     data: stocks,
@@ -896,7 +907,7 @@ export async function computeStocksUnifies(userId: string, maintenant: Date = ne
       annee: year,
       aDesRecoltes: recoltesAnnee.length > 0,
       totalRecoltesAnnee: partKg(totalVentile),
-      totalRecoltesAnneeTexte: formatQuantiteParUnite(totalVentile),
+      totalRecoltesAnneeTexte: formatQuantitesPesees(totalVentile),
       parStatut,
       parStatutTexte,
     },

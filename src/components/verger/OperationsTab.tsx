@@ -70,6 +70,7 @@ import { ApresRecolteDialog } from "@/components/verger/ApresRecolteDialog"
 import { DetailOperationDialog } from "@/components/verger/DetailOperationDialog"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { CoutOperationDialog } from "@/components/verger/CoutOperationDialog"
+import { cocherTravail } from "@/components/verger/cocher-travail"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
 import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
 import { traitementPourRegistre } from "@/lib/verger/planifier-traitement"
@@ -540,14 +541,12 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         ? today
         : (jourCivilStocke(op.datePrevue) ?? undefined)
       try {
-        const res = await fetch(`/api/arbres/operations/${op.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fait: nextFait, ...(nextDate ? { date: nextDate } : {}) }),
-        })
+        const res = await cocherTravail(op.id, { fait: nextFait, date: nextDate })
         if (!res.ok) {
           const refus = await res.json().catch(() => null)
           toast({ variant: "destructive", title: "Mise à jour refusée", description: refus?.error })
+          // L'arbre a été retiré, le lot clos ou le travail supprimé ailleurs : la liste montre l'état du moment.
+          if (res.status === 409 || res.status === 404) void fetchData()
           return
         }
         const updated = (await res.json().catch(() => null)) as OperationArbre | null
@@ -576,7 +575,7 @@ export function OperationsTab({ annee }: OperationsTabProps) {
         toast({ variant: "destructive", title: "Erreur" })
       }
     },
-    [toast, annee]
+    [toast, annee, fetchData]
   )
   // Traitement prévu sur un lot : le registre se remplit avant de cocher.
   const { demander: demanderRegistre, dialogue: traitementFait } = useTraitementLotFait<OperationArbre>((op) => void basculerFait(op))

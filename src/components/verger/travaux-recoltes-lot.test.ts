@@ -144,7 +144,9 @@ describe("travaux et récoltes sur un lot de 20 pommiers", () => {
     saisir("Temps de travail (h)", "2")
     envoyer()
     await waitFor(() => expect(envois).toHaveLength(1))
-    expect(envois[0]).toMatchObject({ url: "/api/arbres/operations/8", methode: "PUT", corps: { tempsHeures: 2, cout: null } })
+    expect(envois[0]).toMatchObject({ url: "/api/arbres/operations/8", methode: "PUT", corps: { tempsHeures: 2 } })
+    // Le coût, laissé tel quel, ne part pas : un autre écran a pu le corriger.
+    expect(envois[0].corps).not.toHaveProperty("cout")
     expect(await screen.findByRole("button", { name: /^Modifier le temps : 2 h, / })).toBeTruthy()
   })
 

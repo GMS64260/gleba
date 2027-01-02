@@ -16,11 +16,13 @@ import prisma from '@/lib/prisma'
 import {
   annulerArrosageCultures,
   annulerArrosageMesure,
+  CODE_CULTURE_DEPLACEE,
   CODE_CULTURE_PLUS_EN_PLACE,
   culturesEncoreEnPlace,
   enregistrerArrosageCultures,
   enregistrerArrosageMesure,
   supprimerArrosageNote,
+  trierParPlancheVue,
 } from '@/lib/irrigation-recording'
 import { computeConseilIrrigation } from '@/lib/irrigation-conseil'
 import { tourneeDuJour } from '@/lib/irrigation/a-arroser'
@@ -84,6 +86,16 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     )
   }
+}
+
+/** Planche montrée par l'écran pour chaque culture (« planchesVues ») : `undefined` si rien n'est dit, `null` si illisible. */
+function lirePlanchesVues(brut: unknown): Record<string, string | null> | null | undefined {
+  if (brut === undefined) return undefined
+  if (!brut || typeof brut !== 'object' || Array.isArray(brut)) return null
+  const lues = Object.entries(brut)
+  return lues.length <= 1000 && lues.every(([id, planche]) => /^\d{1,9}$/.test(id) && (planche === null || (typeof planche === 'string' && planche.length <= 100)))
+    ? Object.fromEntries(lues) as Record<string, string | null>
+    : null
 }
 
 // ── PATCH ───────────────────────────────────────────────────
@@ -151,6 +163,23 @@ export async function PATCH(request: NextRequest) {
         error: `${enPlace.connues > 1 ? 'Ces cultures ne sont plus en place' : 'Cette culture n’est plus en place'} : l’arrosage n’a pas été noté. La liste a changé depuis son affichage.`,
         code: CODE_CULTURE_PLUS_EN_PLACE,
       }, { status: 409 })
+    }
+
+    // Une culture peut aussi avoir changé de planche depuis l'affichage : l'eau ne se note pas ailleurs sans le dire.
+    const planchesVues = enPlace ? lirePlanchesVues(body.planchesVues) : undefined
+    if (planchesVues === null) return NextResponse.json({ error: 'planchesVues invalide' }, { status: 400 })
+    if (enPlace && planchesVues) {
+      const tri = await trierParPlancheVue(userId, enPlace.ids, planchesVues)
+      if (tri.deplacees.length > 0) {
+        const nommees = tri.deplacees.slice(0, 5).map((c) => `« ${c.nom} » ${c.de ? `n’est plus sur ${c.de}${c.vers ? ` mais sur ${c.vers}` : ', ni sur aucune autre planche'}` : `est maintenant sur ${c.vers}`}`)
+        return NextResponse.json({
+          error: `${nommees.join(' ; ')}${tri.deplacees.length > 5 ? ' ; et d’autres cultures' : ''} : la culture a été déplacée depuis l’affichage. L’arrosage n’a pas été noté.`,
+          code: CODE_CULTURE_DEPLACEE,
+          deplacees: tri.deplacees,
+          planchesActuelles: tri.planches,
+        }, { status: 409 })
+      }
+      enPlace.ids = tri.ids
     }
 
     // Arrosage multiple (groupe par îlot). Chaque culture demandée étend la
@@ -246,7 +275,7 @@ export async function PATCH(request: NextRequest) {
 // Arrosage avec ses litres : il crée une intervention, un second envoi la rend.
 
 // La réponse gardée d'un arrosage ne vaut que si son intervention existe encore : supprimée
-// depuis (Interventions, annulation rapide), le même envoi le recrée au lieu de l'annoncer noté.
+// depuis (Interventions, annulation rapide), le même envoi le dit au lieu de l'annoncer noté.
 export const POST = creationRejouable(PATCH, {
   encoreLa: async (corps, userId) => {
     const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.interventionId : null

@@ -18,7 +18,11 @@ export function refus(e: unknown, geste: string) {
   if (e instanceof FicheModifieeAilleurs) return e.reponse()
   const clos = refusExerciceClos(e)
   if (clos) return clos
-  if (e instanceof ErreurReglement) return NextResponse.json({ error: e.message }, { status: e.status })
+  // Un refus qui porte un code le rend : l'écran distingue « traitée ailleurs » d'un autre refus.
+  if (e instanceof ErreurReglement) {
+    const { code, actuel } = e as { code?: unknown; actuel?: unknown }
+    return NextResponse.json({ error: e.message, ...(typeof code === 'string' ? { code } : {}), ...(actuel === undefined ? {} : { actuel }) }, { status: e.status })
+  }
   console.error(`${geste} error:`, e)
   return NextResponse.json({ error: geste.startsWith('GET ') ? 'La lecture n’a pas abouti. Réessayez.' : 'L’enregistrement n’a pas abouti. Réessayez.' }, { status: 500 })
 }

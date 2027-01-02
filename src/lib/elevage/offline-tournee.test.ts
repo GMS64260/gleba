@@ -130,6 +130,18 @@ describe('ELEV-03 — file des acquittements', () => {
     expect(await t.lireFile()).toEqual([])
   })
 
+  // Fiche du 2026-12-31 : l'acquittement porte ce que la consigne disait quand il a été coché.
+  it('envoie ce que la consigne disait, gardé avec l’opération dans la file', async () => {
+    const t = await charger()
+    await t.sauverTaches(A, [tache('A')])
+    await t.ajouterOperation({ ...op('A'), vu: 'titre=Cuve nord' })
+    expect((await t.lireFile())[0].vu).toBe('titre=Cuve nord')
+    const corps: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (...appel: [string, RequestInit?]) => { corps.push(JSON.parse(String(appel[1]?.body))); return Response.json({ data: {} }) }))
+    await t.synchroniserOperations()
+    expect(corps).toEqual([expect.objectContaining({ clientOperationId: 'A', vu: 'titre=Cuve nord' })])
+  })
+
   it('signale un report d’échéance sans compter la tâche faite ni la renvoyer en boucle', async () => {
     const t = await charger()
     await t.sauverTaches(A, [tache('A')])

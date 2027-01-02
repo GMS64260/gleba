@@ -5,6 +5,7 @@
  * Mettre un lot de côté est une intention : aucune vente, aucune sortie de
  * stock. Le bon de livraison reprend ces lots, et lui seul les sort.
  */
+import { CODE_LOT_CHANGE } from '@/lib/api/lot-change'
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { INCREMENT_VERSION, type VersionLue } from '@/lib/api/version-fiche'
@@ -17,7 +18,9 @@ import { estAuMillieme } from '@/lib/stocks/milliemes'
 import { recolteDeLigne } from './livraisons'
 import { estAHonorer, type ContenuPreparation } from './regles'
 import { ErreurCommande, chargerBesoins, lireAHonorer, retenuDe, verrouillerVersion, type CommandeVue } from './service'
-import { chargerLots } from './stock-promis'
+import { SELECT_LOT_JUGE, chargerLotsEcartes } from './lots-ecartes'
+import { chargerLots, recolteATemps } from './stock-promis'
+import { verrouillerAffectations } from './verrou'
 
 export type ProduitFeuille = {
   cle: string
@@ -41,6 +44,8 @@ export type LotProposable = {
   especeId: string
   unite: UniteQuantite
   jusquAu: string | null
+  /** Jour de récolte : le lot ne se propose pas pour une livraison d'avant. */
+  recolteLe: string
   libre: number
   /** Mis de côté pour d'autres commandes. */
   reserves: { commandeId: string; clientNom: string; quantite: number }[]
@@ -104,7 +109,7 @@ export async function chargerPreparation(userId: string, voulu: { jour?: string 
     if (!p.especeId) continue
     p.manqueJour = besoins.find((b) => b.jour === jour && memeUnite(p)(b))?.manque ?? 0
     p.introuvable = Math.min(p.aCueillir, p.manqueJour)
-    const libre = somme(ferme.lots.filter(memeUnite(p)).filter((l) => l.jusquAu === null || l.jusquAu >= jour).map((l) => Math.max(0, l.libre - somme(toutes.map((c) => retenuDe(c, l))))))
+    const libre = somme(ferme.lots.filter(memeUnite(p)).filter((l) => l.jusquAu === null || l.jusquAu >= jour).filter((l) => recolteATemps(l, jour, aujourdhui)).map((l) => Math.max(0, l.libre - somme(toutes.map((c) => retenuDe(c, l))))))
     p.aChoisir = Math.min(libre, millieme(p.aCueillir - p.introuvable))
     p.aCueillir = millieme(p.aCueillir - p.aChoisir)
   }
@@ -120,7 +125,7 @@ export async function chargerPreparation(userId: string, voulu: { jour?: string 
     lots: proposables.map((l) => {
       const fiche = fiches.get(l.id)!
       return {
-        id: l.id, especeId: l.especeId, unite: l.unite, jusquAu: l.jusquAu, libre: l.libre,
+        id: l.id, especeId: l.especeId, unite: l.unite, jusquAu: l.jusquAu, recolteLe: l.recolteLe, libre: l.libre,
         numero: numeroLotRecolte({ ...fiche, planche: fiche.culture?.planche?.nom, espece: fiche.espece.nom || fiche.especeId }),
         reserves: toutes.map((c) => ({ commandeId: c.id, clientNom: c.clientNom, quantite: retenuDe(c, l) })).filter((r) => r.quantite > 0),
       }
@@ -133,23 +138,25 @@ export async function chargerPreparation(userId: string, voulu: { jour?: string 
 export async function enregistrerPreparation(userId: string, id: string, contenu: ContenuPreparation, lue: VersionLue): Promise<void> {
   await prisma.$transaction(async (tx) => {
     // Deux feuilles ouvertes ne mettent pas le même kilo de côté pour deux clients.
-    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:affectations`}, 0))`
+    await verrouillerAffectations(tx, userId)
     const commande = await verrouillerVersion(tx, userId, id, lue)
     if (!estAHonorer(commande.statut)) throw new ErreurCommande('Cette commande est close : elle ne se prépare plus.', 409)
     await verifierLots(tx, userId, id, contenu)
-    const sortis = new Map<number, number>()
-    for (const l of commande.bons.filter((b) => b.statut === 'livre').flatMap((b) => b.lignes)) {
+    // L'écran montre ce qui attend : ce qu'un bon livré a déjà sorti de ces lots s'y ajoute, caisse par caisse
+    // et avant elles. Ajouté à la première, il faisait porter à une caisse à livrer le nom d'une autre.
+    const choisis = new Set(contenu.lots.map((l) => l.recolteId))
+    const parties = commande.bons.filter((b) => b.statut === 'livre').flatMap((b) => b.lignes).flatMap((l) => {
       const recolteId = recolteDeLigne(l)
-      if (recolteId !== null) sortis.set(recolteId, (sortis.get(recolteId) ?? 0) + l.quantite)
-    }
+      return recolteId !== null && choisis.has(recolteId) ? [{ recolteId, quantite: l.quantite, caisse: l.caisse }] : []
+    })
+    const maintenant = Date.now()
     await tx.affectationCommande.deleteMany({ where: { commandeId: id } })
     await tx.affectationCommande.createMany({
-      data: contenu.lots.map((l) => {
-        // L'écran montre ce qui attend : ce qu'un bon livré a déjà sorti de ce lot s'y ajoute.
-        const parti = sortis.get(l.recolteId) ?? 0
-        sortis.delete(l.recolteId)
-        return { commandeId: id, recolteId: l.recolteId, quantite: millieme(l.quantite + parti), caisse: l.caisse }
-      }),
+      data: [...parties, ...contenu.lots].map((l, rang) => ({
+        commandeId: id, recolteId: l.recolteId, quantite: millieme(l.quantite), caisse: l.caisse,
+        // Les caisses se relisent dans cet ordre : écrites au même instant, rien ne le garantissait.
+        createdAt: new Date(maintenant + rang),
+      })),
     })
     await tx.commandeClient.update({ where: { id }, data: { preparation: contenu.preparation, responsable: contenu.responsable, ...INCREMENT_VERSION } })
   })
@@ -164,9 +171,17 @@ async function verifierLots(tx: Prisma.TransactionClient, userId: string, id: st
   if (!commande) throw new ErreurCommande('Commande introuvable', 404)
   const parLot = new Map<number, number>()
   for (const l of lots) parLot.set(l.recolteId, millieme((parLot.get(l.recolteId) ?? 0) + l.quantite))
+  // Bloqué pendant que la feuille était ouverte : « plus en stock » envoyait chercher une caisse bien présente.
+  const absents = [...parLot.keys()].filter((id) => !ferme.some((f) => f.id === id))
+  for (const motif of (await chargerLotsEcartes(tx, userId, absents.length ? await tx.recolte.findMany({ where: { userId, id: { in: absents } }, select: SELECT_LOT_JUGE }) : [])).values()) {
+    throw new ErreurCommande(`Un des lots choisis ne peut pas être livré. ${motif.replace(/[.\s]+$/, '')}. Mettez sa caisse à l’écart et choisissez un autre lot.`, 409)
+  }
   const choisis = [...parLot].map(([lotId, quantite]) => {
     const lot = ferme.find((f) => f.id === lotId)
     if (!lot) throw new ErreurCommande('Un des lots choisis n’est plus en stock. Rechargez la feuille, puis choisissez-en un autre.', 409)
+    if (lots.some((l) => l.recolteId === lotId && l.especeLue !== undefined && l.especeLue !== lot.especeId)) {
+      throw new ErreurCommande('Un des lots choisis a été rangé sous une autre espèce depuis l’ouverture de cette feuille : rien n’est enregistré. La feuille vient d’être relue, vérifiez les lots de chaque produit, puis enregistrez à nouveau.', 409, CODE_LOT_CHANGE)
+    }
     const demande = commande.suivi.find(memeUnite(lot))
     if (!demande) throw new ErreurCommande('Un des lots choisis ne correspond à aucun produit de cette commande.', 400)
     if (lot.unite !== 'kg' && lots.some((l) => l.recolteId === lotId && !Number.isInteger(l.quantite))) throw new ErreurCommande('Les pièces, les bottes et les tiges se comptent : indiquez un nombre entier', 400)
@@ -175,6 +190,10 @@ async function verifierLots(tx: Prisma.TransactionClient, userId: string, id: st
     if (lot.unite === 'kg' && lots.some((l) => l.recolteId === lotId && !estAuMillieme(l.quantite))) throw new ErreurCommande(`« ${demande.produit} » : un poids se note au gramme près, soit trois chiffres après la virgule. Corrigez la quantité de la caisse.`, 400)
     if (lot.jusquAu && lot.jusquAu < commande.dateLivraison) {
       throw new ErreurCommande(`Un lot de « ${demande.produit} » se vend jusqu’au ${jourPeremptionFr(lot.jusquAu)}, avant cette livraison. Choisissez-en un autre.`, 409)
+    }
+    // Pesé pour le lendemain : invendable le jour de la livraison, il n'est pas mis de côté pour elle.
+    if (!recolteATemps(lot, commande.dateLivraison, aujourdhui)) {
+      throw new ErreurCommande(`Un lot de « ${demande.produit} » est daté du ${jourPeremptionFr(lot.recolteLe)}, après cette livraison. Choisissez-en un autre, ou corrigez la date de la récolte.`, 409)
     }
     const autres = commandes.filter((c) => c.id !== id).map((c) => ({ clientNom: c.clientNom, quantite: retenuDe(c, lot) })).filter((a) => a.quantite > 0)
     const reste = Math.max(0, millieme(lot.libre - somme(autres.map((a) => a.quantite))))

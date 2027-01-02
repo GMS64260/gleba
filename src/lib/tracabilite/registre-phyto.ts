@@ -287,12 +287,13 @@ export async function genererRegistrePhyto(userId: string, annee: number) {
         }
       }
 
-      // Si pas de culture mais une planche directe.
+      // La planche enregistrée prime sur celle de la culture, qui a pu être déplacée depuis : le registre désignait
+      // sinon la serre où les radis sont partis comme le lieu du traitement.
       // QA 2026-09-28 — `Intervention.plancheId` porte historiquement le NOM
       // de la planche autant que son id (formulaire qui envoyait `nom || id`) :
       // résolu par id puis par nom, borné au compte, sinon un traitement saisi
       // « sur planche » sortait au registre sans emplacement et « Non conforme ».
-      if (!plancheNom && intervention.plancheId) {
+      if (intervention.plancheId) {
         const plancheId = await resoudreIdPlanche(prisma, intervention.plancheId, userId)
         const planche = plancheId
           ? await prisma.planche.findFirst({

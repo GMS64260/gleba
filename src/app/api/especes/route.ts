@@ -12,6 +12,7 @@ import { createEspeceSchema } from '@/lib/validations'
 import { visibiliteReferentiel, attributionCreation, masquerEntree, originePourBadge } from '@/lib/referentiel-communaute'
 import { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { avecPortees } from '@/lib/api/portee-creation'
 import { displayReferentielName, normalizeReferentielKey } from '@/lib/normalize'
 import { sansChamps } from '@/lib/sans-champs'
 import { statsAvisPourRefs } from '@/lib/avis/stats-liste'
@@ -233,7 +234,9 @@ export async function GET(request: NextRequest) {
       origine: originePourBadge(e, me),
     }))
 
-    return NextResponse.json({
+    // La fenêtre « Nouvelle culture » du plan ne lit que les espèces : la portée de la création d'une culture
+    // part aussi avec cette lecture (voir `GET /api/planches`).
+    return avecPortees(NextResponse.json({
       data,
       total,
       page,
@@ -241,7 +244,7 @@ export async function GET(request: NextRequest) {
       totalPages: Math.ceil(total / pageSize),
       cultureCount,
       annee: saisonAnnee,
-    })
+    }), session!, ['/api/cultures'])
   } catch (error) {
     console.error('GET /api/especes error:', error)
     return NextResponse.json(

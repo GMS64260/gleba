@@ -9,19 +9,22 @@ vi.mock('@/lib/auth-utils', async () => (await import('./fixtures/ferme-comptabl
 vi.mock('@/lib/abonnement/serveur', () => ({ serviceAutorise: async () => true }))
 
 import prisma from '@/lib/prisma'
-import { POST as avoirRoute } from '@/app/api/comptabilite/factures/route'
+import { PATCH as changerFacture, POST as avoirRoute } from '@/app/api/comptabilite/factures/route'
+import { chargerJournalEncaissements } from '@/lib/comptabilite/journal-encaissements.server'
 import { GET as bilanRoute } from '@/app/api/comptabilite/bilan/route'
 import { GET as sourcesRoute } from '@/app/api/comptabilite/depenses/route'
-import { PATCH as corrigerVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { DELETE as supprimerVente, PATCH as corrigerVente, POST as creerVente } from '@/app/api/comptabilite/ventes-manuelles/route'
+import { DELETE as annulerRoute, GET as suiviRoute, POST as reglerRoute } from '@/app/api/comptabilite/reglements/route'
 import { PATCH as corrigerConsommation, POST as creerConsommation } from '@/app/api/elevage/consommations-aliments/route'
 import { PATCH as modifierAbattage, POST as creerAbattage } from '@/app/api/elevage/abattages/route'
 import { PATCH as modifierRecolte } from '@/app/api/recoltes/[id]/route'
-import { createDepenseFromConsommationAliment, createDepenseFromLotAnimaux, upsertVenteFromReservationElevage } from '@/lib/auto-compta'
+import { deleteAutoEntry, createDepenseFromConsommationAliment, createDepenseFromLotAnimaux, upsertVenteFromReservationElevage } from '@/lib/auto-compta'
 import { enregistrerReglement, annulerReglement } from '@/lib/comptabilite/reglements'
+import { rattacherReglementsFacture } from '@/lib/comptabilite/suivi-reglement-source'
 import { calculerStatsExercice } from '@/lib/comptabilite/stats-exercice'
 import { computeStocksUnifies } from '@/lib/comptabilite/stocks-unifies'
 import { chargerRevenusCultures } from '@/lib/comptabilite/revenus-cultures'
-import { creerFacture } from '@/lib/facture-utils'
+import { annulerFactureLiee, creerFacture } from '@/lib/facture-utils'
 import { invalidateKpi } from '@/lib/kpi/cache'
 import { chargerFacturesRevenus } from '@/lib/kpi/compta'
 import { modifierVenteVerger } from '@/lib/verger/vente'
@@ -62,6 +65,182 @@ describe.skipIf(!BASE_JETABLE)('fiabilité comptable (revue du 2026-12-27)', () 
     expect([avant.passif.avancesClients, avant.actif.creances, avant.passif.clientsARembourser]).toEqual([30, 0, 0])
     expect((await soldesFec(2025))['411000']).toBe(-30)
     expect([apres.passif.avancesClients, apres.actif.creances]).toEqual([0, 75.5])
+  })
+
+  // Fiches du 2026-12-31 : l'ancienne fenêtre annulait un encaissement corrigé entre-temps sur un autre poste ;
+  // deux annulations contradictoires du même versement étaient toutes deux annoncées réussies.
+  it('l’annulation vaut pour le versement que la fenêtre montrait, et la seconde, contradictoire, est refusée', async () => {
+    const userId = await creerFerme()
+    const d = await prisma.depenseManuelle.create({ data: { userId, date: jour('2026-12-01'), categorie: 'semences', description: 'Semences', montant: 100, montantHT: 100, montantTVA: 0, tauxTVA: 0, paye: false, comptable: true } })
+    const v = await regler(userId, 'DepenseManuelle', d.id, 100, '2026-12-02')
+    const annuler = (corps: object) => appeler(annulerRoute, 'comptabilite/reglements', 'DELETE', { id: v.id, ...corps })
+    // Sur un autre poste, la référence et la note sont corrigées.
+    await prisma.reglement.update({ where: { id: v.id }, data: { reference: 'CHQ 2', notes: 'Reçu vérifié' } })
+    await expect(annuler({ motif: 'Saisie en double', nature: 'erreur', referenceLue: null, notesLue: null }))
+      .rejects.toThrow(/corrigé depuis l’ouverture de la fenêtre : référence « CHQ 2 », note « Reçu vérifié »\. Rien n’a été annulé.*"code":"FICHE_CHANGEE"/)
+    expect((await prisma.reglement.findUniqueOrThrow({ where: { id: v.id } })).annuleLe).toBeNull()
+    expect((await prisma.depenseManuelle.findUniqueOrThrow({ where: { id: d.id } })).paye).toBe(true)
+    // Confirmée sur le versement relu, l'annulation passe ; redemandée à l'identique, elle reste silencieuse.
+    const vue = { referenceLue: 'CHQ 2', notesLue: 'Reçu vérifié' }
+    await annuler({ motif: 'Saisie en double', nature: 'erreur', ...vue })
+    await annuler({ motif: 'Saisie en double', nature: 'erreur', ...vue })
+    // Une autre décision sur le même versement : refusée, le premier choix reste.
+    await expect(annuler({ motif: 'Chèque revenu impayé', nature: 'rejet', ...vue }))
+      .rejects.toThrow(/déjà annulé comme erreur de saisie, avec le motif « Saisie en double »\. Votre demande \(paiement rejeté\) n’a pas été enregistrée.*"code":"REGLEMENT_DEJA_ANNULE"/)
+    expect(await prisma.reglement.findUniqueOrThrow({ where: { id: v.id } })).toMatchObject({ natureAnnulation: 'erreur', motifAnnulation: 'Saisie en double' })
+    // Un ancien écran, qui ne dit rien de ce qu'il montrait, annule comme avant.
+    const autre = await regler(userId, 'DepenseManuelle', d.id, 40, '2026-12-05')
+    await prisma.reglement.update({ where: { id: autre.id }, data: { reference: 'VIR 9' } })
+    await appeler(annulerRoute, 'comptabilite/reglements', 'DELETE', { id: autre.id, motif: 'Saisie en double' })
+    expect((await prisma.reglement.findUniqueOrThrow({ where: { id: autre.id } })).annuleLe).not.toBeNull()
+  })
+
+  // Fiche du 2027-01-02 : un règlement préparé sur une pièce déclarée payée s'écrivait sur la même ligne,
+  // corrigée entre-temps (autre référence, autre montant, à payer).
+  it('un règlement vaut pour la pièce que la fenêtre montrait : corrigée depuis, elle se relit', async () => {
+    const userId = await creerFerme()
+    const d = await prisma.depenseManuelle.create({ data: { userId, date: jour('2026-12-01'), categorie: 'semences', description: 'Graines de fève', numeroPiece: 'FEVES-68', montant: 26.85, montantHT: 26.85, montantTVA: 0, tauxTVA: 0, paye: true, comptable: true } })
+    const suivi = () => appeler(suiviRoute, `comptabilite/reglements?type=DepenseManuelle&id=${d.id}`)
+    const cle = randomUUID()
+    const payer = (etatVu: string | undefined, montant: number, plus: object = {}) => appeler(reglerRoute, 'comptabilite/reglements', 'POST', { type: 'DepenseManuelle', id: d.id, montant, date: '2026-12-10', modeReglement: 'Virement', cleIdempotence: cle, ...(etatVu ? { etatVu } : {}), ...plus })
+    const ancienne = await suivi()
+    expect(ancienne).toMatchObject({ piece: 'FEVES-68', historiquePaye: true, resteAPayer: 0 })
+    const changements = [{ paye: false }, { numeroPiece: 'FEVES-86' }, { montant: 36.85, montantHT: 36.85 }]
+    for (const data of changements) {
+      const avant = await suivi()
+      await prisma.depenseManuelle.update({ where: { id: d.id }, data })
+      await expect(payer(avant.etatPiece, 26.85, { regularisationHistorique: true })).rejects.toThrow(/Cette pièce a changé.*"code":"FICHE_CHANGEE"/)
+    }
+    expect(await prisma.reglement.count({ where: { userId } })).toBe(0)
+    expect((await soldesFec(2026))['512100']).toBeUndefined()
+    const relue = await suivi()
+    expect(relue).toMatchObject({ piece: 'FEVES-86', montantTotal: 36.85, resteAPayer: 36.85, historiquePaye: false })
+    // Sur la pièce relue, il passe ; renvoyé à l'identique après une réponse perdue, il ne compte qu'une fois.
+    const premier = await payer(relue.etatPiece, 20)
+    expect((await payer(relue.etatPiece, 20)).data.id).toBe(premier.data.id)
+    // Un versement noté ailleurs change aussi ce qui reste à payer.
+    await expect(payer(relue.etatPiece, 10, { cleIdempotence: randomUUID() })).rejects.toThrow(/FICHE_CHANGEE/)
+    // Un ancien écran ne dit rien de ce qu'il montrait : rien n'est comparé.
+    await payer(undefined, 16.85, { cleIdempotence: randomUUID() })
+    expect(await suivi()).toMatchObject({ resteAPayer: 0, montantRegle: 36.85 })
+  })
+
+  // Fiche du 2026-12-31 : une vente de 2025, ses deux virements annulés en 2027, puis la vente supprimée :
+  // 105,50 € restaient au crédit du client dans le journal de 2025, dont le bilan était vide.
+  describe('versements annulés une autre année, puis pièce disparue', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-01T10:00:00Z') }) })
+    afterEach(() => { vi.useRealTimers() })
+    const vente = (date: string) => appeler(creerVente, 'comptabilite/ventes-manuelles', 'POST', { date, categorie: 'fruits', description: 'Pommes', quantite: 10, unite: 'kg', prixUnitaire: 10.55, montant: 105.5, module: 'verger', paye: false, tauxTVA: 0 })
+    const supprimer = (id: number) => appeler(supprimerVente, `comptabilite/ventes-manuelles?id=${id}`, 'DELETE')
+    const annulees = async (userId: string, nature: 'erreur' | 'rejet' = 'erreur') => {
+      const v = await vente('2025-06-10')
+      for (const [montant, date] of [[21.1, '2025-06-20'], [84.4, '2025-07-05']] as const)
+        await annulerReglement(userId, userId, (await regler(userId, 'VenteManuelle', v.id, montant, date)).id, 'Erreur de saisie', nature)
+      return v.id as number
+    }
+
+    it('la vente se supprime, et ni 2025 ni 2027 ne gardent une ligne que rien ne justifie', async () => {
+      const userId = await creerFerme(), id = await annulees(userId)
+      // Tant que la vente existe, ses versements et leurs extournes restent au journal.
+      expect([(await soldesFec(2025))['411000'] ?? 0, (await soldesFec(2027))['411000'] ?? 0]).toEqual([0, 105.5])
+      await supprimer(id)
+      expect([await soldesFec(2025), await soldesFec(2027)]).toEqual([{}, {}])
+      const b = await bilan(2025)
+      expect([b.passif.avancesClients, b.actif.creances]).toEqual([0, 0])
+      // La trace des saisies annulées reste, en base et au journal des encaissements.
+      expect(await prisma.reglement.count({ where: { userId, annuleLe: { not: null } } })).toBe(2)
+      expect((await chargerJournalEncaissements(userId, ...an(2025))).annulees.map((a) => a.montant).sort()).toEqual([2110, 8440])
+    })
+
+    it('ramenée à zéro, la pièce ne laisse pas non plus ses versements seuls', async () => {
+      const userId = await creerFerme(), id = await annulees(userId)
+      await appeler(corrigerVente, 'comptabilite/ventes-manuelles', 'PATCH', { id, montant: 0 })
+      expect([(await soldesFec(2025))['411000'] ?? 0, (await soldesFec(2027))['411000'] ?? 0]).toEqual([0, 0])
+    })
+
+    it('un chèque rejeté a bien existé : la pièce est gardée', async () => {
+      const userId = await creerFerme(), id = await annulees(userId, 'rejet')
+      await expect(supprimer(id)).rejects.toThrow(/Un versement de cette vente a été rejeté par la banque/)
+      expect(await prisma.venteManuelle.count({ where: { id } })).toBe(1)
+      // La ramener à zéro laisserait le même trou : refusé de même, montant gardé.
+      await expect(appeler(corrigerVente, 'comptabilite/ventes-manuelles', 'PATCH', { id, montant: 0 })).rejects.toThrow(/Un versement de cette vente a été rejeté par la banque/)
+      expect((await prisma.venteManuelle.findUniqueOrThrow({ where: { id } })).montant).toBe(105.5)
+    })
+
+    it('versement noté sur la vente avant sa facture : la facture le justifie tant qu’elle existe, plus une fois annulée', async () => {
+      const userId = await creerFerme()
+      const miroir = await prisma.venteManuelle.create({ data: { userId, date: jour('2025-06-10'), categorie: 'recoltes', description: 'Radis', montant: 105.5, montantHT: 105.5, montantTVA: 0, tauxTVA: 0, module: 'potager', paye: false, auto: true, sourceType: 'recolte', sourceId: 900001 } })
+      const v = await regler(userId, 'VenteManuelle', miroir.id, 105.5, '2025-06-20')
+      const f = await facture(userId, '2025-06-21', [{ ttc: 105.5 }])
+      await prisma.$transaction((tx) => rattacherReglementsFacture(tx, userId, 'vente', 'recolte', 900001, f.id))
+      await annulerReglement(userId, userId, v.id, 'Erreur de saisie')
+      const cibles = () => prisma.cibleReglement.count({ where: { userId } })
+      // L'écriture de la vente part : la facture porte encore ces versements, rien n'est détaché.
+      await deleteAutoEntry('recolte', 900001, 'vente', userId)
+      expect(await cibles()).toBe(2)
+      expect((await soldesFec(2027))['411000'] ?? 0).toBe(105.5)
+      // La facture annulée à son tour, plus aucune pièce ne les justifie.
+      await prisma.$transaction((tx) => annulerFactureLiee(tx, userId, f.id))
+      expect(await cibles()).toBe(0)
+      expect([(await soldesFec(2025))['411000'] ?? 0, (await soldesFec(2027))['411000'] ?? 0]).toEqual([0, 0])
+    })
+
+    it('une facture annulée ne laisse pas davantage son versement seul au journal', async () => {
+      const userId = await creerFerme()
+      const f = await facture(userId, '2025-06-10', [{ ttc: 105.5 }])
+      await annulerReglement(userId, userId, (await regler(userId, 'Facture', f.id, 105.5, '2025-06-20')).id, 'Erreur de saisie')
+      await appeler(changerFacture, 'comptabilite/factures', 'PATCH', { id: f.id, statut: 'annulee' })
+      expect([(await soldesFec(2025))['411000'] ?? 0, (await soldesFec(2027))['411000'] ?? 0]).toEqual([0, 0])
+    })
+
+    it('récolte facturée, versement de la facture annulé, puis remise en stock depuis l’atelier : rien ne reste seul', async () => {
+      const userId = await creerFerme()
+      const espece = await prisma.espece.create({ data: { id: `Radis-${userId}`, nom: 'Radis', type: 'legume', rendement: 2, uniteRendement: 'kg_m2', userId } })
+      const culture = await prisma.culture.create({ data: { userId, especeId: espece.id, annee: 2025, longueur: 1 } })
+      // Facture émise et due : une vente déclarée payée d'emblée suit déjà son propre mécanisme.
+      const f = await facture(userId, '2025-12-20', [{ ttc: 105.5 }])
+      const r = await prisma.recolte.create({ data: { userId, especeId: espece.id, cultureId: culture.id, date: jour('2025-12-19'), quantite: 10, unite: 'kg', statut: 'vendu', dateVente: jour('2025-12-20'), prixTotal: 105.5, prixKg: 10.55, clientNom: 'Client fictif', factureId: f.id } })
+      await annulerReglement(userId, userId, (await regler(userId, 'Facture', f.id, 105.5, '2025-12-20')).id, 'Erreur de saisie')
+      expect((await soldesFec(2027))['411000'] ?? 0).toBe(105.5)
+      await appeler(modifierRecolte, `recoltes/${r.id}`, 'PATCH', { statut: 'en_stock' }, String(r.id))
+      expect((await prisma.facture.findUniqueOrThrow({ where: { id: f.id } })).statut).toBe('annulee')
+      expect([(await soldesFec(2025))['411000'] ?? 0, (await soldesFec(2027))['411000'] ?? 0]).toEqual([0, 0])
+    })
+
+    it('achat d’animaux payé puis annulé, coût remis à zéro : la dépense part sans laisser son paiement', async () => {
+      const userId = await creerFerme()
+      const espece = await prisma.especeAnimale.create({ data: { id: `brebis-${userId}`, nom: 'Brebis fictive', type: 'mammifere_petit', production: 'viande' } })
+      const lot = await prisma.lotAnimaux.create({ data: { userId, especeAnimaleId: espece.id, nom: 'Lot fictif', quantiteInitiale: 4, quantiteActuelle: 4, dateArrivee: jour('2025-05-02'), prixAchatTotal: 200 } })
+      await createDepenseFromLotAnimaux(userId, lot)
+      const d = await prisma.depenseManuelle.findFirstOrThrow({ where: { userId, sourceType: 'achat_animal' } })
+      await prisma.depenseManuelle.update({ where: { id: d.id }, data: { paye: false } })
+      await annulerReglement(userId, userId, (await regler(userId, 'DepenseManuelle', d.id, 200, '2025-05-10')).id, 'Erreur de saisie')
+      expect((await soldesFec(2027))['401000'] ?? 0).not.toBe(0)
+      await createDepenseFromLotAnimaux(userId, { ...lot, prixAchatTotal: 0 })
+      expect(await prisma.depenseManuelle.count({ where: { userId } })).toBe(0)
+      expect([await soldesFec(2025), await soldesFec(2027)]).toEqual([{}, {}])
+    })
+  })
+
+  // Fiche du 2026-12-31 : la conciliation des récoltes gardait « en stock » le kilo déjà vendu en boutique,
+  // qui ne ressortait dans aucune sortie.
+  // Édition publique seulement : dans l'édition complète, publier un lot en répartit le stock en base et la
+  // fiche a son propre essai (publication suivie).
+  it.skipIf('sourceStockSuivi' in prisma.produitBoutique.fields)('un lot dont le stock vit en boutique compte le reliquat de la boutique, et sa vente sort une seule fois', async () => {
+    const userId = await creerFerme()
+    const annee = new Date().getFullYear()
+    const espece = await prisma.espece.create({ data: { id: `Radis-${userId}`, nom: 'Radis', type: 'legume', rendement: 2, uniteRendement: 'kg_m2', userId } })
+    const culture = await prisma.culture.create({ data: { userId, especeId: espece.id, annee, longueur: 1 } })
+    const lot = (quantite: number) => prisma.recolte.create({ data: { userId, especeId: espece.id, cultureId: culture.id, date: new Date(annee, 0, 1, 12), quantite, unite: 'kg', statut: 'en_stock' } })
+    const enBoutique = await lot(10), aLaFerme = await lot(5), enBottes = await lot(4)
+    const boutique = await prisma.boutique.create({ data: { userId, slug: `ferme-${userId}`, nom: 'Ferme fictive', active: true } })
+    // 10 kg confiés à la boutique, 1 kg déjà vendu : il lui en reste 9.
+    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Radis', prix: 3, unite: 'kg', stockDispo: 9, recolteId: enBoutique.id } })
+    // Vendu à la botte : le stock du produit ne dit rien des kilos du lot, qui reste compté comme avant.
+    await prisma.produitBoutique.create({ data: { userId, boutiqueId: boutique.id, nom: 'Botte de radis', prix: 2, unite: 'botte', stockDispo: 3, recolteId: enBottes.id } })
+    const { reconciliationPotager } = await computeStocksUnifies(userId)
+    expect(reconciliationPotager?.parStatut).toMatchObject({ en_stock: 9 + 5 + 4, 'livré': 1 })
+    expect(aLaFerme.id).toBeGreaterThan(0)
   })
 
   it('C19 : un achat payé au-delà de son montant se voit au bilan, et ne se crée plus par annulation', async () => {

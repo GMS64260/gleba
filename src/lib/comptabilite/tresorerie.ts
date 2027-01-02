@@ -11,6 +11,8 @@
  * rien enregistrer) : centimes entiers et signés, jours en `AAAA-MM-JJ`.
  */
 import { z } from 'zod'
+import { empreinteVue } from '@/lib/api/etat-vu'
+import { jourAffiche } from '@/lib/jour-civil'
 import { plusMois } from './emprunts'
 import { MODULES_COMPTA, type ModuleCompta } from './modules'
 
@@ -53,9 +55,11 @@ export interface Flux {
   enRetardDepuis: string | null
   /** Page où corriger ce flux. */
   lien: string | null
-  prevision: { id: string; occurrence: string } | null
+  /** `vu` : traitement de l'échéance tel que servi, à renvoyer avec le geste qui la traite. */
+  prevision: { id: string; occurrence: string; vu: string } | null
   /** Pièce impayée dont on peut déplacer le jour attendu. */
-  piece: { type: TypePieceTresorerie; id: number } | null
+  /** `attendueLe` : le jour donné à la main, s'il y en a un. */
+  piece: { type: TypePieceTresorerie; id: number; attendueLe: string | null } | null
 }
 
 export const plusJours = (jour: string, n: number) => new Date(Date.parse(jour) + n * 86_400_000).toISOString().slice(0, 10)
@@ -77,8 +81,20 @@ export interface PrevisionLue {
   id: string; sens: 'entree' | 'sortie'; libelle: string; nature: NaturePrevision; montant: number; jour: string; rythme: Rythme; jusquAu: string | null
   engagee: boolean; atelier: ModuleCompta; notes: string | null; version: number
   /** Échéances déjà traitées : reliées à une pièce, déplacées ou abandonnées. */
-  occurrences: { jour: string; etat: 'reliee' | 'deplacee' | 'abandonnee'; nouveauJour: string | null; montant: number | null; piece: string | null }[]
+  occurrences: OccurrenceTraitee[]
 }
+export interface OccurrenceTraitee { jour: string; etat: 'reliee' | 'deplacee' | 'abandonnee'; nouveauJour: string | null; montant: number | null; piece: string | null }
+/**
+ * Ce que l'écran montrait du traitement d'une échéance quand il a ouvert sa fenêtre. Un report resté ouvert
+ * remplaçait « reliée à la facture » par « déplacée » : la prévision, détachée de sa pièce, comptait de
+ * nouveau à côté d'elle, et la sortie attendue doublait (fiche du 2026-12-31). Le geste renvoie cette
+ * empreinte, comparée sous verrou à l'échéance du moment. `null` : échéance encore prévue à son jour.
+ */
+export const vueOccurrence = (o: Pick<OccurrenceTraitee, 'etat' | 'nouveauJour' | 'montant' | 'piece'> | null | undefined): string =>
+  empreinteVue(o ? { etat: o.etat, jour: o.nouveauJour, montant: o.montant, piece: o.piece } : { etat: 'prevue' })
+/** « reliée à une pièce », « déplacée au 3 janvier 2027 » : le traitement du moment, dit dans un refus. */
+export const ditOccurrence = (o: Pick<OccurrenceTraitee, 'etat' | 'nouveauJour'> | null | undefined): string =>
+  !o ? 'de nouveau prévue à son jour d’origine' : o.etat === 'reliee' ? 'reliée à une pièce' : o.etat === 'abandonnee' ? 'abandonnée' : `déplacée${o.nouveauJour ? ` au ${jourAffiche(o.nouveauJour)}` : ''}`
 /** Ce que la projection ne sait pas, dit à côté du résultat. */
 export interface Manque { cle: string; texte: string; montant: number | null; lien: string | null }
 export interface Tresorerie {
@@ -199,6 +215,8 @@ export const soldeSchema = z.object({
     z.object({ type: z.literal('nouveau'), nom: z.string().trim().min(1, 'Donnez un nom à ce compte.').max(100) }),
   ]),
   jour: jourSchema, montant: montant.min(-100_000_000, 'Montant trop grand.'),
+  /** Le relevé que l'écran montrait pour cette poche et ce soir-là ; `null` : aucun. Absent : l'appelant n'en dit rien. */
+  vu: z.string().max(100).nullable().optional(),
 })
 export type SoldeDemande = z.infer<typeof soldeSchema>
 export const previsionSchema = z.object({
@@ -217,12 +235,16 @@ export const previsionSchema = z.object({
 })
 export type PrevisionDemandee = z.infer<typeof previsionSchema>
 /** Ce qu'on fait d'une échéance prévue, désignée par son jour d'origine. */
+/** Traitement de l'échéance que l'écran montrait (`vueOccurrence`) ; absent, rien n'est comparé. */
+const vuSchema = z.string().max(300).optional()
 export const occurrenceSchema = z.discriminatedUnion('geste', [
-  z.object({ geste: z.literal('deplacer'), previsionId: z.string().min(1).max(100), occurrence: jourSchema, jour: jourSchema, montant: montant.positive('Le montant doit dépasser zéro.') }),
-  z.object({ geste: z.literal('relier'), previsionId: z.string().min(1).max(100), occurrence: jourSchema, type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle', 'OperationBancaire']), reference: z.string().min(1).max(100) }),
-  z.object({ geste: z.literal('abandonner'), previsionId: z.string().min(1).max(100), occurrence: jourSchema }),
-  z.object({ geste: z.literal('retablir'), previsionId: z.string().min(1).max(100), occurrence: jourSchema }),
+  z.object({ geste: z.literal('deplacer'), previsionId: z.string().min(1).max(100), occurrence: jourSchema, vu: vuSchema, jour: jourSchema, montant: montant.positive('Le montant doit dépasser zéro.') }),
+  z.object({ geste: z.literal('relier'), previsionId: z.string().min(1).max(100), occurrence: jourSchema, vu: vuSchema, type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle', 'OperationBancaire']), reference: z.string().min(1).max(100) }),
+  z.object({ geste: z.literal('abandonner'), previsionId: z.string().min(1).max(100), occurrence: jourSchema, vu: vuSchema }),
+  z.object({ geste: z.literal('retablir'), previsionId: z.string().min(1).max(100), occurrence: jourSchema, vu: vuSchema }),
 ])
 export type GesteOccurrence = z.infer<typeof occurrenceSchema>
 export type TypePieceTresorerie = 'VenteManuelle' | 'VenteProduit' | 'Facture' | 'DepenseManuelle'
-export const dateAttendueSchema = z.object({ type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle']), id: z.number().int().positive(), jour: jourSchema.nullable() })
+export const dateAttendueSchema = z.object({ type: z.enum(['VenteManuelle', 'VenteProduit', 'Facture', 'DepenseManuelle']), id: z.number().int().positive(), jour: jourSchema.nullable(),
+  /** Le jour donné à la main que l'écran montrait ; `null` : aucun. */
+  attendueLe: jourSchema.nullable().optional() })

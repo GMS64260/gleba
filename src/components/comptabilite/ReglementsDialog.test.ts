@@ -106,6 +106,118 @@ describe('Versement interrompu', () => {
     expect(screen.queryByRole('button', { name: nom })).not.toBeNull()
   })
 
+  // QA-186 : coupé avant le serveur puis refusé, le virement était annoncé « bien enregistré lors du premier envoi ».
+  it('refusé après une coupure : le vrai motif, le solde relu, et la saisie à corriger avec la même clé', async () => {
+    const envois: Array<{ cleIdempotence: string; montant: string }> = []
+    let lectures = 0
+    await saisir(async (_, init) => {
+      if (init?.method !== 'POST') { lectures++; return suivi(envois.length > 2 ? 4 : 0) }
+      envois.push(JSON.parse(String(init.body)))
+      if (envois.length === 1) throw new TypeError('Failed to fetch')
+      return envois.length === 2 ? Response.json({ error: 'Le règlement dépasse le reste à payer, qui est de 4,00 €.' }, { status: 409 }) : accepte()
+    })
+    envoyer()
+    await screen.findByText(/Confirmation du règlement non reçue/)
+    envoyer()
+    const alerte = await screen.findByText(/dépasse le reste à payer/)
+    expect(alerte.textContent).toBe('Le règlement dépasse le reste à payer, qui est de 4,00 €. L’historique vient d’être relu.')
+    expect(lectures).toBe(2)
+    expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('5')
+    expect((screen.getByLabelText('Référence du règlement') as HTMLInputElement).value).toBe('ACOMPTE')
+    fireEvent.change(screen.getByLabelText(montant), { target: { value: '4' } })
+    envoyer()
+    await waitFor(() => expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('8'))
+    expect(envois.map((e) => e.montant)).toEqual(['5', '5', '4'])
+    expect(new Set(envois.map((e) => e.cleIdempotence)).size).toBe(1)
+  })
+
+  it('refusé après une coupure sans pouvoir relire : le motif seul, sans formulaire sur un solde inconnu', async () => {
+    let envois = 0, lectures = 0
+    await saisir(async (_, init) => {
+      if (init?.method !== 'POST') return ++lectures > 1 ? indisponible() : suivi()
+      if (++envois === 1) throw new TypeError('Failed to fetch')
+      return Response.json({ error: 'Cet exercice est clos.' }, { status: 409 })
+    })
+    envoyer()
+    await screen.findByText(/Confirmation du règlement non reçue/)
+    envoyer()
+    expect((await screen.findByText(/exercice est clos/)).textContent).toBe('Cet exercice est clos.')
+    expect(screen.queryByRole('button', { name: nom })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Actualiser le solde' })).not.toBeNull()
+  })
+
+  it.each([
+    ['DEJA_ENREGISTRE', 'Le premier envoi avait bien été enregistré : 5,00 €', 5, ''],
+    ['ENVOI_ANNULE', 'Ce versement avait bien été enregistré, puis il a été annulé', 0, 'ACOMPTE'],
+  ])('le serveur dit %s : il est cru, la clé change et le mode se choisit de nouveau', async (code, error, regle, reference) => {
+    const envois: Array<{ cleIdempotence: string }> = [], onChange = vi.fn()
+    vi.stubGlobal('fetch', async (_: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return suivi(envois.length ? regle : 0)
+      envois.push(JSON.parse(String(init.body)))
+      if (envois.length === 1) throw new TypeError('Failed to fetch')
+      return envois.length === 2 ? Response.json({ error, code }, { status: 409 }) : accepte()
+    })
+    render(createElement(ReglementsDialog, { type: 'Facture', id: 12, ouvert: true, onChange }))
+    const remplir = (valeur: string) => {
+      fireEvent.change(screen.getByLabelText(montant), { target: { value: valeur } })
+      fireEvent.change(screen.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+    }
+    await screen.findByLabelText(montant)
+    remplir('5')
+    fireEvent.change(screen.getByLabelText('Référence du règlement'), { target: { value: 'ACOMPTE' } })
+    envoyer()
+    await screen.findByText(/Confirmation du règlement non reçue/)
+    fireEvent.change(screen.getByLabelText(montant), { target: { value: '6' } })
+    envoyer()
+    expect((await screen.findByRole('alert')).textContent).toBe(error)
+    expect((screen.getByLabelText('Mode de règlement') as HTMLSelectElement).value).toBe('')
+    expect((screen.getByLabelText('Référence du règlement') as HTMLInputElement).value).toBe(reference)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    remplir('3')
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(3))
+    expect(envois[1].cleIdempotence).toBe(envois[0].cleIdempotence)
+    expect(envois[2].cleIdempotence).not.toBe(envois[0].cleIdempotence)
+  })
+
+  // Fiche du 2027-01-02 : 26,85 € préparés sur une pièce déclarée payée partaient en virement sur la même
+  // ligne, corrigée ailleurs en 36,85 € à payer sous une autre référence.
+  it('pièce corrigée ailleurs : rien ne part, la pièce est relue et le mode se choisit de nouveau', async () => {
+    const envois: Array<Record<string, unknown>> = []
+    const lue = (piece: string, resteAPayer: number) => Response.json({
+      cible: { type: 'Facture', id: 12 }, libelle: 'Graines de fève', piece, tiers: null, etatPiece: `etat-${piece}`, devise: 'EUR',
+      montantPieceAvantAvoirs: 36.85, montantTotal: 36.85, resteAPayer, montantRegle: 0, historiquePaye: false, historiqueDeclarePaye: false, detaille: false, tropPercu: 0, reglements: [],
+    })
+    await saisir(async (_, init) => {
+      if (init?.method !== 'POST') return envois.length ? lue('FEVES-86', 36.85) : lue('FEVES-68', 26.85)
+      envois.push(JSON.parse(String(init.body)))
+      return envois.length > 1 ? accepte() : Response.json({ error: 'Cette pièce a changé', code: 'FICHE_CHANGEE' }, { status: 409 })
+    })
+    expect(screen.getByText('Graines de fève · pièce FEVES-68')).toBeTruthy()
+    envoyer()
+    expect((await screen.findByRole('alert')).textContent).toBe('Cette pièce a changé')
+    expect(screen.getByText('Graines de fève · pièce FEVES-86')).toBeTruthy()
+    expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('36.85')
+    expect((screen.getByRole('button', { name: nom }) as HTMLButtonElement).disabled).toBe(true)
+    // La référence et la note saisies restent ; l'envoi suivant porte sur la pièce relue.
+    expect((screen.getByLabelText('Référence du règlement') as HTMLInputElement).value).toBe('ACOMPTE')
+    fireEvent.change(screen.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(2))
+    expect(envois.map((e) => e.etatVu)).toEqual(['etat-FEVES-68', 'etat-FEVES-86'])
+  })
+
+  it('remboursement préparé, pièce corrigée ailleurs : le montant saisi reste, pas le reste à payer', async () => {
+    await saisir(async (_, init) => init?.method === 'POST'
+      ? Response.json({ error: 'Cette pièce a changé', code: 'FICHE_CHANGEE' }, { status: 409 }) : suivi(5))
+    fireEvent.click(screen.getByRole('checkbox', { name: /remboursement réellement effectué/ }))
+    fireEvent.change(screen.getByLabelText('Montant remboursé'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le remboursement' }))
+    await screen.findByRole('alert')
+    expect((screen.getByLabelText('Montant remboursé') as HTMLInputElement).value).toBe('2')
+    expect((screen.getByLabelText('Mode de règlement') as HTMLSelectElement).value).toBe('')
+  })
+
   it.each(['POST', 'PATCH', 'DELETE'])(
     'le retour tardif d’une écriture %s ne rouvre pas la facture précédente',
     async methode => {
@@ -212,3 +324,42 @@ describe('Versement interrompu', () => {
     expect(screen.getByRole('alert').textContent).not.toContain('enregistré')
   })
 })
+
+// Fiches du 2026-12-31 : la fenêtre d'annulation, restée ouverte, annulait un encaissement corrigé sur un autre
+// poste sans montrer sa nouvelle référence ; deux annulations contradictoires étaient annoncées réussies.
+describe('Annulation d’un versement', () => {
+  const demander = async (refus: object) => {
+    const corps: Array<Record<string, unknown>> = []
+    let lectures = 0
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') { corps.push(JSON.parse(String(init.body))); return Response.json(refus, { status: 409 }) }
+      lectures += 1
+      return suivi(5)
+    }))
+    render(ouvrir())
+    fireEvent.click(await screen.findByRole('button', { name: 'Annuler la saisie' }))
+    fireEvent.change(screen.getByLabelText('Motif'), { target: { value: 'Saisie en double' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer l’annulation' }))
+    await waitFor(() => expect(corps).toHaveLength(1))
+    return { corps, lectures: () => lectures }
+  }
+
+  it('dit la référence et la note montrées ; corrigé ailleurs, rien n’est annulé, la liste se relit et la fenêtre reste ouverte', async () => {
+    const message = 'Ce versement a été corrigé depuis l’ouverture de la fenêtre : référence « CHQ 2 », note « Reçu vérifié ». Rien n’a été annulé : vérifiez-le, puis confirmez de nouveau si l’annulation est toujours voulue.'
+    const { corps, lectures } = await demander({ error: message, code: 'FICHE_CHANGEE' })
+    expect(corps[0]).toEqual({ id: 'virement', motif: 'Saisie en double', nature: 'erreur', referenceLue: 'ACOMPTE', notesLue: null })
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    expect(lectures()).toBe(2)
+    expect(screen.getByRole('button', { name: 'Confirmer l’annulation' })).toBeTruthy()
+    expect((screen.getByLabelText('Motif') as HTMLTextAreaElement).value).toBe('Saisie en double')
+  })
+
+  it('déjà annulé autrement : le traitement enregistré est dit, et la fenêtre d’annulation se ferme', async () => {
+    const message = 'Ce versement est déjà annulé comme paiement rejeté, avec le motif « Chèque revenu impayé ». Votre demande (erreur de saisie) n’a pas été enregistrée : le premier choix est conservé.'
+    const { lectures } = await demander({ error: message, code: 'REGLEMENT_DEJA_ANNULE' })
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    expect(lectures()).toBe(2)
+    expect(screen.queryByRole('button', { name: 'Confirmer l’annulation' })).toBeNull()
+  })
+})
+

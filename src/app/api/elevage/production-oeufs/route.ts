@@ -13,10 +13,14 @@ import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueVersion } from '@/lib/api/etat-vu'
 import { productionOeufsSchema } from '@/lib/validations/elevage-production-oeufs'
 import { seuilCollecteMaxJour } from '@/lib/elevage/taux-ponte'
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { tetesDuLotLe } from '@/lib/elevage/effectif-au-jour.server'
+import { refuserAvantEntree } from '@/lib/elevage/avant-entree.server'
+import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { jourChange } from '@/lib/elevage/chronologie'
 import { Prisma } from '@prisma/client'
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
 import { refusModificationCollecteEntamee } from '@/lib/elevage/stock-oeufs'
@@ -24,6 +28,9 @@ import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
 class CollecteEntameeError extends Error {}
+/** La collecte n'est plus celle que la question de suppression montrait. */
+class CollecteChangeeError extends Error {}
+class CollecteDisparueError extends Error {}
 /** Casses et œufs souillés supérieurs à la collecte : saisie invalide, pas un conflit de stock. */
 class DeclassesSuperieursError extends Error {}
 class CollecteIntrouvableError extends Error {}
@@ -53,6 +60,8 @@ function refusDoublonCollecte(existant: { id: number; quantite: number }, date: 
     { status: 422 },
   )
 }
+
+const COLLECTE = 'Collecte d’œufs'
 
 const LOT_PLAFOND_SELECT = {
   id: true,
@@ -234,6 +243,8 @@ async function creer(request: NextRequest) {
           { status: 404 }
         )
       }
+      // D'abord : rien ne sert de confirmer un nombre d'œufs qu'aucune poule n'a pu pondre. Rejoué à l'écriture.
+      await refuserAvantEntree(prisma, session.user.id, { lotId }, date ?? new Date(), COLLECTE)
       // Feedback Marc 2026-05-16 — V3 Bug 3 : un lot dont le statut
       // est `termine` ou `reforme` ne doit plus accepter de saisies
       // de production (pondeuses 2026 « termine » continuait à recevoir
@@ -292,6 +303,8 @@ async function creer(request: NextRequest) {
         })
         if (existant) return { doublon: existant }
       }
+      // Jamais levé par `overrideCoherence` : avant l'arrivée du lot, il n'y avait personne pour pondre.
+      await refuserAvantEntree(tx, session!.user.id, { lotId, animalId }, date || new Date(), COLLECTE)
       return {
         production: await tx.productionOeuf.create({
           data: {
@@ -319,6 +332,7 @@ async function creer(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     const conflitCaisse = messageConflitStockCaisse(error)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     console.error('POST /api/elevage/production-oeufs error:', error)
@@ -393,6 +407,17 @@ export async function PATCH(request: NextRequest) {
       if (!a) return NextResponse.json({ error: 'Animal introuvable' }, { status: 404 })
     }
 
+    // Seulement si le jour, le lot ou l'animal change : une collecte ancienne, notée avant l'arrivée, reste
+    // corrigeable sur ses autres champs. Avant le plafond (forcer un nombre ne lèverait pas ce refus), puis
+    // rejoué à l'écriture.
+    const verifierEntree = async (db: Prisma.TransactionClient, avant: { date: Date; lotId: number | null; animalId: number | null }) => {
+      const cible = { lotId: updateData.lotId !== undefined ? updateData.lotId : avant.lotId, animalId: updateData.animalId !== undefined ? updateData.animalId : avant.animalId }
+      if (cible.lotId !== avant.lotId || cible.animalId !== avant.animalId || (updateData.date && jourChange(updateData.date, avant.date))) {
+        await refuserAvantEntree(db, session.user.id, cible, updateData.date ?? avant.date, COLLECTE)
+      }
+    }
+    await verifierEntree(prisma, existing)
+
     // Revue 2026-10-20 — même plafond de ponte que le POST (`COLLECTE_OVER_SEUIL`,
     // levé par `overrideCoherence`) dès que la quantité ou le lot change. Une
     // modification qui ne touche ni l'un ni l'autre (notes, calibre, date) n'est
@@ -429,6 +454,7 @@ export async function PATCH(request: NextRequest) {
       })
       if (!courante) throw new CollecteIntrouvableError()
       if (courante && versionFichePerimee(lecture.version, courante)) throw new FicheModifieeAilleurs('Collecte', courante.version)
+      await verifierEntree(tx, courante)
       // Seulement si l'un des trois nombres change : une collecte ancienne déjà
       // incohérente reste corrigeable sur ses autres champs.
       if (updateData.quantite !== undefined || updateData.casses !== undefined || updateData.sales !== undefined) {
@@ -440,7 +466,7 @@ export async function PATCH(request: NextRequest) {
       }
       const sorties = await tx.mouvementStockOeuf.findMany({
         where: { productionId: courante.id, userId: session!.user.id },
-        select: { quantite: true, date: true },
+        select: { quantite: true, date: true, type: true },
       })
       const refus = refusModificationCollecteEntamee(
         courante,
@@ -476,6 +502,7 @@ export async function PATCH(request: NextRequest) {
     if (error instanceof CollecteIntrouvableError) {
       return NextResponse.json({ error: 'Production non trouvée' }, { status: 404 })
     }
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     if (error instanceof DeclassesSuperieursError) {
       return NextResponse.json({ error: error.message, champ: 'casses' }, { status: 400 })
     }
@@ -514,6 +541,12 @@ export async function DELETE(request: NextRequest) {
     // refuse (clé étrangère des sorties) et la route répondait une erreur 500.
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:stock-oeufs:${session!.user.id}`}))`
+      // La suppression vaut pour la collecte affichée : corrigée de 8 à 13 œufs au bureau pendant que la
+      // question restait ouverte sur le téléphone, elle partait avec ses 13 œufs (fiche du 2026-12-31).
+      // Relue sous le verrou du stock ; sans empreinte (ancien écran), comme avant.
+      const courante = await tx.productionOeuf.findFirst({ where: { id: existing.id, userId: session!.user.id }, select: { version: true } })
+      if (!courante) throw new CollecteDisparueError()
+      if (etatVuPerime(request, vueVersion(courante))) throw new CollecteChangeeError()
       const sorties = await tx.mouvementStockOeuf.aggregate({
         where: { productionId: existing.id, userId: session!.user.id },
         _sum: { quantite: true },
@@ -545,6 +578,8 @@ export async function DELETE(request: NextRequest) {
     if (error instanceof CollecteEntameeError) {
       return NextResponse.json({ error: error.message, code: 'STOCK_OEUFS_MOUVEMENTS_EXISTANTS' }, { status: 409 })
     }
+    if (error instanceof CollecteChangeeError) return NextResponse.json({ error: messageFicheChangee('Cette collecte'), code: CODE_FICHE_CHANGEE }, { status: 409 })
+    if (error instanceof CollecteDisparueError) return NextResponse.json({ error: 'Production non trouvée' }, { status: 404 })
     console.error('DELETE /api/elevage/production-oeufs error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

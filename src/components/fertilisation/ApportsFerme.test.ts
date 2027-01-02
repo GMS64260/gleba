@@ -37,6 +37,11 @@ describe("export CSV des apports par planche", () => {
     const [, l] = lignesCsvApports([ligne({ surfaceM2: 10, nonComptes: 1, total: { n: 0, p2o5: 0.2, k2o: 0.55, partiels: ["k2o"], apports: 2 } })])
     expect(l).toEqual(["Nord 1", 10, 2, 1, 0, 0.2, 0.55, 0, 20, 55, "K2O"])
   })
+
+  it("une trace reste un nombre positif, en kilos comme à la dose", () => {
+    const [, l] = lignesCsvApports([ligne({ surfaceM2: 10, total: { n: 0.0013, p2o5: 0.0003, k2o: 0, partiels: [], apports: 1 } })])
+    expect(l).toEqual(["Nord 1", 10, 1, 0, 0.0013, 0.0003, 0, 0.13, 0.03, 0, ""])
+  })
 })
 
 describe("apports de la ferme à l'écran", () => {

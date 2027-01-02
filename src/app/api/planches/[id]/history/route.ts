@@ -11,7 +11,7 @@ import { requireAuthApi } from '@/lib/auth-utils'
 import { decoderSegment } from '@/lib/segment-adresse'
 import { etatCultureHistorique } from '@/lib/cultures/etat'
 import type { UniteQuantite } from '@/lib/recolte/projection'
-import { ajouterQuantite, formatQuantiteParUnite, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { ajouterQuantite, formatQuantitesPesees, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { compterLignees } from '@/lib/recolte/lignee'
 import { chargerApports } from '@/lib/fertilisation/charger-apports'
 import { chargerBilansDePlanche } from '@/lib/fertilisation/charger-bilan'
@@ -101,7 +101,7 @@ export async function GET(request: NextRequest, { params }: Params) {
         // reste une récolte.
         nombreRecoltes: compterLignees(c.recoltes),
         totalRecolte: partKg(totalParUnite),
-        totalRecolteTexte: formatQuantiteParUnite(totalParUnite),
+        totalRecolteTexte: formatQuantitesPesees(totalParUnite),
       }
     })
 

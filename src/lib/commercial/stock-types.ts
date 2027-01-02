@@ -6,6 +6,8 @@ export type TypeStockCommercial = (typeof TYPES_STOCK_COMMERCIAL)[number]
 export const champsArticleStock = {
   articleStockType: z.enum(TYPES_STOCK_COMMERCIAL).nullable().optional(),
   articleStockId: z.string().trim().min(1).max(120).nullable().optional(),
+  /** Nom du stock affiché quand il a été choisi : contrôlé, jamais enregistré (`lot-de-document.ts`). */
+  articleNom: z.string().max(500).nullable().optional(),
 }
 export interface ReferenceArticleStock { articleStockType?: string | null; articleStockId?: string | null }
 export interface ArticleStockCommercial {

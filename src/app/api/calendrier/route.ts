@@ -14,6 +14,7 @@ import { bornesPeriode } from '@/lib/api/dates-filtre'
 import prisma from '@/lib/prisma'
 import { jourCivilLocalISO } from '@/lib/irrigation-meteo-decision'
 import { whereArrosageNote } from '@/lib/irrigation/arrosages-notes'
+import { lieuIntervention } from '@/lib/planches/resolution'
 import { uniteQuantiteRecolte } from '@/lib/recolte/projection'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 
@@ -57,6 +58,7 @@ export async function GET(request: NextRequest) {
           varieteId: true,
           dateSemis: true,
           semisFait: true,
+          version: true,
           espece: {
             select: { couleur: true, nom: true },
           },
@@ -83,6 +85,7 @@ export async function GET(request: NextRequest) {
           varieteId: true,
           datePlantation: true,
           plantationFaite: true,
+          version: true,
           espece: {
             select: { couleur: true, nom: true },
           },
@@ -109,6 +112,7 @@ export async function GET(request: NextRequest) {
           varieteId: true,
           dateRecolte: true,
           recolteFaite: true,
+          version: true,
           espece: {
             select: { couleur: true, nom: true, rendement: true, uniteRendement: true },
           },
@@ -171,7 +175,7 @@ export async function GET(request: NextRequest) {
       select: { id: true, date: true, cultureId: true, plancheId: true },
     })
     const idsCulturesArrosees = Array.from(new Set(arrosagesMesures.map((a) => a.cultureId).filter((id): id is number => id != null)))
-    const refsPlanchesArrosees = Array.from(new Set(arrosagesMesures.filter((a) => a.cultureId == null).map((a) => a.plancheId).filter((p): p is string => Boolean(p))))
+    const refsPlanchesArrosees = Array.from(new Set(arrosagesMesures.map((a) => a.plancheId).filter((p): p is string => Boolean(p))))
     const [culturesArrosees, planchesArrosees] = await Promise.all([
       idsCulturesArrosees.length
         ? prisma.culture.findMany({
@@ -203,7 +207,10 @@ export async function GET(request: NextRequest) {
       })),
       ...arrosagesMesures.flatMap((a): PassageArrosage[] => {
         const culture = a.cultureId != null ? culturesArrosees.find((c) => c.id === a.cultureId) ?? null : null
-        const planche = culture?.planche ?? planchesArrosees.find((p) => p.id === a.plancheId || p.nom === a.plancheId) ?? null
+        // Le lieu enregistré, comme au registre et dans le calcul de l'eau : la culture déplacée ensuite faisait
+        // croire la seconde serre arrosée (fiche du 2027-01-01). Sa planche du moment ne sert qu'à défaut.
+        const enregistree = a.plancheId ? planchesArrosees.find((p) => p.id === a.plancheId) ?? planchesArrosees.find((p) => p.nom === a.plancheId) : undefined
+        const planche = lieuIntervention(a.plancheId, enregistree, culture?.planche)
         if (!culture && !planche) return []
         // Identifiant négatif : il ne se confond pas avec celui d'une trace.
         return [{ id: -a.id, date: a.date, culture: culture ? { id: culture.id, especeId: culture.especeId, espece: culture.espece } : null, planche }]
@@ -251,6 +258,7 @@ export async function GET(request: NextRequest) {
         ilot: c.planche?.ilot || null,
         date: c.dateSemis?.toISOString() || '',
         fait: c.semisFait,
+        version: c.version,
         couleur: c.espece?.couleur || null,
         especeNom: c.espece?.nom ?? c.especeId,
         varieteNom: c.variete?.nom ?? c.varieteId ?? null,
@@ -264,6 +272,7 @@ export async function GET(request: NextRequest) {
         ilot: c.planche?.ilot || null,
         date: c.datePlantation?.toISOString() || '',
         fait: c.plantationFaite,
+        version: c.version,
         couleur: c.espece?.couleur || null,
         especeNom: c.espece?.nom ?? c.especeId,
         varieteNom: c.variete?.nom ?? c.varieteId ?? null,
@@ -277,6 +286,7 @@ export async function GET(request: NextRequest) {
         ilot: c.planche?.ilot || null,
         date: c.dateRecolte?.toISOString() || '',
         fait: c.recolteFaite,
+        version: c.version,
         couleur: c.espece?.couleur || null,
         especeNom: c.espece?.nom ?? c.especeId,
         varieteNom: c.variete?.nom ?? c.varieteId ?? null,

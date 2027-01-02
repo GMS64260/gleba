@@ -8,6 +8,7 @@ vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }))
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => "/elevage" }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ status: "authenticated", data: { user: { id: "acteur-fictif" } } }) }))
 
+import { avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { ConsommationsSubTab } from "./AlimentationTab"
 
 // Fixtures intégralement inventées. Dialog, Select et ConfirmDialog ne sont pas mockés.
@@ -240,5 +241,34 @@ describe("requêtes de consommation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Saisie rapide" }))
     verifierCreation()
     expect(screen.queryByRole("dialog", { name: "Stock insuffisant" })).toBeNull()
+  })
+})
+
+/**
+ * Fiche du 2027-01-01 : la question « Supprimer ? » restait ouverte sur 2,5 kg pendant que le bureau
+ * corrigeait à 6,5 kg ; la réponse effaçait les 6,5 kg et les remettait en stock.
+ */
+describe("suppression : la consommation montrée, et pas une autre version", () => {
+  it("dit ce qui revient en stock, envoie la version montrée, et relit la liste si elle a changé", async () => {
+    const avant = lignes[0]
+    Object.assign(avant, { version: 2 })
+    ecrire.mockImplementation(async () => {
+      Object.assign(avant, { version: 3, quantite: 16.5 })
+      return Response.json({ error: "Cette consommation a changé depuis que la question s’est affichée : rien n’a été supprimé.", code: "FICHE_CHANGEE" }, { status: 409 })
+    })
+    try {
+      await monter()
+      fireEvent.click(screen.getAllByTitle("Supprimer")[0])
+      const question = await screen.findByRole("dialog")
+      expect(question.textContent).toContain("Foin fictif, 12,5 kg le")
+      expect(question.textContent).toContain("cette quantité revient en stock")
+      fireEvent.click(within(question).getByRole("button", { name: /Supprimer|Confirmer/ }))
+      await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Consommation modifiée ailleurs", description: expect.stringContaining("rien n’a été supprimé") })))
+      expect(mutations().map(([url, o]) => [String(url), o?.method])).toEqual([[avecEtatVu("/api/elevage/consommations-aliments?id=101", vueVersion({ version: 2 })), "DELETE"]])
+      expect(await screen.findByText("16,5 kg")).toBeTruthy()
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    } finally {
+      Object.assign(avant, { version: undefined, quantite: 12.5 })
+    }
   })
 })

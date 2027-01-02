@@ -12,13 +12,14 @@ import { refuserSiBienLie, suivreAchatDuBien } from '@/lib/comptabilite/immobili
 import { arrondiEuros, lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { enrichirMiroirsReglements } from '@/lib/comptabilite/projection-reglements'
 import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
-import { verifierPointageDetaille, suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
+import { verifierPointageDetaille, suiviReglementActif, detacherVersementsAnnules, refusSansJustification } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { categoriesDepenseFiltrees } from '@/lib/comptabilite/plan-comptable-agricole'
 import { Prisma } from '@prisma/client'
 import { createDepenseManuelleSchema, updateDepenseManuelleSchema } from '@/lib/validations/depense-manuelle'
 import { invalidateKpi } from '@/lib/kpi'
 import { accorderCredit, REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
+import { refusPaiementFutur } from '@/lib/comptabilite/paiement-futur'
 import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
 import { ventilationSousVerrou } from '@/lib/comptabilite/ventilation-sous-verrou'
 import { champsEnvoyes, refusModificationDerivee } from '@/lib/comptabilite/ecriture-derivee'
@@ -26,11 +27,12 @@ import { ensureFournisseurForUser } from '@/lib/comptabilite/ensure-fournisseur'
 import { MESSAGE_FOURNISSEUR_INACCESSIBLE, fournisseurAccessible } from '@/lib/comptabilite/fournisseur-accessible'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
-import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee } from '@/lib/api/etat-vu'
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, etatVu } from '@/lib/api/etat-vu'
 import { vueEcritureManuelle } from '@/lib/comptabilite/vue-ecriture-manuelle'
 
 /** L'écriture n'est plus celle que la liste montrait quand la suppression a été demandée. */
 class EcritureChangee extends Error {}
+const ECRITURE_CHANGEE = 'Cette dépense a été modifiée ailleurs depuis son ouverture : rien n’a été enregistré. Relisez-la avant de la corriger.'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -79,7 +81,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export const POST = creationRejouable(creer)
+// La dépense gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.depenseManuelle.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -97,6 +105,8 @@ async function creer(request: NextRequest) {
 
     const userId = session.user.id
     const { montant, tauxTVA, ...rest } = parsed.data
+    const futur = refusPaiementFutur('depense', rest.paye, rest.date)
+    if (futur) return NextResponse.json({ error: futur, champ: 'paye' }, { status: 400 })
 
     // COM-02 (revue Codex du 2026-11-12) : TTC et taux font foi, HT + TVA = TTC
     // au centime ; une ventilation fournie a déjà été contrôlée par le schéma.
@@ -187,12 +197,22 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Dépense non trouvée' }, { status: 404 })
     }
 
+    // Avant toute écriture (fournisseur créé) ; comparée de nouveau sous le verrou plus bas.
+    const partageLu = etatVu(request) === null ? null : await prisma.repartitionCharge.findFirst({ where: { userId: session.user.id, depenseId: id, remplaceeLe: null }, select: { id: true } })
+    if (etatVuPerime(request, vueEcritureManuelle(existing, partageLu?.id ?? null))) return NextResponse.json({ error: ECRITURE_CHANGEE, code: CODE_FICHE_CHANGEE }, { status: 409 })
+
     // Une dépense dérivée appartient à sa source : son montant, sa date et son
     // périmètre ne se corrigent que là. Le suivi du règlement reste ouvert
     // (l'écran des impayés marque légitimement `paye` sur une ligne dérivée).
     const refus = refusModificationDerivee(existing, envoyes, 'depense')
     if (refus) {
       return NextResponse.json(refus, { status: 400 })
+    }
+
+    // Jugé si le paiement ou le jour change : une ancienne écriture déjà ainsi reste corrigeable ailleurs.
+    if ((envoyes.has('paye') && updates.paye !== undefined) || updates.date !== undefined) {
+      const futur = refusPaiementFutur('depense', envoyes.has('paye') && updates.paye !== undefined ? updates.paye : existing.paye, updates.date ?? existing.date)
+      if (futur) return NextResponse.json({ error: futur, champ: 'paye' }, { status: 400 })
     }
 
     if (updates.paye && updates.modeReglement === 'À crédit') {
@@ -245,9 +265,18 @@ export async function PATCH(request: NextRequest) {
       await db.$queryRaw`SELECT id FROM depenses_manuelles WHERE id = ${id} AND user_id = ${session.user.id} FOR UPDATE`
       const courante = await db.depenseManuelle.findFirst({ where: { id, userId: session.user.id } })
       if (!courante) throw new ErreurReglement('Écriture introuvable. Actualisez les transactions.', 404)
+      // Pointée « Payée » sur 18 € affichés, l'écriture portée à 26 € entre-temps était soldée pour 26 € (fiche du
+      // 2027-01-01) : la correction vaut pour l'écriture que l'écran montrait. Sans empreinte, comme avant.
+      const partage = etatVu(request) === null ? null : await db.repartitionCharge.findFirst({ where: { userId: session.user.id, depenseId: id, remplaceeLe: null }, select: { id: true } })
+      if (etatVuPerime(request, vueEcritureManuelle(courante, partage?.id ?? null))) throw new EcritureChangee(ECRITURE_CHANGEE)
       await suivreAchatDuBien(db, session.user.id, id, { categorie: updates.categorie, date: updates.date })
       const retenu = accorderCredit(updateData, courante)
       const projection = await verifierPointageDetaille(db, session.user.id, cleMiroirReglement('depense', courante), updateData.montant ?? courante.montant, typeof retenu.paye === 'boolean' ? retenu.paye : undefined, { voulu: retenu.modeReglement as string | null | undefined, actuel: courante.modeReglement })
+      // Ramenée à zéro, la pièce ne justifie plus ses versements annulés une autre année, comme supprimée.
+      if (courante.montant > 0 && (updateData.montant ?? courante.montant) <= 0) {
+        const garde = await detacherVersementsAnnules(db, session.user.id, cleMiroirReglement('depense', courante))
+        if (garde) throw new ErreurReglement(refusSansJustification('cette dépense', garde))
+      }
       // COM-03 (revue Codex du 2026-11-12) : HT et TVA se recalculent sur
       // l'écriture relue sous le verrou ; ventilation fournie contrôlée ici (COM-02).
       const ventilation = ventilationSousVerrou(courante, envoyes, updateData, updates, 20)
@@ -263,6 +292,7 @@ export async function PATCH(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof EcritureChangee) return NextResponse.json({ error: error.message, code: CODE_FICHE_CHANGEE }, { status: 409 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
       return NextResponse.json({ error: 'Cette écriture a été régénérée ou supprimée. Rechargez les transactions avant de la corriger.' }, { status: 409 })
@@ -314,6 +344,9 @@ export async function DELETE(request: NextRequest) {
       // Un dossier dont tous les versements sont annulés ne bloque plus la suppression.
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('depense', existing))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
+      // Annulés une autre année, ils ne restent pas seuls au journal.
+      const garde = await detacherVersementsAnnules(db, session.user.id, cleMiroirReglement('depense', existing))
+      if (garde) throw new ErreurReglement(refusSansJustification('cette dépense', garde))
       await refuserSiBienLie(db, session.user.id, { depenseId: existing.id })
       await db.depenseManuelle.delete({ where: { id: existing.id, userId: session.user.id } })
     })

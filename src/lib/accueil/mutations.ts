@@ -22,15 +22,21 @@ export interface MutationLigne {
   detail?: string
 }
 
+/**
+ * `version` : celle de la culture lue pour composer la ligne. Le serveur la compare : le semis de radis coché
+ * au téléphone ne valide pas les navets qui les ont remplacés au bureau (fiche du 2026-12-31). L'inverse
+ * (« Annuler ») défait le geste qu'on vient de faire et ne la porte pas.
+ */
 export function mutationEtapeCulture(
   cultureId: number,
   etape: "semis" | "plantation",
   detail?: string,
+  version?: number | null,
 ): MutationLigne {
   const champ = etape === "semis" ? "semisFait" : "plantationFaite"
   return {
     url: `/api/cultures/${cultureId}`,
-    corps: { [champ]: true },
+    corps: { [champ]: true, ...(typeof version === "number" ? { versionLue: version } : {}) },
     inverse: { [champ]: false },
     titre: etape === "semis" ? "Semis noté" : "Plantation notée",
     detail,

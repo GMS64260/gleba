@@ -29,6 +29,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { confirmDialog } from "@/lib/global-dialog"
+import { CODE_PEREMPTION_AVANT_VENTE } from "@/lib/recolte/peremption"
+import { CODE_STOCK_MIS_DE_COTE } from "@/lib/elevage/lait-indisponible"
 import { lireConflitVersion, useVersionFiche } from "@/hooks/use-version-fiche"
 import { EtiquettesCaisses } from "@/components/etiquettes/EtiquettesCaisses"
 import { BoutonPartagerRecolte } from "@/components/avis/PartagerRecolte"
@@ -142,7 +144,7 @@ export default function EditRecoltePage() {
     return () => { actif = false }
   }, [recolteId, montrer, router, toast])
 
-  const onSubmit = async (data: RecolteFormData, event?: React.BaseSyntheticEvent) => {
+  const onSubmit = async (data: RecolteFormData, event?: React.BaseSyntheticEvent, confirmations: { confirmerPeremption?: true; confirmerMisDeCote?: true } = {}): Promise<void> => {
     // QA cmv2r0qua — filet FormData, comme la saisie : la date visible dans le
     // champ gagne sur l'état du formulaire, qu'un remplissage sans onChange
     // laissait à l'ancienne valeur.
@@ -173,6 +175,7 @@ export default function EditRecoltePage() {
           // La péremption se corrige avec la date : le serveur refuse une
           // récolte datée après elle, et aucun autre écran ne la modifie.
           datePeremption: data.datePeremption ? new Date(data.datePeremption).toISOString() : null,
+          ...confirmations,
         })),
       })
 
@@ -184,7 +187,7 @@ export default function EditRecoltePage() {
           versionFiche.adopter(conflit.versionActuelle)
           // La date contrôlée plus haut repart telle quelle : le renvoi n'a plus
           // l'événement du formulaire pour la relire.
-          return await onSubmit({ ...data, date: dateSoumise })
+          return await onSubmit({ ...data, date: dateSoumise }, undefined, confirmations)
         }
         setSubmitError("Récolte modifiée ailleurs : rien n'a été enregistré. Rechargez la page pour voir la fiche à jour.")
         return
@@ -192,13 +195,32 @@ export default function EditRecoltePage() {
 
       if (!response.ok) {
         const error = await response.json().catch(() => null)
+        // Péremption ramenée avant la vente du lot : la vente reste, la correction se confirme en la voyant.
+        if (response.status === 409 && error?.code === CODE_PEREMPTION_AVANT_VENTE && !confirmations.confirmerPeremption) {
+          if (await confirmDialog(String(error.error), { title: "Péremption avant la vente", confirmLabel: "Confirmer cette date", cancelLabel: "Revoir la date", variant: "warning" })) {
+            return await onSubmit({ ...data, date: dateSoumise }, undefined, { ...confirmations, confirmerPeremption: true })
+          }
+          setSubmitError("Date de péremption non modifiée : elle placerait la vente de ce lot après sa date limite.")
+          return
+        }
+        // Une part du lot attend une commande que cette correction ne lui laisse plus : on choisit en le sachant.
+        if (response.status === 422 && error?.code === CODE_STOCK_MIS_DE_COTE && !confirmations.confirmerMisDeCote) {
+          if (await confirmDialog(String(error.error), { title: "Mis de côté pour une commande", confirmLabel: "Corriger quand même", cancelLabel: "Revoir la saisie", variant: "warning" })) {
+            return await onSubmit({ ...data, date: dateSoumise }, undefined, { ...confirmations, confirmerMisDeCote: true })
+          }
+          setSubmitError("Rien n’a été enregistré : une commande compte encore sur ce lot.")
+          return
+        }
         const message = error?.error || "Erreur lors de la mise à jour"
         setSubmitError(message)
         throw new Error(message)
       }
 
+      const rendu = await response.json().catch(() => null)
+      const clients: string[] = Array.isArray(rendu?.caissesARefaire) ? rendu.caissesARefaire : []
       toast({
         title: "Récolte modifiée",
+        description: clients.length ? `Caisse à refaire pour ${clients.join(", ")} : sa préparation est à reprendre.` : undefined,
       })
       router.push("/maraichage/recoltes")
     } catch (error) {

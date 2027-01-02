@@ -66,6 +66,21 @@ export function jourChange(envoyee: Date | string | null | undefined, enBase: Da
   return jour !== jourCivilStocke(enBase) && jour !== enBase.toISOString().slice(0, 10)
 }
 
+type Dates = { dateNaissance?: Date | null; dateArrivee?: Date | null; dateSortie?: Date | null }
+
+/**
+ * Refus d'une fiche dont les dates finales se contredisent : arrivée avant la naissance, sortie avant l'entrée.
+ * Seulement si l'une des trois change de jour. `champ` : celle que la saisie vient de changer.
+ */
+export function refusDatesFiche(avant: Dates, finales: Dates): { error: string; champ: 'dateArrivee' | 'dateSortie' } | null {
+  const entreeChange = jourChange(finales.dateNaissance, avant.dateNaissance) || jourChange(finales.dateArrivee, avant.dateArrivee)
+  const arrivee = entreeChange ? motifArriveeAvantNaissance(finales) : null
+  if (arrivee) return { error: arrivee, champ: 'dateArrivee' }
+  if (!finales.dateSortie || !(entreeChange || jourChange(finales.dateSortie, avant.dateSortie))) return null
+  const sortie = motifSortieAvantEntree(finales.dateSortie, finales, { evenement: 'Sortie', sujet: "de l'animal" })
+  return sortie ? { error: sortie, champ: entreeChange ? 'dateArrivee' : 'dateSortie' } : null
+}
+
 /** Message de refus si la mise-bas précède la saillie à laquelle on la rattache (D106), sinon `null`. */
 export function motifMiseBasAvantSaillie(dateMiseBas: Date | string, dateSaillie: Date | string): string | null {
   const miseBas = jourCivilStocke(dateMiseBas)
@@ -132,6 +147,18 @@ export function motifPeseeAvantNaissance(datePesee: Date | string, animal: Prese
   const naissance = jourCivilStocke(animal.dateNaissance)
   if (!jour || !naissance || jour >= naissance) return null
   return `Pesée du ${jourFr(jour)} : l'animal est né le ${jourFr(naissance)}. La date de pesée va du ${jourFr(naissance)} à aujourd'hui.`
+}
+
+/**
+ * Message de refus si un soin (fait, prévu ou rappelé) précède la naissance connue de l'animal, sinon `null`. Le
+ * jour de la naissance est admis : une boucle se pose à la mise bas. L'arrivée n'est pas regardée : un vaccin
+ * fait chez l'éleveur d'origine se note.
+ */
+export function motifSoinAvantNaissance(date: Date | string | null | undefined, animal: Presence, quoi = 'Soin'): string | null {
+  const jour = jourCivilStocke(date)
+  const naissance = jourCivilStocke(animal.dateNaissance)
+  if (!jour || !naissance || jour >= naissance) return null
+  return `${quoi} du ${jourFr(jour)} : l'animal est né le ${jourFr(naissance)}. Choisissez une date à partir du ${jourFr(naissance)}, ou corrigez sa date de naissance.`
 }
 
 /** Lève un refus 422 si l'événement précède l'entrée du sujet. */

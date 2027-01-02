@@ -16,6 +16,7 @@ describe("parcours d’aide", () => {
   it("part du vrai menu Interventions pour le registre phyto", () => {
     expect(cheminAide(cibleAide("/tracabilite")!)).toBe("Interventions › Registre phyto complet")
     expect(cibleAide("/parametres?rubrique=abonnement")?.suite).toBe("Abonnement")
+    expect(cheminAide(cibleAide("/maraichage/especes/champignons-3d")!)).toBe("Cultures › Référentiel › Champignons en 3D")
   })
 
   it("n’active que les liens exacts du catalogue et les déduplique", () => {

@@ -72,6 +72,8 @@ import { apresChangementDeChoix } from '@/lib/saisie/changement-de-choix'
 import { jourAffiche, jourCivilStocke } from '@/lib/jour-civil'
 import { refusVenteBloquee, repereBlocage, type BlocageActif } from '@/lib/blocage/blocage'
 import { avecEtatVu, vueLot, vueVente } from '@/lib/api/etat-vu'
+import { CODE_LOT_CHANGE } from '@/lib/api/lot-change'
+import { CODE_ENVOI_ANNULE } from '@/lib/creation-cliente'
 import { cibleDe, lireValeurCible, motifRefusEffectifSaisi, nombreArbres, valeurCible, type LigneCiblee } from '@/lib/verger/cible'
 import { lireNoterOuverture } from '@/lib/verger/noter-sur-lot'
 import { ArbreChoisi, effectifLotAu, lireLotsArbres, lotChoisi, NomCible, OptionsCibles, PrecisionLot, type LotArbresChoix } from '@/components/verger/ChoixCible'
@@ -845,7 +847,7 @@ function RecoltesFruitsSubTab() {
         // Lot corrigé entre-temps : la fenêtre reprend le lot du moment (fruit,
         // parcelle, numéro, poids, version), le total se recalcule sous les
         // yeux, et la vente se valide à nouveau.
-        const corrige = json.code === "LOT_CHANGE"
+        const corrige = json.code === CODE_LOT_CHANGE
         // Fiche client renommée pendant la saisie : la liste est relue avant de
         // rendre la main, puis le champ prend le nom du moment.
         const { clientNomActuel } = json as { clientNomActuel?: unknown }
@@ -910,10 +912,18 @@ function RecoltesFruitsSubTab() {
     setSortieEnCours(true)
     try {
       const lot = stockRecoltes.find(r => r.id === id)
-      if (!lot || !(await confirmDialog(`Enregistrer ${formatNombre(lot.quantite, 3)} kg ${statut === 'perte' ? 'en perte' : 'en usage interne'} ? Cette sortie sera conservée dans l’historique.`))) return
+      if (!lot || !(await confirmDialog(`Enregistrer ${formatNombre(lot.quantite, 3)} kg de ${cibleDe(lot).nom} ${statut === 'perte' ? 'en perte' : 'en usage interne'} ? Cette sortie sera conservée dans l’historique.`))) return
       const res = await fetch(`/api/arbres/recoltes/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ statut, quantite: lot.quantite, cleIdempotence: cleDeSortie.lire(id, statut, lot.quantite) }) })
-      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error || `Erreur ${res.status}`) }
+        // La réponse vaut pour le lot que la question nommait : corrigé depuis, rien n'est sorti.
+        body: JSON.stringify({ statut, quantite: lot.quantite, versionLue: lot.version, cleIdempotence: cleDeSortie.lire(id, statut, lot.quantite) }) })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        // Notée puis annulée ailleurs : recommencer est une nouvelle sortie, sous une clé neuve.
+        if (data.code === CODE_ENVOI_ANNULE) { cleDeSortie.oublier(); await fetchData() }
+        // Lot corrigé entre-temps : la liste montre celui du moment avant toute nouvelle question.
+        else if (data.code === CODE_LOT_CHANGE) await fetchData()
+        throw new Error(data.error || `Erreur ${res.status}`)
+      }
       cleDeSortie.oublier()
       toast({ title: statut === 'perte' ? 'Perte enregistrée' : 'Usage interne enregistré' })
       await fetchData()
@@ -937,12 +947,12 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{formatNombre(stock.present, 2)} kg</p>
-            {stock.perime > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.perime, 2)} kg périmés</p>}
-            {stock.sousDelai > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.sousDelai, 2)} kg récoltés avant la fin d’un délai</p>}
-            {stock.bloque > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.bloque, 2)} kg de lots bloqués</p>}
-            {stock.marche > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.marche, 2)} kg emportés au marché</p>}
-            {stock.reserve > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.reserve, 2)} kg promis à la boutique</p>}
+            <p className="text-2xl font-bold">{formatNombre(stock.present, 3)} kg</p>
+            {stock.perime > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.perime, 3)} kg périmés</p>}
+            {stock.sousDelai > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.sousDelai, 3)} kg récoltés avant la fin d’un délai</p>}
+            {stock.bloque > 0 && <p className="text-xs text-red-700">dont {formatNombre(stock.bloque, 3)} kg de lots bloqués</p>}
+            {stock.marche > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.marche, 3)} kg emportés au marché</p>}
+            {stock.reserve > 0 && <p className="text-xs text-muted-foreground">dont {formatNombre(stock.reserve, 3)} kg promis à la boutique</p>}
           </CardContent>
         </Card>
         <Card data-testid="stock-a-vendre">
@@ -953,7 +963,7 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{formatNombre(stock.vendable, 2)} kg</p>
+            <p className="text-2xl font-bold">{formatNombre(stock.vendable, 3)} kg</p>
             <p className="text-xs text-muted-foreground">
               {stock.valeur > 0 || stock.lotsSansPrix === 0
                 ? `${formatNombre(stock.valeur, 2)} ${symbole} estimés${stock.lotsSansPrix > 0 ? `, hors ${stock.lotsSansPrix} lot${stock.lotsSansPrix > 1 ? "s" : ""} sans prix` : ""}`
@@ -969,7 +979,7 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{formatNombre(venduKg, 2)} kg</p>
+            <p className="text-2xl font-bold">{formatNombre(venduKg, 3)} kg</p>
             <RevenusProductions direct={ventesDirectes} commercial={livraisonsFruits.map(r => r.vente)} className="text-xs text-muted-foreground" />
           </CardContent>
         </Card>
@@ -981,7 +991,7 @@ function RecoltesFruitsSubTab() {
             </CardTitle>
           </CardHeader>
           <CardContent className="pb-3 px-4">
-            <p className="text-2xl font-bold">{formatNombre(perteKg, 2)} kg</p>
+            <p className="text-2xl font-bold">{formatNombre(perteKg, 3)} kg</p>
           </CardContent>
         </Card>
         <Card>
@@ -1871,7 +1881,7 @@ function ProductionBoisSubTab() {
         fetchData()
       } else {
         const data = await res.json().catch(() => ({}))
-        const corrige = data.code === "LOT_CHANGE"
+        const corrige = data.code === CODE_LOT_CHANGE
         const renomme = data.code === "CLIENT_CHANGE" && typeof data.clientNomActuel === "string"
         if (renomme) setVenteData((v) => ({ ...v, clientNom: data.clientNomActuel }))
         toast({ title: corrige ? "Quantité du lot modifiée" : renomme ? "Client renommé" : "Échec de la vente", description: data.error || `Erreur ${res.status}`, variant: "destructive", ...(corrige || renomme ? { duration: 15_000 } : {}) })
@@ -1955,6 +1965,7 @@ function ProductionBoisSubTab() {
         fetchData()
       } else {
         const data = await res.json().catch(() => ({}))
+        if (data.code === CODE_ENVOI_ANNULE) { cleDeSortie.oublier(); fetchData() }
         toast({ title: "Échec de la mise à jour", description: data.error || `Erreur ${res.status}`, variant: "destructive" })
       }
     } catch {

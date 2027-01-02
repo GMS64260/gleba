@@ -66,6 +66,15 @@ export const createFertilisantSchema = z.object(champs)
 /** Modification : seuls les champs envoyés changent ; la cohérence des teneurs se juge sur la fiche finale. */
 export const updateFertilisantSchema = z.object(champs).partial().extend({ id: z.string().min(1, 'Fiche requise') })
 
+/**
+ * Ce que l'écran montrait des champs qu'il change, tel que la lecture l'a servi. Le serveur n'écrit que si ces
+ * champs valent encore cela. Facultatif : sans lui (assistant, écran d'avant), rien n'est comparé.
+ */
+export const valeursLuesSchema = z.object({
+  nom: z.string(), type: z.string().nullable(), n: z.number().nullable(), p: z.number().nullable(), k: z.number().nullable(),
+  densite: z.number().nullable(), nDisponiblePct: z.number().nullable(), description: z.string().nullable(),
+}).partial()
+
 export type FertilisantSaisi = z.infer<typeof createFertilisantSchema>
 
 const CHAMPS_RELUS = ['type', 'n', 'p', 'k', 'densite', 'nDisponiblePct', 'description'] as const

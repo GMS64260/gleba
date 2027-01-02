@@ -4,6 +4,8 @@ export class ErreurReglement extends Error {
   constructor(
     message: string,
     public status = 409,
+    /** Ce que l'écran doit distinguer d'un refus ordinaire (pièce changée, versement déjà annulé). */
+    readonly code?: string,
   ) {
     super(message)
     this.name = 'ErreurReglement'

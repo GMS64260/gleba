@@ -6,7 +6,7 @@ import { contient } from "../bati/coupe"
 import { construire } from "../bati/ouvrages"
 import type { Garden3DData, Objet3D, Planche3D } from "../types"
 import {
-  cleObjet, clePlanche, designer, entrer, entreVues, estOuvrable, lieux, ouvragesDe, typeOuvrage, visiteDePlanche, vueSur,
+  cleObjet, clePlanche, designer, entrer, entreVues, estOuvrable, lieux, ouvragesDe, planchesSous, typeOuvrage, visiteDePlanche, vueSur,
   VUE_ENTIERE, zoneLibre, type Point3, type Vue, type Zone,
 } from "../visite"
 
@@ -37,6 +37,13 @@ describe("où l'on entre", () => {
     // Tournée d'un quart autour de son centre (1,5 ; 10), elle couvre 20 m d'est en ouest.
     expect(ouvragesDe(planche({ posX: 8, posY: 9.5, largeur: 1, longueur: 1 }), [serre])).toHaveLength(1)
     expect(ouvragesDe(planche({ posX: 1, posY: 1, largeur: 1, longueur: 1 }), [serre])).toHaveLength(0)
+  })
+
+  it("situe ses planches dans l'axe de l'ouvrage, tourné ou non", () => {
+    const arrondir = (e: ReturnType<typeof planchesSous>) => e.map(({ x0, x1, z0, z1 }) => [x0, x1, z0, z1].map(v => +v.toFixed(6)))
+    expect(arrondir(planchesSous(objet({}), [planche({}), planche({ posX: 20 })]))).toEqual([[-2, -0.8, -5, 5]])
+    // Un quart de tour autour de son centre (4 ; 6) : la largeur de l'ouvrage suit l'axe nord-sud.
+    expect(arrondir(planchesSous(objet({ rotation2D: 90 }), [planche({ posX: -1, posY: 5.4, largeur: 10, longueur: 1.2 })]))).toEqual([[-0.6, 0.6, -5, 5]])
   })
 
   it("montre la planche sous son propre tunnel quand rien d'autre ne la couvre", () => {

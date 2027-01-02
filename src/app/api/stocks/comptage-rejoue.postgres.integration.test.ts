@@ -94,13 +94,13 @@ describe.skipIf(!BASE_JETABLE)('comptage d’une récolte renvoyé après une r�
   })
 
   // Fiche du 2026-12-31 (Consommations) et sa contre-relecture : la même perte, ressaisie avec la clé du premier envoi.
-  it('sortie de stock : la lecture sert la portée de reprise ; rejouée elle n’est comptée qu’une fois, annulée depuis elle est recréée', async () => {
+  it('sortie de stock : la lecture sert la portée de reprise ; rejouée elle n’est comptée qu’une fois, annulée depuis, le réessai ne reprend rien au stock', async () => {
     const lue = await (await lireSorties(req('consommations'))).json()
     expect(lue.porteeSortie).toMatch(/^[0-9a-f]{64}$/)
     expect((await (await lireSorties(req('consommations'))).json()).porteeSortie).toBe(lue.porteeSortie)
 
     const cle = randomUUID()
-    const perdre = () => sortir(req('consommations', 'POST', { especeId, quantite: 2.5, unite: 'kg', destinationId: 'Pertes' }, { [ENTETE_CLE_CREATION]: cle }))
+    const perdre = (sous = cle) => sortir(req('consommations', 'POST', { especeId, quantite: 2.5, unite: 'kg', destinationId: 'Pertes' }, { [ENTETE_CLE_CREATION]: sous }))
     const premiere = await perdre()
     expect(premiere.status).toBe(201)
     const { id } = await premiere.json()
@@ -108,12 +108,118 @@ describe.skipIf(!BASE_JETABLE)('comptage d’une récolte renvoyé après une r�
     expect([rejeu.status, rejeu.headers.has(ENTETE_DEJA_CREE), (await rejeu.json()).id]).toEqual([201, true, id])
     expect((await etat()).stock).toBe(2.5)
 
-    // Annulée au bureau (le lot revient en stock), puis ressaisie sur le téléphone : elle n'existe plus, elle est créée.
+    // Annulée au bureau (le lot revient en stock), puis réessayée sur le téléphone : le stock ne bouge pas, le refus dit pourquoi.
     expect((await annuler(req(`consommations/${id}`, 'DELETE'), { params: Promise.resolve({ id: String(id) }) })).status).toBeLessThan(300)
     expect((await etat()).stock).toBe(5)
     const apres = await perdre()
-    expect([apres.status, apres.headers.has(ENTETE_DEJA_CREE)]).toEqual([201, false])
-    expect((await apres.json()).id).not.toBe(id)
+    expect([apres.status, (await apres.json()).code]).toEqual([409, 'ENVOI_ANNULE'])
+    expect((await etat()).stock).toBe(5)
+    // Notée de nouveau, sous une clé neuve, elle compte.
+    const nouvelle = await perdre(randomUUID())
+    expect([nouvelle.status, nouvelle.headers.has(ENTETE_DEJA_CREE)]).toEqual([201, false])
+    expect((await nouvelle.json()).id).not.toBe(id)
     expect((await etat()).stock).toBe(2.5)
+  })
+})
+
+// Fiches du 2027-01-01 : statice compté en tiges, demandé en kilos, puis passé en bottes ; caisse de six tiges sous un comptage à trois.
+describe.skipIf(!BASE_JETABLE)('unité d’un comptage, et caisses préparées', () => {
+  let userId: string, especeId: string
+  beforeEach(async () => {
+    userId = await creerFerme('franchise-293b')
+    await prisma.destination.upsert({ where: { id: 'Don' }, create: { id: 'Don', description: 'Don' }, update: {} })
+    especeId = `statice-${userId.slice(0, 8)}`
+    await prisma.espece.create({ data: { id: especeId, nom: 'Statice fictif', userId, conservation: true, uniteRendement: 'tiges_m2', rendement: 50 } })
+    await prisma.culture.create({ data: { userId, especeId, annee: Number(jour().slice(0, 4)) } })
+  })
+  const compterEn = async (stock: number, plus: object = {}) => { const r = await compter(req('stocks', 'PATCH', { type: 'recolte', id: especeId, stock, ...plus })); return { statut: r.status, ...(await r.json()) as { code?: string; error?: string; data?: { message?: string } } } }
+  const uniteLue = async () => {
+    const [dediee, tout] = [await (await lireStocks(req('stocks?type=recoltes'))).json(), await (await lireStocks(req('stocks'))).json()]
+    return [dediee.data, tout.recoltes].map((l: Array<{ id: string; unite: string }>) => l.find((e) => e.id === especeId)?.unite)
+  }
+  const lots = async () => (await prisma.recolte.findMany({ where: { userId, especeId, statut: 'en_stock' }, orderBy: { id: 'asc' } })).map((l) => [l.quantite, l.unite])
+
+  it('le premier comptage se demande dans l’unité de l’espèce, avant tout lot', async () => {
+    expect(await uniteLue()).toEqual(['tige', 'tige'])
+    expect((await compterEn(3, { unite: 'tige' })).statut).toBe(200)
+    expect(await lots()).toEqual([[3, 'tige']])
+  })
+
+  it('une espèce passée en bottes ne reçoit pas un comptage resté en tiges', async () => {
+    await compterEn(3, { unite: 'tige' })
+    await prisma.espece.update({ where: { id: especeId }, data: { uniteRendement: 'bottes_m2' } })
+    expect(await uniteLue()).toEqual(['botte', 'botte'])
+    expect(await compterEn(7, { unite: 'tige' })).toMatchObject({ statut: 409, code: 'UNITE_CHANGEE', error: expect.stringContaining('se compte maintenant en bottes') })
+    expect(await lots()).toEqual([[3, 'tige']])
+  })
+
+  it('à 7 la caisse de 6 est servie ; à 3 le comptage se confirme, et la commande repasse à préparer', async () => {
+    await compterEn(10, { unite: 'tige' })
+    const lot = await prisma.recolte.findFirstOrThrow({ where: { userId, especeId } })
+    const commande = await prisma.commandeClient.create({ data: {
+      userId, clientNom: 'Fleuriste fictif', dateLivraison: new Date(`${jour()}T00:00:00.000Z`), statut: 'confirmee', preparation: 'prete',
+      lignes: { create: { especeId, produit: 'Statice fictif', quantite: 6, unite: 'tige', ordre: 0 } }, affectations: { create: { recolteId: lot.id, quantite: 6 } },
+    } })
+    const preparation = async () => (await prisma.commandeClient.findUniqueOrThrow({ where: { id: commande.id } })).preparation
+    expect((await compterEn(7, { unite: 'tige' })).statut).toBe(200)
+    expect([await lots(), await preparation()]).toEqual([[[7, 'tige']], 'prete'])
+    const question = await compterEn(3, { unite: 'tige' })
+    expect(question).toMatchObject({ statut: 422, code: 'STOCK_MIS_DE_COTE', error: expect.stringMatching(/mis de côté 6 tiges pour Fleuriste fictif\. Après ce comptage, il n’y resterait que 3 tiges/) })
+    expect([await lots(), await preparation()]).toEqual([[[7, 'tige']], 'prete'])
+    // Un don prend d'abord ce qui n'est promis à personne, puis se confirme.
+    const donner = async (quantite: number, plus: object = {}) => { const r = await sortir(req('consommations', 'POST', { especeId, quantite, unite: 'tige', destinationId: 'Don', ...plus })); return { statut: r.status, code: (await r.json()).code as string | undefined } }
+    expect((await donner(1)).statut).toBe(201)
+    expect([await donner(1), await preparation()]).toEqual([{ statut: 422, code: 'STOCK_MIS_DE_COTE' }, 'prete'])
+    const confirme = await compterEn(3, { unite: 'tige', confirmerMisDeCote: true })
+    expect(confirme).toMatchObject({ statut: 200, data: { message: expect.stringContaining('Caisse à refaire pour Fleuriste fictif') } })
+    expect([await lots(), await preparation()]).toEqual([[[3, 'tige']], 'a_preparer'])
+  })
+
+  it('avec un autre lot libre, le comptage y prend d’abord : la caisse n’est pas touchée', async () => {
+    const culture = await prisma.culture.findFirstOrThrow({ where: { userId, especeId } })
+    const lot = (quantite: number, joursAvant: number) => prisma.recolte.create({ data: { userId, especeId, cultureId: culture.id, quantite, unite: 'tige', statut: 'en_stock', date: new Date(Date.now() - joursAvant * 86_400_000) } })
+    const [libre, garde] = [await lot(10, 3), await lot(6, 1)]
+    await prisma.commandeClient.create({ data: {
+      userId, clientNom: 'Fleuriste fictif', dateLivraison: new Date(`${jour()}T00:00:00.000Z`), statut: 'confirmee', preparation: 'prete',
+      lignes: { create: { especeId, produit: 'Statice fictif', quantite: 6, unite: 'tige', ordre: 0 } }, affectations: { create: { recolteId: garde.id, quantite: 6 } },
+    } })
+    expect((await compterEn(8, { unite: 'tige' })).statut).toBe(200)
+    expect((await prisma.recolte.findMany({ where: { id: { in: [libre.id, garde.id] } }, orderBy: { id: 'asc' } })).map((l) => l.quantite)).toEqual([2, 6])
+  })
+
+  // Fiche du 2027-01-01 : don de quatre tiges pris dans la caisse prête, quatre tiges libres laissées sur deux autres lots.
+  it('un don prend les tiges libres, même sur plusieurs lots, avant celles d’une caisse prête', async () => {
+    const culture = await prisma.culture.findFirstOrThrow({ where: { userId, especeId } })
+    const lot = (quantite: number, joursAvant: number) => prisma.recolte.create({ data: { userId, especeId, cultureId: culture.id, quantite, unite: 'tige', statut: 'en_stock', date: new Date(Date.now() - joursAvant * 86_400_000) } })
+    const caisse = await lot(6, 5); await lot(3, 3); await lot(1, 1)
+    const commande = await prisma.commandeClient.create({ data: {
+      userId, clientNom: 'Fleuriste fictif', dateLivraison: new Date(`${jour()}T00:00:00.000Z`), statut: 'confirmee', preparation: 'prete',
+      lignes: { create: { especeId, produit: 'Statice fictif', quantite: 6, unite: 'tige', ordre: 0 } }, affectations: { create: { recolteId: caisse.id, quantite: 6 } },
+    } })
+    const donner = async (quantite: number, plus: object = {}) => { const r = await sortir(req('consommations', 'POST', { especeId, quantite, unite: 'tige', destinationId: 'Don', ...plus })); return { statut: r.status, code: (await r.json()).code as string | undefined } }
+    // Sept tiges entament la caisse : rien ne sort sans confirmation.
+    expect(await donner(7)).toEqual({ statut: 422, code: 'STOCK_MIS_DE_COTE' })
+    expect(await lots()).toEqual([[6, 'tige'], [3, 'tige'], [1, 'tige']])
+    expect((await donner(4)).statut).toBe(201)
+    expect(await lots()).toEqual([[6, 'tige']])
+    expect(await prisma.commandeClient.findUniqueOrThrow({ where: { id: commande.id } })).toMatchObject({ preparation: 'prete' })
+  })
+
+  // Fiche du 2027-01-01 : −1,25 kg accepté, puis 4 kg datés du 10 janvier appliqués dès le 1er.
+  it('un fertilisant ne se compte ni sous zéro, ni pour un jour à venir ; zéro se compte', async () => {
+    const nom = `Compost fictif ${userId.slice(0, 8)}`
+    const fiche = await prisma.fertilisant.create({ data: { userId, nom, nomNormalise: nom.toLowerCase(), type: 'Organique' } })
+    const compterKg = async (stock: unknown, plus: object = {}) => { const r = await compter(req('stocks', 'PATCH', { type: 'fertilisant', id: fiche.id, stock, ...plus })); return { statut: r.status, error: (await r.json()).error as string | undefined } }
+    const releve = () => prisma.userStockFertilisant.findUniqueOrThrow({ where: { userId_fertilisantId: { userId, fertilisantId: fiche.id } } })
+    expect((await compterKg(10)).statut).toBe(200)
+    const avant = await releve()
+    expect(await compterKg(-1.25)).toMatchObject({ statut: 400, error: expect.stringContaining('négative') })
+    expect(await compterKg('4')).toMatchObject({ statut: 400 })
+    const plusTard = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10)
+    expect(await compterKg(4, { dateStock: plusTard })).toMatchObject({ statut: 400, error: expect.stringContaining('au plus tard aujourd') })
+    expect(await releve()).toEqual(avant)
+    expect((await compterKg(0)).statut).toBe(200)
+    expect((await compterKg(4, { dateStock: '2026-12-20' })).statut).toBe(200)
+    expect(await releve()).toMatchObject({ stock: 4, dateStock: new Date('2026-12-20T00:00:00.000Z') })
   })
 })

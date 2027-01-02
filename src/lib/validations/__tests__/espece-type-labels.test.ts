@@ -209,3 +209,15 @@ describe('plausibilité du rendement, par unité', () => {
     expect(updateEspeceSchema.safeParse({ rendement: 100000 }).success).toBe(false)
   })
 })
+
+describe('le CHECK de la base suit la liste des types', () => {
+  // Piège du 2026-08-18, revu le 2027-01-02 : un type ajouté au seul zod s'affiche partout, et sa création échoue en 500.
+  it('la dernière migration de especes_type_check accepte exactement ESPECE_TYPES', () => {
+    const dossier = path.join(process.cwd(), 'prisma', 'migrations')
+    const derniere = fs.readdirSync(dossier, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()
+      .map((d) => fs.readFileSync(path.join(dossier, d, 'migration.sql'), 'utf8'))
+      .filter((sql) => /ADD CONSTRAINT "?especes_type_check"? CHECK/.test(sql)).at(-1)!
+    const permis = derniere.slice(derniere.search(/ADD CONSTRAINT "?especes_type_check/)).split(');')[0]
+    expect([...permis.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1])).toEqual([...ESPECE_TYPES])
+  })
+})

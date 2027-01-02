@@ -45,6 +45,9 @@ export function nbPlantsCulture(
   return plantsParRang * nbRangs
 }
 
+/** Un champignon se compte en sacs, ballots ou bûches, pas en plants : sa quantité n'est jamais un besoin de semences. */
+export const compteDesSupports = (typeEspece: string | null | undefined): boolean => typeEspece === 'champignon'
+
 type ParametresPlants = {
   longueur?: number | null
   nbRangs?: number | null

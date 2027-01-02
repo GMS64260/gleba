@@ -40,6 +40,7 @@ vi.mock('@/lib/prisma', () => ({ default: {
 } }))
 
 import { POST, PATCH, DELETE } from '@/app/api/elevage/ventes/route'
+import { vueVersion } from '@/lib/api/etat-vu'
 
 const tx = {
   $executeRaw: m.execute, $queryRaw: m.query,
@@ -63,7 +64,7 @@ const venteInitiale = () => ({
 })
 let courante: ReturnType<typeof venteInitiale>
 let autreVenteActive: { id: number } | null
-let animal: { id: number; statut: string; dateSortie?: Date | null; causeSortie?: string | null }
+let animal: { id: number; statut: string; dateSortie?: Date | null; causeSortie?: string | null; dateNaissance?: Date | null; dateArrivee?: Date | null }
 let creees: Record<string, unknown>[]
 let tail: Promise<unknown>
 
@@ -153,11 +154,12 @@ describe('Fiabilité des ventes élevage', () => {
 
   it('corriger la date de vente d’un animal corrige sa date de sortie au registre (revue du 2026-11-04)', async () => {
     Object.assign(courante, { type: 'animal_vivant', quantite: 1, animalId: 501, date: new Date('2026-10-03T00:00:00.000Z') })
-    Object.assign(animal, { statut: 'vendu', causeSortie: 'Vente', dateSortie: new Date('2026-10-03T00:00:00.000Z') })
+    // La cause est un texte libre de la fiche : réécrite, elle ne détache pas la sortie de sa vente.
+    Object.assign(animal, { statut: 'vendu', causeSortie: 'Cédée à un voisin', dateSortie: new Date('2026-10-03T00:00:00.000Z') })
     const res = await PATCH(request('PATCH', { id: 11, date: '2026-09-30' }))
     expect(res.status).toBe(200)
     expect(m.animalUpdateMany).toHaveBeenCalledWith({
-      where: { id: 501, userId: 'review', statut: 'vendu', causeSortie: 'Vente' },
+      where: { id: 501, userId: 'review', statut: 'vendu' },
       data: { dateSortie: new Date('2026-09-30') },
     })
     expect(animal.dateSortie).toEqual(new Date('2026-09-30'))
@@ -202,13 +204,13 @@ describe('Fiabilité des ventes élevage', () => {
     ['avant la fabrication du lot', '2026-09-30', 'fabriqué le 01/10/2026'],
   ])('refuse de redater une vente de fromage %s, sans toucher la vente ni la cave (FOOD-01)', async (_cas, jour, extrait) => {
     Object.assign(courante, { type: 'fromage', unite: 'piece', quantite: 2, lotFromageId: 'lot-1' })
-    m.lotFromage.mockResolvedValue({ dateFabrication: new Date('2026-10-01'), dlc: new Date('2026-10-30') })
+    m.lotFromage.mockResolvedValue({ dateFabrication: new Date('2026-10-01'), dlc: new Date('2026-10-30'), nbPieces: 4, poidsTotalKg: 2, mouvements: [] })
     const res = await PATCH(request('PATCH', { id: 11, date: jour }))
     expect(res.status).toBe(409)
     expect((await res.json()).error).toContain(extrait)
     expect(m.lotFromage).toHaveBeenCalledWith({
       where: { id: 'lot-1', userId: 'review' },
-      select: { dateFabrication: true, dlc: true },
+      select: expect.objectContaining({ dateFabrication: true, dlc: true }),
     })
     expect(m.venteUpdate).not.toHaveBeenCalled()
     expect(m.mouvementFromageUpdate).not.toHaveBeenCalled()
@@ -217,7 +219,7 @@ describe('Fiabilité des ventes élevage', () => {
 
   it('redate une vente de fromage le jour même de la DLC', async () => {
     Object.assign(courante, { type: 'fromage', unite: 'piece', quantite: 2, lotFromageId: 'lot-1' })
-    m.lotFromage.mockResolvedValue({ dateFabrication: new Date('2026-10-01'), dlc: new Date('2026-10-30') })
+    m.lotFromage.mockResolvedValue({ dateFabrication: new Date('2026-10-01'), dlc: new Date('2026-10-30'), nbPieces: 4, poidsTotalKg: 2, mouvements: [] })
     expect((await PATCH(request('PATCH', { id: 11, date: '2026-10-30' }))).status).toBe(200)
     expect(m.mouvementFromageUpdate).toHaveBeenCalledTimes(1)
   })
@@ -252,6 +254,34 @@ describe('Fiabilité des ventes élevage', () => {
     expect(animal.statut).toBe('vendu')
   })
 
+  it.each([
+    ['née et arrivée ce jour-là', { dateNaissance: new Date('2026-10-20T00:00:00Z'), dateArrivee: new Date('2026-10-20T00:00:00Z') }, "l'arrivée"],
+    ['née avant, arrivée ce jour-là', { dateNaissance: new Date('2026-08-01T00:00:00Z'), dateArrivee: new Date('2026-10-20T00:00:00Z') }, "l'arrivée"],
+    ['née ici, sans arrivée', { dateNaissance: new Date('2026-10-20T00:00:00Z'), dateArrivee: null }, 'la naissance'],
+  ])('un animal ne se vend pas avant d’être là, à la saisie comme à la correction : %s (QA-159)', async (_, dates, origine) => {
+    Object.assign(animal, dates)
+    const vendre = (date: string) => POST(request('POST', { date, type: 'animal_vivant', animalId: 501, quantite: 1, unite: 'unite', prixUnitaire: 42.75, paye: false, client: 'Client test', validationVente: true }))
+    const refus = await vendre('2026-10-19')
+    expect(refus.status).toBe(422)
+    expect((await refus.json()).error).toBe(`Vente du 19/10/2026 : cette date précède ${origine} de l'animal (20/10/2026). Corrigez l'une des deux dates.`)
+    expect([creees.length, animal.statut, m.miroir.mock.calls.length]).toEqual([0, 'actif', 0])
+    // Le jour même est permis.
+    expect((await vendre('2026-10-20')).status).toBe(201)
+    Object.assign(courante, { type: 'animal_vivant', quantite: 1, animalId: 501, date: new Date('2026-10-20T00:00:00Z') })
+    const correction = await PATCH(request('PATCH', { id: 11, date: '2026-10-19' }))
+    expect(correction.status).toBe(422)
+    expect((await correction.json()).error).toContain('Vente du 19/10/2026')
+    expect(courante.date).toEqual(new Date('2026-10-20T00:00:00Z'))
+    expect((await PATCH(request('PATCH', { id: 11, date: '2026-10-21' }))).status).toBe(200)
+  })
+
+  it('une vente ancienne déjà datée avant l’arrivée reste modifiable sur le reste', async () => {
+    Object.assign(animal, { statut: 'vendu', causeSortie: 'Vente', dateArrivee: new Date('2026-10-20T00:00:00Z') })
+    Object.assign(courante, { type: 'animal_vivant', quantite: 1, animalId: 501, date: new Date('2026-10-03T00:00:00Z') })
+    expect((await PATCH(request('PATCH', { id: 11, date: '2026-10-03', client: 'Nom corrigé' }))).status).toBe(200)
+    expect(courante.client).toBe('Nom corrigé')
+  })
+
   it('P1 : une seule de deux ventes du même animal réussit', async () => {
     let lus = 0
     let liberer!: () => void
@@ -282,6 +312,18 @@ describe('Fiabilité des ventes élevage', () => {
     courante = venteInitiale()
     expect((await PATCH(request('PATCH', { id: 11, creerFacture: true }))).status).toBe(200)
     expect(m.creerFacture).toHaveBeenLastCalledWith(tx, expect.objectContaining({ statut: 'emise', datePaiement: null }))
+  })
+
+  // Fiche du 2026-12-31 : la suppression demandée pour 12 œufs annulait la vente corrigée depuis à 18.
+  it('la suppression vaut pour la vente affichée : corrigée depuis, elle reste ; sans empreinte, comme avant', async () => {
+    Object.assign(courante, { version: 3 })
+    const perimee = await DELETE(request('DELETE', undefined, `?id=11&vu=${encodeURIComponent(vueVersion({ version: 2 }))}`))
+    expect(perimee.status).toBe(409)
+    expect(await perimee.json()).toMatchObject({ code: 'FICHE_CHANGEE', error: expect.stringContaining('Cette vente a changé') })
+    expect(courante.annule).toBe(false)
+    expect(m.oeufsDelete).not.toHaveBeenCalled()
+    expect((await DELETE(request('DELETE', undefined, `?id=11&vu=${encodeURIComponent(vueVersion({ version: 3 }))}`))).status).toBe(200)
+    expect(courante.annule).toBe(true)
   })
 
   it('P1 : annulation attendant le mutex relit une facture créée entretemps', async () => {

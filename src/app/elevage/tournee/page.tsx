@@ -2,6 +2,7 @@
 
 import { jourAffiche } from "@/lib/jour-civil"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
+import { refusValidationSoin } from "@/lib/elevage/vue-soin"
 import { dateRealisationPourFait } from '@/lib/elevage/date-realisation'
 import * as React from "react"
 import Link from "next/link"
@@ -19,6 +20,7 @@ import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { useSession } from "next-auth/react"
 import { ajouterOperation, lireFile, lireTachesCachees, oublierAutreActeur, sansTachesEnFile, sauverTaches, synchroniserOperations, type BilanSynchronisation, type PorteeTournee, type RefusTournee, type TacheTournee } from "@/lib/elevage/offline-tournee"
+import { vueConsigne } from "@/lib/elevage/consigne-tournee"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { CATEGORIES_TACHE, CIBLE_EXPLOITATION, cibleTache, nomAnimal, nomLot } from "@/lib/elevage/cible"
 
@@ -52,7 +54,7 @@ type EcheanceAgenda = {
   titre: string
   detail?: string
   gravite: 'info' | 'attention' | 'urgent'
-  action?: { soinId?: number; injectionId?: string }
+  action?: { soinId?: number; version?: number; injectionId?: string; vu?: string }
 }
 const KINDS_TOURNEE = new Set(['soin_retard', 'soin_planifie', 'mise_bas', 'fenetre_mise_bas', 'tarissement', 'attente_lait', 'attente_oeufs', 'attente_viande', 'prophylaxie', 'diagnostic_gestation'])
 
@@ -175,11 +177,12 @@ export default function TourneePage() {
     try {
       const res = e.action.injectionId
         ? await validerSoin(`/api/elevage/soins/${e.action.soinId}/injections`,
-            { injectionId: e.action.injectionId, statut: 'realisee', dateRealisee: dateFait })
-        : await validerSoin('/api/elevage/soins', { id: e.action.soinId, fait: true, date: dateFait })
+            { injectionId: e.action.injectionId, statut: 'realisee', dateRealisee: dateFait, etatVu: e.action.vu })
+        : await validerSoin('/api/elevage/soins', { id: e.action.soinId, fait: true, date: dateFait, versionLue: e.action.version })
       if (!res.ok) {
-        const body = await res.json().catch(() => null)
-        throw new Error(body?.error || 'Mise à jour impossible')
+        const { motif, change } = await refusValidationSoin(res)
+        if (change) void refresh()
+        throw new Error(motif || 'Mise à jour impossible')
       }
       toast({ title: e.action.injectionId ? 'Injection enregistrée' : 'Soin marqué fait' })
       await refresh()
@@ -200,7 +203,8 @@ export default function TourneePage() {
     }
   }
   async function acquitter(task: TacheTournee) {
-    const op = { tacheId: task.id, dateEcheance: task.prochaineEcheance, dateRealisation: new Date().toISOString(), notes: null, clientOperationId: crypto.randomUUID() }
+    // L'acquittement vaut pour la consigne lue : modifiée au bureau avant la synchronisation, elle reste à faire.
+    const op = { tacheId: task.id, dateEcheance: task.prochaineEcheance, dateRealisation: new Date().toISOString(), notes: null, clientOperationId: crypto.randomUUID(), vu: vueConsigne(task) }
     if (!await ajouterOperation(op)) {
       toast({ variant: 'destructive', title: 'Tâche non enregistrée', description: 'Rechargez la tournée en ligne avant de la reprendre hors connexion.' })
       return

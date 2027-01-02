@@ -19,6 +19,7 @@ import { POST as peser } from '@/app/api/elevage/pesees/route'
 import { DELETE as supprimerSoin, PATCH as modifierSoin, POST as creerSoin } from '@/app/api/elevage/soins/route'
 import { PATCH as corrigerLotPharmacie } from '@/app/api/elevage/stock-medicaments/route'
 import { POST as terminerTache } from '@/app/api/elevage/tournee/route'
+import { vueConsigne } from '@/lib/elevage/consigne-tournee'
 import { BASE_JETABLE, creerFerme } from '@/lib/comptabilite/__tests__/fixtures/ferme-comptable'
 
 const jour = (j: string) => new Date(`${j}T00:00:00.000Z`)
@@ -166,5 +167,28 @@ describe.skipIf(!BASE_JETABLE)("fiabilité de l'élevage (revue du 2026-12-27)",
       // 7 h 30 à Paris : 5 h 30 UTC en été, 6 h 30 UTC après le 25 octobre.
       expect((await prisma.tacheTerrainElevage.findUniqueOrThrow({ where: { id: tache.id } })).prochaineEcheance.toISOString()).toBe('2026-10-27T06:30:00.000Z')
     } finally { vi.useRealTimers() }
+  })
+
+  // Fiche du 2026-12-31 : « cuve nord » cochée hors connexion validait « cuve sud », qui l'avait remplacée au
+  // bureau à la même échéance ; la nouvelle consigne, désactivée, disparaissait de la tournée.
+  it('une consigne remplacée à échéance inchangée n’est pas validée par la case cochée avant', async () => {
+    const userId = await creerFerme()
+    const echeance = new Date(Date.now() - 3_600_000)
+    const tache = await prisma.tacheTerrainElevage.create({ data: { userId, titre: 'Cuve nord', description: 'Vérifier le flotteur', categorie: 'controle', prochaineEcheance: echeance } })
+    // Hors connexion, la case est cochée sur ce que le téléphone montrait.
+    const cochee = { tacheId: tache.id, dateEcheance: echeance.toISOString(), dateRealisation: new Date().toISOString(), clientOperationId: randomUUID(), vu: vueConsigne(tache) }
+    // Au bureau, la consigne est remplacée, à la même échéance.
+    await prisma.tacheTerrainElevage.update({ where: { id: tache.id }, data: { titre: 'Cuve sud', description: 'Vérifier la vanne' } })
+    const refus = await jouer(terminerTache, 'tournee', 'POST', cochee)
+    expect([refus.statut, refus.corps.code]).toEqual([409, 'ECHEANCE_DEPLACEE'])
+    expect(refus.corps.error).toContain('elle demande maintenant « Cuve sud »')
+    expect(await prisma.tacheTerrainElevage.findUniqueOrThrow({ where: { id: tache.id } })).toMatchObject({ actif: true, titre: 'Cuve sud' })
+    expect(await prisma.realisationTacheElevage.count({ where: { userId } })).toBe(0)
+    // Cochée sur la consigne relue, elle est validée une fois ; le rejeu du même envoi ne la compte pas deux fois.
+    const relue = await prisma.tacheTerrainElevage.findUniqueOrThrow({ where: { id: tache.id } })
+    const envoi = { ...cochee, clientOperationId: randomUUID(), vu: vueConsigne(relue) }
+    expect((await jouer(terminerTache, 'tournee', 'POST', envoi)).statut).toBe(200)
+    expect((await jouer(terminerTache, 'tournee', 'POST', envoi)).corps.duplicate).toBe(true)
+    expect([(await prisma.tacheTerrainElevage.findUniqueOrThrow({ where: { id: tache.id } })).actif, await prisma.realisationTacheElevage.count({ where: { userId } })]).toEqual([false, 1])
   })
 })

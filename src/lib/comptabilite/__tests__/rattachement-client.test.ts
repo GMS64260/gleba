@@ -153,3 +153,31 @@ describe('adresseApresChoix (FB-T3HXAO)', () => {
     expect(adresseApresChoix(sansAdresse, { ficheId: null, adresse: 'Saisie sans fiche' })).toBe('')
   })
 })
+
+// Fiche du 2026-12-31 : « renseignez le courriel du client » sur une facture déjà émise, dont l'export ne lit que ce
+// que la pièce a archivé à son émission.
+describe('manques d’une pièce émise', () => {
+  const COURRIEL = "Adresse électronique de l'acheteur manquante (BT-49) : renseignez le courriel du client"
+  const SIREN = "SIREN de l'acheteur manquant (client professionnel, obligatoire sur une facture électronique, BT-47) : complétez le SIRET ou le SIREN de la fiche client"
+
+  it('ne renvoie plus corriger la fiche : dit que l’identité est celle de l’émission, sans conseiller d’office de refaire la pièce', async () => {
+    const { manquesDUnePieceEmise } = await import('../rattachement-client')
+    const dites = manquesDUnePieceEmise({ type: 'facture' }, [COURRIEL, SIREN])
+    expect(dites[0]).toBe("Adresse électronique de l'acheteur manquante (BT-49)")
+    expect(dites[1]).toBe("SIREN de l'acheteur manquant (client professionnel, obligatoire sur une facture électronique, BT-47)")
+    expect(dites[2]).toMatch(/^Cette facture garde l’identité de l’acheteur enregistrée à son émission.*modifier la fiche du client ne la change pas\. Transmettez son PDF\. Un export complet supposerait de la refaire.*ne convient pas à une facture déjà payée, créditée, ou issue d’un bon de livraison ou d’une vente\.$/)
+    expect(dites.join(' ')).not.toMatch(/renseignez le courriel|complétez le SIRET/)
+  })
+
+  it('un avoir ne se refait pas : son PDF seul', async () => {
+    const { manquesDUnePieceEmise } = await import('../rattachement-client')
+    const dites = manquesDUnePieceEmise({ type: 'avoir' }, [COURRIEL])
+    expect(dites.at(-1)).toMatch(/^Cet avoir garde l’identité de l’acheteur enregistrée à son émission.*Transmettez son PDF\.$/)
+    expect(dites.at(-1)).not.toContain('refaire')
+  })
+
+  it('sans manque côté acheteur, rien n’est ajouté', async () => {
+    const { manquesDUnePieceEmise } = await import('../rattachement-client')
+    expect(manquesDUnePieceEmise({ type: 'facture' }, ['Adresse complète émetteur manquante'])).toEqual(['Adresse complète émetteur manquante'])
+  })
+})

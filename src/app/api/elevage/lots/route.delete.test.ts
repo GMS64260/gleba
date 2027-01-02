@@ -33,20 +33,19 @@ vi.mock('@/lib/auto-compta', () => ({
 vi.mock('@/lib/prisma', () => {
   const tx = {
     // Verrou des règlements pris en tête de transaction (`verrouillerReglements`).
-    $executeRaw: vi.fn(),
-    animal: { findMany: mocks.animalFindMany, updateMany: mocks.animalUpdateMany },
+    $executeRaw: vi.fn(), $queryRaw: vi.fn(),
+    // Tout se relit sous le verrou du lot, dans la transaction qui supprime.
+    animal: { findMany: mocks.animalFindMany, updateMany: mocks.animalUpdateMany, count: mocks.animalCount },
+    mouvementCheptel: { count: mocks.mouvementCount },
+    mouvementEffectifLot: { count: async () => 0 },
     consommationAliment: { findMany: mocks.consoFindMany, deleteMany: mocks.consoDeleteMany },
     soinAnimal: { findMany: mocks.soinFindMany, deleteMany: mocks.soinDeleteMany },
     depenseManuelle: { deleteMany: mocks.depenseDeleteMany },
-    lotAnimaux: { delete: mocks.lotDelete },
+    lotAnimaux: { delete: mocks.lotDelete, findFirst: mocks.lotFindFirst },
   }
   return {
     default: {
       $transaction: (callback: (t: unknown) => unknown) => callback(tx),
-      lotAnimaux: { findFirst: mocks.lotFindFirst },
-      animal: { count: mocks.animalCount },
-      mouvementCheptel: { count: mocks.mouvementCount },
-      mouvementEffectifLot: { count: async () => 0 },
     },
   }
 })

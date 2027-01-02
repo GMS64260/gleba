@@ -14,8 +14,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { EchecChargement } from "@/components/verger/EchecChargement"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
+import { avecEtatVu, CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
-import { ATELIERS_REPARTIS, BASES_REPARTITION, LIBELLES_BASE, repartirCharge, UNITES_BASE, type BaseRepartition, type CleRepartition } from "@/lib/comptabilite/repartition-charges"
+import { ATELIERS_REPARTIS, AUCUN_PARTAGE, BASES_REPARTITION, LIBELLES_BASE, repartirCharge, UNITES_BASE, type BaseRepartition, type CleRepartition } from "@/lib/comptabilite/repartition-charges"
 import { formatMontantDevise, formatNombre, symboleDevise } from "@/lib/format-utils"
 import { jourAffiche } from "@/lib/jour-civil"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
@@ -57,21 +58,25 @@ function Partage({ depenseId, peutEcrire, onClose, onChange }: { depenseId: numb
   const [erreur, setErreur] = React.useState<string | null>(null)
   const [envoi, setEnvoi] = React.useState(false)
   const prete = React.useRef(false)
+  /** Partage que le formulaire montre : celui de l'ouverture, puis celui qu'un refus a fait relire. */
+  const vue = React.useRef<string>(AUCUN_PARTAGE)
   const periodeLisible = !periode || (periode.du !== "" && periode.au !== "" && periode.du <= periode.au)
   const adresse = `/api/comptabilite/depenses/${depenseId}/repartition`
   const { donnees, erreur: panne, recharger } = useChargement<Lecture>(periodeLisible ? `partage:${depenseId}:${periode?.du ?? ""}:${periode?.au ?? ""}` : null,
     (signal) => lireJson<{ data: Lecture }>(periode ? `${adresse}?du=${periode.du}&au=${periode.au}` : adresse, signal).then((r) => r.data))
+  const montrer = React.useCallback((active: Lecture["active"]) => {
+    if (active) setBase(active.base)
+    setValeurs({ ...VIDES, ...Object.fromEntries((active?.parts ?? []).map((p) => [p.atelier, enTexte(p.valeur)])) })
+  }, [])
   // La clé en vigueur remplit le formulaire une seule fois : changer la période ne l'efface pas.
   React.useEffect(() => {
     if (donnees) setLu(donnees)
     if (!donnees || prete.current) return
     prete.current = true
+    vue.current = donnees.active?.id ?? AUCUN_PARTAGE
     setPeriode(donnees.periode)
-    if (donnees.active) {
-      setBase(donnees.active.base)
-      setValeurs({ ...VIDES, ...Object.fromEntries(donnees.active.parts.map((p) => [p.atelier, enTexte(p.valeur)])) })
-    }
-  }, [donnees])
+    montrer(donnees.active)
+  }, [donnees, montrer])
 
   const nombres = ATELIERS_REPARTIS.map((atelier) => ({ atelier, valeur: lireNombreSaisi(valeurs[atelier]) ?? 0 }))
   const parts = nombres.filter((p) => p.valeur > 0)
@@ -95,9 +100,20 @@ function Partage({ depenseId, peutEcrire, onClose, onChange }: { depenseId: numb
     setErreur(null)
     try {
       const res = methode === "PUT"
-        ? await fetch(adresse, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ base, parts, du: periode.du, au: periode.au, motif: motif.trim() || null }) })
-        : await fetch(`${adresse}?motif=${encodeURIComponent(motif.trim())}`, { method: "DELETE" })
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "L’enregistrement a été refusé.")
+        ? await fetch(avecEtatVu(adresse, vue.current), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ base, parts, du: periode.du, au: periode.au, motif: motif.trim() || null }) })
+        : await fetch(avecEtatVu(`${adresse}?motif=${encodeURIComponent(motif.trim())}`, vue.current), { method: "DELETE" })
+      const refus = res.ok ? null : await res.json().catch(() => null)
+      if (refus?.code === CODE_FICHE_CHANGEE) {
+        // Partagée autrement sur un autre poste : le partage du moment est relu et décrit. Un retrait le montre ; une
+        // nouvelle répartition garde la saisie, et se confirme en connaissance de cause.
+        const { data: relue } = await lireJson<{ data: Lecture }>(methode === "PUT" ? `${adresse}?du=${periode.du}&au=${periode.au}` : adresse, new AbortController().signal)
+        vue.current = relue.active?.id ?? AUCUN_PARTAGE
+        setLu(relue)
+        if (methode === "DELETE") { montrer(relue.active); setPeriode(relue.periode) }
+        const parts = relue.active ? MODULES_COMPTA.filter((m) => relue.active!.parAtelier[m] !== 0).map((m) => `${m === "autre" ? "non affecté" : MODULE_COMPTA_LABELS[m]} ${euros(relue.active!.parAtelier[m])}`).join(", ") : ""
+        return setErreur(`Ce partage a été modifié ailleurs entre-temps : rien n’a été changé. ${parts ? `La dépense est maintenant partagée ainsi : ${parts}.` : "La dépense n’est plus partagée."} Vérifiez, puis recommencez si c’est toujours voulu.`)
+      }
+      if (!res.ok) throw new Error(refus?.error || "L’enregistrement a été refusé.")
       toast({ title: methode === "PUT" ? "Charge partagée" : "Partage retiré", description: lu.depense.description })
       onChange()
       onClose()

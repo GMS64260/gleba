@@ -1,3 +1,4 @@
+import { CODE_ENVOI_ANNULE, envoiAnnule, noterEnvoiAnnule } from '@/lib/api/cle-annulee'
 import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { Prisma, type RecolteArbre, type ProductionBois } from '@prisma/client'
 import prisma from '@/lib/prisma'
@@ -113,9 +114,12 @@ export async function exigerHorsMarche(tx: Tx, userId: string, fruitId: number,
   )
 }
 
-/** Appelé sous les verrous ferme puis lot. La clé protège les reprises réseau. */
+/**
+ * Appelé sous les verrous ferme puis lot. La clé protège les reprises réseau : `exigerLotLu` (le lot est-il encore
+ * celui de la question ?) ne se juge qu'après elle, une sortie déjà notée puis renvoyée reste reconnue.
+ */
 export async function sortirReliquatVerger(tx: Prisma.TransactionClient, userId: string, type: 'fruit' | 'bois',
-  lot: Lot, saisie: Record<string, unknown>) {
+  lot: Lot, saisie: Record<string, unknown>, exigerLotLu?: () => void) {
   const nature = String(saisie.statut)
   if (!NATURES_SORTIE_VERGER[type].includes(nature)) throw new ErreurVerger('Sortie invalide.')
   const cleIdempotence = saisie.cleIdempotence
@@ -130,7 +134,11 @@ export async function sortirReliquatVerger(tx: Prisma.TransactionClient, userId:
       || (saisie.date !== undefined && dateRecolteApi(saisie.date, 'date')?.getTime() !== precedente.date.getTime())) throw new ErreurVerger('Cette référence désigne une autre sortie.', 409)
     return { ...lot, sortieStock: precedente }
   }
+  if (await envoiAnnule(tx, userId, cleIdempotence)) {
+    throw new ErreurVerger('Cette sortie avait bien été enregistrée, puis elle a été annulée depuis : elle n’est pas notée une seconde fois, et la quantité reste en stock. Si la sortie est réelle, enregistrez-la de nouveau.', 409, undefined, CODE_ENVOI_ANNULE)
+  }
   if (lot.statut !== 'en_stock' || lot.factureId) throw new ErreurVerger('Seul un reliquat en stock peut sortir pour perte ou usage interne.', 409)
+  exigerLotLu?.()
   const q = quantiteLotVerger(type, lot)
   const disponible = lot.stockDisponibleCommercial ?? q.quantite
   // Une seule quantité pour la garde, le débit et la trace : celle que l'annulation rendra.
@@ -222,6 +230,7 @@ export async function annulerSortieVerger(type: TypeLot, userId: string, id: num
       throw new ErreurVerger('Ce mouvement vient d’un bon de livraison ou d’une facture. Utilisez Retour en stock sur le document.', 409)
     }
     const updated = await restituerSortieVerger(tx, userId, type, lot, sortie)
+    await noterEnvoiAnnule(tx, userId, sortie.cleIdempotence)
     return { ...updated, sortieAnnulee: { id: sortie.id, nature: sortie.nature, quantite: sortie.quantite, unite: sortie.unite }, dejaAnnulee: false }
   })
   invalidateKpi(userId)

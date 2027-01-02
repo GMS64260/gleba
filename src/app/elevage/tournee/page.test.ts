@@ -4,6 +4,7 @@ import { createElement } from "react"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import TourneePage from "./page"
+import { vueConsigne } from "@/lib/elevage/consigne-tournee"
 import { ContexteDroitEcriture } from "@/components/exploitation/ZoneSaisie"
 import { ajouterOperation, lireFile, synchroniserOperations, type OperationTournee } from "@/lib/elevage/offline-tournee"
 import type { TacheTournee } from "@/lib/elevage/offline-tournee"
@@ -191,6 +192,15 @@ describe("Tournée : « Fait » dit ce que le serveur a répondu (FB-MEN7W7)", (
   afterEach(() => {
     vi.mocked(synchroniserOperations).mockReset().mockResolvedValue({ envoyees: 0, restantes: 0, rejetees: 0 })
     vi.mocked(lireFile).mockReset().mockResolvedValue([])
+  })
+
+  // Fiche du 2026-12-31 : l'acquittement dit la consigne lue, et le refus d'une consigne modifiée s'annonce.
+  it("« Fait » emporte ce que la consigne disait ; modifiée au bureau, le refus la nomme", async () => {
+    let partie!: OperationTournee
+    const refus = "Cette consigne a été modifiée depuis que vous l’avez cochée : elle demande maintenant « Cuve sud ». Rien n’est validé, elle reste à faire. Vérifiez la tournée avant de la cocher à nouveau."
+    const annonces = await faire((op) => { partie = op; return { refus } })
+    expect(partie.vu).toBe(vueConsigne(TACHE))
+    expect(annonces).toEqual([expect.objectContaining({ variant: "destructive", title: "Tâche non enregistrée", description: refus })])
   })
 
   it("un refus n'est pas suivi d'un succès, et donne la raison du serveur", async () => {

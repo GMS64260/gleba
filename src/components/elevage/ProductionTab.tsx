@@ -4,7 +4,8 @@ import { LienSuiviLot } from "@/components/blocage/LienSuiviLot"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { arrondiEuros } from "@/lib/comptabilite/arrondi"
-import { formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
+import { devisePieceAffichage, formatMontantPiece, totalDansDeviseCourante, type PieceAvecDevise } from "@/lib/comptabilite/devise-piece-affichage"
+import { formatPrixUnitaire } from "@/lib/comptabilite/prix-unitaire"
 import { useDevise } from "@/hooks/use-devise"
 
 /**
@@ -70,7 +71,10 @@ import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { messageConflitDialogue, refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
 import { libellePondeuses, oeufsAttendusJour } from "@/lib/elevage/taux-ponte"
 import { labelStatutLot, labelUnite } from "@/lib/elevage/labels"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
+import { lotDeSortieParDefaut, sortieHorsDateAConfirmer } from "@/lib/elevage/stock-oeufs"
 import { confirmDialog } from "@/lib/global-dialog"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { CODE_RETOUR_A_CONFIRMER } from "@/lib/elevage/erreurs"
 import { envoyerAvecConfirmationLait } from "@/lib/elevage/confirmation-lait"
 import { symboleDevise, formatMontantDevise, demainLocalISO, todayLocalISO, formatNombre } from '@/lib/format-utils'
@@ -329,7 +333,9 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
   const [isSubmittingProd, setIsSubmittingProd] = React.useState(false)
   const [productionSubmitError, setProductionSubmitError] = React.useState<string | null>(null)
   // QA Julien 2026-05-15 — Bug #6 : id en cours de suppression (null = pas de modale)
-  const [deletingId, setDeletingId] = React.useState<number | null>(null)
+  // La collecte telle qu'affichée quand la suppression est demandée : la liste peut être relue pendant la question.
+  const [aSupprimer, setASupprimer] = React.useState<Production | null>(null)
+  const deletingId = aSupprimer?.id ?? null
   // QA 2026-05-15 — édition par bouton ✏️ : id de la production en
   // cours d'édition (null = mode création).
   const [editingId, setEditingId] = React.useState<number | null>(null)
@@ -439,6 +445,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
         const lu = await stockRes.json()
         if (!actuelle()) return
         setStockTrace(lu)
+        // Sous cette portée, la clé d'une sortie envoyée est gardée jusqu'à sa réponse, rechargement compris.
+        garderSousPortee('/api/elevage/stock-oeufs', lu.porteeSortie)
       }
       exigerReponse(prodRes)
       setNonCharge(false)
@@ -457,7 +465,9 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
 
   React.useEffect(() => {
     if (!isSortieOpen || sortieForm.productionId || !stockTrace?.data.length) return
-    setSortieForm((form) => ({ ...form, productionId: stockTrace.data[0].id.toString() }))
+    // Le premier lot encore consommable, pas le plus ancien : une ponte hors date ne se propose pas d'office.
+    const propose = lotDeSortieParDefaut(stockTrace.data)
+    if (propose) setSortieForm((form) => ({ ...form, productionId: propose.id.toString() }))
   }, [isSortieOpen, sortieForm.productionId, stockTrace])
 
   // QA cmsqlacc2 — quand il n'y a qu'un seul lot de pondeuses, le sélecteur
@@ -671,7 +681,10 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       resetForm()
       fetchData()
     } else {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible d'enregistrer (override refusé)" })
+      // Le motif du second refus reste sous les yeux, dans la saisie encore ouverte.
+      const description = result.body?.error || "La saisie forcée n’a pas été enregistrée."
+      setProductionSubmitError(description)
+      toast({ variant: "destructive", title: "Erreur", description })
     }
     setOverrideState(null)
   }
@@ -686,7 +699,10 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       resetForm()
       fetchData()
     } else {
-      toast({ variant: 'destructive', title: 'Erreur', description: result.body?.error || 'Échec' })
+      // Le motif du second refus remplace, dans la saisie encore ouverte, celui qu'on vient de lever.
+      const description = result.body?.error || "La saisie forcée n’a pas été enregistrée."
+      setProductionSubmitError(description)
+      toast({ variant: 'destructive', title: 'Erreur', description })
     }
     setForceConfirm(null)
   }
@@ -698,14 +714,21 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
   //   * rollback complet sur erreur HTTP
   //   * toast de succès/erreur explicite
   const handleDeleteConfirm = async () => {
-    if (deletingId == null) return
-    const id = deletingId
+    if (aSupprimer == null) return
+    const id = aSupprimer.id
     const previous = productions
     setProductions((prev) => prev.filter((p) => p.id !== id))
     try {
-      const res = await fetch(`/api/elevage/production-oeufs?id=${id}`, { method: 'DELETE' })
+      // La version de la collecte affichée part avec la demande : corrigée depuis sur un autre poste, elle reste.
+      const res = await fetch(avecEtatVu(`/api/elevage/production-oeufs?id=${id}`, vueVersion(aSupprimer)), { method: 'DELETE' })
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
+        if (res.status === 409 && body.code === CODE_FICHE_CHANGEE) {
+          // Rien n'est supprimé : la liste relue montre la collecte du moment, la décision se reprend dessus.
+          toast({ variant: "destructive", title: "Collecte modifiée ailleurs", description: body.error })
+          fetchData()
+          return
+        }
         throw new Error(body.error || `HTTP ${res.status}`)
       }
       toast({ title: "Collecte supprimée" })
@@ -719,7 +742,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
         description: error instanceof Error ? error.message : "Impossible de supprimer la collecte",
       })
     } finally {
-      setDeletingId(null)
+      setASupprimer(null)
     }
   }
 
@@ -732,6 +755,12 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       toast({ variant: "destructive", title: "Sortie incomplète", description: "Sélectionnez un lot et une quantité positive." })
       return
     }
+    // Faire consommer des œufs d'une ponte hors date se confirme, avec sa date sous les yeux.
+    const lotChoisi = stockTrace?.data.find((lot) => lot.id === productionId)
+    if (sortieHorsDateAConfirmer(lotChoisi, sortieForm.type, sortieForm.date, todayLocalISO()) && !(await confirmDialog(
+      `Au ${jourAffiche(sortieForm.date)}, la ponte du ${jourAffiche(lotChoisi!.datePonte)} avait dépassé sa date de consommation recommandée (${jourAffiche(lotChoisi!.dcr)}). Ces œufs ne devraient plus être consommés : une casse ou une destruction les sortirait du stock sans les faire consommer.`,
+      { title: sortieForm.type === "don" ? "Donner des œufs hors date ?" : "Consommer des œufs hors date ?", confirmLabel: "Enregistrer quand même", cancelLabel: "Revoir la sortie", variant: "warning" },
+    ))) return
     setIsSubmittingSortie(true)
     try {
       const response = await fetch('/api/elevage/stock-oeufs', {
@@ -745,6 +774,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
           notes: sortieForm.notes || null,
         }),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si la sortie est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(response.status)) throw new TypeError("Réponse de passerelle")
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(body.error || `Erreur HTTP ${response.status}`)
       toast({ title: "Sortie enregistrée", description: `${quantite} œuf${quantite > 1 ? "s" : ""} déduit${quantite > 1 ? "s" : ""} du lot.` })
@@ -758,11 +789,18 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
       })
       await fetchData()
     } catch (error) {
+      // Réponse non reçue : la sortie est peut-être enregistrée. « Sortie refusée » poussait à la ressaisir, et
+      // trois œufs cassés étaient déduits deux fois (fiche du 2026-12-31). Le stock est relu derrière la saisie.
+      const sansReponse = envoiIncertain(error)
       toast({
         variant: "destructive",
-        title: "Sortie refusée",
-        description: error instanceof Error ? error.message : "Impossible d'enregistrer la sortie",
+        title: sansReponse ? "Réponse non reçue" : "Sortie refusée",
+        description: sansReponse
+          ? "La sortie est peut-être enregistrée : le stock se relit, vérifiez-le avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : error instanceof Error ? error.message : "Impossible d'enregistrer la sortie",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void fetchData()
     } finally {
       setIsSubmittingSortie(false)
     }
@@ -1005,11 +1043,20 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                   <SelectContent>
                     {stockTrace?.data.map((lot) => (
                       <SelectItem key={lot.id} value={lot.id.toString()}>
-                        {jourAffiche(lot.datePonte)} · {lot.lot?.nom || `Collecte #${lot.id}`} · {lot.restant} restant(s)
+                        {jourAffiche(lot.datePonte)} · {lot.lot?.nom || `Collecte #${lot.id}`} · {lot.restant} restant(s) · DCR {jourAffiche(lot.dcr)} · {statutStock[lot.statut].label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+                {/* Le champ fermé coupe son libellé sur téléphone : la date et l'état du lot choisi se redisent dessous. */}
+                {(() => {
+                  const choisi = stockTrace?.data.find((lot) => lot.id.toString() === sortieForm.productionId)
+                  return choisi ? (
+                    <p className="text-xs text-muted-foreground">
+                      Date de consommation recommandée : {jourAffiche(choisi.dcr)} · <span className={choisi.statut === "perime" || choisi.statut.startsWith("bloque") ? "font-medium text-red-700" : undefined}>{statutStock[choisi.statut].label}</span>
+                    </p>
+                  ) : null
+                })()}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-2">
@@ -1211,7 +1258,7 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
                         <Button variant="ghost" size="sm" onClick={() => handleEdit(prod)} title="Modifier" aria-label={`Modifier la collecte du ${jourAffiche(prod.date)}`} className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setDeletingId(prod.id)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer la collecte du ${jourAffiche(prod.date)}`}>&times;</Button>
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setASupprimer(prod)} className="text-red-600 hover:text-red-700" title="Supprimer" aria-label={`Supprimer la collecte du ${jourAffiche(prod.date)}`}>&times;</Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -1230,9 +1277,9 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
           suppression collecte œufs (remplace confirm() natif gelé). */}
       <ConfirmDialog
         open={deletingId !== null}
-        onOpenChange={(o) => !o && setDeletingId(null)}
+        onOpenChange={(o) => !o && setASupprimer(null)}
         title="Supprimer cette collecte ?"
-        description="L'enregistrement et son impact sur le stock d'œufs disparaîtront. Cette action est irréversible."
+        description={`${aSupprimer ? `Collecte du ${jourAffiche(aSupprimer.date)}, ${aSupprimer.quantite} œuf${aSupprimer.quantite > 1 ? "s" : ""}. ` : ""}L'enregistrement et son impact sur le stock d'œufs disparaîtront. Cette action est irréversible.`}
         confirmLabel="Supprimer"
         variant="destructive"
         onConfirm={handleDeleteConfirm}
@@ -1285,6 +1332,8 @@ function OeufsSubTab({ year }: { year?: number } = {}) {
 interface Vente extends PieceAvecDevise {
   /** Version de fiche, renvoyée à la modification. */
   version?: number
+  /** Ce que les avoirs ont repris de cette vente ; le chiffre d'affaires de l'onglet en est net. */
+  avoirsTTC?: number
   id: number
   date: string
   type: string
@@ -1348,7 +1397,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
   const [limite, setLimite] = React.useState(PAS_LISTE)
   const [totalLignes, setTotalLignes] = React.useState(0)
   const [nonCharge, setNonCharge] = React.useState(false)
-  const [stats, setStats] = React.useState<{ totalVentes: number; nbVentes: number } | null>(null)
+  const [stats, setStats] = React.useState<{ totalVentes: number; nbVentes: number; avoirsTTC?: number; nbVentesCreditees?: number } | null>(null)
   const [isDialogOpen, setIsDialogOpen] = React.useState(false)
   // QA 2026-05-15 — édition par ligne
   const [editingId, setEditingId] = React.useState<number | null>(null)
@@ -1425,6 +1474,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       exigerReponse(response)
       const result = await response.json()
       if (numero !== demandeVentes.current) return
+      // Sous cette portée, la clé d'une vente envoyée est gardée jusqu'à sa réponse, rechargement compris.
+      garderSousPortee('/api/elevage/ventes', result.porteeVente)
       setVentes(result.data)
       setTotalLignes(result.meta?.total ?? result.data.length)
       setStats(result.stats)
@@ -1561,6 +1612,8 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         toast({ variant: "destructive", title: "Modifiée ailleurs", description: messageConflitDialogue(conflit) })
         return
       }
+      // Une passerelle qui répond à la place du serveur ne dit pas si la vente est enregistrée.
+      if (!isEdit && STATUTS_SANS_VERDICT.includes(response.status)) throw new TypeError("Réponse de passerelle")
       if (!response.ok) {
         // Ticket cms1vqsqu — afficher le message précis de l'API (garde-fous).
         toast({ variant: "destructive", title: "Erreur", description: json?.error || "Impossible d'enregistrer" })
@@ -1584,18 +1637,31 @@ function VentesSubTab({ year }: { year?: number } = {}) {
       setIsDialogOpen(false)
       resetForm()
       fetchData()
-    } catch {
-      toast({ variant: "destructive", title: "Erreur", description: "Impossible d'enregistrer" })
+    } catch (error) {
+      // Réponse non reçue : la vente est peut-être enregistrée. Annoncée impossible puis ressaisie après
+      // rechargement, elle sortait deux fois le stock et comptait deux recettes (fiche du 2026-12-31).
+      const sansReponse = editingId === null && envoiIncertain(error)
+      toast({
+        variant: "destructive",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "La vente est peut-être enregistrée : la liste se relit, vérifiez-la avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : "Impossible d'enregistrer",
+        ...(sansReponse ? { duration: 30_000 } : {}),
+      })
+      if (sansReponse) fetchData()
     } finally {
       setIsSubmittingVente(false)
     }
   }
 
   const handleDelete = async (vente: Vente) => {
-    if (!(await confirmDialog("Supprimer cette vente ?"))) return
+    // La question nomme ce qui part, et la demande porte la version de la vente affichée.
+    const quoi = `${formatNombre(vente.quantite, 3)} ${labelUnite(vente.unite)}${vente.client ? `, ${vente.client}` : ""}, ${formatMontant(vente.prixTotal)}`
+    if (!(await confirmDialog(`Vente du ${jourAffiche(vente.date)} : ${quoi}.`, { title: "Supprimer cette vente ?", confirmLabel: "Supprimer", cancelLabel: "Garder la vente", variant: "destructive" }))) return
     const animal = vente.type === "animal_vivant"
     const supprimer = async (suite = "") => {
-      const res = await fetch(`/api/elevage/ventes?id=${vente.id}${suite}`, { method: 'DELETE' })
+      const res = await fetch(avecEtatVu(`/api/elevage/ventes?id=${vente.id}${suite}`, vueVersion(vente)), { method: 'DELETE' })
       return { res, p: await res.json().catch(() => null) }
     }
     try {
@@ -1616,6 +1682,10 @@ function VentesSubTab({ year }: { year?: number } = {}) {
         // L'animal revenu se propose de nouveau à la vente : sa liste sera rechargée.
         if (animal) setAnimauxDemandes(false)
         fetchData()
+      } else if (res.status === 409 && p?.code === CODE_FICHE_CHANGEE) {
+        // Corrigée sur un autre poste pendant la question : rien n'est annulé, la liste relue montre la vente du moment.
+        toast({ variant: "destructive", title: "Vente modifiée ailleurs", description: p.error })
+        fetchData()
       } else {
         toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de supprimer la vente" })
       }
@@ -1633,6 +1703,9 @@ function VentesSubTab({ year }: { year?: number } = {}) {
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-emerald-100 text-xs">Chiffre d&apos;affaires</CardDescription>
               <CardTitle className="text-2xl">{totalDansDeviseCourante(ventes, devise) ? formatMontant(stats.totalVentes) : "—"}</CardTitle>
+              {!!stats.avoirsTTC && totalDansDeviseCourante(ventes, devise) && (
+                <p className="pb-2 text-xs text-emerald-100">Avoirs déduits : {formatMontant(stats.avoirsTTC)}</p>
+              )}
             </CardHeader>
           </Card>
           <Card>
@@ -1644,7 +1717,7 @@ function VentesSubTab({ year }: { year?: number } = {}) {
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Panier moyen</CardDescription>
-              <CardTitle className="text-2xl">{totalDansDeviseCourante(ventes, devise) ? formatMontant(stats.nbVentes > 0 ? stats.totalVentes / stats.nbVentes : 0) : "—"}</CardTitle>
+              <CardTitle className="text-2xl">{totalDansDeviseCourante(ventes, devise) ? formatMontant(stats.nbVentes - (stats.nbVentesCreditees ?? 0) > 0 ? stats.totalVentes / (stats.nbVentes - (stats.nbVentesCreditees ?? 0)) : 0) : "—"}</CardTitle>
             </CardHeader>
           </Card>
         </div>
@@ -1850,8 +1923,13 @@ function VentesSubTab({ year }: { year?: number } = {}) {
                     <TableCell><Badge variant="outline">{TYPE_LABELS[vente.type] || vente.type}</Badge></TableCell>
                     <TableCell>{vente.description || '-'}</TableCell>
                     <TableCell className="text-right">{formatNombre(vente.quantite, 3)} {labelUnite(vente.unite)}</TableCell>
-                    <TableCell className="text-right">{formatMontantPiece(vente.prixUnitaire, vente, devise)}</TableCell>
-                    <TableCell className="text-right font-bold text-green-600">{formatMontantPiece(vente.prixTotal, vente, devise)}</TableCell>
+                    {/* Prix unitaire avec ses décimales utiles (jusqu'à quatre en euros) : au centime, 1 500 g de miel
+                        à 0,0146 € s'affichaient « à 0,01 € » pour un total de 21,90 € (fiche du 2026-12-31). */}
+                    <TableCell className="text-right">{(() => { const d = devisePieceAffichage(vente, devise); return d === null ? "—" : `${formatPrixUnitaire(vente.prixUnitaire, d)} ${symboleDevise(d)}` })()}</TableCell>
+                    <TableCell className="text-right font-bold text-green-600">
+                      {formatMontantPiece(vente.prixTotal, vente, devise)}
+                      {!!vente.avoirsTTC && <span className="block text-xs font-normal text-muted-foreground">dont {formatMontantPiece(vente.avoirsTTC, vente, devise)} d’avoir</span>}
+                    </TableCell>
                     <TableCell>{vente.client || '-'}</TableCell>
                     <TableCell>
                       <Badge className={vente.paye ? "bg-green-100 text-green-800" : "bg-orange-100 text-orange-800"}>
@@ -2181,8 +2259,14 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
     if (!ok) return
     setAnnulationEnCours(a.id)
     try {
-      const res = await fetch(`/api/elevage/abattages?id=${a.id}`, { method: "DELETE" })
+      const res = await fetch(avecEtatVu(`/api/elevage/abattages?id=${a.id}`, vueVersion(a)), { method: "DELETE" })
       const p = await res.json().catch(() => null)
+      if (p?.code === CODE_FICHE_CHANGEE) {
+        // La question annonçait un effectif et un montant d'avant la correction : elle se repose sur la liste relue.
+        toast({ variant: "destructive", title: "Abattage modifié ailleurs", description: p.error })
+        await fetchData()
+        return
+      }
       if (!res.ok) {
         toast({ variant: "destructive", title: "Abattage non annulé", description: p?.error || "Réessayez dans un instant." })
         return
@@ -2219,13 +2303,13 @@ function AbattagesSubTab({ year }: { year?: number } = {}) {
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Poids vif total</CardDescription>
-              <CardTitle className="text-2xl">{formatNombre(poidsVifTotal, 1)} kg</CardTitle>
+              <CardTitle className="text-2xl">{formatNombre(poidsVifTotal, 3)} kg</CardTitle>
             </CardHeader>
           </Card>
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Poids carcasse</CardDescription>
-              <CardTitle className="text-2xl">{formatNombre(poidsCarcasseTotal, 1)} kg</CardTitle>
+              <CardTitle className="text-2xl">{formatNombre(poidsCarcasseTotal, 3)} kg</CardTitle>
             </CardHeader>
           </Card>
           <Card className="bg-gradient-to-br from-emerald-500 to-emerald-600 text-white">

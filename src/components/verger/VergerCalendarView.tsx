@@ -59,6 +59,7 @@ import { libelleOperationArbre, nomOperationArbre } from "@/lib/verger/operation
 import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
 import { actionnable, FOCUS_INTERIEUR } from "@/lib/clavier"
 import { ApresRecolteDialog } from "@/components/verger/ApresRecolteDialog"
+import { cocherTravail } from "@/components/verger/cocher-travail"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
 import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
@@ -182,14 +183,7 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
   const basculerFait = async (op: OperationEvent) => {
     if (!op.fait && !(await confirmerAvantEcheance([op]))) return
     try {
-      const res = await fetch(`/api/arbres/operations/${op.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fait: !op.fait,
-          ...(op.fait ? {} : { date: todayLocalISO() }),
-        }),
-      })
+      const res = await cocherTravail(op.id, { fait: !op.fait, date: op.fait ? undefined : todayLocalISO() })
       if (res.ok) {
         // L'écran reprend la date enregistrée : une opération faite se range au
         // jour de sa réalisation, pas à sa date prévue (équipe debug, D110).
@@ -201,12 +195,15 @@ export function VergerCalendarView({ year, rafraichir = 0, onToggleFait, onRecol
         )
         onToggleFait?.()
         toast({ title: op.fait ? "Remis en attente" : "Fait !" })
-        if (!op.fait && op.type === "recolte") setRecolteOp({ ...op, fait: true, date: todayLocalISO() })
+        if (!op.fait && op.type === "recolte") setRecolteOp({ ...op, fait: true, date: maj?.date ?? todayLocalISO() })
         // Traitement coché « fait » sans délai : on le demande sur place.
         if (!op.fait && maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)
       } else {
         const refus = await res.json().catch(() => null)
         toast({ variant: "destructive", title: "Mise à jour refusée", description: refus?.error })
+        // L'arbre a été retiré, le lot clos ou le travail supprimé ailleurs : le mois montre l'état du moment.
+        void fetchOps()
+        onToggleFait?.()
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })

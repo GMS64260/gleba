@@ -93,7 +93,23 @@ export function bilanAvecReport<T extends BilanLu>(bilan: T, precedent: BilanLu)
   // L'écart d'équilibrage absorbait ce résultat sans le nommer.
   const ecart = c(bilan.passif.ecartEquilibrage) - report
   return { ...bilan, passif: { ...bilan.passif, reportANouveau: report / 100, ecartEquilibrage: ecart / 100 },
-    ...(bilan.diagnostic ? { diagnostic: { ...bilan.diagnostic, ecart: ecart / 100, ecartAbs: Math.abs(ecart) / 100, ...(Math.abs(ecart) < 100 ? { severity: 'ok', reasons: [] } : {}) } } : {}) }
+    ...(bilan.diagnostic ? { diagnostic: { ...bilan.diagnostic, ecart: ecart / 100, ecartAbs: Math.abs(ecart) / 100, ...alerteApresReport(bilan.diagnostic, Math.abs(ecart)) } } : {}) }
+}
+
+export const RAISON_REPORT_SANS_CONTREPARTIE = 'Le résultat reporté de l’exercice précédent n’a pas sa contrepartie au bilan : vérifiez les soldes d’ouverture (banque, caisse, créances, dettes, stocks).'
+const RAISON_ARRONDI = 'Écart d\'arrondi tolérable.'
+/**
+ * Niveau et raisons de l'alerte, rejugés sur l'écart APRÈS report, dans les deux sens : un bilan équilibré
+ * avant le report gardait « ok » et aucun bandeau avec 798,69 € à reclasser (fiche du 2026-12-31). Mêmes
+ * seuils que la route du bilan : moins d'un euro, rien ; moins de cent, un arrondi ; au-delà, une alerte.
+ * Une alerte déjà motivée (capital ou soldes non saisis) garde son niveau et ses raisons.
+ */
+function alerteApresReport(avant: { severity: string; reasons: string[] }, ecartAbsCentimes: number): { severity: string; reasons: string[] } {
+  if (ecartAbsCentimes < 100) return { severity: 'ok', reasons: [] }
+  const raisons = avant.reasons.filter((r) => r !== RAISON_ARRONDI)
+  if (ecartAbsCentimes < 10_000) return avant.severity === 'ok' || avant.severity === 'info' ? { severity: 'info', reasons: [RAISON_ARRONDI] } : { severity: avant.severity, reasons: avant.reasons }
+  if (avant.severity === 'warning' || avant.severity === 'error') return { severity: avant.severity, reasons: avant.reasons }
+  return { severity: 'error', reasons: [...raisons, RAISON_REPORT_SANS_CONTREPARTIE] }
 }
 
 /** Année à clore : la suivante de la dernière close, ou une année finie au choix pour la première clôture. */

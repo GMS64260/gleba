@@ -37,6 +37,27 @@ export interface Volume {
   quart: boolean
 }
 
+/** Rectangle de sol qu'occupe un meuble. */
+export interface Emprise { x0: number; x1: number; z0: number; z1: number }
+
+/** Place qu'un meuble offre aux bêtes, le long d'une ligne `de` → `a` ; elles y regardent vers `vers`. */
+export interface Poste {
+  genre: "perche" | "nid" | "case" | "auge" | "tremie"
+  de: Point
+  a: Point
+  vers: Point
+  /** Rayon du plateau d'une trémie. */
+  rayon?: number
+  /** Mur où tient le meuble et hauteur de celui-ci : la coupe les ôte ensemble. */
+  pan: number
+  haut: number
+  /** Sol qu'occupe le meuble : une bête peut s'y pencher, pas sur ceux d'à côté. */
+  emprise?: Emprise
+}
+
+/** Ce qu'un intérieur laisse aux bêtes, avant le quart de tour : demi-côtés de la pièce, niveau du sol, meubles. */
+export interface Accueil { x1: number; z1: number; sol: number; emprises: Emprise[]; postes: Poste[] }
+
 export const BLANC: Teinte = [1, 1, 1]
 export const borner = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 /** Nombre de pas voisins de `pas` dans `longueur`, borné pour les très grands ouvrages. */
@@ -87,6 +108,8 @@ export class Atelier {
   quart = false
   /** Volume où l'on entre, transmis avec les géométries. */
   volume?: Omit<Volume, "quart">
+  /** Place laissée aux bêtes, transmise de même ; les meubles la remplissent. */
+  accueil?: Accueil
   /** Pan de l'enveloppe en cours (`coupe.ts`), et façon de le couper ; 0 : ce qui reste toujours en place. */
   private enCours = 0
   private facon = ROGNEE
@@ -132,11 +155,8 @@ export class Atelier {
    * `pan` : la coupe l'ôte dès qu'elle en atteint le haut, sans en laisser les pieds.
    */
   meuble(pan: number, f: () => void) {
-    const debuts = new Map([...this.lots].map(([nom, lot]) => [nom, lot.pos.length / 3]))
-    this.pan(0, f)
-    const neufs = [...this.lots].map(([nom, lot]) => ({ lot, debut: debuts.get(nom) ?? 0 })).filter(({ lot, debut }) => lot.pos.length / 3 > debut)
-    let haut = -Infinity
-    for (const { lot, debut } of neufs) for (let i = 3 * debut + 1; i < lot.pos.length; i += 3) haut = Math.max(haut, lot.pos[i])
+    const { neufs, haut, postes } = this.occuper(() => this.pan(0, f))
+    for (const p of postes) Object.assign(p, { pan, haut })
     for (const { lot, debut } of neufs) {
       // Un sommet sans face, à la hauteur du meuble, dit la même chose à chaque matière.
       lot.pos.push(lot.pos[3 * debut], haut, lot.pos[3 * debut + 2])
@@ -145,6 +165,32 @@ export class Atelier {
       lot.ton.push(1, 1, 1, 1)
       lot.pieces.push(pan, ENTIERE, debut, lot.pos.length / 3)
     }
+  }
+
+  /** Exécute `f` en notant le sol qu'occupe ce qu'il dessine ; rend les pièces neuves et leur hauteur. */
+  occuper(f: () => void) {
+    const debuts = new Map([...this.lots].map(([nom, lot]) => [nom, lot.pos.length / 3])), places = this.accueil?.postes.length ?? 0
+    f()
+    const neufs = [...this.lots].map(([nom, lot]) => ({ lot, debut: debuts.get(nom) ?? 0 })).filter(({ lot, debut }) => lot.pos.length / 3 > debut)
+    const e: Emprise = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity }
+    let haut = -Infinity
+    for (const { lot: { pos }, debut } of neufs) for (let i = 3 * debut; i < pos.length; i += 3) {
+      haut = Math.max(haut, pos[i + 1])
+      e.x0 = Math.min(e.x0, pos[i])
+      e.x1 = Math.max(e.x1, pos[i])
+      e.z0 = Math.min(e.z0, pos[i + 2])
+      e.z1 = Math.max(e.z1, pos[i + 2])
+    }
+    const postes = this.accueil?.postes.slice(places) ?? []
+    if (neufs.length) this.accueil?.emprises.push(e)
+    for (const p of postes) p.emprise = e
+    return { neufs, haut, postes }
+  }
+
+  /** Note une place pour les bêtes, donnée dans le repère en cours. */
+  poste(genre: Poste["genre"], de: Point, a: Point, vers: Point, rayon?: number) {
+    const e = this.m.elements, point = ([x, y, z]: Point, w: number): Point => [0, 1, 2].map(i => e[i] * x + e[4 + i] * y + e[8 + i] * z + e[12 + i] * w) as unknown as Point
+    this.accueil?.postes.push({ genre, de: point(de, 1), a: point(a, 1), vers: point(vers, 0), rayon, pan: 0, haut: 0 })
   }
 
   /** Les faces dessinées de `debuter` à `finir`, d'une même matière, forment une seule pièce. */
@@ -372,6 +418,7 @@ export class Atelier {
       geo.setAttribute("color", new THREE.Float32BufferAttribute(lot.ton, 4))
       geo.setIndex(lot.ids)
       if (this.volume) geo.userData.volume = { ...this.volume, quart: this.quart } satisfies Volume
+      if (this.accueil) geo.userData.accueil = this.accueil
       if (lot.pieces.length) geo.userData.pieces = lot.pieces
       return { nom, geo }
     })

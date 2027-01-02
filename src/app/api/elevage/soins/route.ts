@@ -2,7 +2,10 @@ import { apresDemain, MESSAGE_SOIN_FAIT_FUTUR } from '@/lib/interventions/date-r
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { jourChange } from '@/lib/elevage/chronologie'
+import { refuserSoinAvantNaissance } from '@/lib/elevage/avant-entree.server'
 import { creerSoinAnimal, materialiserRappelSoinFait } from '@/lib/elevage/creation-soin'
+import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { corpsRefusElevage } from '@/lib/elevage/sortie-animal.server'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -25,7 +28,9 @@ import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { Prisma, type SoinAnimal } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue, reponseFicheModifiee, versionFichePerimee } from '@/lib/api/version-fiche'
+import { CODE_SOIN_DEJA_FAIT, messageDejaFait, vueInjection } from '@/lib/elevage/vue-soin'
+import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { createDepenseFromSoinAnimal } from '@/lib/auto-compta'
 import { invalidateKpi } from '@/lib/kpi'
 import { soinPatchSchema } from '@/lib/validations/elevage-soin'
@@ -159,7 +164,7 @@ export async function GET(request: NextRequest) {
     })
 
     return NextResponse.json({
-      data: soins.map((soin) => ({ ...soin, injections: injectionsParSoin.get(soin.id) ?? [] })),
+      data: soins.map((soin) => ({ ...soin, injections: (injectionsParSoin.get(soin.id) ?? []).map((i) => ({ ...i, vu: vueInjection(soin, i) })) })),
       stats: { soinsAVenir },
       // `total` est le nombre réel de soins de la période : rendu égal à la
       // longueur de la page, il cachait à l'écran qu'un carnet de plus de 500
@@ -196,6 +201,16 @@ async function creer(request: NextRequest) {
   }
 }
 
+/** Le soin qu'on valide est déjà fait : dit quand et pour qui, il a pu changer de bête ou de lot entre-temps. */
+async function reponseDejaFait(soin: SoinAnimal) {
+  const [animal, lot] = await Promise.all([
+    soin.animalId ? prisma.animal.findUnique({ where: { id: soin.animalId }, select: { nom: true, identifiant: true } }) : null,
+    soin.lotId ? prisma.lotAnimaux.findUnique({ where: { id: soin.lotId }, select: { nom: true } }) : null,
+  ])
+  const cible = animal?.nom || animal?.identifiant || (lot?.nom ? `le lot ${lot.nom}` : null)
+  return NextResponse.json({ error: messageDejaFait('Ce soin', soin.date, cible), code: CODE_SOIN_DEJA_FAIT, versionActuelle: soin.version }, { status: 409 })
+}
+
 export async function PATCH(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -215,6 +230,13 @@ export async function PATCH(request: NextRequest) {
       where: { id, userId: session.user.id },
     })
     if (!existing) return NextResponse.json({ error: 'Soin non trouvé' }, { status: 404 })
+    // Avant toute autre question (délais, motif) : elle porterait sur un autre soin que celui affiché. Rejugé sous verrou.
+    if (versionFichePerimee(lecture.version, existing)) {
+      // « Déjà fait » répond au bouton « Fait ». Le formulaire, lui, renvoie toute la fiche, `fait` compris : il
+      // doit recevoir la version actuelle, sans quoi chaque nouvel envoi était refusé.
+      const valideSeulement = fait === true && type === undefined
+      return valideSeulement && existing.fait ? reponseDejaFait(existing) : reponseFicheModifiee('Soin', existing.version)
+    }
 
     // C9 (revue réglementaire du 2026-11-12) : décocher « fait » rendait les
     // doses, levait les délais d'attente et sortait l'acte du registre, en un
@@ -465,6 +487,13 @@ export async function PATCH(request: NextRequest) {
           tempsAttenteLaitJ: true, tempsAttenteViandeJ: true, tempsAttenteOeufsJ: true, delaiAttenteSource: true,
         },
       }) ?? existing
+      // Seulement ce que la saisie change : une fiche ancienne déjà incohérente reste corrigeable sur ses notes.
+      const animalFinal = soinFinal(courant).animalId
+      const autreAnimal = animalFinal !== courant.animalId
+      await refuserSoinAvantNaissance(tx, session!.user.id, animalFinal, [
+        { date: autreAnimal || (fait === true && !courant.fait) || (updateData.date && jourChange(updateData.date, existing.date)) ? updateData.date ?? existing.date : null, champ: 'date' },
+        { date: datePrevue && (autreAnimal || jourChange(datePrevue, existing.datePrevue)) ? datePrevue : null, champ: 'datePrevue', quoi: 'Date prévue' },
+      ])
       let delaisSousVerrou = delaisFinauxSoin(courant)
       // Médicament référencé : mêmes délais qu'à la création (champ vide = délai
       // du produit, planchers hors AMM, volailles). Un soin dont ni les délais,
@@ -677,6 +706,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json(corps, { status })
     }
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurElevage) return NextResponse.json(corpsRefusElevage(error), { status: error.status })
     console.error('PATCH /api/elevage/soins error:', error)
     if (error instanceof Error && error.message.startsWith('STOCK_MEDICAMENT_INSUFFISANT:')) {
       return NextResponse.json(
@@ -724,6 +754,7 @@ export async function DELETE(request: NextRequest) {
       annulation: corps?.annulation,
       rappels: corps?.rappels,
       acteurId: session.user.acteurId ?? session.user.id,
+      controlerVue: (soin) => exigerFicheVue(request, soin, 'Ce soin'),
     })
     if (!resultat.ok) {
       return NextResponse.json(
@@ -736,6 +767,7 @@ export async function DELETE(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof FicheChangee) return error.reponse()
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/soins error:', error)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })

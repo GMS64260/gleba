@@ -18,8 +18,11 @@ import { EchecChargement } from "@/components/verger/EchecChargement"
 import { useAffichageProgressif } from "@/hooks/use-affichage-progressif"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE } from "@/lib/creation-cliente"
 import { MODULE_COMPTA_LABELS, MODULES_COMPTA, type ModuleCompta } from "@/lib/comptabilite/modules"
-import { appliquerHypothese, mois, NATURES_PREVISION, projeter, RYTHMES, semaines, STATUTS_FLUX, type Flux, type NaturePrevision, type Poche, type PrevisionLue, type Rythme, type Tresorerie as Lecture } from "@/lib/comptabilite/tresorerie"
+import { appliquerHypothese, mois, NATURES_PREVISION, projeter, RYTHMES, semaines, STATUTS_FLUX, vueOccurrence, type Flux, type NaturePrevision, type Poche, type PrevisionLue, type Rythme, type Tresorerie as Lecture } from "@/lib/comptabilite/tresorerie"
 import type { CandidatPrevision } from "@/lib/comptabilite/tresorerie.server"
 import { confirmDialog } from "@/lib/global-dialog"
 import { jourAffiche } from "@/lib/jour-civil"
@@ -61,7 +64,7 @@ export function Tresorerie() {
         </>
       )}
       <DialogueSaisie ouvert={ouverte !== null} onFermer={fermer}>
-        {ouverte?.type === "solde" && donnees && <Solde poche={ouverte.poche} poches={donnees.depart.poches} auj={donnees.jour} onFait={changee} />}
+        {ouverte?.type === "solde" && donnees && <Solde poche={ouverte.poche} poches={donnees.depart.poches} auj={donnees.jour} onFait={changee} onPerime={() => void recharger()} />}
         {ouverte?.type === "prevision" && <Prevision prevision={ouverte.prevision} onFait={changee} />}
         {ouverte?.type === "traiter" && <Traiter flux={ouverte.flux} auj={donnees!.jour} argent={argent} onFait={changee} />}
       </DialogueSaisie>
@@ -205,12 +208,31 @@ function Previsions({ t, argent, peutEcrire, ouvrir, onChange }: { t: Lecture; a
   const { erreur, envoi, envoyer } = useEnvoi(), { toast } = useToast()
   const supprimer = async (p: PrevisionLue) => {
     if (await confirmDialog(`Supprimer « ${p.libelle} » et toutes ses échéances prévues ? Les pièces déjà reliées restent.`, { title: "Supprimer la prévision", confirmLabel: "Supprimer", variant: "destructive" })) await envoyer(async () => {
-      await envoyerSaisie(`/api/comptabilite/tresorerie/previsions/${p.id}`, "DELETE")
+      try {
+        // La demande porte la version de la prévision que la question nommait.
+        await envoyerSaisie(`/api/comptabilite/tresorerie/previsions/${p.id}?versionLue=${p.version}`, "DELETE")
+      } catch (e) {
+        // Corrigée sur un autre poste pendant la question : rien n'est supprimé, la trésorerie relue montre la prévision du moment.
+        if ((e as { code?: string }).code === CODE_FICHE_MODIFIEE) {
+          onChange()
+          throw new Error(`« ${p.libelle} » a été modifiée depuis l’affichage : elle n’a pas été supprimée. Relisez-la ci-dessous, puis recommencez si c’est toujours voulu.`)
+        }
+        throw e
+      }
       toast({ title: "Prévision supprimée", description: p.libelle })
       onChange()
     })
   }
-  const retablir = (p: PrevisionLue, occurrence: string) => envoyer(async () => { await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", { geste: "retablir", previsionId: p.id, occurrence }); onChange() })
+  const retablir = (p: PrevisionLue, o: PrevisionLue["occurrences"][number]) => envoyer(async () => {
+    try {
+      // Le rétablissement vaut pour le traitement affiché : reliée à une autre pièce entre-temps, l'échéance garde son lien.
+      await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", { geste: "retablir", previsionId: p.id, occurrence: o.jour, vu: vueOccurrence(o) })
+    } catch (e) {
+      if ((e as { code?: string }).code === CODE_FICHE_CHANGEE) onChange()
+      throw e
+    }
+    onChange()
+  })
   const dit = { reliee: "reliée à sa pièce", abandonnee: "abandonnée", deplacee: "déplacée" }
   return (
     <Card>
@@ -224,7 +246,7 @@ function Previsions({ t, argent, peutEcrire, ouvrir, onChange }: { t: Lecture; a
               <div className="min-w-0"><p className="break-words font-medium">{p.libelle}</p><p className="break-words text-sm text-muted-foreground">{[NATURES_PREVISION[p.nature].libelle, p.rythme === "unique" ? `le ${jourAffiche(p.jour)}` : `${RYTHMES[p.rythme].toLowerCase()} dès le ${jourAffiche(p.jour)}${p.jusquAu ? ` jusqu’au ${jourAffiche(p.jusquAu)}` : ""}`, p.engagee && "engagée", MODULE_COMPTA_LABELS[p.atelier]].filter(Boolean).join(" · ")}</p>{p.notes && <p className="whitespace-pre-wrap break-words text-sm">{p.notes}</p>}</div>
               <p className="shrink-0 font-medium tabular-nums">{p.sens === "entree" ? "+" : "−"}{argent(p.montant)}</p>
             </div>
-            {p.occurrences.length > 0 && <ul className="text-sm text-muted-foreground">{p.occurrences.map((o) => <li key={o.jour}>Échéance du {jourAffiche(o.jour)} {dit[o.etat]}{o.nouveauJour && ` au ${jourAffiche(o.nouveauJour)}`}{o.montant !== null && o.montant !== p.montant && `, ${argent(o.montant)}`} {peutEcrire && <button type="button" disabled={envoi} className="px-1 py-2 text-primary underline underline-offset-2 sm:py-0" aria-label={`Rétablir l’échéance du ${jourAffiche(o.jour)}, ${p.libelle}`} onClick={() => void retablir(p, o.jour)}>Rétablir</button>}</li>)}</ul>}
+            {p.occurrences.length > 0 && <ul className="text-sm text-muted-foreground">{p.occurrences.map((o) => <li key={o.jour}>Échéance du {jourAffiche(o.jour)} {dit[o.etat]}{o.nouveauJour && ` au ${jourAffiche(o.nouveauJour)}`}{o.montant !== null && o.montant !== p.montant && `, ${argent(o.montant)}`} {peutEcrire && <button type="button" disabled={envoi} className="px-1 py-2 text-primary underline underline-offset-2 sm:py-0" aria-label={`Rétablir l’échéance du ${jourAffiche(o.jour)}, ${p.libelle}`} onClick={() => void retablir(p, o)}>Rétablir</button>}</li>)}</ul>}
             {peutEcrire && <p className="flex gap-4 text-sm"><button type="button" className="py-2 text-primary underline underline-offset-2 sm:py-0.5" aria-label={`Modifier ${p.libelle}`} onClick={() => ouvrir({ type: "prevision", prevision: p })}>Modifier</button><button type="button" disabled={envoi} className="py-2 text-primary underline underline-offset-2 sm:py-0.5" aria-label={`Supprimer ${p.libelle}`} onClick={() => void supprimer(p)}>Supprimer</button></p>}
           </li>
         ))}</ul>
@@ -234,17 +256,34 @@ function Previsions({ t, argent, peutEcrire, ouvrir, onChange }: { t: Lecture; a
 }
 
 /** `auj` : le jour du serveur, qui décide ; celui de l'appareil peut le devancer outre-mer. */
-function Solde({ poche, poches, auj, onFait }: { poche: Poche | null; poches: Poche[]; auj: string; onFait: () => void }) {
+function Solde({ poche, poches, auj, onFait, onPerime }: { poche: Poche | null; poches: Poche[]; auj: string; onFait: () => void; onPerime: () => void }) {
   const id = React.useId(), { toast } = useToast(), { erreur, setErreur, envoi, envoyer } = useEnvoi()
   const banques = poches.filter((p) => p.type === "banque")
   const [cible, setCible] = React.useState(poche ? poche.id ?? "caisse" : banques[0]?.id ?? "nouveau"), [nom, setNom] = React.useState("Compte courant"), [jour, setJour] = React.useState(auj), [montant, setMontant] = React.useState("")
+  // Ce que l'écran montrait à l'ouverture, puis ce qu'un refus vient de dire : seul un relevé déjà lu se remplace.
+  const [affiches] = React.useState(() => new Map<string, string | null>(poches.flatMap((p) => (p.solde ? [[`${p.id ?? "caisse"}|${p.solde.jour}`, p.solde.id] as const] : []))))
+  const lus = React.useRef(new Map<string, string | null>())
+  // Le compte « nouveau » qu'un envoi sans réponse avait créé : la fenêtre le vise, au lieu d'en créer un second.
+  const [cree, setCree] = React.useState<{ id: string; nom: string } | null>(null)
   const enregistrer = () => {
     const n = lireNombreSaisi(montant)
     if (n === null || !Number.isFinite(n)) return setErreur("Indiquez le montant du solde.")
     if (!jour) return setErreur("Indiquez le jour du solde.")
     if (cible === "nouveau" && !nom.trim()) return setErreur("Donnez un nom à ce compte.")
     void envoyer(async () => {
-      await envoyerSaisie("/api/comptabilite/tresorerie/soldes", "POST", { poche: cible === "caisse" ? { type: "caisse" } : cible === "nouveau" ? { type: "nouveau", nom: nom.trim() } : { type: "banque", id: cible }, jour, montant: n })
+      const soir = `${cible}|${jour}`, vu = lus.current.has(soir) ? lus.current.get(soir) : affiches.get(soir) ?? null
+      try {
+        await envoyerSaisie("/api/comptabilite/tresorerie/soldes", "POST", { poche: cible === "caisse" ? { type: "caisse" } : cible === "nouveau" ? { type: "nouveau", nom: nom.trim() } : { type: "banque", id: cible }, jour, montant: n, vu })
+      } catch (e) {
+        const { code, actuel } = e as { code?: string; actuel?: { id: string | null; compte?: { id: string; nom: string } } }
+        if (code === CODE_FICHE_CHANGEE || code === CODE_ENVOI_ANNULE) {
+          const compte = cible === "nouveau" ? actuel?.compte : undefined
+          lus.current.set(compte ? `${compte.id}|${jour}` : soir, actuel?.id ?? null)
+          if (compte) { setCree(compte); setCible(compte.id) }
+        }
+        if (code === CODE_FICHE_CHANGEE || code === CODE_ENVOI_ANNULE || code === DEJA_ENREGISTRE) onPerime()
+        throw e
+      }
       toast({ title: "Solde relevé" })
       onFait()
     })
@@ -253,7 +292,7 @@ function Solde({ poche, poches, auj, onFait }: { poche: Poche | null; poches: Po
     <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
       <DialogHeader><DialogTitle>Relever un solde</DialogTitle><DialogDescription>Le montant écrit par la banque, ou compté en caisse, en fin de journée. Gleba ajoute ce qui a bougé depuis.</DialogDescription></DialogHeader>
       <form onChange={() => setErreur(null)} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); enregistrer() }}>
-        <Champ id={`${id}-ou`} label="Où"><SelectNatif id={`${id}-ou`} value={cible} onChange={(e) => setCible(e.target.value)}>{banques.map((p) => <option key={p.id} value={p.id!}>{p.nom}</option>)}<option value="nouveau">Un autre compte bancaire</option><option value="caisse">La caisse, en espèces</option></SelectNatif></Champ>
+        <Champ id={`${id}-ou`} label="Où"><SelectNatif id={`${id}-ou`} value={cible} onChange={(e) => setCible(e.target.value)}>{banques.map((p) => <option key={p.id} value={p.id!}>{p.nom}</option>)}{cree && !banques.some((p) => p.id === cree.id) && <option value={cree.id}>{cree.nom}</option>}<option value="nouveau">Un autre compte bancaire</option><option value="caisse">La caisse, en espèces</option></SelectNatif></Champ>
         {cible === "nouveau" && <Champ id={`${id}-nom`} label="Nom du compte"><Input id={`${id}-nom`} required maxLength={100} value={nom} onChange={(e) => setNom(e.target.value)} /></Champ>}
         <div className="grid grid-cols-2 gap-3">
           <Champ id={`${id}-montant`} label="Solde" aide="Avec un moins si le compte est à découvert."><ChampDecimal id={`${id}-montant`} negatif required aria-describedby={`${id}-montant-aide`} value={montant} onValeur={setMontant} /></Champ>
@@ -317,10 +356,18 @@ function Traiter({ flux: f, auj, argent, onFait }: { flux: Flux; auj: string; ar
     if (geste === "deplacer" && p && !(n! > 0)) return setErreur("Indiquez le montant attendu.")
     if (geste === "relier" && !choix) return setErreur("Choisissez la pièce.")
     void envoyer(async () => {
-      if (!p) await envoyerSaisie("/api/comptabilite/tresorerie/attendues", "PUT", { ...f.piece, jour })
-      else {
-        const [type, reference] = choix.split("|"), base = { previsionId: p.id, occurrence: p.occurrence }
-        await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", geste === "deplacer" ? { ...base, geste, jour, montant: n } : geste === "relier" ? { ...base, geste, type, reference } : { ...base, geste })
+      // Le geste vaut pour le traitement que cette fenêtre montrait : reliée à sa facture sur un autre poste
+      // entre-temps, l'échéance n'est pas détachée par un report resté ouvert ; une pièce garde le jour donné ailleurs.
+      const [type, reference] = choix.split("|"), base = p && { previsionId: p.id, occurrence: p.occurrence, vu: p.vu }
+      try {
+        if (!base) await envoyerSaisie("/api/comptabilite/tresorerie/attendues", "PUT", { ...f.piece, jour })
+        else await envoyerSaisie("/api/comptabilite/tresorerie/occurrences", "PUT", geste === "deplacer" ? { ...base, geste, jour, montant: n } : geste === "relier" ? { ...base, geste, type, reference } : { ...base, geste })
+      } catch (e) {
+        if ((e as { code?: string }).code !== CODE_FICHE_CHANGEE) throw e
+        // Rien n'est enregistré : la fenêtre se ferme sur la trésorerie relue, qui montre l'échéance du moment.
+        toast({ variant: "destructive", title: "Échéance traitée ailleurs", description: `${(e as Error).message} La trésorerie vient d’être relue : vérifiez cette échéance avant de recommencer.`, duration: 30_000 })
+        onFait()
+        return
       }
       toast({ title: geste === "deplacer" ? "Nouveau jour enregistré" : geste === "relier" ? "Pièce reliée" : "Échéance abandonnée", description: f.libelle })
       onFait()

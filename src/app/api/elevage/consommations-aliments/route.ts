@@ -12,6 +12,7 @@ import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, lireVersionLue } from '@/lib/api/version-fiche'
+import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { Prisma } from '@prisma/client'
 import { lireAnnee } from '@/lib/api/annee'
 import { createDepenseFromConsommationAliment, deleteAutoEntry } from '@/lib/auto-compta'
@@ -19,6 +20,8 @@ import { invalidateKpi } from '@/lib/kpi'
 import { consommationAlimentSchema } from '@/lib/validations/consommation-aliment'
 import { MESSAGE_ALIMENT_INACCESSIBLE, alimentAccessible } from '@/lib/elevage/aliment-accessible'
 import { jourChange } from '@/lib/elevage/chronologie'
+import { refuserAvantEntree } from '@/lib/elevage/avant-entree.server'
+import { ErreurElevage } from '@/lib/elevage/erreurs'
 import { apresDemain, MESSAGE_CONSOMMATION_ALIMENT_FUTURE } from '@/lib/interventions/date-realisee'
 import { formatNombre } from '@/lib/format-utils'
 import { bornesPeriode, refusDatesFiltre } from '@/lib/api/dates-filtre'
@@ -115,6 +118,52 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/** Refus de stock levé dans la transaction, rendu en 422 : rien n'est écrit tant qu'il n'est pas confirmé. */
+class RefusStockAliment extends Error {
+  constructor(readonly corps: object) { super('stock') }
+}
+
+/**
+ * Une distribution ne fait pas passer le stock en négatif sans confirmation (`overrideStock`, retours du
+ * 2026-05-16), et un aliment dont le stock n'a jamais été renseigné le dit sous son propre code
+ * (2026-05-25). À appeler sous `verrouillerReglements` : lu avant la transaction, le même stock de 12 kg
+ * laissait passer deux distributions envoyées ensemble, 7 kg et 6 kg, sans question (fiche du 2027-01-01).
+ */
+async function exigerStockAliment(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  alimentId: string,
+  retrait: number,
+  geste: 'saisie' | 'correction',
+): Promise<void> {
+  const existant = await tx.userStockAliment.findUnique({
+    where: { userId_alimentId: { userId, alimentId } },
+    select: { stock: true },
+  })
+  if (existant === null) {
+    throw new RefusStockAliment({
+      error: 'Stock non initialisé',
+      code: 'STOCK_NON_INITIALISE',
+      details: { message: `Le stock de cet aliment n'a jamais été renseigné. Initialisez-le d'abord depuis l'onglet « Stocks » (ou confirmez pour enregistrer la ${geste === 'saisie' ? 'consommation' : 'correction'} et laisser le stock partir en négatif).` },
+    })
+  }
+  const stockActuel = existant.stock ?? 0
+  if (stockActuel - retrait >= 0) return
+  const apres = formatNombre(stockActuel - retrait, 3)
+  throw new RefusStockAliment({
+    error: 'Stock insuffisant',
+    code: 'STOCK_INSUFFISANT',
+    details: {
+      stockActuel,
+      quantiteDemandee: retrait,
+      manque: Math.round((retrait - stockActuel) * 100) / 100,
+      message: geste === 'saisie'
+        ? `Stock actuel : ${formatNombre(stockActuel, 3)} — ${formatNombre(retrait, 3)} consommé(s) ferait passer le stock à ${apres}. Approvisionnez le stock ou cochez « forcer » pour confirmer.`
+        : `Stock actuel : ${formatNombre(stockActuel, 3)} — cette correction en retire ${formatNombre(retrait, 3)} de plus et ferait passer le stock à ${apres}. Approvisionnez le stock ou confirmez pour forcer.`,
+    },
+  })
+}
+
 export const POST = creationRejouable(creer)
 
 async function creer(request: NextRequest) {
@@ -156,58 +205,12 @@ async function creer(request: NextRequest) {
       return NextResponse.json({ error: MESSAGE_ALIMENT_INACCESSIBLE, champ: 'alimentId' }, { status: 400 })
     }
 
-    // Feedback Marc 2026-05-16 — V3 Bug 4 : on refusait pas une saisie
-    // qui faisait basculer le stock en négatif, ce qui aboutissait à
-    // -10/-20 kg en base. On garde la possibilité de forcer (via
-    // `overrideStock`) pour les éleveurs qui consomment avant d'avoir
-    // saisi un approvisionnement.
-    //
-    // Bug feedback testeur 2026-05-25 (cmplkce65/cmplk4qpj) — Si l'aliment
-    // n'a JAMAIS été initialisé (UserStockAliment inexistant), on refuse la
-    // saisie en l'identifiant comme code distinct STOCK_NON_INITIALISE.
-    // Cela évite qu'un stock implicite à 0 fasse passer immédiatement en
-    // négatif sans que l'éleveur ait conscience que le stock n'avait pas
-    // été renseigné.
-    const existing = await prisma.userStockAliment.findUnique({
-      where: { userId_alimentId: { userId, alimentId } },
-      select: { stock: true },
-    })
-
-    if (!overrideStock && existing === null) {
-      return NextResponse.json(
-        {
-          error: 'Stock non initialisé',
-          code: 'STOCK_NON_INITIALISE',
-          details: {
-            message: `Le stock de cet aliment n'a jamais été renseigné. Initialisez-le d'abord depuis l'onglet « Stocks » (ou confirmez pour enregistrer la consommation et laisser le stock partir en négatif).`,
-          },
-        },
-        { status: 422 }
-      )
-    }
-
-    if (!overrideStock) {
-      const stockActuel = existing?.stock ?? 0
-      if (stockActuel - quantite < 0) {
-        return NextResponse.json(
-          {
-            error: 'Stock insuffisant',
-            code: 'STOCK_INSUFFISANT',
-            details: {
-              stockActuel,
-              quantiteDemandee: quantite,
-              manque: Math.round((quantite - stockActuel) * 100) / 100,
-              message: `Stock actuel : ${formatNombre(stockActuel, 3)} — ${formatNombre(quantite, 3)} consommé(s) ferait passer le stock à ${formatNombre(stockActuel - quantite, 3)}. Approvisionnez le stock ou cochez « forcer » pour confirmer.`,
-            },
-          },
-          { status: 422 }
-        )
-      }
-    }
-
     // Transaction : créer la consommation + décrémenter le stock
     const consommation = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      // Avant le stock : rien ne sert de confirmer une sortie pour des animaux pas encore arrivés.
+      await refuserAvantEntree(tx, userId, { lotId, animalId }, date, 'Distribution')
+      if (!overrideStock) await exigerStockAliment(tx, userId, alimentId, quantite, 'saisie')
       const created = await tx.consommationAliment.create({
         data: {
           userId,
@@ -252,7 +255,9 @@ async function creer(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof RefusStockAliment) return NextResponse.json(error.corps, { status: 422 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     console.error('POST /api/elevage/consommations-aliments error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la création', details: "Erreur interne du serveur" },
@@ -264,11 +269,6 @@ async function creer(request: NextRequest) {
 // QA 2026-05-15 — édition par bouton ✏️ depuis l'onglet Consommations.
 // On recalcule l'impact stock : delta = nouvelle quantité - ancienne ;
 // puis on applique le delta sur UserStockAliment.
-/** Refus de stock levé dans la transaction de correction, rendu en 422 comme à la création. */
-class RefusStockAliment extends Error {
-  constructor(readonly corps: object) { super('stock') }
-}
-
 export async function PATCH(request: NextRequest) {
   const { session, error } = await requireAuthApi()
   if (error) return error
@@ -329,37 +329,16 @@ export async function PATCH(request: NextRequest) {
       // appliquaient chacune l'écart avec la valeur d'origine au stock.
       const existing = await tx.consommationAliment.findFirst({
         where: { id, userId },
-        select: { alimentId: true, quantite: true, prixUnitaire: true },
+        select: { alimentId: true, quantite: true, prixUnitaire: true, lotId: true, animalId: true, date: true },
       }) ?? avant
+      // Seulement si le jour ou les animaux changent : une distribution ancienne reste corrigeable.
+      if (jourChange(date, existing.date) || (lotId ?? null) !== existing.lotId || (animalId ?? null) !== existing.animalId) {
+        await refuserAvantEntree(tx, userId, { lotId, animalId }, date, 'Distribution')
+      }
       // Même garde qu'à la création : corriger une distribution ne fait pas
       // passer le stock en négatif sans confirmation (équipe debug, D153).
       const deduction = existing.alimentId === alimentId ? quantite - existing.quantite : quantite
-      if (!overrideStock && deduction > 0) {
-        const stockCible = await tx.userStockAliment.findUnique({
-          where: { userId_alimentId: { userId, alimentId } },
-          select: { stock: true },
-        })
-        if (stockCible === null) {
-          throw new RefusStockAliment({
-            error: 'Stock non initialisé',
-            code: 'STOCK_NON_INITIALISE',
-            details: { message: `Le stock de cet aliment n'a jamais été renseigné. Initialisez-le d'abord depuis l'onglet « Stocks » (ou confirmez pour enregistrer la correction et laisser le stock partir en négatif).` },
-          })
-        }
-        const stockActuel = stockCible.stock ?? 0
-        if (stockActuel - deduction < 0) {
-          throw new RefusStockAliment({
-            error: 'Stock insuffisant',
-            code: 'STOCK_INSUFFISANT',
-            details: {
-              stockActuel,
-              quantiteDemandee: deduction,
-              manque: Math.round((deduction - stockActuel) * 100) / 100,
-              message: `Stock actuel : ${formatNombre(stockActuel, 3)} — cette correction en retire ${formatNombre(deduction, 3)} de plus et ferait passer le stock à ${formatNombre(stockActuel - deduction, 3)}. Approvisionnez le stock ou confirmez pour forcer.`,
-            },
-          })
-        }
-      }
+      if (!overrideStock && deduction > 0) await exigerStockAliment(tx, userId, alimentId, deduction, 'correction')
       if (existing.alimentId !== alimentId) {
         await tx.userStockAliment.upsert({
           where: { userId_alimentId: { userId, alimentId: existing.alimentId } },
@@ -415,6 +394,7 @@ export async function PATCH(request: NextRequest) {
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
     if (error instanceof RefusStockAliment) return NextResponse.json(error.corps, { status: 422 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     console.error('PATCH /api/elevage/consommations-aliments error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour', details: "Erreur interne du serveur" },
@@ -438,18 +418,18 @@ export async function DELETE(request: NextRequest) {
 
     const consId = parseInt(id)
 
-    // Vérifier ownership et récupérer les données
-    const existing = await prisma.consommationAliment.findFirst({
-      where: { id: consId, userId },
-    })
-
-    if (!existing) {
-      return NextResponse.json({ error: 'Consommation non trouvée' }, { status: 404 })
-    }
-
+    if (Number.isNaN(consId)) return NextResponse.json({ error: 'ID invalide' }, { status: 400 })
     // Transaction : supprimer + ré-incrémenter le stock
-    await prisma.$transaction(async (tx) => {
+    const supprimee = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      // Aliment et quantité à rendre : ceux de la fiche au moment de la suppression, relus sous le mutex.
+      // Corrigée depuis que la question s'est affichée (2,5 kg devenus 6,5), la distribution reste.
+      const existing = await tx.consommationAliment.findFirst({
+        where: { id: consId, userId },
+        select: { alimentId: true, quantite: true, version: true },
+      })
+      if (!existing) return false
+      exigerFicheVue(request, existing, 'Cette consommation')
       await deleteAutoEntry('consommation_aliment', consId, 'depense', userId, tx)
       await tx.consommationAliment.delete({
         where: { id: consId },
@@ -468,13 +448,16 @@ export async function DELETE(request: NextRequest) {
           dateStock: new Date(),
         },
       })
+      return true
     })
+    if (!supprimee) return NextResponse.json({ error: 'Consommation non trouvée' }, { status: 404 })
     invalidateKpi(userId)
 
     return NextResponse.json({ success: true })
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof FicheChangee) return error.reponse()
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('DELETE /api/elevage/consommations-aliments error:', error)
     return NextResponse.json(

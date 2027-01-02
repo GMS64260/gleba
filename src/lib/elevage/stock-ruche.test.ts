@@ -10,7 +10,7 @@ function transaction(productions: Array<{
   id: number
   quantite: number
   unite?: "kg" | "g"
-  mouvementsStock: Array<{ quantite: number }>
+  mouvementsStock: Array<{ quantite: number; date?: Date }>
 }>) {
   return {
     $executeRaw: vi.fn().mockResolvedValue(0),
@@ -54,7 +54,7 @@ describe("stock des produits de la ruche", () => {
 
   it("ventile une vente en FIFO sur plusieurs récoltes", async () => {
     const tx = transaction([
-      { id: 1, quantite: 10, mouvementsStock: [{ quantite: 2 }] },
+      { id: 1, quantite: 10, mouvementsStock: [{ quantite: 2, date: new Date("2026-07-20") }] },
       { id: 2, quantite: 5, mouvementsStock: [] },
     ])
 

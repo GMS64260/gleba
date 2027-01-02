@@ -149,6 +149,17 @@ describe('computeCoutsProduction — coûts et revenus', () => {
       })
     })
 
+    // Fiche du 2026-12-31 : le détail affichait la clé de la variété à la place de son nom.
+    it('nomme la variété de la culture ; illisible pour la ferme, elle est dite indisponible, sans sa clé', async () => {
+      const [culture] = await mocks.cultureFindMany()
+      mocks.cultureFindMany.mockResolvedValue([{ ...culture, varieteId: 'cmkvariete0001', variete: { id: 'cmkvariete0001', nom: 'Rond fictif' } }])
+      expect((await computeCoutsProduction('user-1', YEAR)).parCulture[0].variete).toBe('Rond fictif')
+      mocks.cultureFindMany.mockResolvedValue([{ ...culture, varieteId: 'cmkvariete0001', variete: null }])
+      expect((await computeCoutsProduction('user-1', YEAR)).parCulture[0].variete).toBe('Variété indisponible')
+      mocks.cultureFindMany.mockResolvedValue([{ ...culture, varieteId: null, variete: null }])
+      expect((await computeCoutsProduction('user-1', YEAR)).parCulture[0].variete).toBeNull()
+    })
+
     it('compte chaque coût au centime, comme sa dépense : trois fois 10,675 € font 32,04 € (FB-88N2JL)', async () => {
       const intervention = { cultureId: 1, fait: true, dureeMinutes: null, nbPersonnes: null, coutMainOeuvre: null, intrantCout: 10.675, coutTotal: 10.675 }
       mocks.interventionFindMany.mockResolvedValue([intervention, intervention, intervention])

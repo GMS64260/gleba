@@ -69,6 +69,7 @@ import { updateDashboardSearchParams } from "@/lib/dashboard-navigation"
 import { useAnneeSousOnglet } from "@/hooks/use-annee-sous-onglet"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { PAS_LISTE } from "@/lib/api/plafond-liste"
 import { SuiteListe } from "@/components/ui/suite-liste"
 import { exigerReponse, LISTE_NON_CHARGEE, listeVide } from "@/lib/elevage/liste-non-chargee"
@@ -1261,16 +1262,18 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
     }
   }
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (naissance: Naissance) => {
     if (!(await confirmDialog("Supprimer cette naissance ?"))) return
     try {
-      const res = await fetch(`/api/elevage/naissances?id=${id}`, { method: 'DELETE' })
+      const res = await fetch(avecEtatVu(`/api/elevage/naissances?id=${naissance.id}`, vueVersion(naissance)), { method: 'DELETE' })
       if (res.ok) {
         toast({ title: "Naissance supprimée" })
         fetchData()
       } else {
         const p = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de supprimer la naissance" })
+        const changee = p?.code === CODE_FICHE_CHANGEE
+        toast({ variant: "destructive", title: changee ? "Naissance modifiée ailleurs" : "Erreur", description: p?.error || "Impossible de supprimer la naissance" })
+        if (changee) fetchData()
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
@@ -1838,7 +1841,7 @@ function NaissancesSubTab({ initialOpen = false, onOpened, year }: { initialOpen
                         <Button variant="ghost" size="sm" onClick={() => handleEditNaiss(n)} title="Modifier" className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleDelete(n.id)} className="text-red-600 hover:text-red-700" title="Supprimer">
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => handleDelete(n)} className="text-red-600 hover:text-red-700" title="Supprimer">
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>

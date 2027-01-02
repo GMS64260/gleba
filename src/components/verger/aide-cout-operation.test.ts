@@ -58,7 +58,7 @@ it("un coût illisible n’efface pas la dépense enregistrée, et la fenêtre f
   expect(fetchMock).not.toHaveBeenCalled()
   fireEvent.change(champ, { target: { value: "1 052,50" } })
   fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }))
-  await waitFor(() => expect(fetchMock.mock.calls.map(([, init]) => init?.body)).toEqual(['{"cout":1052.5}']))
+  await waitFor(() => expect(fetchMock.mock.calls.map(([, init]) => init?.body)).toEqual(['{"cout":1052.5,"vu":{"cout":48.2}}']))
   rerender(vue(false))
   await waitFor(() => expect(document.activeElement).toBe(bouton))
   bouton.remove()

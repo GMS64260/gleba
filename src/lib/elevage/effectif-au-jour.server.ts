@@ -10,7 +10,7 @@ import { nomLot } from './cible'
 import { reconstituerEffectifsLots } from './effectif'
 import { effectifsDuCompteur } from './effectif-compteur'
 import {
-  ecartComptage, effectifAuJour, estEntree, journalEffectif, LIBELLES_NATURE, NATURES_DECLAREES, sansDateApresComptage, tetesRetirables,
+  ecartComptage, effectifAuJour, estEntree, journalEffectif, LIBELLES_NATURE, NATURES_DECLAREES, sansDateApresComptage, soldeImpossible, tetesRetirables,
   type ContenuInventaire, type CorrectionMouvement, type EffectifAuJour, type InventaireDemande, type MouvementDemande,
 } from './effectif-au-jour'
 import { ErreurElevage } from './erreurs'
@@ -93,6 +93,41 @@ export async function garderSansDate(tx: Db, userId: string, lotIds: (number | n
   await ecrire()
   for (const [id, { sansDate }] of await lire()) await deplacerCompteur(tx, id, sansDate - (avant.get(id)?.sansDate ?? 0))
 }
+
+/**
+ * Corriger ce qui est entré dans un lot (quantité à l'arrivée, naissance) ou redater
+ * une de ses sorties ne laisse pas plus de départs que d'arrivées : douze poules
+ * ramenées à six après huit pertes étaient acceptées, et le compteur, arrêté à zéro,
+ * ne retombait plus juste (fiche du 2027-01-02). À appeler avant d'écrire, sous le
+ * verrou des lots ; la fonction rendue rejoue le journal après l'écriture et annule
+ * la transaction. Un lot déjà impossible reste corrigeable, sauf à l'aggraver.
+ * `compteurFourni` : l'appelant fixe lui-même les têtes présentes, celles qui
+ * manquaient sans date ne comptent plus.
+ */
+export async function surveillerSolde(tx: Db, userId: string, lotIds: (number | null | undefined)[], { champ, compteurFourni = false }: { champ?: string; compteurFourni?: boolean } = {}): Promise<() => Promise<void>> {
+  const ids = [...new Set(lotIds.filter((id): id is number => typeof id === 'number'))]
+  if (ids.length === 0) return async () => {}
+  await verrouillerLots(tx, userId, ids)
+  const lire = async () => new Map((await chargerFaitsLots(userId, tx, ids)).lots.map((l) => [l.id, l.faits]))
+  const manquait = new Map([...await lire()].map(([id, faits]) => [id, { minimum: soldeImpossible(faits)?.minimum ?? 0, sansDate: compteurFourni ? 0 : sortiesSansDate(faits) }]))
+  return async () => {
+    for (const [id, faits] of await lire()) {
+      const avant = manquait.get(id) ?? { minimum: 0, sansDate: 0 }, impossible = soldeImpossible(faits)
+      if (impossible && impossible.minimum < avant.minimum) {
+        const { jour, libelle, tetes } = impossible.sortie, n = -tetes
+        throw new ErreurElevage(`« ${libelle} » a fait sortir ${formatNombre(n)} tête${n > 1 ? 's' : ''} de ce lot le ${jourAffiche(jour)} : avec cette correction, il en serait sorti plus qu’il n’en était entré. Vérifiez le nombre et la date, ou corrigez d’abord cette sortie.`, 409, 'SOLDE_LOT_NEGATIF', { ...(champ && { champ }), jour })
+      }
+      const restantes = journalEffectif(faits).reduce((s, l) => s + l.tetes, 0)
+      if (avant.sansDate > 0 && restantes >= 0 && restantes < avant.sansDate) {
+        throw new ErreurElevage(`${formatNombre(avant.sansDate)} tête${avant.sansDate > 1 ? 's sont déjà sorties' : ' est déjà sortie'} de ce lot sans date notée : avec cette correction, il en serait sorti plus qu’il n’en était entré. Notez d’abord un comptage des têtes présentes sur la fiche du lot.`, 409, 'SOLDE_LOT_NEGATIF', champ && { champ })
+      }
+    }
+  }
+}
+
+/** Têtes que le compteur a perdues sans date, tant qu'aucun comptage n'a tranché. */
+const sortiesSansDate = (faits: LotDate['faits']) =>
+  faits.mouvements.some((m) => m.compte != null) ? 0 : Math.max(0, journalEffectif(faits).reduce((s, l) => s + l.tetes, 0) - faits.presentes)
 
 /**
  * Des fiches viennent d'entrer dans un lot (leur passage est écrit). Chacune nomme

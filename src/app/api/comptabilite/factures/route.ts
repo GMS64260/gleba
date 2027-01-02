@@ -3,6 +3,7 @@ import { tauxEtrangerALaFacture } from '@/lib/comptabilite/taux-avoir'
 import { controlerLignesAvoir, type LigneMontants } from '@/lib/comptabilite/plafonds-avoir'
 import { ErreurCommerciale, arrondir, montantsLigne } from '@/lib/commercial/regles'
 import { verifierLignesStock, verrouillerStocksDesLignes, sortirStockCommercial } from '@/lib/commercial/stock'
+import { refusStockElevage } from '@/lib/commercial/http'
 import { lireEcartsStatutBio, phraseEcartsStatutBio } from '@/lib/commercial/statut-lignes'
 import { exigerStockALaDate } from '@/lib/commercial/solde-date'
 import { corpsRefusFromage } from '@/lib/commercial/refus-fromage'
@@ -15,6 +16,8 @@ import { controlerMisDeCote, ErreurStockMisDeCote } from '@/lib/commandes/mis-de
 
 import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { ENTETE_CLE_CREATION } from '@/lib/creation-cliente'
+import { avecPortees, porteeDeCreation } from '@/lib/api/portee-creation'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { enrichirFacturesReglements } from '@/lib/comptabilite/projection-reglements'
@@ -29,7 +32,7 @@ import { libererDocumentsFactures } from '@/lib/commercial/facture-annulee'
 import { reglementDepuisModePaiement } from '@/lib/validations/reglement'
 import { lireVersementsActifs } from '@/lib/comptabilite/versement-qui-solde'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
-import { suiviReglementActif, suiviReglementParCle } from '@/lib/comptabilite/suivi-reglement-source'
+import { suiviReglementActif, suiviReglementParCle, detacherVersementsAnnules, refusSansJustification } from '@/lib/comptabilite/suivi-reglement-source'
 import { projeterFactureCorrigee } from '@/lib/comptabilite/facture-corrigee'
 import { enCentimes } from '@/lib/comptabilite/monnaie'
 import { deviseCouranteExploitation, monnaieFacture } from '@/lib/comptabilite/devise-reglement'
@@ -71,6 +74,9 @@ async function verifierAnnulationFacture(db: Prisma.TransactionClient, userId: s
   if (await nombreVentesLiees(db, userId, facture.id)) throw new ErreurCommerciale('Cette facture porte une vente. Annulez la vente depuis son atelier ou émettez un avoir pour conserver les revenus et les stocks cohérents.')
   if (await db.mouvementStockCommercial.count({ where: { userId, factureId: facture.id } })) throw new ErreurCommerciale('Cette facture correspond à une livraison de stock. Conservez-la et émettez un avoir pour la régulariser. Le retour physique se déclare avec Retour en stock.')
   if (facture.type === 'avoir' && facture.factureOrigineId) await garderAvoirSansVente(db, userId, facture.factureOrigineId)
+  // Annulée, la facture sort du journal : ses versements annulés une autre année n'y restent pas seuls.
+  const garde = await detacherVersementsAnnules(db, userId, cleFacture(facture.id))
+  if (garde) throw new ErreurCommerciale(refusSansJustification('cette facture', garde))
 }
 
 async function verrouillerOrigineAvoir(tx: Prisma.TransactionClient, userId: string, id: number) {
@@ -222,7 +228,10 @@ export async function GET(request: NextRequest) {
       },
     }
 
-    return NextResponse.json({ data, stats })
+    // `porteeAvoirs` : base sous laquelle l'écran garde, facture par facture, la clé d'un avoir envoyé jusqu'à
+    // sa réponse. Réponse perdue, page rechargée, la même remise ressaisie émettait un second avoir (fiche du
+    // 2026-12-31).
+    return avecPortees(NextResponse.json({ data, stats, porteeAvoirs: porteeDeCreation('avoir', session) }), session, ['/api/comptabilite/factures'])
   } catch (error) {
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('GET /api/comptabilite/factures error:', error)
@@ -233,7 +242,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export const POST = creationRejouable(creer)
+// La pièce gardée sous sa clé peut avoir été supprimée ou annulée depuis : le réessai le dit, sans la refaire.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? (corps.data as { id?: unknown } | null)?.id : null
+    return typeof id !== 'number' || (await prisma.facture.count({ where: { id, userId, statut: { not: 'annulee' } } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -358,14 +373,18 @@ async function creer(request: NextRequest) {
     // Transaction atomique : verrouillage de l'origine + plafond des avoirs
     // + numéro facture + création. Le contrôle effectué plus haut améliore le
     // message rapide, celui-ci garantit l'invariant sous concurrence.
+    // La clé de l'envoi fait foi : celle du formulaire reste la même quand la personne répond « En ajouter un
+    // second », et la première facture revenait, annoncée enregistrée, sans que la seconde existe.
+    const envoi = request.headers.get(ENTETE_CLE_CREATION)
+    const cleStock = envoi && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(envoi) ? envoi : d.cleCreationStock
     const facture = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
       if (d.lignes.some((l) => l.articleStockType || l.articleStockId)) {
         if (categorieOperation === 'services') throw new ErreurCommerciale('Choisissez Biens ou Biens et services pour les produits liés au stock.', 400)
         if (d.type !== 'facture' || d.statut === 'annulee') throw new ErreurCommerciale('Les stocks se lient à une facture de vente, pas à un avoir ou un acompte.', 400)
         if (!d.cleCreationStock) throw new ErreurCommerciale('Actualisez le formulaire avant de facturer ces stocks.', 400)
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:facture-stock:${userId}:${d.cleCreationStock}`}))`
-        const existante = await tx.facture.findUnique({ where: { userId_cleCreationStock: { userId, cleCreationStock: d.cleCreationStock } }, include: { lignes: true, client: true } })
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:facture-stock:${userId}:${cleStock}`}))`
+        const existante = await tx.facture.findUnique({ where: { userId_cleCreationStock: { userId, cleCreationStock: cleStock! } }, include: { lignes: true, client: true } })
         if (existante) return existante
       }
       // Sérialise aussi le brouillon avec un rattachement de produit : sa
@@ -380,7 +399,7 @@ async function creer(request: NextRequest) {
         ? await lignesAvoirControlees(tx, userId, { factureOrigineId, date: d.date ?? new Date(), lignes: lignesRecues })
         : lignesRecues.map((l) => ({ ...l, ...montantsLigne(l.quantite, l.prixUnitaire, l.tauxTVA, devise) }))
       const creee = await creerFacture(tx, {
-        cleCreationStock: d.cleCreationStock,
+        cleCreationStock: cleStock,
         userId,
         type: d.type,
         clientId,
@@ -430,6 +449,8 @@ async function creer(request: NextRequest) {
     // Fromage au lait écarté (422 confirmable) ou à DLC dépassée (409).
     const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
     if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
+    const refusElevage = refusStockElevage(error)
+    if (refusElevage) return refusElevage
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('POST /api/comptabilite/factures error:', error)
     return NextResponse.json(
@@ -684,6 +705,8 @@ export async function PATCH(request: NextRequest) {
     if (clos) return clos
     const refusFromage = corpsRefusFromage(error) ?? corpsRefusStockPromis(error)
     if (refusFromage) return NextResponse.json(refusFromage.corps, { status: refusFromage.status })
+    const refusElevage = refusStockElevage(error)
+    if (refusElevage) return refusElevage
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message, ...(error instanceof ErreurStockMisDeCote && { code: error.code }) }, { status: error.status })
     console.error('PATCH /api/comptabilite/factures error:', error)
     return NextResponse.json(

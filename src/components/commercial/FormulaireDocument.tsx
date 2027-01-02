@@ -22,7 +22,7 @@ import { copieDeCommande, type DocumentVue } from './DocumentsCommerciaux'
 import type { EmetteurSnapshot } from '@/lib/facture-utils'
 
 interface ClientVue extends FicheAChoisir { exonererTVA: boolean }
-const nouvelleLigne = () => ({ cle: crypto.randomUUID(), description: '', quantite: '1', unite: 'kg', prixUnitaire: '', tauxTVA: '5.5', articleStockType: null as TypeStockCommercial | null, articleStockId: null as string | null, prixExact: null as number | null })
+const nouvelleLigne = () => ({ cle: crypto.randomUUID(), description: '', quantite: '1', unite: 'kg', prixUnitaire: '', tauxTVA: '5.5', articleStockType: null as TypeStockCommercial | null, articleStockId: null as string | null, articleNom: undefined as string | undefined, caisse: null as string | null, prixExact: null as number | null })
 /** Prix repris (stock, brouillon rouvert) : l'exact part à l'enregistrement tant que le champ, à quatre décimales, n'est pas retouché. */
 const prixRepris = (prix: number | null) => ({ prixUnitaire: prix == null ? '' : String(prixDansUnChamp(prix)), prixExact: prix })
 
@@ -41,12 +41,12 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   const [erreur, setErreur] = React.useState('')
   const [clientId, setClientId] = React.useState(String((initial ?? commande)?.clientId || ''))
   const [adresseLivraison, setAdresseLivraison] = React.useState(initial?.adresseLivraison || '')
-  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, ...prixRepris(l.prixUnitaire), tauxTVA: sansTvaALOrigine && !l.tauxTVA ? '' : String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId })) || commande?.suivi.filter((p) => p.aPreparer > 0).map((p) => ({ ...nouvelleLigne(), description: p.produit, quantite: String(p.aPreparer), unite: libelleUniteQuantite(p.unite, 1) })) || [nouvelleLigne()])
+  const [lignes, setLignes] = React.useState(() => initial?.lignes.map((l) => ({ cle: crypto.randomUUID(), description: l.description, quantite: String(l.quantite), unite: l.unite, ...prixRepris(l.prixUnitaire), tauxTVA: sansTvaALOrigine && !l.tauxTVA ? '' : String(l.tauxTVA), articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId, articleNom: undefined as string | undefined, caisse: l.caisse })) || commande?.suivi.filter((p) => p.aPreparer > 0).map((p) => ({ ...nouvelleLigne(), description: p.produit, quantite: String(p.aPreparer), unite: libelleUniteQuantite(p.unite, 1) })) || [nouvelleLigne()])
   /** Lots mis de côté sur la feuille de préparation : ils prennent leur place dès que le stock est lu. */
   const misDeCote = React.useMemo(() => commande?.lots.flatMap((l) => {
     const produit = commande.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit
     // Déjà sur un autre bon : le reprendre ici sortirait deux fois le même lot.
-    return produit && l.aPorter > 0 ? [{ cle: cleArticle({ type: 'recolte', id: String(l.recolteId) }), quantite: l.aPorter, produit }] : []
+    return produit && l.aPorter > 0 ? [{ cle: cleArticle({ type: 'recolte', id: String(l.recolteId) }), quantite: l.aPorter, produit, caisse: l.caisse }] : []
   }), [commande])
   // Bon né d'une commande (#14) : ses lignes attendent leur lot.
   const deCommande = type === 'livraison' && (!!commande || (copie ? copieDeCommande(initial) : !!initial?.commandeClient))
@@ -90,7 +90,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
   }
 
   function ajouterStock(a: ArticleStockCommercial, lot?: LotMisDeCote) {
-    const ligne = { ...nouvelleLigne(), description: a.nom, unite: a.unite, ...prixRepris(prixHTDuStock(a, fermeSansTaxe)), tauxTVA: String(a.tauxTVA), articleStockType: a.type, articleStockId: a.id }
+    const ligne = { ...nouvelleLigne(), description: a.nom, unite: a.unite, ...prixRepris(prixHTDuStock(a, fermeSansTaxe)), tauxTVA: String(a.tauxTVA), articleStockType: a.type, articleStockId: a.id, articleNom: a.nom, caisse: lot?.caisse ?? null }
     const reponds = (l: { description: string }) => (lot ? l.description === lot.produit : a.nom === l.description || a.nom.startsWith(`${l.description} · `))
     // Plusieurs lots mis de côté arrivent ensemble : chacun part des lignes laissées par le précédent.
     setLignes((ls) => {
@@ -120,7 +120,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
       dateLivraison: texte('dateLivraison') || null, objet: texte('objet'), notes: texte('notes'), adresseLivraison: texte('adresseLivraison'),
       categorieOperation: texte('categorieOperation') || 'biens',
       lignes: lignes.map((l) => ({ description: texte(`${l.cle}-description`), quantite: nombre(texte(`${l.cle}-quantite`)), unite: texte(`${l.cle}-unite`),
-        articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId, prixUnitaire: l.prixExact ?? nombre(texte(`${l.cle}-prixUnitaire`)), tauxTVA: nombre(texte(`${l.cle}-tauxTVA`)) })),
+        articleStockType: l.articleStockType as TypeStockCommercial | null, articleStockId: l.articleStockId, articleNom: l.articleNom, caisse: l.caisse, prixUnitaire: l.prixExact ?? nombre(texte(`${l.cle}-prixUnitaire`)), tauxTVA: nombre(texte(`${l.cle}-tauxTVA`)) })),
     }
     const parsed = contenuDocumentSchema.safeParse(contenu)
     if (!parsed.success) { setErreur(parsed.error.issues[0]?.message || 'Vérifiez la saisie'); return }
@@ -151,7 +151,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
     {!charge && <ChoisirStock dateEffet={dateLivraison || dateBrouillon} onChoisir={ajouterStock} onStocks={setStocks} preselection={preselection} misDeCote={misDeCote} commandeId={commande?.id ?? initial?.commandeClient?.id} />}
     <p className="text-sm text-muted-foreground">{type === 'devis' ? 'Les quantités restent disponibles jusqu’à la livraison ou la facturation directe du devis.' : 'Les produits liés au stock seront déduits lorsque vous confirmerez la livraison.'} Les lignes libres restent possibles pour les prestations et produits sans stock suivi.</p>
     <div className="space-y-3">{lignes.map((l, index) => <fieldset key={l.cle} className="grid gap-3 rounded-lg border bg-slate-50 p-3 sm:grid-cols-6">
-      <legend className="px-1 text-sm font-medium">Ligne {index + 1}{l.articleStockId ? ' · Liée au stock' : ' · Ligne libre'}</legend>
+      <legend className="px-1 text-sm font-medium">Ligne {index + 1}{l.articleStockId ? ' · Liée au stock' : ' · Ligne libre'}{l.caisse && ` · Caisse ${l.caisse}`}</legend>
       <div className="sm:col-span-6"><Label htmlFor={`${l.cle}-description`}>Désignation *</Label><Input id={`${l.cle}-description`} name={`${l.cle}-description`} required maxLength={500} value={l.description} onChange={(e) => changerLigne(l.cle, 'description', e.target.value)} /></div>
       <div><Label htmlFor={`${l.cle}-quantite`}>Quantité *</Label><ChampDecimal id={`${l.cle}-quantite`} name={`${l.cle}-quantite`} required value={l.quantite} onValeur={(v) => changerLigne(l.cle, 'quantite', v)} /></div>
       <div><Label htmlFor={`${l.cle}-unite`}>Unité *</Label><Input id={`${l.cle}-unite`} name={`${l.cle}-unite`} required readOnly={!!l.articleStockId} maxLength={20} value={l.unite} onChange={(e) => changerLigne(l.cle, 'unite', e.target.value)} /></div>
@@ -159,7 +159,7 @@ export function FormulaireDocument({ type, initial, commande, copie, preselectio
       <div><Label htmlFor={`${l.cle}-tauxTVA`}>TVA</Label><SelectNatif id={`${l.cle}-tauxTVA`} name={`${l.cle}-tauxTVA`} required value={sansTaxe ? '0' : l.tauxTVA} onChange={(e) => changerLigne(l.cle, 'tauxTVA', e.target.value)}>{!sansTaxe && l.tauxTVA === '' && <option value="">Choisir un taux</option>}{[0, 2.1, 5.5, 10, 20].map((t) => <option key={t} value={t}>{t.toLocaleString('fr-FR')} %</option>)}</SelectNatif></div>
       <div className="flex items-end"><Button type="button" variant="ghost" disabled={lignes.length === 1 && !l.articleStockId} onClick={() => setLignes((ls) => ls.length > 1 ? ls.filter((v) => v.cle !== l.cle) : [nouvelleLigne()])} aria-label={`Retirer la ligne ${index + 1}`}>Retirer</Button></div>
       {blocageDeLigne(l, stocks) && <p role="alert" className="text-sm text-red-700 sm:col-span-6">Produit bloqué, ce document ne peut pas être enregistré avec lui. {blocageDeLigne(l, stocks)}</p>}
-      {l.articleStockId && <div className="sm:col-span-6"><Button type="button" variant="ghost" size="sm" onClick={() => setLignes((ls) => ls.map((v) => v.cle === l.cle ? { ...v, articleStockType: null, articleStockId: null } : v))}>Passer en ligne libre (sans sortie de stock)</Button></div>}
+      {l.articleStockId && <div className="sm:col-span-6"><Button type="button" variant="ghost" size="sm" onClick={() => setLignes((ls) => ls.map((v) => v.cle === l.cle ? { ...v, articleStockType: null, articleStockId: null, articleNom: undefined, caisse: null } : v))}>Passer en ligne libre (sans sortie de stock)</Button></div>}
       {deCommande && !l.articleStockId && l.description && <p className="text-sm text-amber-800 sm:col-span-6">Cette ligne ne sortira rien de votre stock. Pour la relier, ajoutez ce produit avec « Ajouter depuis mes stocks » : il prendra sa place.</p>}
     </fieldset>)}</div>
     <Button type="button" variant="outline" disabled={lignes.length >= 100} onClick={() => setLignes((ls) => [...ls, nouvelleLigne()])}>Ajouter une ligne</Button>

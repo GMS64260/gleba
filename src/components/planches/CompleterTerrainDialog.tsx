@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 
 type Planche = {
   id: string
@@ -67,6 +68,25 @@ type Row = {
   rotationId: string | null
 }
 
+const CHAMPS = ["type", "typeSol", "retentionEau", "ilot", "rotationId"] as const
+type Champ = (typeof CHAMPS)[number]
+
+/** Cellule corrigée sur un autre poste depuis l'ouverture de la grille. */
+type Ecart = { id: string; nom: string; champ: Champ; valeur: string | null }
+
+/** Sous la cellule : la valeur enregistrée ailleurs, et laquelle des deux garder. */
+function ChoixValeur({ ecart, saisie, garder }: { ecart: Ecart | undefined; saisie: string | null; garder: (laquelle: "enregistree" | "saisie") => void }) {
+  if (!ecart) return null
+  const bouton = "min-h-9 w-full rounded border border-amber-500 bg-white px-2 py-1 text-left text-xs hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+  return (
+    <div className="mt-1 min-w-36 space-y-1 rounded border border-amber-300 bg-amber-50 p-1.5 text-xs text-amber-950">
+      <p>Modifié ailleurs&nbsp;: <strong>{ecart.valeur ?? "vide"}</strong></p>
+      <button type="button" className={bouton} onClick={() => garder("enregistree")}>Garder {ecart.valeur ? `«\u00a0${ecart.valeur}\u00a0»` : "la cellule vide"}</button>
+      <button type="button" className={bouton} onClick={() => garder("saisie")}>{saisie ? `Mettre «\u00a0${saisie}\u00a0»` : "Vider la cellule"}</button>
+    </div>
+  )
+}
+
 export function CompleterTerrainDialog({
   open,
   onOpenChange,
@@ -77,6 +97,11 @@ export function CompleterTerrainDialog({
 }: Props) {
   const { toast } = useToast()
   const [rows, setRows] = React.useState<Row[]>([])
+  // Ce que la grille montrait à l'ouverture : chaque cellule modifiée part avec
+  // cette valeur, et une cellule corrigée entre-temps au bureau n'est pas
+  // remplacée sans que la personne ait vu les deux (fiche du 2027-01-02).
+  const [lues, setLues] = React.useState<Row[]>([])
+  const [ecarts, setEcarts] = React.useState<Ecart[]>([])
   const [isSaving, setIsSaving] = React.useState(false)
 
   // Re-synchroniser À L'OUVERTURE seulement. Le parent passe un tableau
@@ -89,17 +114,18 @@ export function CompleterTerrainDialog({
     const ouverture = open && !etaitOuverte.current
     etaitOuverte.current = open
     if (!ouverture) return
-    setRows(
-      planches.map((p) => ({
-        id: p.id,
-        nom: p.nom,
-        type: p.type,
-        typeSol: p.typeSol,
-        retentionEau: p.retentionEau,
-        ilot: p.ilot,
-        rotationId: p.rotationId,
-      }))
-    )
+    const lignes = planches.map((p) => ({
+      id: p.id,
+      nom: p.nom,
+      type: p.type,
+      typeSol: p.typeSol,
+      retentionEau: p.retentionEau,
+      ilot: p.ilot,
+      rotationId: p.rotationId,
+    }))
+    setRows(lignes)
+    setLues(lignes)
+    setEcarts([])
   }, [open, planches])
 
   const rotationsActives = rotations.filter((r) => r.active)
@@ -123,38 +149,35 @@ export function CompleterTerrainDialog({
     setRows((prev) => prev.map((r) => (r.id === rowId ? { ...r, [field]: value || null } : r)))
   }
 
+  const ecartDe = (id: string, champ: Champ) => ecarts.find((e) => e.id === id && e.champ === champ)
+  const trancher = (id: string, champ: Champ, laquelle: "enregistree" | "saisie") => {
+    const ecart = ecartDe(id, champ)
+    if (!ecart) return
+    if (laquelle === "enregistree") updateCell(id, champ, ecart.valeur)
+    setEcarts((prev) => prev.filter((e) => e !== ecart))
+  }
+
+  const garderEnregistrees = () => {
+    setRows((prev) => prev.map((r) => ecarts.filter((e) => e.id === r.id).reduce((ligne, e) => ({ ...ligne, [e.champ]: e.valeur }), r)))
+    setEcarts([])
+  }
+
+  /** Saisie dans une cellule en question : la personne a vu l'autre valeur, la sienne vaut réponse. */
+  const saisir = (id: string, champ: Champ, valeur: string) => {
+    updateCell(id, champ, valeur)
+    setEcarts((prev) => prev.filter((e) => e.id !== id || e.champ !== champ))
+  }
+
   const handleSave = async () => {
     setIsSaving(true)
     // On envoie uniquement les diff (réduit la charge + traçabilité).
-    const updates = rows
-      .map((r) => {
-        const original = planches.find((p) => p.id === r.id)
-        if (!original) return null
-        const diff: Record<string, unknown> = { id: r.id }
-        let hasDiff = false
-        if (r.type !== original.type) {
-          diff.type = r.type
-          hasDiff = true
-        }
-        if (r.typeSol !== original.typeSol) {
-          diff.typeSol = r.typeSol
-          hasDiff = true
-        }
-        if (r.retentionEau !== original.retentionEau) {
-          diff.retentionEau = r.retentionEau
-          hasDiff = true
-        }
-        if (r.ilot !== original.ilot) {
-          diff.ilot = r.ilot
-          hasDiff = true
-        }
-        if (r.rotationId !== original.rotationId) {
-          diff.rotationId = r.rotationId
-          hasDiff = true
-        }
-        return hasDiff ? diff : null
-      })
-      .filter((u): u is Record<string, unknown> => u !== null)
+    const updates = rows.flatMap((r) => {
+      const lue = lues.find((p) => p.id === r.id)
+      const changes = lue ? CHAMPS.filter((c) => r[c] !== lue[c]) : []
+      return lue && changes.length > 0
+        ? [{ id: r.id, ...Object.fromEntries(changes.map((c) => [c, r[c]])), lu: Object.fromEntries(changes.map((c) => [c, lue[c]])) }]
+        : []
+    })
 
     if (updates.length === 0) {
       toast({ title: "Rien à enregistrer", description: "Aucune modification détectée." })
@@ -170,6 +193,14 @@ export function CompleterTerrainDialog({
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
+        if (err.code === CODE_FICHE_CHANGEE && Array.isArray(err.ecarts)) {
+          // La saisie reste ; la valeur enregistrée ailleurs devient la valeur lue, et la question se pose cellule par cellule.
+          const trouves = err.ecarts as Ecart[]
+          setLues((prev) => prev.map((p) => trouves.filter((e) => e.id === p.id).reduce((ligne, e) => ({ ...ligne, [e.champ]: e.valeur }), p)))
+          setEcarts(trouves)
+          onComplete()
+          return
+        }
         throw new Error(err.error || "Échec de l'enregistrement")
       }
       const data = await res.json()
@@ -212,6 +243,20 @@ export function CompleterTerrainDialog({
           </span>
         </div>
 
+        {ecarts.length > 0 && (
+          <div role="alert" className="space-y-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            <p>
+              Rien n’est encore enregistré : {ecarts.length > 1 ? `${ecarts.length} valeurs ont été modifiées` : "une valeur a été modifiée"} sur
+              un autre poste depuis l’ouverture de cette grille ({[...new Set(ecarts.map((e) => e.nom))].join(", ")}). Choisissez la valeur à garder, puis enregistrez.
+            </p>
+            {ecarts.length > 1 && (
+              <Button type="button" variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal text-left" onClick={garderEnregistrees}>
+                Garder toutes les valeurs enregistrées ailleurs
+              </Button>
+            )}
+          </div>
+        )}
+
         <div className="flex-1 overflow-auto border rounded-md">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 sticky top-0 z-10">
@@ -226,13 +271,13 @@ export function CompleterTerrainDialog({
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.id} className="border-t hover:bg-slate-50">
+                <tr key={row.id} className={`border-t hover:bg-slate-50 ${ecarts.some((e) => e.id === row.id) ? "align-top" : ""}`}>
                   <td className="px-2 py-1.5 font-medium">{row.nom}</td>
                   <td className="px-2 py-1.5">
                     <select
                       className="w-full text-xs border rounded px-1 py-0.5 bg-white"
                       value={row.type ?? ""}
-                      onChange={(e) => updateCell(row.id, "type", e.target.value)}
+                      onChange={(e) => saisir(row.id, "type", e.target.value)}
                     >
                       <option value="">—</option>
                       {TYPES.map((t) => (
@@ -241,12 +286,13 @@ export function CompleterTerrainDialog({
                         </option>
                       ))}
                     </select>
+                    <ChoixValeur ecart={ecartDe(row.id, "type")} saisie={row.type} garder={(v) => trancher(row.id, "type", v)} />
                   </td>
                   <td className="px-2 py-1.5">
                     <select
                       className="w-full text-xs border rounded px-1 py-0.5 bg-white"
                       value={row.typeSol ?? ""}
-                      onChange={(e) => updateCell(row.id, "typeSol", e.target.value)}
+                      onChange={(e) => saisir(row.id, "typeSol", e.target.value)}
                     >
                       <option value="">—</option>
                       {SOLS.map((s) => (
@@ -255,12 +301,13 @@ export function CompleterTerrainDialog({
                         </option>
                       ))}
                     </select>
+                    <ChoixValeur ecart={ecartDe(row.id, "typeSol")} saisie={row.typeSol} garder={(v) => trancher(row.id, "typeSol", v)} />
                   </td>
                   <td className="px-2 py-1.5">
                     <select
                       className="w-full text-xs border rounded px-1 py-0.5 bg-white"
                       value={row.retentionEau ?? ""}
-                      onChange={(e) => updateCell(row.id, "retentionEau", e.target.value)}
+                      onChange={(e) => saisir(row.id, "retentionEau", e.target.value)}
                     >
                       <option value="">—</option>
                       {RETENTIONS.map((r) => (
@@ -269,6 +316,7 @@ export function CompleterTerrainDialog({
                         </option>
                       ))}
                     </select>
+                    <ChoixValeur ecart={ecartDe(row.id, "retentionEau")} saisie={row.retentionEau} garder={(v) => trancher(row.id, "retentionEau", v)} />
                   </td>
                   <td className="px-2 py-1.5">
                     <input
@@ -276,14 +324,15 @@ export function CompleterTerrainDialog({
                       placeholder="Ex: A, B…"
                       className="w-full text-xs border rounded px-1 py-0.5 bg-white"
                       value={row.ilot ?? ""}
-                      onChange={(e) => updateCell(row.id, "ilot", e.target.value)}
+                      onChange={(e) => saisir(row.id, "ilot", e.target.value)}
                     />
+                    <ChoixValeur ecart={ecartDe(row.id, "ilot")} saisie={row.ilot} garder={(v) => trancher(row.id, "ilot", v)} />
                   </td>
                   <td className="px-2 py-1.5">
                     <select
                       className="w-full text-xs border rounded px-1 py-0.5 bg-white"
                       value={row.rotationId ?? ""}
-                      onChange={(e) => updateCell(row.id, "rotationId", e.target.value)}
+                      onChange={(e) => saisir(row.id, "rotationId", e.target.value)}
                     >
                       <option value="">—</option>
                       {row.rotationId && !rotationsActives.some((r) => r.id === row.rotationId) && <option value={row.rotationId}>{row.rotationId}</option>}
@@ -293,6 +342,7 @@ export function CompleterTerrainDialog({
                         </option>
                       ))}
                     </select>
+                    <ChoixValeur ecart={ecartDe(row.id, "rotationId")} saisie={row.rotationId} garder={(v) => trancher(row.id, "rotationId", v)} />
                   </td>
                 </tr>
               ))}
@@ -304,9 +354,9 @@ export function CompleterTerrainDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
             Annuler
           </Button>
-          <Button onClick={handleSave} disabled={isSaving}>
+          <Button onClick={handleSave} disabled={isSaving || ecarts.length > 0}>
             <Save className="h-4 w-4 mr-2" />
-            {isSaving ? "Enregistrement…" : `Enregistrer (${rows.length} planches)`}
+            {isSaving ? "Enregistrement…" : `Enregistrer (${rows.length} ${rows.length > 1 ? "planches" : "planche"})`}
           </Button>
         </DialogFooter>
       </DialogContent>

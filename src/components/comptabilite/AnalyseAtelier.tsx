@@ -15,6 +15,7 @@ import { EchecChargement } from "@/components/verger/EchecChargement"
 import { useAffichageProgressif } from "@/hooks/use-affichage-progressif"
 import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
 import type { LigneCoutAtelier } from "@/lib/comptabilite/couts-production"
 import type { ModuleCompta } from "@/lib/comptabilite/modules"
 import { formatNombre } from "@/lib/format-utils"
@@ -100,6 +101,8 @@ export function ValeurDuTemps({ taux, onChange }: { taux: number | null; onChang
   const id = React.useId(), peutEcrire = usePeutEcrire()
   const [saisie, setSaisie] = React.useState(taux === null ? "" : String(taux).replace(".", ","))
   const [envoi, setEnvoi] = React.useState(false)
+  // La valeur que ce champ montrait, puis celle qu'un refus vient de dire : seule une valeur lue se remplace.
+  const vu = React.useRef(taux)
   if (!peutEcrire) return null
   const enregistrer = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -107,8 +110,13 @@ export function ValeurDuTemps({ taux, onChange }: { taux: number | null; onChang
     if (envoi || (valeur !== null && !(valeur >= 0 && valeur <= 10_000))) return void (envoi || toast({ variant: "destructive", title: "Indiquez un montant par heure" }))
     setEnvoi(true)
     try {
-      const res = await fetch("/api/comptabilite/couts-production", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tauxHoraireFamilial: valeur || null }) })
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "L’enregistrement a été refusé.")
+      const res = await fetch("/api/comptabilite/couts-production", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tauxHoraireFamilial: valeur || null, vu: vu.current }) })
+      if (!res.ok) {
+        const refus = await res.json().catch(() => null)
+        if (refus?.code === CODE_FICHE_CHANGEE) vu.current = refus.actuel.tauxHoraireFamilial
+        throw new Error(refus?.error || "L’enregistrement a été refusé.")
+      }
+      vu.current = valeur || null
       toast({ title: valeur ? "Valeur de votre temps enregistrée" : "Votre temps n’est plus valorisé" })
       onChange()
     } catch (err) {

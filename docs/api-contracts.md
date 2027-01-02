@@ -8,6 +8,11 @@
 - **Multi-tenancy** : Les données sont filtrées par `userId: session.user.id`
 - **Pagination** : `page`, `pageSize`, `sortBy`, `sortOrder` (la plupart des endpoints GET list)
 - **Soft deletes** : Factures (statut=annulee), Clients (actif=false), VenteProduit (annule=true)
+- **Créations rejouables** : un envoi renvoyé sous la même clé (`x-cle-creation`) rend la première réponse. Autre contenu : 409 `DEJA_ENREGISTRE`. Pour les ventes, dépenses, factures, consommations, récoltes, cultures, arrosages, interventions, stocks d'œufs et de ruche, le même envoi annulé ou supprimé depuis : 409 `ENVOI_ANNULE`, rien n'est refait
+- **Suppression de la fiche affichée** : une suppression ou une annulation qui joint `?vu=<empreinte>` (`avecEtatVu`, `src/lib/api/etat-vu.ts`) est refusée si la fiche a changé depuis : 409 `FICHE_CHANGEE`, rien n'est écrit. Sans `vu`, pas de contrôle
+- **Vente ou sortie du lot affiché** : `PATCH /api/recoltes/{id}` et `PATCH /api/arbres/recoltes/{id}` acceptent `versionLue`, la version du lot montré. Lot corrigé depuis : 409 `LOT_CHANGE`, rien n'est écrit, et le message nomme le lot du moment. Sans `versionLue`, pas de contrôle. Même règle par lot de fruits dans `POST /api/arbres/transformations` (`sources[].versionLue`)
+- **Lot choisi pour un document ou une caisse de commande** : une ligne de devis, de bon ou de facture reliée au stock peut dire `articleNom`, le nom lu au choix du stock (409 si le lot en a changé ; le nom ne s'enregistre pas). `PUT /api/planification/commandes/{id}/preparation` accepte `lots[].especeLue` (409 `LOT_CHANGE`). Une ligne de bon garde `caisse`, le nom de la caisse préparée qu'elle emporte : la préparation la déduit de celle-là. Une récolte portée par un document encore à livrer ou à facturer ne change plus d'espèce (409 qui nomme le document)
+- **Sortie de stock à confirmer** : le refus porte un code et le même envoi repart avec l'accord : `STOCK_INSUFFISANT`, `STOCK_MIS_DE_COTE` (422, `confirmerMisDeCote`), `DAR_A_CONFIRMER` (409, avec `darVu`), `RECOLTE_PERIMEE` (`confirmerPeremption`, avec `peremptionVue` sur une consommation)
 - **Auto-comptabilité** : Ventes, Récoltes, Abattages créent automatiquement des écritures comptables
 
 ---
@@ -32,7 +37,7 @@
 | PUT | `/api/cultures/[id]` | Mise à jour complète |
 | PATCH | `/api/cultures/[id]` | Mise à jour partielle (semisFait, plantationFaite, etc.) |
 | DELETE | `/api/cultures/[id]` | Supprimer (cascade récoltes) |
-| PATCH | `/api/cultures/irriguer` | Noter un arrosage (ou l'annuler), cocher « à irriguer » |
+| PATCH | `/api/cultures/irriguer` | Noter un arrosage (ou l'annuler), cocher « à irriguer ». `planchesVues` (`{ idCulture: idPlanche ou null }`) dit la planche affichée : 409 `CULTURE_DEPLACEE` si toutes ses cultures l'ont quittée |
 
 ## Module Récoltes
 
@@ -197,7 +202,7 @@
 | POST | `/api/interventions` | Créer intervention (traçabilité phytosanitaire). `fertilisantId` relie une fertilisation à une fiche de la ferme ou du catalogue Gleba : inconnue, d'une autre ferme ou retirée des listes, elle est refusée en 400 (`champ: "fertilisantId"`) ; il est ignoré pour tout autre type. Un lien déjà posé n'est pas recontrôlé à la modification |
 | GET | `/api/stocks/fertilisants` | Fiches de la ferme (`personnel: true`) puis catalogue Gleba : `id`, `nom`, `type` (nature), teneurs `n`, `p`, `k` (N, P2O5, K2O en % du produit brut), `densite`, `nDisponiblePct`, `description`, `actif`. `?inactifs=1` ajoute les fiches retirées des listes (les siennes ; celles du catalogue pour un administrateur) |
 | POST | `/api/stocks/fertilisants` | Créer une fiche de la ferme (409 si elle en a déjà une de ce nom) ; `partage: true` au catalogue Gleba, administrateur seulement. Refus de validation : `error` et `champ` |
-| PATCH | `/api/stocks/fertilisants` | Modifier les champs envoyés, renommer, remettre dans les listes (`actif: true`) ; 403 sur le catalogue, 404 sur la fiche d'une autre ferme. 409 pour remettre au catalogue une fiche dont le nom est déjà porté par une autre fiche active. Corriger une teneur recalcule les apports déjà notés avec la fiche |
+| PATCH | `/api/stocks/fertilisants` | Modifier les champs envoyés, renommer, remettre dans les listes (`actif: true`) ; 403 sur le catalogue, 404 sur la fiche d'une autre ferme. 409 pour remettre au catalogue une fiche dont le nom est déjà porté par une autre fiche active. Corriger une teneur recalcule les apports déjà notés avec la fiche. `lues` (facultatif) : valeur affichée de chaque champ envoyé ; si l'un a changé ailleurs, 409 `FICHE_CHANGEE` avec la fiche du moment dans `data`, rien n'est écrit |
 | DELETE | `/api/stocks/fertilisants?id=` | Effacer une fiche de la ferme que rien ne cite, sinon la retirer des listes en gardant ses apports (`supprime`). Une fiche du catalogue est toujours retirée des listes, jamais effacée |
 | GET | `/api/tracabilite` | Registre de traçabilité |
 | GET | `/api/carte` | Données carte (parcelles géo) |
@@ -206,6 +211,7 @@
 | GET | `/api/agroclimat/gel` | Gel de la parcelle sur trente ans (`?parcelleId=`, sinon la parcelle de référence) : dernière gelée de printemps, première d'automne, date de prudence, saison sans gel, tendance. États `pret`, `en_preparation`, `hors_couverture`, `indisponible`, `sans_localisation` |
 | GET | `/api/lunaire` | Calendrier lunaire |
 | GET | `/api/sol` | Données pédologiques (SoilGrids) |
+| GET | `/api/portees-creation` | Portées des clés de création, par adresse : l'écran les demande quand une saisie est validée avant l'arrivée de sa liste |
 
 ## Admin
 

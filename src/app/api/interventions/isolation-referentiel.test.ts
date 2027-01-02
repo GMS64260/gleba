@@ -28,7 +28,7 @@ vi.mock('@/lib/meteo', () => ({ fetchOpenMeteoHistory: vi.fn() }))
 vi.mock('@/lib/irrigation-cache', () => ({ irrigationCache: { invalidateUser: vi.fn() } }))
 vi.mock('@/lib/irrigation-recording', () => ({ supprimerArrosageNote: vi.fn() }))
 vi.mock('@/lib/auto-compta', () => ({ createDepenseFromIntervention: vi.fn(), deleteAutoEntry: vi.fn() }))
-vi.mock('@/lib/planches/resolution', () => ({ resoudreIdPlanche: vi.fn(async (_p: unknown, ref: string) => ref) }))
+vi.mock('@/lib/planches/resolution', async (original) => ({ ...(await original<object>()), resoudreIdPlanche: vi.fn(async (_p: unknown, ref: string) => ref) }))
 
 import { GET } from './route'
 
@@ -111,6 +111,25 @@ beforeEach(() => {
 })
 
 describe('GET /api/interventions — registre fusionné', () => {
+  // Fiche du 2027-01-01 : le lieu de l'intervention est celui où elle a été faite, pas celui où la culture est partie.
+  it('nomme la planche enregistrée quand la culture a changé de place depuis', async () => {
+    Object.assign(mocks.db, {
+      planche: { findMany: vi.fn(async () => [{ id: 'p0', nom: 'Levant' }]) },
+      intervention: { findMany: vi.fn(async () => [{ ...intervention(), plancheId: 'p0' }]) },
+    })
+    const corps = await (await GET(new NextRequest('http://localhost/api/interventions?annee=2026'))).json()
+    expect(corps.data.find((e: Ligne) => e.source === 'intervention').plancheNom).toBe('Levant')
+  })
+
+  it('planifiée, elle suit la culture déplacée : nom et planche proposée au formulaire', async () => {
+    Object.assign(mocks.db, {
+      planche: { findMany: vi.fn(async () => [{ id: 'p0', nom: 'Levant' }]) },
+      intervention: { findMany: vi.fn(async () => [{ ...intervention(), plancheId: 'p0', fait: false }]) },
+    })
+    const corps = await (await GET(new NextRequest('http://localhost/api/interventions?annee=2026'))).json()
+    expect(corps.data.find((e: Ligne) => e.source === 'intervention')).toMatchObject({ plancheNom: 'B1', plancheId: 'p1' })
+  })
+
   it("libellés de culture composés, aucun id d'un autre compte, espèce et variété lues en `select`", async () => {
     const res = await GET(new NextRequest('http://localhost/api/interventions?annee=2026'))
     expect(res.status).toBe(200)

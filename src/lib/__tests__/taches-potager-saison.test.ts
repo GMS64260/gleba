@@ -125,3 +125,43 @@ describe("getTachesPotager — plantation hors saison de l'ITP", () => {
     expect(taches.plantations.map((p) => p.horsSaison)).toEqual([null, null])
   })
 })
+
+// Fiche du 2027-01-02 : revenu de la semaine suivante à celle en cours, un semis
+// passé perdait son retard, et le compteur tombait à zéro.
+describe("getTachesPotager — retard dans la semaine affichée", () => {
+  const LUNDI = new Date(2026, 9, 19), DIMANCHE = new Date(2026, 9, 25, 23, 59, 59)
+  const base = { ...AIL, itp: null, datePlantation: null }
+  const lire = async (semaine: { dateSemis?: object[]; datePlantation?: object[]; dateRecolte?: object[] }) => {
+    mocks.cultureFindMany.mockImplementation(async ({ where }: { where: Record<string, { gte?: Date }> }) => {
+      const champ = (["dateSemis", "datePlantation", "dateRecolte"] as const).find((c) => where[c]?.gte)
+      return champ ? semaine[champ] ?? [] : []
+    })
+    return getTachesPotager("u1", { start: LUNDI, end: DIMANCHE, annee: 2026 })
+  }
+
+  it("semis, plantation et récolte du jeudi sont en retard le dimanche, et comptés", async () => {
+    const jeudi = new Date(2026, 9, 22)
+    const taches = await lire({
+      dateSemis: [{ ...base, id: 1, dateSemis: jeudi }],
+      datePlantation: [{ ...base, id: 2, datePlantation: jeudi }],
+      dateRecolte: [{ ...base, id: 3, dateRecolte: jeudi, finRecolte: null }, { ...base, id: 4, dateRecolte: jeudi, finRecolte: DIMANCHE }],
+    })
+    expect([taches.semis, taches.plantations, taches.recoltes].map((l) => l.map((t) => t.retardJours))).toEqual([[3], [3], [3, 0]])
+    expect(taches.stats.enRetard).toBe(3)
+  })
+
+  it("ni le travail du jour, ni une étape faite, ni une étape que la suivante a réglée", async () => {
+    const jeudi = new Date(2026, 9, 22)
+    const taches = await lire({
+      dateSemis: [
+        { ...base, id: 1, dateSemis: new Date(2026, 9, 25) },
+        { ...base, id: 2, dateSemis: jeudi, semisFait: true },
+        { ...base, id: 3, dateSemis: jeudi, plantationFaite: true },
+      ],
+      datePlantation: [{ ...base, id: 4, datePlantation: jeudi, recolteFaite: true }],
+      dateRecolte: [{ ...base, id: 5, dateRecolte: jeudi, finRecolte: null, recolteFaite: true }],
+    })
+    expect([...taches.semis, ...taches.plantations, ...taches.recoltes].map((t) => t.retardJours)).toEqual([0, 0, 0, 0, 0])
+    expect(taches.stats.enRetard).toBe(0)
+  })
+})

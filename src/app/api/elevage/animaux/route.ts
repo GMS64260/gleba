@@ -1,4 +1,4 @@
-import { jourChange, motifArriveeAvantNaissance, motifSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { jourChange, motifArriveeAvantNaissance, refusDatesFiche } from '@/lib/elevage/chronologie'
 import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
 import { MESSAGE_ARRIVEE_VIDEE, refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import type { Prisma } from '@prisma/client'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, avecVersionSiFiche, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
 import { createDepenseFromAchatAnimal } from '@/lib/auto-compta'
@@ -32,6 +33,7 @@ import { MOTIF_AFFECTATION_INITIALE } from '@/lib/elevage/traces-animal'
 import { invalidateKpi } from '@/lib/kpi'
 import { corpsRefusElevage, garantirAttenteViandeFiche, garantirRemiseActifPossible, lireFicheSousVerrou, refusRemiseActif } from '@/lib/elevage/sortie-animal.server'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { refuserEntreeApresProductions } from '@/lib/elevage/avant-entree.server'
 import { placerFiches } from '@/lib/elevage/effectif-au-jour.server'
 import { reponseEnPlus } from '@/lib/elevage/effectif-au-jour'
 import { creerMouvementCheptel, ErreurMouvementCheptel } from '@/lib/elevage/creation-mouvement-cheptel'
@@ -136,7 +138,8 @@ export async function GET(request: NextRequest) {
     const lotsQuittes = new Map<number, number[]>()
     for (const d of departs) lotsQuittes.set(d.animalId, [...(lotsQuittes.get(d.animalId) ?? []), d.lotId])
 
-    return NextResponse.json({ data: animaux.map((a) => ({ ...a, lotsQuittes: lotsQuittes.get(a.id) ?? [] })) })
+    // `porteeVente` : un animal se vend depuis sa fiche (`POST /api/elevage/ventes`) ; sous elle, la clé d'une vente envoyée est gardée jusqu'à sa réponse.
+    return NextResponse.json({ data: animaux.map((a) => ({ ...a, lotsQuittes: lotsQuittes.get(a.id) ?? [] })), porteeVente: porteeDeCreation('vente-elevage', session) })
   } catch (error) {
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error('GET /api/elevage/animaux error:', error)
@@ -656,35 +659,14 @@ export async function PATCH(request: NextRequest) {
       }
       updateData[field] = d
     }
-    // La comparaison ne joue que si l'une des deux dates CHANGE : l'écran les
-    // renvoie toujours, et une fiche ancienne déjà incohérente doit rester
-    // modifiable sur ses autres champs.
-    if (
-      ('dateNaissance' in updateData && jourChange(updateData.dateNaissance as Date | null, existing.dateNaissance))
-      || ('dateArrivee' in updateData && jourChange(updateData.dateArrivee as Date | null, existing.dateArrivee))
-    ) {
-      const refusChronologie = motifArriveeAvantNaissance({
-        dateNaissance: 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : existing.dateNaissance,
-        dateArrivee: 'dateArrivee' in updateData ? (updateData.dateArrivee as Date | null) : existing.dateArrivee,
-      })
-      if (refusChronologie) {
-        return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
-      }
-      // Même règle que la déclaration de décès : une arrivée corrigée ne passe
-      // pas après la sortie déjà enregistrée (équipe debug, D278).
-      const sortieFinale = 'dateSortie' in updateData ? (updateData.dateSortie as Date | null) : existing.dateSortie
-      const refusSortie = sortieFinale ? motifSortieAvantEntree(sortieFinale, {
-        dateNaissance: 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : existing.dateNaissance,
-        dateArrivee: 'dateArrivee' in updateData ? (updateData.dateArrivee as Date | null) : existing.dateArrivee,
-      }, { evenement: 'Sortie', sujet: "de l'animal" }) : null
-      if (refusSortie) return NextResponse.json({ error: refusSortie, champ: 'dateArrivee' }, { status: 400 })
-    }
-    // Ses petits, ses mises bas, ses saillies et ses pesées gardent leurs dates.
+    // La comparaison ne joue que si l'une des dates CHANGE : l'écran les renvoie toujours, et une fiche ancienne déjà
+    // incohérente doit rester modifiable sur ses autres champs. Une entrée corrigée ne passe pas après la sortie déjà
+    // enregistrée (équipe debug, D278), ni une sortie corrigée avant l'entrée (fiche du 2027-01-01).
+    const finale = (champ: 'dateNaissance' | 'dateArrivee' | 'dateSortie') => (champ in updateData ? (updateData[champ] as Date | null) : existing[champ])
+    const refusDates = refusDatesFiche(existing, { dateNaissance: finale('dateNaissance'), dateArrivee: finale('dateArrivee'), dateSortie: statut === 'actif' ? null : finale('dateSortie') })
+    if (refusDates) return NextResponse.json(refusDates, { status: 400 })
+    // Ses petits, ses mises bas, ses saillies, ses pesées et ses soins gardent leurs dates : jugé sous le verrou de la fiche.
     const naissanceCorrigee = 'dateNaissance' in updateData ? (updateData.dateNaissance as Date | null) : null
-    if (naissanceCorrigee && jourChange(naissanceCorrigee, existing.dateNaissance)) {
-      const contredite = await motifNaissanceContredite(prisma, session.user.id, existing.id, naissanceCorrigee)
-      if (contredite) return NextResponse.json({ error: contredite, champ: 'dateNaissance' }, { status: 422 })
-    }
     if (pereIdentifiant !== undefined) updateData.pereIdentifiant = pereIdentifiant ?? null
     if (mereIdentifiant !== undefined) updateData.mereIdentifiant = mereIdentifiant ?? null
     if (identifiant !== undefined) updateData.identifiant = identifiant ?? null
@@ -705,7 +687,12 @@ export async function PATCH(request: NextRequest) {
       // le changement de lot, le déplacement et la garde partent de `avant`.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
       if (versionFichePerimee(lecture.version, avant)) throw new FicheModifieeAilleurs('Animal', avant.version)
-      await garantirRemiseActifPossible(tx, session.user.id, avant, statut)
+      await garantirRemiseActifPossible(tx, session.user.id, avant, statut, { dateSortie: updateData.dateSortie as Date | null | undefined })
+      if (naissanceCorrigee && jourChange(naissanceCorrigee, avant.dateNaissance)) {
+        const contredite = await motifNaissanceContredite(tx, session.user.id, avant.id, naissanceCorrigee)
+        if (contredite) throw new ErreurElevage(contredite, 422, undefined, { champ: 'dateNaissance' })
+      }
+      await refuserEntreeApresProductions(tx, session.user.id, { animalId: avant.id }, avant, { ...avant, ...updateData } as typeof avant)
       const updated = await tx.animal.update({
         where: { id: parseInt(id) },
         // La position sur le plan n'est pas un champ de la fiche : la déplacer

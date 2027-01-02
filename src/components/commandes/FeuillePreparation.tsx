@@ -5,6 +5,7 @@
  * et l'imprimante : ce qu'il faut prendre, cueillir ou trouver, puis chaque client.
  * Mettre un lot de côté ne vend rien et ne sort rien du stock.
  */
+import { CODE_LOT_CHANGE } from "@/lib/api/lot-change"
 import * as React from "react"
 import Link from "next/link"
 import { Printer } from "lucide-react"
@@ -48,15 +49,22 @@ type LotSaisi = { cle: string; recolteId: string; quantite: string; caisse: stri
 type Saisie = { etat: EtatPreparation; responsable: string; lots: LotSaisi[] }
 const empreinteDe = ({ etat, responsable, lots }: Saisie) => JSON.stringify([etat, responsable.trim(), lots.map(({ recolteId, quantite, caisse }) => [recolteId, quantite, caisse.trim()])])
 
-function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; lots: LotProposable[]; onRelire: () => void; onModifiee: (id: string, modifiee: boolean) => void }) {
+function CommandeAPreparer({ c, lots, aujourdhui, onRelire, onModifiee }: { c: CommandeVue; lots: LotProposable[]; aujourdhui: string; onRelire: () => void; onModifiee: (id: string, modifiee: boolean) => void }) {
+  /** Vendable le jour de la livraison : pas périmé avant, et pas daté d'après (une pesée du lendemain). */
+  const sertCetteLivraison = (l: LotProposable) => (!l.jusquAu || l.jusquAu >= c.dateLivraison) && l.recolteLe <= (c.dateLivraison > aujourdhui ? c.dateLivraison : aujourdhui)
   const peutEcrire = usePeutEcrire()
   const { toast } = useToast()
   const parId = new Map(lots.map((l) => [String(l.id), l]))
   // Vendu, jeté ou plus vendable depuis : l'écran n'a plus rien à montrer de ce lot,
-  // et le renvoyer bloquait l'enregistrement sans dire quoi retirer.
-  const perdus = c.lots.filter((l) => !parId.has(String(l.recolteId)))
+  // et le renvoyer bloquait l'enregistrement sans dire quoi retirer. De même un lot daté d'après cette
+  // livraison (récolte redatée, mise de côté ancienne) : la carte restait « Prête » avec lui, et
+  // l'impression le portait sans réserve (contre-relecture du 2027-01-01).
+  const dateApres = (l: LotProposable) => l.recolteLe > (c.dateLivraison > aujourdhui ? c.dateLivraison : aujourdhui)
+  const perdus = c.lots.filter((l) => { const lot = parId.get(String(l.recolteId)); return !lot || dateApres(lot) })
   const enregistree = (): Saisie => ({
-    etat: c.preparation, responsable: c.responsable ?? "",
+    // Une caisse dont le lot n'est plus utilisable est à refaire : la carte, l'impression et l'enregistrement
+    // suivant ne la disent plus « Prête ».
+    etat: c.preparation === "prete" && perdus.length ? (perdus.length < c.lots.length ? "en_cours" : "a_preparer") : c.preparation, responsable: c.responsable ?? "",
     lots: c.lots.filter((l) => !perdus.includes(l)).map((l) => ({ cle: crypto.randomUUID(), recolteId: String(l.recolteId), quantite: enVirgule(String(l.quantite)), caisse: l.caisse ?? "" })),
   })
   const [{ etat, responsable, lots: saisis }, setSaisie] = React.useState<Saisie>(enregistree)
@@ -101,7 +109,7 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
   function ajouter(p: SuiviProduit) {
     const deja = saisis.filter((s) => { const lot = parId.get(s.recolteId); return lot && duProduit(p)(lot) }).reduce((s, l) => s + (lireNombreSaisi(l.quantite) ?? 0), 0)
     // Le plus proche de sa date d'abord ; le serveur les range ainsi.
-    const lot = lots.filter(duProduit(p)).find((l) => (!l.jusquAu || l.jusquAu >= c.dateLivraison) && libre(l) - pris(String(l.id)) > 0)
+    const lot = lots.filter(duProduit(p)).find((l) => sertCetteLivraison(l) && libre(l) - pris(String(l.id)) > 0)
     if (!lot) return
     const quantite = Math.round(Math.min(Math.max(0, p.reste - deja), libre(lot) - pris(String(lot.id))) * 1000) / 1000
     const cle = crypto.randomUUID()
@@ -111,7 +119,7 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
 
   async function enregistrer() {
     if (envoi) return
-    const choisis = saisis.filter(montre).map((l) => ({ recolteId: Number(l.recolteId), quantite: lireNombreSaisi(l.quantite), caisse: l.caisse }))
+    const choisis = saisis.filter(montre).map((l) => ({ recolteId: Number(l.recolteId), quantite: lireNombreSaisi(l.quantite), caisse: l.caisse, especeLue: parId.get(l.recolteId)?.especeId }))
     if (choisis.some((l) => !l.quantite || l.quantite <= 0)) return setErreur("Indiquez la quantité prise dans chaque lot")
     setErreur("")
     setEnvoi(true)
@@ -124,7 +132,11 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
     } catch (e) {
       // La saisie reste : la commande relue donne sa version, un second envoi l'impose.
       if ((e as { code?: string }).code === "MODIFIE_AILLEURS") onRelire()
-      else setErreur(e instanceof Error ? e.message : "Enregistrement impossible")
+      else {
+        setErreur(e instanceof Error ? e.message : "Enregistrement impossible")
+        // Lot rangé sous une autre espèce : la feuille le montre à sa place avant un nouvel envoi.
+        if ((e as { code?: string }).code === CODE_LOT_CHANGE) onRelire()
+      }
     } finally {
       setEnvoi(false)
     }
@@ -145,7 +157,7 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
           const siens = saisis.filter((s) => { const lot = parId.get(s.recolteId); return lot && duProduit(p)(lot) })
           const mis = siens.reduce((s, l) => s + (lireNombreSaisi(l.quantite) ?? 0), 0)
           const aCueillir = Math.max(0, Math.round((p.reste - mis) * 1000) / 1000)
-          const reste = lots.filter(duProduit(p)).some((l) => (!l.jusquAu || l.jusquAu >= c.dateLivraison) && libre(l) - pris(String(l.id)) > 0)
+          const reste = lots.filter(duProduit(p)).some((l) => sertCetteLivraison(l) && libre(l) - pris(String(l.id)) > 0)
           return (
             <li key={produit} id={`${prefixe}-${produit}`} tabIndex={-1} className="space-y-2 py-2 first:pt-0">
               <p className="flex flex-wrap justify-between gap-x-3 text-sm"><span><span aria-hidden="true" className="mr-2 hidden h-3 w-3 border border-black print:inline-block" />{p.produit}</span><span className="font-medium tabular-nums">{q(p.reste)}</span></p>
@@ -162,8 +174,8 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
                         <Label htmlFor={`${id}-lot`}>Lot</Label>
                         <SelectNatif id={`${id}-lot`} value={s.recolteId} onChange={(e) => changer(s.cle, { recolteId: e.target.value })}>
                           {lots.filter(duProduit(p)).map((l) => (
-                            <option key={l.id} value={l.id} disabled={!!l.jusquAu && l.jusquAu < c.dateLivraison}>
-                              {l.numero}, {q(libre(l))} libres{l.jusquAu ? `, à vendre jusqu’au ${jourCourt(l.jusquAu)}` : ", sans date"}
+                            <option key={l.id} value={l.id} disabled={!sertCetteLivraison(l)}>
+                              {l.numero}, {q(libre(l))} libres{l.jusquAu ? `, à vendre jusqu’au ${jourCourt(l.jusquAu)}` : ", sans date"}{l.recolteLe > (c.dateLivraison > aujourdhui ? c.dateLivraison : aujourdhui) ? `, daté du ${jourCourt(l.recolteLe)}, après cette livraison` : ""}
                             </option>
                           ))}
                         </SelectNatif>
@@ -205,15 +217,25 @@ function CommandeAPreparer({ c, lots, onRelire, onModifiee }: { c: CommandeVue; 
           <Input id={`${prefixe}-responsable`} maxLength={80} list="prepa-responsables" value={responsable} onChange={(e) => { const responsable = e.target.value; setSaisie((s) => ({ ...s, responsable })) }} />
         </div>
       </fieldset>
+      {c.bloques.length > 0 && (
+        <div role="status" className="space-y-1 text-sm text-red-800">
+          <ul className="space-y-1 font-medium">
+            {c.bloques.map((l, i) => (
+              <li key={`${l.recolteId}|${i}`}>{l.caisse && `${l.caisse}, `}{formatQuantite(l.quantite, l.unite)} de « {c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} » : à mettre à l’écart, ne pas livrer. {l.motif.replace(/[.\s]+$/, "")}.{l.surBon && " Un bon en attente porte encore ce lot : refaites-le avec un autre, ou notez sa livraison si elle a eu lieu avant."}</li>
+            ))}
+          </ul>
+          {c.bloques.some((l) => !l.surBon) && <p className="print:hidden">Choisissez un autre lot, puis enregistrez : la caisse écartée quitte alors la commande.</p>}
+        </div>
+      )}
       {perdus.length + oublies.length > 0 && (
         <p role="status" className="text-sm text-amber-800">
-          {!perdus.length ? "Un des lots choisis n’est plus disponible." : `${perdus.map((l) => `${formatQuantite(l.quantite, l.unite)} de « ${c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} »`).join(", ")} mis de côté : le lot n’est plus disponible.`} <span className="print:hidden">Choisissez-en un autre, ou enregistrez pour l’oublier.</span>
+          {!perdus.length ? "Un des lots choisis n’est plus disponible." : `${perdus.map((l) => `${formatQuantite(l.quantite, l.unite)} de « ${c.suivi.find((p) => p.especeId === l.especeId && p.unite === l.unite)?.produit ?? "produit retiré"} »`).join(", ")} mis de côté : le lot n’est plus utilisable pour cette livraison.`} <span className="print:hidden">Choisissez-en un autre, ou enregistrez pour l’oublier.</span>
         </p>
       )}
       {changeeAilleurs && <p role="alert" className="text-sm text-amber-800">Cette commande a changé pendant votre saisie, qui est gardée. Vérifiez les quantités, puis enregistrez.</p>}
       {erreur && <p role="alert" className="text-sm text-red-700">{erreur}</p>}
       <div className="flex flex-wrap items-center gap-2 print:hidden">
-        {peutEcrire && <Button size="sm" disabled={(!modifiee && !perdus.length) || envoi} onClick={() => void enregistrer()}>{envoi ? "Enregistrement…" : "Enregistrer la préparation"}</Button>}
+        {peutEcrire && <Button size="sm" disabled={(!modifiee && !perdus.length && !c.bloques.length) || envoi} onClick={() => void enregistrer()}>{envoi ? "Enregistrement…" : "Enregistrer la préparation"}</Button>}
         {c.bons.filter(bonALivrer).map((b) => (
           <Button key={b.id} size="sm" variant="outline" asChild><Link href={`/comptabilite/factures?tab=livraisons&document=${b.id}`}>{b.statut === "brouillon" ? "Ouvrir le bon en brouillon" : `Ouvrir le bon ${b.numero}`}</Link></Button>
         ))}
@@ -289,7 +311,7 @@ export function FeuillePreparation() {
               <section className="space-y-3">
                 <h2 className="text-lg font-semibold">Par client</h2>
                 <datalist id="prepa-responsables">{responsables.map((r) => <option key={r} value={r} />)}</datalist>
-                <ul className="space-y-3">{f.commandes.map((c) => <CommandeAPreparer key={c.id} c={c} lots={f.lots} onRelire={() => void recharger()} onModifiee={noterModifiee} />)}</ul>
+                <ul className="space-y-3">{f.commandes.map((c) => <CommandeAPreparer key={c.id} c={c} lots={f.lots} aujourdhui={f.aujourdhui} onRelire={() => void recharger()} onModifiee={noterModifiee} />)}</ul>
               </section>
             </>
           )}

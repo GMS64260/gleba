@@ -55,6 +55,36 @@ describe('commandes contre récoltes', () => {
   it('une récolte à venir ne couvre pas une commande d’avant', () => {
     expect(calculer([demande(JEUDI, 5)], [], [recolte(S2, 50)])[0]).toMatchObject({ manque: 5 })
   })
+  // Fiche du 2026-12-31 : le lundi était « Couvert » par 6 kg dont la seule récolte était prévue le vendredi.
+  it('une récolte pas encore commencée ne couvre pas une livraison d’avant son jour, dans la même semaine', () => {
+    const VENDREDI = '2027-05-07'
+    const prevue = [recolte(AUJOURDHUI, 6, { debut: VENDREDI })]
+    expect(calculer([demande(AUJOURDHUI, 6)], [], prevue)).toMatchObject([{ jour: AUJOURDHUI, recolte: 0, manque: 6, verdict: 'manque' }])
+    expect(calculer([demande(JEUDI, 6)], [], prevue)).toMatchObject([{ recolte: 0, manque: 6, verdict: 'manque' }])
+    // Le jour prévu, et après lui dans la semaine, elle couvre.
+    expect(calculer([demande(VENDREDI, 6)], [], prevue)).toMatchObject([{ recolte: 6, manque: 0, verdict: 'couvert' }])
+    expect(calculer([demande('2027-05-08', 6)], [], prevue)).toMatchObject([{ recolte: 6, manque: 0 }])
+    // La semaine suivante, elle se garde peut-être, comme avant.
+    expect(calculer([demande(S2, 6)], [], prevue)).toMatchObject([{ garde: 6, manque: 0, verdict: 'verifier' }])
+    // Deux livraisons la même semaine : celle d'avant la récolte manque, celle d'après est servie.
+    expect(calculer([demande(AUJOURDHUI, 2), demande(VENDREDI, 4)], [], prevue)).toMatchObject([{ jour: AUJOURDHUI, manque: 2 }, { jour: VENDREDI, recolte: 4, manque: 0 }])
+    // Sans jour (récolte en cours), elle sert toute sa semaine, comme avant.
+    expect(calculer([demande(AUJOURDHUI, 6)], [], [recolte(AUJOURDHUI, 6)])).toMatchObject([{ recolte: 6, manque: 0 }])
+    // Une récolte longue, étalée : le jour prévu ne retient que la première semaine.
+    expect(etalerRecolte(recolte(AUJOURDHUI, 6, { debut: VENDREDI }), '2027-05-12').map((a) => [a.lundi, a.debut])).toEqual([[AUJOURDHUI, VENDREDI], [S2, VENDREDI]])
+  })
+
+  // Fiche du 2026-12-31 : une livraison du 31 décembre était « Couverte » par six kilos pesés pour le 1er janvier.
+  it('un lot daté d’après la livraison ne la sert pas, mis de côté ou non', () => {
+    const demain = lot(1, 6, null, { recolteLe: '2027-05-04' })
+    expect(calculer([demande(AUJOURDHUI, 6)], [demain])).toMatchObject([{ stock: 0, sansDate: 0, manque: 6, verdict: 'manque' }])
+    expect(calculer([demande(AUJOURDHUI, 6, { lots: [{ id: 1, quantite: 6 }] })], [demain])).toMatchObject([{ stock: 0, manque: 6 }])
+    expect(calculer([demande(AUJOURDHUI, 6)], [lot(2, 6, '2027-05-09', { recolteLe: '2027-05-04' })])).toMatchObject([{ stock: 0, manque: 6 }])
+    // Le lendemain, le même lot sert ; et une livraison en retard se sert aujourd'hui, d'un lot d'aujourd'hui.
+    expect(calculer([demande('2027-05-04', 6)], [lot(2, 6, '2027-05-09', { recolteLe: '2027-05-04' })])).toMatchObject([{ stock: 6, manque: 0 }])
+    expect(calculer([demande('2027-05-01', 6)], [lot(3, 6, '2027-05-09', { recolteLe: AUJOURDHUI })])).toMatchObject([{ jour: AUJOURDHUI, stock: 6, manque: 0 }])
+  })
+
   it('des bottes ne couvrent pas des kilos', () => {
     expect(calculer([demande(JEUDI, 5)], [lot(1, 9, null, { unite: 'botte' })], [recolte(AUJOURDHUI, 50, { unite: 'botte' })])).toMatchObject([{ unite: 'kg', recolte: 0, manque: 5 }])
   })

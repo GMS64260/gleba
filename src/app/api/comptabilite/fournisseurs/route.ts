@@ -13,7 +13,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
-import { FicheModifieeAilleurs, INCREMENT_VERSION, ecrireFicheVersionnee, lireVersionLue } from '@/lib/api/version-fiche'
+import { FicheModifieeAilleurs, INCREMENT_VERSION, controlerVersionFiche, ecrireFicheVersionnee, lireVersionLue, lireVersionLueAdresse } from '@/lib/api/version-fiche'
 import { Prisma } from '@prisma/client'
 import { createFournisseurSchema, updateFournisseurSchema } from '@/lib/validations'
 import { sansChamps } from '@/lib/sans-champs'
@@ -306,7 +306,13 @@ export async function DELETE(request: NextRequest) {
     if (!existing) return NextResponse.json({ error: MESSAGE_FOURNISSEUR_INACCESSIBLE }, { status: 404 })
     if (existing.userId === null && session.user.role !== 'ADMIN') return NextResponse.json({ error: FICHE_PARTAGEE }, { status: 403 })
 
+    const lecture = lireVersionLueAdresse(searchParams)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
+
     const supprime = await prisma.$transaction(async (tx) => {
+      // La question de l'écran nommait une fiche : corrigée depuis sur un autre poste, elle n'est ni effacée
+      // ni désactivée sous son ancien nom (fiche du 2026-12-31). Contrôle sous verrou, avant toute écriture.
+      await controlerVersionFiche(tx, 'fournisseurs', id, lecture.version, 'Fournisseur')
       // Une dépense n'a pas de clé étrangère vers la fiche : comptée à part, tous
       // comptes confondus (une fiche partagée peut être citée par n'importe qui).
       if (await tx.depenseManuelle.count({ where: { fournisseurId: id } }) === 0) {
@@ -319,6 +325,7 @@ export async function DELETE(request: NextRequest) {
 
     return NextResponse.json({ success: true, supprime })
   } catch (error) {
+    if (error instanceof FicheModifieeAilleurs) return error.reponse()
     console.error('DELETE /api/comptabilite/fournisseurs error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

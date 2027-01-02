@@ -43,6 +43,8 @@ const FIELD_MAP = {
 const schema = z.object({
   ids: z.array(z.coerce.number().int().positive()).min(1).max(500),
   type: z.enum(['semis', 'plantation', 'recolte']),
+  /** Version de chaque culture telle que la liste l'affichait ; absente (ancien écran), rien n'est comparé. */
+  versions: z.record(z.string(), z.number().int().min(0)).optional(),
 })
 
 export async function POST(request: NextRequest) {
@@ -57,7 +59,7 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ error: 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
     }
-    const { ids, type } = parsed.data
+    const { ids, type, versions } = parsed.data
     const field = FIELD_MAP[type]
 
     // QA cmsoaedw2 — une culture d'ITP en semis direct (pas de semaine de
@@ -102,7 +104,7 @@ export async function POST(request: NextRequest) {
       await verrouillerCultures(tx, session.user.id, ids)
       const concernees = await tx.culture.findMany({
         where: { id: { in: ids }, userId: session.user.id, ...wherePlantationApplicable },
-        select: { ...SELECT_ETAT_OCCUPATION, ...SELECT_ETAPES },
+        select: { ...SELECT_ETAT_OCCUPATION, ...SELECT_ETAPES, version: true },
         orderBy: { id: 'asc' },
       })
 
@@ -111,6 +113,13 @@ export async function POST(request: NextRequest) {
       const sansRecalage: number[] = []
       let traitees = 0
       for (const culture of concernees) {
+        // La culture corrigée ou remplacée sur un autre poste depuis l'affichage n'est pas cochée sous son
+        // ancien nom (fiche du 2026-12-31) : elle reste à faire et figure dans `refusees`.
+        const lue = versions?.[String(culture.id)]
+        if (lue !== undefined && lue !== culture.version) {
+          refusees.push({ id: culture.id, error: 'Culture corrigée ou remplacée sur un autre poste depuis l’affichage : elle n’a pas été cochée. Vérifiez sa ligne.' })
+          continue
+        }
         // Même instant de référence que le PATCH unitaire : une récolte cochée
         // se recale sur la première récolte enregistrée si elle est passée.
         const instant = await instantPassageAFait(tx, { userId: session.user.id, cultureId: culture.id, champEtape: field, maintenant })

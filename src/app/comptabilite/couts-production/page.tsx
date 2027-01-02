@@ -51,7 +51,7 @@ import {
   Wrench,
 } from "lucide-react"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
-import { formatQuantite, formatQuantiteParUnite, quantitesNonNulles, type QuantiteParUnite } from "@/lib/recolte/quantites"
+import { formatQuantite, formatQuantitesPesees, quantitesNonNulles, type QuantiteParUnite } from "@/lib/recolte/quantites"
 import { arrondiEuros } from "@/lib/comptabilite/arrondi"
 import type { CoutsParPoste } from "@/lib/comptabilite/postes-couts"
 import type { VentesUnite } from "@/lib/comptabilite/revenus-cultures"
@@ -485,8 +485,8 @@ export default function CoutsProductionPage() {
                   <p className="text-sm text-red-100 mt-1">
                     {formatNumber(data.totaux.surface)} m² —{" "}
                     {data.totaux.productionParUnite
-                      ? formatQuantiteParUnite(data.totaux.productionParUnite)
-                      : `${formatNumber(data.totaux.production)} kg`}
+                      ? formatQuantitesPesees(data.totaux.productionParUnite)
+                      : `${formatNumber(data.totaux.production, 3)} kg`}
                   </p>
                 </CardContent>
               </Card>
@@ -547,7 +547,7 @@ export default function CoutsProductionPage() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Coûts</span><span className="font-medium text-red-600">{formatMontant(data.parModule.potager.couts)}</span></div>
                 <div className="flex justify-between border-t pt-1"><span className="font-medium">Marge</span><span className={`font-bold ${data.parModule.potager.marge >= 0 ? 'text-green-700' : 'text-red-600'}`}>{formatMontant(data.parModule.potager.marge)}</span></div>
                 <AnalyseAtelier atelier="potager" nom="Maraîchage" annee={selectedYear} donnees={data.parModule.potager} formatMontant={formatMontant} />
-                {data.parModule.potager.productionParUnite || data.parModule.potager.production ? <div className="flex justify-between text-muted-foreground"><span>Production</span><span>{data.parModule.potager.productionParUnite ? formatQuantiteParUnite(data.parModule.potager.productionParUnite) : `${formatNumber(data.parModule.potager.production ?? 0)} kg`}</span></div> : null}
+                {data.parModule.potager.productionParUnite || data.parModule.potager.production ? <div className="flex justify-between text-muted-foreground"><span>Production</span><span>{data.parModule.potager.productionParUnite ? formatQuantitesPesees(data.parModule.potager.productionParUnite) : `${formatNumber(data.parModule.potager.production ?? 0)} kg`}</span></div> : null}
               </CardContent>
             </Card>
             <Card className="border-lime-200">
@@ -561,7 +561,7 @@ export default function CoutsProductionPage() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Coûts</span><span className="font-medium text-red-600">{formatMontant(data.parModule.verger.couts)}</span></div>
                 <div className="flex justify-between border-t pt-1"><span className="font-medium">Marge</span><span className={`font-bold ${data.parModule.verger.marge >= 0 ? 'text-green-700' : 'text-red-600'}`}>{formatMontant(data.parModule.verger.marge)}</span></div>
                 <AnalyseAtelier atelier="verger" nom="Verger" annee={selectedYear} donnees={data.parModule.verger} formatMontant={formatMontant} />
-                {data.parModule.verger.production ? <div className="flex justify-between text-muted-foreground"><span>Production</span><span>{formatNumber(data.parModule.verger.production)} kg</span></div> : null}
+                {data.parModule.verger.production ? <div className="flex justify-between text-muted-foreground"><span>Production</span><span>{formatNumber(data.parModule.verger.production, 3)} kg</span></div> : null}
               </CardContent>
             </Card>
             <Card className="border-amber-200">
@@ -834,8 +834,8 @@ export default function CoutsProductionPage() {
                       <TableCell className="text-right">{formatNumber(data.totauxEspeces.surface)}</TableCell>
                       <TableCell className="text-right">
                         {data.totauxEspeces.productionParUnite
-                          ? formatQuantiteParUnite(data.totauxEspeces.productionParUnite)
-                          : formatNumber(data.totauxEspeces.production)}
+                          ? formatQuantitesPesees(data.totauxEspeces.productionParUnite)
+                          : formatNumber(data.totauxEspeces.production, 3)}
                       </TableCell>
                       <TableCell className="text-right">
                         {data.totauxEspeces.surface > 0 ? formatNumber(data.totauxEspeces.production / data.totauxEspeces.surface, 2) : "-"}
@@ -872,8 +872,8 @@ export default function CoutsProductionPage() {
                       <TableCell className="text-right">-</TableCell>
                       <TableCell className="text-right">
                         {data.totaux.productionHorsEspecesParUnite
-                          ? formatQuantiteParUnite(data.totaux.productionHorsEspecesParUnite)
-                          : formatNumber(Math.round((data.totaux.production - data.totauxEspeces.production) * 100) / 100)}
+                          ? formatQuantitesPesees(data.totaux.productionHorsEspecesParUnite)
+                          : formatNumber(Math.round((data.totaux.production - data.totauxEspeces.production) * 1000) / 1000, 3)}
                       </TableCell>
                       <TableCell className="text-right">-</TableCell>
                       <TableCell className="text-right">
@@ -911,8 +911,8 @@ export default function CoutsProductionPage() {
                       {/* QA cmvge3bqj — les tiges ne s'additionnent pas aux kilos. */}
                       <TableCell className="text-right">
                         {data.totaux.productionParUnite
-                          ? formatQuantiteParUnite(data.totaux.productionParUnite)
-                          : formatNumber(data.totaux.production)}
+                          ? formatQuantitesPesees(data.totaux.productionParUnite)
+                          : formatNumber(data.totaux.production, 3)}
                       </TableCell>
                       <TableCell className="text-right">-</TableCell>
                       <TableCell className="text-right text-green-600">{formatMontant(data.totaux.revenus)}</TableCell>

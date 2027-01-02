@@ -4,6 +4,7 @@ import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
 import { estAHonorer, suivreLivraison, toutLivre, type SuiviLivraison } from './regles'
 
 type Db = Pick<Prisma.TransactionClient, 'recolte'>
+const millieme = (n: number) => Math.round(n * 1000) / 1000
 
 export const RELATIONS_LIVRAISON = {
   lignes: { orderBy: { ordre: 'asc' }, include: { espece: { select: { nom: true } } } },
@@ -12,7 +13,7 @@ export const RELATIONS_LIVRAISON = {
     orderBy: { createdAt: 'asc' },
     select: {
       id: true, numero: true, statut: true, dateLivraison: true,
-      lignes: { orderBy: { ordre: 'asc' }, select: { description: true, quantite: true, unite: true, articleStockType: true, articleStockId: true } },
+      lignes: { orderBy: { ordre: 'asc' }, select: { description: true, quantite: true, unite: true, articleStockType: true, articleStockId: true, caisse: true } },
     },
   },
 } satisfies Prisma.CommandeClientInclude
@@ -22,6 +23,40 @@ type LigneDeBon = CommandeAvecBons['bons'][number]['lignes'][number]
 /** Récolte que sort une ligne de bon, ou `null`. */
 export const recolteDeLigne = (l: Pick<LigneDeBon, 'articleStockType' | 'articleStockId'>): number | null =>
   l.articleStockType === 'recolte' && Number.isInteger(Number(l.articleStockId)) ? Number(l.articleStockId) : null
+
+/** Rapprochements d'une ligne de bon et d'une caisse du même lot, du plus sûr au moins sûr. */
+const RAPPROCHEMENTS: ReadonlyArray<(ligne: { caisse: string | null; quantite: number }, caisse: { caisse: string | null; reste: number }) => boolean> = [
+  (l, c) => l.caisse !== null && l.caisse === c.caisse,
+  // Bon d'avant ce lien, ou caisse renommée depuis : celle qui pesait ce poids.
+  (l, c) => l.quantite === c.reste,
+  (l, c) => l.caisse === c.caisse,
+  () => true,
+]
+
+/**
+ * Ce que ces bons laissent dans chaque caisse, dans l'ordre reçu. Un bon ne retenait que le lot : sur un même
+ * lot, la seconde caisse partie en premier se déduisait de la première, et la feuille demandait de la livrer à
+ * nouveau (fiche du 2027-01-01).
+ */
+export function resteDesCaisses(caisses: ReadonlyArray<{ recolteId: number; quantite: number; caisse: string | null }>, bons: CommandeAvecBons['bons']): number[] {
+  const restes = caisses.map((c) => ({ ...c, reste: millieme(c.quantite) }))
+  const parties = bons.flatMap((b) => b.lignes).flatMap((l) => {
+    const recolteId = recolteDeLigne(l)
+    return recolteId === null ? [] : [{ recolteId, caisse: l.caisse, quantite: millieme(l.quantite) }]
+  })
+  for (const convient of RAPPROCHEMENTS) {
+    for (const ligne of parties) {
+      for (const caisse of restes) {
+        if (ligne.quantite <= 0) break
+        if (caisse.reste <= 0 || caisse.recolteId !== ligne.recolteId || !convient(ligne, caisse)) continue
+        const pris = Math.min(ligne.quantite, caisse.reste)
+        caisse.reste = millieme(caisse.reste - pris)
+        ligne.quantite = millieme(ligne.quantite - pris)
+      }
+    }
+  }
+  return restes.map((c) => c.reste)
+}
 
 /** Le nom du moment suit la fiche ; celui de la commande reste si elle a disparu. */
 export const nomDeLigne = (l: { especeId: string | null; produit: string; espece?: { nom: string | null } | null }): string =>

@@ -19,6 +19,8 @@ const patchSchema = z.object({
   // C9 : rouvrir ou annuler une injection RÉALISÉE exige une erreur de saisie
   // motivée (`src/lib/elevage/annulation-soin.ts`).
   annulation: annulationSoinSchema.optional(),
+  // Ce que la carte montrait (`vueInjection`) ; absent d'un ancien écran.
+  etatVu: z.string().max(1000).optional(),
   // ADV88 : délais d'attente prescrits, fournis à la validation d'un soin
   // médicamenteux sans médicament de la pharmacie (mêmes bornes que le soin).
   tempsAttenteLaitJ: z.number().int().min(0).max(365).nullable().optional(),
@@ -55,6 +57,7 @@ export async function PATCH(
     }, {
       gererStock: true,
       annulation: parsed.data.annulation,
+      etatVu: parsed.data.etatVu,
       acteurId: session.user.acteurId ?? session.user.id,
       // Le miroir de coût s'écrit dans la transaction de l'injection : écrit
       // après coup avec le client global, son échec laissait l'injection

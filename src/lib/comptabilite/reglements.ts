@@ -3,6 +3,7 @@ import type { Prisma, Reglement } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import type { z } from 'zod'
 import type { CibleDeReglement, corrigerReglementSchema, nouveauReglementSchema } from '@/lib/validations/reglements'
+import { jourCivilStocke } from '@/lib/jour-civil'
 import { invalidateKpi } from '@/lib/kpi'
 import { finDuJourEnCours } from '@/lib/commercial/dates-stock'
 import {
@@ -14,7 +15,11 @@ import {
   type CibleResolue,
 } from './cibles-reglement'
 import { nomDevise } from './devise-reglement'
+import { CODE_FICHE_CHANGEE, empreinteVue } from '@/lib/api/etat-vu'
 import { entierCentimes, ErreurReglement, lireMontant, soldeReglement } from './monnaie'
+import { refusDejaEnregistre, refuserEnvoiAnnule } from './envoi-repris'
+import { formatMontantDevise } from '@/lib/format-utils'
+import { controlerAnnulationDemandee, type DemandeAnnulation } from './annulation-reglement'
 
 type EntreeReglement = z.infer<typeof nouveauReglementSchema>
 export type LienBancaire = { operationId: string; partie: 'principal' | 'frais' }
@@ -23,6 +28,9 @@ import { jourDecouvert } from './couverture-remboursement'
 import { lireVersementsActifs } from './versement-qui-solde'
 import { formatJourPiece } from '@/lib/facture-regles'
 export { verrouillerReglements } from './verrou-reglements'
+
+const enDevise = (centimes: number, devise: string) =>
+  devise === 'EUR' || devise === 'XPF' ? formatMontantDevise(centimes / 100, devise) : `${(centimes / 100).toFixed(2).replace('.', ',')} ${devise}`
 
 function metadataDossier(cible: CibleResolue) {
   return {
@@ -92,6 +100,14 @@ export function reglementDTO(r: Reglement) {
     motifAnnulation: r.motifAnnulation,
   }
 }
+/**
+ * La pièce telle que la fenêtre « Règlements » la montre. Sa réponse la renvoie : 26,85 € préparés sur une
+ * facture déclarée payée devenaient un virement sur la même ligne, corrigée entre-temps en 36,85 € à payer
+ * sous une autre référence (fiche du 2027-01-02).
+ */
+const vuePiece = (cible: CibleResolue, regle: number) =>
+  empreinteVue({ piece: cible.piece, libelle: cible.libelle, tiers: cible.tiers, sens: cible.sens, total: cible.total, brut: cible.brut, devise: cible.devise, paye: cible.historiquePaye, regle })
+
 export async function lireReglements(
   userId: string,
   demande: CibleDeReglement,
@@ -114,6 +130,9 @@ export async function lireReglements(
     // Le journal a sa devise ; vide, la pièce reprend la sienne (`assurerDossier`).
     devise: dossier && reglements.some((r) => !r.annuleLe) ? dossier.devise : cible.devise,
     libelle: cible.libelle,
+    piece: cible.piece,
+    tiers: cible.tiers,
+    etatPiece: vuePiece(cible, regle),
     montantPieceAvantAvoirs: cible.brut / 100,
     historiqueDeclarePaye: dossier?.historiqueDeclarePaye ?? cible.historiquePaye,
     historiquePaye: cible.historiquePaye,
@@ -202,26 +221,32 @@ export async function ajouterReglementTx(
     )
   const precedent = await db.reglement.findUnique({
     where: { userId_cleIdempotence: { userId, cleIdempotence: entree.cleIdempotence } },
+    include: { dossier: { select: { libelle: true, devise: true } } },
   })
   if (precedent) {
+    const centimes = entierCentimes(precedent.montantCentimes)
     if (
       precedent.dossierId !== dossier.id ||
-      entierCentimes(precedent.montantCentimes) !== montant ||
+      centimes !== montant ||
       precedent.modeReglement !== entree.modeReglement ||
       precedent.date.getTime() !== entree.date.getTime() ||
-      precedent.operationBancaireId !== (lien?.operationId ?? null) ||
-      precedent.partieBancaire !== (lien?.partie ?? 'principal') ||
+      // Saisi à la main puis rapproché depuis, c'est toujours le même versement.
+      (lien && (precedent.operationBancaireId !== lien.operationId || precedent.partieBancaire !== lien.partie)) ||
       precedent.reference !== (entree.reference || null) ||
       precedent.notes !== (entree.notes || null)
     )
-      throw new ErreurReglement('Cette clé a déjà été utilisée pour un autre règlement.')
+      throw refusDejaEnregistre(`${centimes < 0 ? 'remboursement de ' : ''}${enDevise(Math.abs(centimes), precedent.dossier.devise)} le ${formatJourPiece(precedent.date)}, par ${precedent.modeReglement.toLowerCase()}, sur « ${precedent.dossier.libelle} »`)
     return precedent
   }
   const dejaRegle = await montantRegleDossier(db, userId, dossier.id)
+  // Après la reprise d'un envoi déjà enregistré, qui a lui-même changé la pièce.
+  if (entree.etatVu !== undefined && entree.etatVu !== vuePiece(cible, dejaRegle))
+    throw new ErreurReglement('Cette pièce a changé depuis l’ouverture de la fenêtre : rien n’a été enregistré. Vérifiez sa référence, son montant et ce qui reste à payer, puis recommencez.', 409, CODE_FICHE_CHANGEE)
   const plafond =
     entree.regularisationHistorique && dossier.historiqueDeclarePaye ? cible.brut : cible.total
+  if (montant > 0 && cible.pasAvant && jourCivilStocke(entree.date)! < cible.pasAvant.jour) throw new ErreurReglement(cible.pasAvant.refus, 422)
   if (montant > 0 && dejaRegle + montant > plafond)
-    throw new ErreurReglement('Le règlement dépasse le reste à payer. Actualisez la pièce.')
+    throw new ErreurReglement(`Le règlement dépasse le reste à payer, qui est de ${enDevise(Math.max(0, plafond - dejaRegle), cible.devise)}.`)
   if (montant < 0 && dejaRegle + montant < 0)
     throw new ErreurReglement('Le remboursement dépasse les règlements enregistrés.')
   // Le franc Pacifique n'a pas de centimes : 0,50 F s'enregistrait et s'affichait 1 F (FB-GVJI13).
@@ -260,6 +285,7 @@ export async function enregistrerReglement(
   if (entree.type === 'EcheanceEmprunt') throw new ErreurReglement('Une échéance se paie en une fois, capital et intérêts, depuis Comptabilité > Emprunts.')
   const r = await prisma.$transaction(async (db) => {
     await verrouillerReglements(db, userId)
+    await refuserEnvoiAnnule(db, userId, [entree.cleIdempotence])
     return ajouterReglementTx(db, userId, acteurId, entree)
   })
   invalidateKpi(userId)
@@ -273,22 +299,27 @@ export async function annulerReglement(
   motif: string,
   /** Une erreur de saisie ne compte à aucune date pour la TVA ; un paiement rejeté en sort au jour du rejet (revue du 2026-12-28). */
   nature: 'erreur' | 'rejet' = 'erreur',
+  /** Demande d'un écran : ce qu'il montrait du versement (`controlerAnnulationDemandee`). */
+  demande?: Pick<DemandeAnnulation, 'referenceLue' | 'notesLue'>,
 ) {
   await prisma.$transaction(async (db) => {
     await verrouillerReglements(db, userId)
-    await annulerReglementTx(db, userId, acteurId, id, motif, nature)
+    await annulerReglementTx(db, userId, acteurId, id, motif, nature, demande)
   })
   invalidateKpi(userId)
 }
 
 /** Annulation dans une transaction qui tient déjà le verrou des règlements. */
-export async function annulerReglementTx(db: DbReglement, userId: string, acteurId: string, id: string, motif: string, nature: 'erreur' | 'rejet' = 'erreur') {
+export async function annulerReglementTx(db: DbReglement, userId: string, acteurId: string, id: string, motif: string, nature: 'erreur' | 'rejet' = 'erreur', demande?: Pick<DemandeAnnulation, 'referenceLue' | 'notesLue'>) {
   const r = await db.reglement.findFirst({
     where: { id, userId },
     include: { dossier: { include: { cibles: true } } },
   })
   if (!r) throw new ErreurReglement('Règlement introuvable.', 404)
-  if (r.annuleLe) return
+  // Demande d'un écran : le versement relu sous le verrou doit être celui que la fenêtre montrait, et une
+  // annulation déjà enregistrée autrement n'est pas annoncée réussie. Un appel interne (prêt) garde la
+  // répétition silencieuse.
+  if (demande ? controlerAnnulationDemandee(r, { motif, nature, ...demande }) : r.annuleLe) return
   const candidats = r.dossier.cibles.sort(
     (a, b) => Number(b.type === 'Facture') - Number(a.type === 'Facture'),
   )

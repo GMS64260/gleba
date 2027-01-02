@@ -45,6 +45,13 @@ export const MESSAGE_RECOLTE_FUTURE =
   "Une récolte se date au plus tard aujourd'hui : elle entre au stock dès son enregistrement. Datez-la du jour où elle a été faite."
 
 /**
+ * Même règle pour un comptage : daté du 10 janvier, un relevé de 4 kg remplaçait dès le 1er les 10 kg comptés et
+ * demandait un réassort (fiche du 2027-01-01).
+ */
+export const MESSAGE_COMPTAGE_FUTUR =
+  "Un comptage se date au plus tard aujourd'hui : il remplace la quantité dès son enregistrement. Notez-le le jour où vous comptez."
+
+/**
  * Même règle pour une sortie manuelle de stock (œufs, ruche, cave, aliment) : la
  * quantité part dès l'enregistrement, quelle que soit la date écrite. Une casse
  * datée de la semaine suivante retirait des œufs encore présents, une

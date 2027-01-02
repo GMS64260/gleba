@@ -39,6 +39,14 @@ describe('bilan après une clôture', () => {
   it('le résultat d’avant remplace l’écart qu’il expliquait', () => {
     expect(bilanAvecReport(bilan(), bilan({ passif: { resultatExercice: 60, reportANouveau: 40 } }))).toMatchObject({ passif: { reportANouveau: 100, ecartEquilibrage: 0 }, totalPassif: 100, diagnostic: { severity: 'ok', reasons: [] } })
   })
+  // Fiche du 2026-12-31 : équilibré avant le report, le bilan gardait « ok » avec 798,69 € à reclasser.
+  it('un écart créé par le report se dit : arrondi sous cent euros, alerte au-delà, rien sous un euro', () => {
+    const equilibre = (): BilanLu => ({ actif: {}, passif: { resultatExercice: 2.05, reportANouveau: 0, ecartEquilibrage: 0 }, totalActif: 10.75, totalPassif: 10.75, diagnostic: { severity: 'ok', ecart: 0, reasons: [] } })
+    const avec = (resultatAvant: number) => bilanAvecReport(equilibre(), bilan({ passif: { resultatExercice: resultatAvant, reportANouveau: 0 } })).diagnostic
+    expect(avec(-798.69)).toMatchObject({ severity: 'error', ecart: 798.69, reasons: [expect.stringContaining('résultat reporté')] })
+    expect(avec(-42)).toMatchObject({ severity: 'info', ecart: 42, reasons: ['Écart d\'arrondi tolérable.'] })
+    expect(avec(-0.5)).toMatchObject({ severity: 'ok', reasons: [] })
+  })
   it('un écart qui reste se dit encore', () => {
     expect(bilanAvecReport(bilan(), bilan({ passif: { resultatExercice: 60 } }))).toMatchObject({ passif: { reportANouveau: 60, ecartEquilibrage: 40 }, diagnostic: { severity: 'warning', ecart: 40, reasons: ['Un écart'] } })
   })

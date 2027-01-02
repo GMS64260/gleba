@@ -12,9 +12,11 @@ import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
+import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { naissanceSchema } from '@/lib/validations/elevage-naissance'
 import { isAssignableAnimalLot } from '@/lib/elevage/animal-lot'
-import { noterFichesEnTrop, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
+import { noterFichesEnTrop, surveillerSolde, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
+import { ErreurElevage } from '@/lib/elevage/erreurs'
 import { erreurMereSortieAvantNaissance } from '@/lib/elevage/sortie-animal'
 import { apresDemain, MESSAGE_NAISSANCE_FUTURE } from '@/lib/interventions/date-realisee'
 import { jourCivilStocke } from '@/lib/jour-civil'
@@ -400,10 +402,18 @@ export async function PATCH(request: NextRequest) {
         const petitsChanges = parsed.data.petits !== undefined && detailPetitsChange(parsed.data.petits, courante.petits)
         if (change || petitsChanges) throw new NaissanceLieeError('Des fiches de petits existent déjà. Corrigez ces fiches ; les effectifs, la date et le détail de cette naissance ne peuvent plus être remplacés ici. Les notes restent modifiables.')
       }
+      // Moins de petits, plus tard ou ailleurs : le lot n'en aura pas perdu plus qu'il n'en a reçu (fiche du 2027-01-02).
+      const exigerSolde = ancienLot !== nouveauLot || ancienVivants !== nouveauVivants || dateRetenue !== existing.date
+        ? await surveillerSolde(tx, userId, [ancienLot, nouveauLot], { champ: ancienVivants !== nouveauVivants ? 'nombreVivants' : 'date' })
+        : null
       if (ancienLot !== nouveauLot || ancienVivants !== nouveauVivants) {
         await verrouillerLots(tx, userId, [ancienLot, nouveauLot].filter((l): l is number => l !== null))
         if (nouveauLot && nouveauVivants > (ancienLot === nouveauLot ? ancienVivants : 0)) await noterFichesEnTrop(tx, userId, nouveauLot)
-        if (ancienLot && ancienVivants > 0) {
+        // Même lot : le compteur bouge de l'écart. Vidé puis rempli, il rendait les têtes déjà perdues sans date.
+        if (ancienLot && ancienLot === nouveauLot) {
+          const lot = await tx.lotAnimaux.findFirst({ where: { id: ancienLot, userId }, select: { quantiteActuelle: true } })
+          if (lot) await tx.lotAnimaux.update({ where: { id: ancienLot }, data: { quantiteActuelle: Math.max(0, lot.quantiteActuelle + nouveauVivants - ancienVivants) } })
+        } else if (ancienLot && ancienVivants > 0) {
           const lot = await tx.lotAnimaux.findFirst({
             where: { id: ancienLot, userId },
             select: { id: true, quantiteActuelle: true },
@@ -415,7 +425,7 @@ export async function PATCH(request: NextRequest) {
             })
           }
         }
-        if (nouveauLot && nouveauVivants > 0) {
+        if (nouveauLot && nouveauLot !== ancienLot && nouveauVivants > 0) {
           await tx.lotAnimaux.updateMany({
             where: { id: nouveauLot, userId },
             data: { quantiteActuelle: { increment: nouveauVivants } },
@@ -441,6 +451,8 @@ export async function PATCH(request: NextRequest) {
           notes: parsed.data.notes ?? null,
         },
       })
+
+      await exigerSolde?.()
 
       // PROMPT 29 — remplacement du détail par petit si fourni (undefined = inchangé)
       if (parsed.data.petits !== undefined && !individualisee) {
@@ -478,6 +490,7 @@ export async function PATCH(request: NextRequest) {
   } catch (error) {
     if (error instanceof NaissanceLieeError) return NextResponse.json({ error: error.message }, { status: 409 })
     if (error instanceof FicheModifieeAilleurs) return error.reponse()
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     console.error('PATCH /api/elevage/naissances error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la mise à jour', details: "Erreur interne du serveur" },
@@ -512,8 +525,10 @@ export async function DELETE(request: NextRequest) {
         throw new NaissanceLieeError('Cette naissance a créé des fiches de petits. Conservez-la pour préserver leur origine et l’effectif du lot.')
       }
       // Le lot et le nombre se lisent sur la ligne verrouillée : une correction a pu passer juste avant.
-      const courante = await tx.naissanceAnimale.findFirst({ where: { id: existing.id, userId: session.user.id }, select: { lotId: true, nombreVivants: true } })
+      const courante = await tx.naissanceAnimale.findFirst({ where: { id: existing.id, userId: session.user.id }, select: { lotId: true, nombreVivants: true, version: true } })
       if (!courante) throw new NaissanceLieeError('Cette naissance est déjà supprimée. Rechargez la liste.')
+      exigerFicheVue(request, courante, 'Cette naissance')
+      const exigerSolde = await surveillerSolde(tx, session.user.id, [courante.lotId])
       if (courante.lotId && courante.nombreVivants > 0) {
         await verrouillerLots(tx, session.user.id, [courante.lotId])
         const lot = await tx.lotAnimaux.findFirst({
@@ -529,6 +544,7 @@ export async function DELETE(request: NextRequest) {
         }
       }
       await tx.naissanceAnimale.delete({ where: { id: parseInt(id) } })
+      await exigerSolde()
       // Revue Codex ELEV-04 (2026-11-12) : le POST avait passé la saillie en
       // « Mise-bas réalisée ». Sans sa naissance, elle sortait des gestantes et
       // des alertes de mise-bas, et faussait les indicateurs ; le PATCH des
@@ -552,6 +568,8 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ success: true })
   } catch (error) {
     if (error instanceof NaissanceLieeError) return NextResponse.json({ error: error.message }, { status: 409 })
+    if (error instanceof FicheChangee) return error.reponse()
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, ...(error.details as object | undefined) }, { status: error.status })
     console.error('DELETE /api/elevage/naissances error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

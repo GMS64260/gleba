@@ -5,7 +5,8 @@ import type { UniteQuantite } from '@/lib/recolte/projection'
 export type Lundi = string
 
 export type Quantite = { especeId: string; unite: UniteQuantite; quantite: number }
-export type Apport = Quantite & { lundi: Lundi }
+/** `debut` : jour prévu d'une récolte pas encore commencée. Avant ce jour, elle ne sert aucune livraison. */
+export type Apport = Quantite & { lundi: Lundi; debut?: string | null }
 
 const JOUR_MS = 86_400_000
 

@@ -1,6 +1,7 @@
 /** Dossier d'une intervention du verger : ce qu'il montre, et ce qu'une correction envoie. */
 import { describe, expect, it } from 'vitest'
-import { corpsCorrection, lignesDetail, saisieCorrection, type OperationDetail } from '../detail-operation'
+import { corpsCorrection, lignesDetail, reprendreSaisie, saisieCorrection, type OperationDetail } from '../detail-operation'
+import { notesAvecOperateur } from '@/lib/tracabilite/projection-phyto'
 
 const op = (o: Partial<OperationDetail> = {}): OperationDetail => ({
   id: 1, arbreId: 1, type: 'traitement', fait: true, date: '2026-06-10T00:00:00.000Z', datePrevue: null, description: 'Cuivre', produit: 'Bouillie',
@@ -28,5 +29,12 @@ describe('dossier d’une intervention', () => {
   it('prévue, l’opération déplace son échéance et son jour', () => {
     const prevue = op({ fait: false, datePrevue: '2026-07-01T00:00:00.000Z' })
     expect(corpsCorrection(prevue, { ...saisieCorrection(prevue), jour: '2026-07-20' })).toEqual({ datePrevue: '2026-07-20', date: '2026-07-20' })
+  })
+  it('notes corrigées ici, intervenant corrigé ailleurs : chacun garde le sien', () => {
+    const avec = (nom: string, texte: string) => op({ notes: notesAvecOperateur(texte, nom) })
+    const lue = avec('Camille', 'Vent du nord'), actuelle = avec('Dominique', 'Vent du nord')
+    const reprise = reprendreSaisie({ ...saisieCorrection(lue), notes: 'Vent tombé à midi' }, lue, actuelle)
+    expect(reprise).toMatchObject({ intervenant: 'Dominique', notes: 'Vent tombé à midi' })
+    expect(corpsCorrection(actuelle, reprise)).toEqual({ notes: notesAvecOperateur('Vent tombé à midi', 'Dominique') })
   })
 })

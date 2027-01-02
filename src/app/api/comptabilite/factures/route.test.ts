@@ -41,6 +41,7 @@ vi.mock('@/lib/prisma', () => ({
         $queryRaw: async (sql: TemplateStringsArray) => sql.join('?').includes('cibles_reglement') ? mocks.dossierFacture() : [{ id: 5 }],
         $executeRaw: async () => 0,
         venteProduit: { updateMany: mocks.txVenteProduitUpdateMany },
+        reglement: { findMany: async () => [] },
         documentCommercial: { updateMany: async () => ({ count: 0 }) },
       }),
   },

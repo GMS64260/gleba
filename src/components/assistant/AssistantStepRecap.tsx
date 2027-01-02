@@ -35,6 +35,7 @@ import { AlerteManqueSemis } from "@/components/semences/AlerteManqueSemis"
 import { libelleStockEstime } from "@/lib/semences/stock-effectif"
 import { accorderGraines } from "@/lib/stocks/affichage-stock-variete"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain } from '@/lib/creation-cliente'
 import { nomAffichableItp } from "@/lib/itp-label"
 import { avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -244,13 +245,18 @@ export function AssistantStepRecap({ state, onPlancheCreee, onSuccess }: Assista
       onSuccess(plancheId || undefined, newCulture.id)
     } catch (error) {
       console.error('Error creating:', error)
-      const raison = error instanceof Error ? error.message : 'Erreur lors de la création'
+      // Réponse non reçue : la culture est peut-être créée (fiche du 2026-12-31, semis compté deux fois).
+      const sansReponse = envoiIncertain(error)
+      const raison = sansReponse
+        ? "La culture est peut-être enregistrée : vérifiez la liste des cultures avant de recommencer. Un nouvel essai avec les mêmes valeurs ne créera pas une seconde culture sans vous le demander, même après avoir rechargé la page."
+        : error instanceof Error ? error.message : 'Erreur lors de la création'
       toast({
         variant: "destructive",
-        title: "Erreur",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
         description: plancheToutJusteCreee
-          ? `La planche « ${plancheToutJusteCreee} » est créée, mais pas la culture : ${raison}`
+          ? sansReponse ? `La planche « ${plancheToutJusteCreee} » est créée. ${raison}` : `La planche « ${plancheToutJusteCreee} » est créée, mais pas la culture : ${raison}`
           : raison,
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
     } finally {
       setLoading(false)

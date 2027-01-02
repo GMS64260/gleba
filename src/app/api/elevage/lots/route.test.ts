@@ -20,6 +20,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth-utils', () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock('@/lib/elevage/animal-lot', () => ({ isOwnedParcelle: mocks.isOwnedParcelle, animauxSortisInclusDansLot: async () => [], animauxSelonPrixDuLot: async () => [] }))
 vi.mock('@/lib/elevage/effectif', () => ({ reconstituerEffectifsLots: mocks.reconstituerEffectifsLots }))
+// Le journal d'effectif se relit en base : ses refus sont exercés sur PostgreSQL (`avant-entree.postgres.integration`).
+vi.mock('@/lib/elevage/effectif-au-jour.server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/elevage/effectif-au-jour.server')>()),
+  surveillerSolde: async () => async () => {},
+}))
 vi.mock('@/lib/elevage/pondeuses', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/elevage/pondeuses')>()),
   calculerTetesNonPondeuses: vi.fn().mockResolvedValue(new Map()),
@@ -32,7 +37,8 @@ vi.mock('@/lib/auto-compta', () => ({
 vi.mock('@/lib/prisma', () => ({
   default: {
     $transaction: (callback: (tx: unknown) => unknown) => callback({
-      $executeRaw: vi.fn(),
+      $executeRaw: vi.fn(), $queryRaw: vi.fn(),
+      productionOeuf: { findMany: async () => [] }, collecteLait: { findMany: async () => [] }, productionRuche: { findMany: async () => [] }, consommationAliment: { findMany: async () => [] }, abattage: { findMany: async () => [] },
       lotAnimaux: { update: mocks.lotUpdate, findUniqueOrThrow: mocks.lotFindUniqueOrThrow },
       mouvementCheptel: { create: vi.fn() }, mouvementEffectifLot: { findMany: async () => [] },
       animal: { findMany: mocks.animalFindMany, updateMany: mocks.animalUpdateMany },
@@ -56,6 +62,7 @@ describe('PATCH /api/elevage/lots (édition complète + resync compta)', () => {
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'user-1' } } })
     mocks.lotFindFirst.mockResolvedValue({ id: 5, userId: 'user-1', parcelleGeoId: null })
     mocks.lotUpdate.mockResolvedValue({ id: 5, nom: 'Poules', prixAchatTotal: 0, dateArrivee: null })
+    mocks.lotFindUniqueOrThrow.mockImplementation(() => mocks.lotFindFirst())
     mocks.animalFindMany.mockResolvedValue([])
   })
 
@@ -170,6 +177,7 @@ describe('PATCH /api/elevage/lots (clôture vs effectif restant)', () => {
     vi.clearAllMocks()
     mocks.requireAuthApi.mockResolvedValue({ error: null, session: { user: { id: 'user-1' } } })
     mocks.lotFindFirst.mockResolvedValue(lotExistant)
+    mocks.lotFindUniqueOrThrow.mockResolvedValue(lotExistant)
     mocks.lotUpdate.mockResolvedValue({ ...lotExistant, statut: 'termine' })
     mocks.animalFindMany.mockResolvedValue([])
   })
@@ -185,6 +193,22 @@ describe('PATCH /api/elevage/lots (clôture vs effectif restant)', () => {
     expect(body.effectifRestant).toBe(3)
     expect(body.error).toContain('3 têtes')
     expect(mocks.lotUpdate).not.toHaveBeenCalled()
+  })
+
+  // Fiche du 2027-01-02 : un accord donné pour douze pondeuses en sortait dix-sept.
+  it('l’accord vaut pour les têtes qu’il a montrées, et n’emporte pas un animal présent sous sa fiche', async () => {
+    const forcer = async (effectifConfirme: number) => PATCH(request({ id: 5, statut: 'termine', forcerCloture: true, effectifConfirme }))
+    mocks.reconstituerEffectifsLots.mockResolvedValue(effectifMap(17))
+    const refus = await forcer(12)
+    expect([refus.status, await refus.json()]).toEqual([409, expect.objectContaining({ code: 'LOT_NON_SOLDE', effectifRestant: 17, nominatifsActifs: 0 })])
+    mocks.reconstituerEffectifsLots.mockResolvedValue(new Map([[5, { effectifCalcule: 17, nominatifsActifs: 1 }]]))
+    expect((await forcer(17)).status).toBe(409)
+    expect(mocks.lotUpdate).not.toHaveBeenCalled()
+    mocks.reconstituerEffectifsLots.mockResolvedValue(effectifMap(17))
+    expect((await forcer(17)).status).toBe(200)
+    // Tout est sorti entre-temps : il n'y a plus rien à confirmer.
+    mocks.reconstituerEffectifsLots.mockResolvedValue(effectifMap(0))
+    expect((await forcer(12)).status).toBe(200)
   })
 
   it('accepte la clôture quand l’effectif reconstitué est à 0', async () => {

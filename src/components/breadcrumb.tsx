@@ -29,6 +29,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   planification: "Planification",
   preparation: "Préparation",
   especes: "Espèces",
+  "champignons-3d": "Champignons en 3D",
   associations: "Associations",
   interventions: "Interventions",
   taches: "Tâches",

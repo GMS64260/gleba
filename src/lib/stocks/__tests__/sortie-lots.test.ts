@@ -91,7 +91,7 @@ beforeEach(() => {
 describe('sortirParLots', () => {
   it('prend les lots du plus ancien au plus récent ; le lot entamé garde son identité et le reste', async () => {
     const r = await sortir(4)
-    expect(r).toEqual({ couvert: 4, horsLots: 0, retenu: 0, lots: [{ id: 1, quantite: 2, reliquatId: null }, { id: 100, quantite: 2, reliquatId: 2 }] })
+    expect(r).toEqual({ couvert: 4, horsLots: 0, retenu: 0, revenuApres: 0, entames: [], perimes: [], perimesLaisses: { quantite: 0, liee: 0 }, aDateLaisse: 7, lots: [{ id: 1, quantite: 2, reliquatId: null }, { id: 100, quantite: 2, reliquatId: 2 }] })
     expect(lots.find((l) => l.id === 1)).toMatchObject({ statut: 'don', dateSortie: jour('2026-11-20'), consommationId: 42, quantite: 2 })
     // Le lot 2 reste en stock avec 3 kg ; la part sortie est une nouvelle ligne.
     expect(lots.find((l) => l.id === 2)).toMatchObject({ statut: 'en_stock', quantite: 3, consommationId: null })

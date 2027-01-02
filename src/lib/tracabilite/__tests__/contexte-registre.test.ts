@@ -60,6 +60,15 @@ describe("composerContexteRegistre", () => {
     expect(c.conduiteBio).toBe(true)
   })
 
+  // Voisin de la fiche du 2027-01-01 sur les arrosages : les radis traités au levant, puis déplacés au couchant.
+  it("la planche enregistrée sur le traitement prime sur celle où la culture est partie", () => {
+    const lieu = (nom: string, statutBio: string) => ({ nom, statutBio, parcelleGeo: { nom: `Parcelle ${nom}` } })
+    const c = composerContexteRegistre({
+      culture: { espece: "Radis", variete: null, planche: lieu("Couchant", "Conventionnel") }, planche: lieu("Levant", "AB"),
+    }, jour)
+    expect(c).toEqual({ cultureRegistre: "Radis", localisationRegistre: "Planche Levant · Parcelle Parcelle Levant", conduiteBio: true })
+  })
+
   it("rien de connu : tout à null, sans invention", () => {
     expect(composerContexteRegistre({}, jour)).toEqual({
       cultureRegistre: null,

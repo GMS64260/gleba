@@ -42,6 +42,7 @@ import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projecti
 import {
   arrondirQuantites,
   formatQuantiteParUnite,
+  formatQuantitesPesees,
   fusionnerQuantites,
   quantitesNonNulles,
   type QuantiteParUnite,
@@ -150,7 +151,7 @@ function RecoltesPrevuesContent() {
         <div className="flex items-center gap-4">
           {stats && (
             <Badge variant="outline" className="text-lg">
-              {formatQuantiteParUnite(
+              {formatQuantitesPesees(
                 stats.totalAttenduParUnite ?? stats.totalAnneeParUnite ?? {},
               )}{" "}
               attendu
@@ -171,7 +172,7 @@ function RecoltesPrevuesContent() {
               </CardHeader>
               <CardContent>
                 <p className="text-2xl font-bold text-emerald-600">
-                  {formatQuantiteParUnite(stats.realiseesParUnite ?? {})}
+                  {formatQuantitesPesees(stats.realiseesParUnite ?? {})}
                 </p>
               </CardContent>
             </Card>
@@ -203,7 +204,7 @@ function RecoltesPrevuesContent() {
               </CardHeader>
               <CardContent>
                 <p className="text-2xl font-bold">
-                  {formatQuantiteParUnite(
+                  {formatQuantitesPesees(
                     stats.totalAttenduParUnite ?? stats.totalAnneeParUnite ?? {},
                   )}
                 </p>

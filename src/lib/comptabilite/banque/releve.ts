@@ -174,12 +174,12 @@ function reperer(noms: string[]): Colonnes | null {
     /^(?:devise|monnaie|currency|currencycode|(?:code|sigle)(?:de(?:la)?)?(?:devise|monnaie)|devise(?:du|de)?(?:compte|montant)|codeiso)$/.test(v) ? [i] : [])
   return { date, libelle, montant, debit, credit, ref, sens, type, devises }
 }
-/** « Débit », « D », « - » : sortie ; « Crédit », « C », « + » : entrée ; toute autre valeur ne dit rien du sens. */
+/** « Débit », « D », « DBIT » (ISO 20022), « - » : sortie ; « Crédit », « C », « CRDT », « + » : entrée ; toute autre valeur ne dit rien du sens. */
 function lireSens(cellule: string): -1 | 1 | 0 {
   const brut = cellule.trim()
   const mot = normaliser(brut)
-  if (/^[-−–]$/.test(brut) || /^(?:d|db|dr|debit|debiteur|sortie|depense|paiementemis|retrait)$/.test(mot)) return -1
-  if (brut === '+' || /^(?:c|cr|credit|crediteur|entree|recette|depot)$/.test(mot)) return 1
+  if (/^[-−–]$/.test(brut) || /^(?:d|db|dr|dbit|debit|debiteur|sortie|depense|paiementemis|retrait)$/.test(mot)) return -1
+  if (brut === '+' || /^(?:c|cr|crdt|credit|crediteur|entree|recette|depot)$/.test(mot)) return 1
   return 0
 }
 const estMontant = (cellule: string) => {
@@ -226,13 +226,15 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
     throw new ErreurReglement('Le relevé doit faire moins de 1 Mo.', 413)
   texte = texte.replace(/^﻿/, '')
   const { rows, entete, colonnes } = trouverEntete(texte)
-  const { date, libelle, montant, ref, devises: colonnesDevise } = colonnes
-  let { debit, credit } = colonnes
+  const { date, libelle, ref, devises: colonnesDevise } = colonnes
+  let { montant, debit, credit } = colonnes
   const largeur = rows[entete].length
-  const montants = montant >= 0 ? [montant] : [debit, credit]
   const vide = (row: string[], i: number) => !(row[i] ?? '').trim()
-  // Seule la colonne lue compte : « Montant(FRANCS) » à côté de « Montant(EUROS) » ne gêne pas.
-  const devisesEntete = montants.flatMap((i) => devisesEcrites(rows[entete][i]))
+  // Une colonne Montant laissée vide partout ne dit rien : le relevé se lit comme sans elle. Elle écartait
+  // « Débit (USD) » et « Crédit (USD) » du contrôle de la devise, et leurs dollars entraient sur un compte
+  // en euros (fiche du 2027-01-01).
+  if (montant >= 0 && debit >= 0 && credit >= 0 && rows.slice(entete + 1).every((row) => vide(row, montant))) montant = -1
+  const montants = montant >= 0 ? [montant] : [debit, credit]
   // Une ligne sans date ni montant (titre, total, ligne de séparation) n'est
   // pas une opération ; toute autre ligne illisible arrête l'import.
   const operations = rows
@@ -251,7 +253,7 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
   // que si toutes ses cellules disent débit ou crédit, et qu'aucun montant n'est négatif.
   const montantsSignes = montant >= 0 && operations.some(({ row }) => /^\s*[-−]/.test(row[montant] ?? ''))
   const typeDitLeSens = colonnes.sens < 0 && colonnes.type >= 0 && montant >= 0 && !montantsSignes
-    && operations.every(({ row }) => /^(?:d|db|dr|debit|c|cr|credit)$/.test(normaliser(row[colonnes.type] ?? '')))
+    && operations.every(({ row }) => /^(?:d|db|dr|dbit|debit|c|cr|crdt|credit)$/.test(normaliser(row[colonnes.type] ?? '')))
   const sens = colonnes.sens >= 0 ? colonnes.sens : typeDitLeSens ? colonnes.type : -1
   const repetitions = new Map<string, number>()
   const references = new Map<string, string>()
@@ -272,11 +274,17 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
       if (cred < 0 || (deb > 0 && cred > 0))
         throw new ErreurReglement('Une seule colonne Débit ou Crédit positive est attendue.', 400)
       let cents = cred - deb
+      // Un sens reconnu qui contredit la colonne remplie : rien ne dit lequel des deux est faux. La colonne
+      // l'emportait, et un retour de +18,75 € entrait en achat sans avertir (fiche du 2027-01-01).
+      const sensEcrit = sens >= 0 ? lireSens(row[sens]) : 0
+      if (cents && sensEcrit && sensEcrit !== Math.sign(cents))
+        throw new ErreurReglement('Le sens « ' + row[sens].trim().slice(0, 40) + ' » contredit la colonne ' + (cents < 0 ? 'Débit' : 'Crédit') + ', où le montant est écrit. Corrigez l’un des deux.', 400)
       if (montant >= 0 && row[montant].trim()) {
         const lu = lireMontantReleve(row[montant])
-        const signe = Math.sign(cents) || (sens >= 0 ? lireSens(row[sens]) : 0)
-        // « 45,60 ; DBIT » entrait en recette : un sens illisible ne se devine pas.
-        if (!signe && sens >= 0 && !montantsSignes)
+        const signe = Math.sign(cents) || sensEcrit
+        // Un sens écrit et illisible ne se devine pas : « 45,60 ; XDT » entrait en recette. Un montant négatif
+        // ailleurs dans le fichier n'y change rien (fiche du 2027-01-01) ; négatif sur sa ligne, il dit son sens.
+        if (!signe && sens >= 0 && (!montantsSignes || (lu > 0 && !vide(row, sens))))
           throw new ErreurReglement(vide(row, sens) ? 'Le sens manque : Débit ou Crédit est attendu.' : 'Le sens « ' + row[sens].trim().slice(0, 40) + ' » n’est pas reconnu : Débit ou Crédit est attendu.', 400)
         // Un montant signé dans l'autre sens, ou différent du débit ou du crédit
         // de sa ligne, ne se devine pas : rien n'est importé.
@@ -285,6 +293,9 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
         cents = signe ? signe * Math.abs(lu) : lu
       }
       if (!cents) throw new ErreurReglement('Montant nul.', 400)
+      // La devise d'une ligne est celle des colonnes qui donnent son montant : « Montant(FRANCS) » à côté de
+      // « Montant(EUROS) » ne gêne pas ; « Débit (USD) » compte dès que la ligne y lit son montant ou son sens.
+      const lues = [...(montant >= 0 && !vide(row, montant) ? [montant] : []), ...(deb > 0 ? [debit] : []), ...(cred > 0 ? [credit] : [])]
       const empreinte = createHash('sha256')
         .update(JSON.stringify([d.toISOString(), label, cents]))
         .digest('hex')
@@ -300,13 +311,13 @@ export function lireReleveCsv(texte: string): LigneReleve[] {
       const devisesColonnes = colonnesDevise.flatMap((i) => {
         const ecrite = row[i].trim()
         const entiere = /^fr?\.?$/i.test(ecrite) ? 'XPF' : codeDevise(sansAccent(ecrite))
-        const lues = entiere ? [entiere] : devisesEcrites(ecrite).filter((d) => CODES_DEVISE.has(d))
-        return lues.length || SANS_DEVISE.test(sansAccent(ecrite)) ? lues : [ecrite.slice(0, 20)]
+        const ecrites = entiere ? [entiere] : devisesEcrites(ecrite).filter((d) => CODES_DEVISE.has(d))
+        return ecrites.length || SANS_DEVISE.test(sansAccent(ecrite)) ? ecrites : [ecrite.slice(0, 20)]
       })
       const devises = [
-        ...devisesEntete,
+        ...lues.flatMap((i) => devisesEcrites(rows[entete][i])),
         ...devisesColonnes,
-        ...montants.flatMap((i) => devisesEcrites(row[i])),
+        ...lues.flatMap((i) => devisesEcrites(row[i])),
       ]
       return { date: d, libelle: label, montantCentimes: cents, reference, numero, devises, sensLu: sens >= 0 }
     } catch (e) {

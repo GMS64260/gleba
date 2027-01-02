@@ -191,6 +191,23 @@ describe.skipIf(!active)('bilan de fumure : défauts de la quatrième relecture,
     expect(await date(c.id)).toEqual(jour('2026-03-10'))
     expect((await chargerBilansDePlanche(prisma, ferme, p, [2026]))[0].cultures).toEqual([])
   })
+  // Fiche du 2027-01-01 : radis clos au 29 décembre, avec des pesées du 31 décembre et du 1er janvier.
+  it('une culture ne quitte pas sa planche avant sa dernière pesée ; le jour de la dernière convient', async () => {
+    const c = await culture(e.Tomate, null, 2026, '2026-06-01', '2026-10-30')
+    const peser = (le: string) => prisma.recolte.create({ data: { userId: ferme, especeId: e.Tomate, cultureId: c.id, date: new Date(`${le}T12:00:00.000Z`), quantite: 2.4 } })
+    const clore = async (le: string) => envoyer('PUT', c.id, { terminee: 'x', termineeLe: le, versionLue: await version(c.id) })
+    await peser('2026-10-31'); await peser('2026-11-02')
+    const refus = await clore('2026-10-29')
+    expect([refus.status, refus.corps.champ, refus.corps.error]).toEqual([400, 'termineeLe', expect.stringContaining('(31/10/2026, 02/11/2026)')])
+    // Seule la deuxième dépasse.
+    expect((await clore('2026-10-31')).corps.error).toContain('Une récolte est notée après ce jour (02/11/2026)')
+    expect(await date(c.id)).toBeNull()
+    expect((await clore('2026-11-02')).status).toBe(200)
+    expect(await date(c.id)).toEqual(jour('2026-11-02'))
+    // Jamais récoltée : un abandon avant la récolte prévue se note à son jour.
+    const abandonnee = await culture(e.Tomate, null, 2026, '2026-06-01', '2026-10-30')
+    expect((await envoyer('PUT', abandonnee.id, { terminee: 'x', termineeLe: '2026-08-01', versionLue: await version(abandonnee.id) })).status).toBe(200)
+  })
   it('le jour même s’enregistre, même juste après minuit à Paris ; le lendemain est refusé', async () => {
     const c = await culture(e.Fraisier, null, 2026, '2026-03-01', '2026-06-01')
     // 0 h 30 le 31 décembre à Paris : 23 h 30 la veille en temps universel, avant le minuit UTC du jour saisi.

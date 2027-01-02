@@ -21,6 +21,7 @@ export const CATEGORIES_EMOJIS: Record<string, string> = {
   'fruitier': '🍎',
   'agrume': '🍊',
   'engrais_vert': '🟩',
+  'champignon': '🍄',
   'mellifere': '🐝',
   'bois': '🪵',
   'arbre': '🌳',

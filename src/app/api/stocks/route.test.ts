@@ -54,6 +54,8 @@ vi.mock("@/lib/prisma", () => ({
       produitBoutique: { findMany: vi.fn(async () => []) },
       // Réservations de la caisse de marché (version privée de `quantitesCaisse`) : aucune.
       caisseAffectation: { findMany: vi.fn(async () => []) },
+      // Aucune commande à honorer : rien n'est mis de côté.
+      commandeClient: { count: async () => 0 },
     }),
   },
 }))
@@ -65,7 +67,7 @@ vi.mock("@/lib/stocks-helpers", () => ({
 // Réservations de la caisse de marché : aucune, sauf dans le cas qui les simule.
 vi.mock("@/lib/caisse/reservations", () => ({ quantitesCaisse: mocks.reserves }))
 vi.mock("@/lib/stocks/sortie-stock", () => ({
-  chargerUnitesStock: mocks.chargerUnitesStock,
+  chargerUnitesStock: async (...appel: unknown[]) => (await mocks.chargerUnitesStock(...appel)) ?? new Map(),
 }))
 
 import { GET, PATCH } from "./route"
@@ -125,7 +127,7 @@ describe("GET /api/stocks", () => {
     const partagee = await servie(true)
     expect(partagee).toEqual({
       id: "v1", varieteNom: "Oca rouge", especeId: "e1", especeNom: "Oca", stockGraines: 200, stockPlants: null,
-      dateStock: dateStock.toISOString(), nbGrainesG: 300, fournisseurId: "f1", fournisseurNom: "Graines SA",
+      dateStock: dateStock.toISOString(), dateStockGraines: dateStock.toISOString(), dateStockNbGraines: null, nbGrainesG: 300, fournisseurId: "f1", fournisseurNom: "Graines SA",
     })
     expect(await servie(false)).toEqual({ ...partagee, nbGrainesG: null, fournisseurId: null, fournisseurNom: null })
   })

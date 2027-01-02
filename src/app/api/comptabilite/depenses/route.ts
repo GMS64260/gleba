@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { avecPortees } from '@/lib/api/portee-creation'
 import prisma from '@/lib/prisma'
 import { arrondiEuros, lignesAuCentime, prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
 import { enrichirLignesReglements } from '@/lib/comptabilite/projection-reglements'
@@ -667,11 +668,14 @@ export async function GET(request: NextRequest) {
       }, new Map<string, { categorie: string; monnaie: ReturnType<typeof monnaieLigne>; montant: number }>()).values()],
     }
 
-    return NextResponse.json({
+    // Transactions lit cette liste avant d'ajouter une dépense ou une vente : la portée sous laquelle l'écran
+    // garde la clé de cet envoi part avec elle. Réponse perdue, page rechargée, le même achat ressaisi
+    // inscrivait deux dettes et deux charges (fiche du 2026-12-31).
+    return avecPortees(NextResponse.json({
       data: limited,
       stats,
       meta: { year, module: moduleDemande, total: filtered.length },
-    })
+    }), session, ['/api/comptabilite/depenses-manuelles', '/api/comptabilite/ventes-manuelles'])
   } catch (error) {
     console.error('GET /api/comptabilite/depenses error:', error)
     return NextResponse.json(

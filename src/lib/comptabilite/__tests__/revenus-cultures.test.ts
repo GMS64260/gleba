@@ -1,12 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Ligne } from '@/lib/__tests__/fixtures/referentiel-memoire'
 
-const etat = vi.hoisted(() => ({ recoltes: [] as Ligne[], factures: [] as Ligne[] }))
+const etat = vi.hoisted(() => ({ recoltes: [] as Ligne[], factures: [] as Ligne[], retours: [] as Ligne[] }))
 vi.mock('@/lib/prisma', async () => {
   const { delegueMemoire } = await import('@/lib/__tests__/fixtures/referentiel-memoire')
   return { default: {
     recolte: { findMany: (args: never) => delegueMemoire(etat.recoltes).findMany(args) },
     facture: { findMany: (args: never) => delegueMemoire(etat.factures).findMany(args) },
+    mouvementStockCommercial: { findMany: async () => etat.retours },
     // Ventes en ligne : rejouées sur base réelle (`ventes-en-ligne.integration.test.ts`).
     venteManuelle: { findMany: async () => [] },
   } }
@@ -24,7 +25,7 @@ const facture = (extra: Ligne = {}) => ({ id: 10, userId: 'moi', type: 'facture'
 const calcul = () => chargerRevenusCultures('moi', debut, fin)
 /** Ventes de la culture 7, unité par unité. */
 const parUnite = async () => ventesParUnite((await chargerVentesCultures('moi', debut, fin)).filter((v) => v.cultureId === 7))
-beforeEach(() => { etat.recoltes = []; etat.factures = [] })
+beforeEach(() => { etat.recoltes = []; etat.factures = []; etat.retours = [] })
 
 it('vente directe au PU seul : 10 kg × 2 € = 20 €', async () => {
   etat.recoltes = [lot({ statut: 'vendu' })]
@@ -173,4 +174,96 @@ it('un avoir sur la facture d’un autre compte n’est jamais réparti', async 
   etat.recoltes = [lot()]
   etat.factures = [facture({ userId: 'autre', date: new Date('2025-12-01') }), avoir({ totalTTC: 12, lignes: [libre(12)] })]
   expect((await calcul()).size).toBe(0)
+})
+
+// Fiche du 2027-01-01 : deux bons sur une facture, le premier rendu et crédité. Ses 0,875 kg restaient vendus, et le
+// kilo tombait à 1,96 € au lieu de 3,48 €.
+const bleue = (extra: Ligne = {}) => ligne({ quantite: 0.875, montantTTC: 2.14, ...extra })
+const verte = (extra: Ligne = {}) => ligne({ quantite: 1.125, montantTTC: 3.92, ...extra })
+/** Retour au stock de ces lignes de bon, le 1er juin sauf mention. */
+const retour = (lignes: Ligne[], extra: Ligne = {}) => lignes.map((l) => ({ factureId: 10, documentId: 'bon-1', date, quantite: -Number(l.quantite),
+  articleStockType: l.articleStockType, articleStockId: l.articleStockId, ligneDocument: { quantite: l.quantite, montantTTC: l.montantTTC }, ligneFacture: null, ...extra }))
+const groupee = (lignes: Ligne[]) => facture({ totalTTC: lignes.reduce((s, l) => s + Number(l.montantTTC), 0), lignes })
+
+it('un avoir partiel retire la marchandise du bon rendu, pas celle du bon gardé', async () => {
+  etat.recoltes = [lot()]
+  etat.factures = [groupee([bleue(), verte()]), avoir({ totalTTC: 2.14, lignes: [libre(2.14)] })]
+  // Remise sans retour : les quantités restent.
+  expect(await parUnite()).toEqual([{ unite: 'kg', revenus: 3.92, quantite: 2, prixMoyen: 1.96 }])
+  etat.retours = retour([bleue()])
+  expect(await parUnite()).toEqual([{ unite: 'kg', revenus: 3.92, quantite: 1.125, prixMoyen: 3.48 }])
+})
+
+it('un retour sans avoir ne change rien : le client doit toujours la facture', async () => {
+  etat.recoltes = [lot()]
+  etat.factures = [groupee([bleue(), verte()])]
+  etat.retours = retour([bleue()])
+  expect(await parUnite()).toEqual([{ unite: 'kg', revenus: 6.06, quantite: 2, prixMoyen: 3.03 }])
+})
+
+it('deux cultures et un port sur la facture : l’avoir du bon rendu ne prend rien au bon gardé', async () => {
+  etat.recoltes = [lot(), lot({ id: 2, cultureId: 8 })]
+  etat.factures = [groupee([bleue(), verte({ articleStockId: '2' }), libre(4)]), avoir({ totalTTC: 2.14, lignes: [libre(2.14)] })]
+  etat.retours = retour([bleue()])
+  const r = await calcul()
+  expect(r.get(7)).toEqual({ revenus: 0, quantiteVendueParUnite: { kg: 0 } })
+  expect(r.get(8)).toEqual({ revenus: 3.92, quantiteVendueParUnite: { kg: 1.125 } })
+  // Sans retour enregistré, l'avoir reste une remise répartie entre les trois lignes.
+  etat.retours = []
+  expect((await calcul()).get(8)?.revenus).toBeCloseTo(3.09, 6)
+})
+
+it('remise puis avoir du retour : chaque quantité ne part qu’une fois, et le solde les rend toutes', async () => {
+  etat.recoltes = [lot()]
+  const remise = avoir({ totalTTC: 0.5, lignes: [libre(0.5)] })
+  const duRetour = avoir({ id: 12, date: new Date('2026-06-02'), totalTTC: 2.14, lignes: [libre(2.14)] })
+  etat.factures = [groupee([bleue(), verte()]), remise, duRetour]
+  etat.retours = retour([bleue()])
+  // La remise ne couvre pas le prix du bon rendu : c'est le second avoir qui en porte les kilos.
+  const ventes = await chargerVentesCultures('moi', debut, fin)
+  expect(ventes.filter((v) => v.quantite < 0).map((v) => v.quantite)).toEqual([-0.875])
+  expect(await parUnite()).toEqual([{ unite: 'kg', revenus: 3.42, quantite: 1.125, prixMoyen: 3.04 }])
+  etat.factures.push(avoir({ id: 13, date: new Date('2026-06-03'), totalTTC: 3.42, lignes: [libre(3.42)] }))
+  expect(await parUnite()).toEqual([{ unite: 'kg', revenus: 0, quantite: 0, prixMoyen: null }])
+})
+
+it('deux bons rendus, un seul crédité : seul le bon de même montant sort des ventes', async () => {
+  etat.recoltes = [lot()]
+  etat.factures = [groupee([bleue(), verte()]), avoir({ totalTTC: 3.92, lignes: [libre(3.92)] })]
+  etat.retours = [...retour([bleue()]), ...retour([verte()], { documentId: 'bon-2' })]
+  expect(await parUnite()).toEqual([{ unite: 'kg', revenus: 2.14, quantite: 0.875, prixMoyen: 2.45 }])
+})
+
+it('une reprise avec décote rend la quantité, et un avoir d’avant le retour aussi s’il en couvre le prix', async () => {
+  etat.recoltes = [lot()]
+  etat.factures = [groupee([bleue(), verte()]), avoir({ totalTTC: 2, lignes: [libre(2)] })]
+  etat.retours = retour([bleue()])
+  expect(await parUnite()).toEqual([{ unite: 'kg', revenus: 4.06, quantite: 1.125, prixMoyen: 3.61 }])
+  // Rendue le lendemain de l'avoir : 2 € ne couvrent pas ses 2,14 €, c'était une remise ; 2,14 € les couvrent.
+  etat.retours = retour([bleue()], { date: new Date('2026-06-02') })
+  expect((await parUnite())[0]).toMatchObject({ quantite: 2 })
+  etat.factures = [groupee([bleue(), verte()]), avoir({ totalTTC: 2.14, lignes: [libre(2.14)] })]
+  expect((await parUnite())[0]).toMatchObject({ quantite: 1.125, prixMoyen: 3.48 })
+})
+
+it('une remise de l’année suivante ne réécrit pas l’avoir de cette année, et une petite remise ne rend pas un bon', async () => {
+  etat.recoltes = [lot()]
+  etat.factures = [groupee([bleue(), verte()]), avoir({ totalTTC: 2, lignes: [libre(2)] })]
+  etat.retours = retour([bleue()])
+  const avant = await parUnite()
+  expect(avant).toEqual([{ unite: 'kg', revenus: 4.06, quantite: 1.125, prixMoyen: 3.61 }])
+  etat.factures.push(avoir({ id: 12, date: new Date('2027-02-01'), totalTTC: 0.5, lignes: [libre(0.5)] }))
+  expect(await parUnite()).toEqual(avant)
+  // Bon repris, pas encore crédité ; 0,10 € de remise sur l'autre ne le crédite pas.
+  etat.factures = [groupee([bleue(), verte()]), avoir({ totalTTC: 0.1, lignes: [libre(0.1)] })]
+  expect((await parUnite())[0]).toMatchObject({ quantite: 2, revenus: 5.96 })
+})
+
+it('une ligne rendue en trois mouvements garde son prix exact : l’avoir du bon la reconnaît', async () => {
+  etat.recoltes = [lot()]
+  const oeufs = ligne({ articleStockType: 'oeuf', articleStockId: '12', quantite: 12, unite: 'pièce', montantTTC: 5 })
+  etat.factures = [groupee([bleue(), oeufs, verte()]), avoir({ totalTTC: 7.14, lignes: [libre(7.14)] }), avoir({ id: 12, date: new Date('2026-06-02'), totalTTC: 0.5, lignes: [libre(0.5)] })]
+  etat.retours = [...retour([bleue()]), ...[4, 4, 4].flatMap((q) => retour([oeufs], { quantite: -q }))]
+  const ventes = await chargerVentesCultures('moi', debut, fin)
+  expect(ventes.filter((v) => v.quantite < 0)).toEqual([{ cultureId: 7, unite: 'kg', revenus: -2.14, quantite: -0.875 }])
 })

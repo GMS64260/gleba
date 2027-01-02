@@ -93,7 +93,8 @@ describe("POST /api/elevage/ventes — fromage", () => {
       dateFabrication: new Date("2026-10-01"),
       dlc: null,
       ...lotSurcharge,
-      mouvements: [...mouvements],
+      // La date de chaque sortie compte : une vente antidatée se juge au stock de son jour.
+      mouvements: mouvements.map((m) => ({ date: new Date("2026-10-15"), ...m })),
     }))
     mocks.venteCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 7, ...data }))
     mocks.mouvementCreate.mockImplementation(async ({ data }: { data: { nbPieces: number; poidsKg: number } }) => {

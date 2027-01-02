@@ -1,7 +1,10 @@
 import * as React from "react"
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber"
 import * as THREE from "three"
-import type { Lots, Volume } from "./bati/atelier"
+import type { Allure } from "@/lib/elevage/allures"
+import { Troupeau } from "./animaux/Troupeau"
+import { accueilSansMeubles, memesEmprises } from "./animaux/placement"
+import type { Accueil, Emprise, Lots, Volume } from "./bati/atelier"
 import { contient, Coupe, enveloppe } from "./bati/coupe"
 import { interieur } from "./bati/interieur"
 import { Matiere, Ombre } from "./bati/Matiere"
@@ -52,7 +55,9 @@ function differer(chantier: () => void) {
   }
 }
 
-const RIEN: Lots = []
+const RIEN: Lots = [], AUCUNE: readonly Emprise[] = []
+/** Temps (ms) que prend un ouvrage pour se refermer sur ses bêtes. */
+const FERMETURE = 1500
 
 /** Ce que font le survol et le clic d'une cible de la scène, la même pour toutes. */
 export interface Gestes {
@@ -76,13 +81,18 @@ interface OuvrageProps extends Plan {
   ouvert?: boolean
   /** Ce qu'un bâtiment laisse alors voir. */
   usage?: Usage
+  /** Bêtes logées, montrées quand l'ouvrage est ouvert. */
+  betes?: readonly Allure[]
+  /** Planches sous une serre ou un tunnel, dans le repère de l'ouvrage : les bêtes n'y marchent pas. */
+  planches?: readonly Emprise[]
+  onCompte?: (id: number, dessinees: number) => void
   /** Ce que désigne un clic sur l'ouvrage. */
   cible?: Cible
   gestes?: Gestes
 }
 
 /** Ouvrage bâti : un maillage par matière, refait seulement si ses dimensions, sa couleur ou ses raccords changent. */
-export function Ouvrage({ type, id, l, p, couleur, raccord: { debut, fin, place } = LIBRE, ouvert = false, usage = "reserve", cible, gestes }: OuvrageProps) {
+export function Ouvrage({ type, id, l, p, couleur, raccord: { debut, fin, place } = LIBRE, ouvert = false, usage = "reserve", betes, planches = AUCUNE, onCompte, cible, gestes }: OuvrageProps) {
   const [lots, setLots] = React.useState(RIEN)
   React.useEffect(() => differer(() => setLots(construire({ type, id, l, p, couleur, raccord: { debut, fin, place } }))), [type, id, l, p, couleur, debut, fin, place])
   // L'ancien ouvrage reste en place tant que le nouveau n'est pas prêt.
@@ -97,6 +107,19 @@ export function Ouvrage({ type, id, l, p, couleur, raccord: { debut, fin, place 
   React.useEffect(() => visite && volume?.murs ? differer(() => setDedans({ volume, lots: interieur(volume, id, usage) })) : undefined, [visite, volume, id, usage])
   React.useEffect(() => () => dedans.lots.forEach(({ geo }) => geo.dispose()), [dedans])
   const meubles = dedans.volume === volume ? dedans.lots : RIEN
+
+  // Les bêtes ne restent en mémoire que le temps de la visite. Celles d'un bâtiment attendent ses meubles.
+  const [habite, setHabite] = React.useState(ouvert)
+  if (ouvert && !habite) setHabite(true)
+  React.useEffect(() => {
+    if (ouvert) return
+    const fermeture = setTimeout(() => setHabite(false), FERMETURE)
+    return () => clearTimeout(fermeture)
+  }, [ouvert])
+  // La frise refait les planches à chaque date ; les bêtes n'ont à se déplacer que si l'une d'elles a bougé.
+  const [sols, setSols] = React.useState(planches)
+  if (sols !== planches && !memesEmprises(sols, planches)) setSols(planches)
+  const accueil = React.useMemo(() => volume?.murs ? meubles[0]?.geo.userData.accueil as Accueil | undefined : volume && accueilSansMeubles(volume, sols), [volume, meubles, sols])
 
   const cliquable = !!cible, contour = React.useMemo(() => cliquable && volume ? enveloppe(volume) : null, [cliquable, volume])
   React.useEffect(() => () => contour?.dispose(), [contour])
@@ -126,7 +149,10 @@ export function Ouvrage({ type, id, l, p, couleur, raccord: { debut, fin, place 
   return (
     <>
       <group ref={murs}>{lots.map(({ nom, geo }) => <Lot key={nom} nom={nom} geo={geo} />)}</group>
-      <group ref={piece} visible={false}>{meubles.map(({ nom, geo }) => <Lot key={nom} nom={nom} geo={geo} />)}</group>
+      <group ref={piece} visible={false}>
+        {meubles.map(({ nom, geo }) => <Lot key={nom} nom={nom} geo={geo} />)}
+        {habite && !!betes?.length && accueil && coupe && <Troupeau id={id} allures={betes} accueil={accueil} coupe={coupe} onCompte={onCompte} />}
+      </group>
       {contour && cible && gestes && <Touche cible={cible} gestes={gestes} geometry={contour} visible={false} />}
     </>
   )

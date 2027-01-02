@@ -45,11 +45,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }
       const livraison = facture.dateLivraison ?? facture.date
       if (jourRetour && jourRetour < dateIsoFacture(livraison)) throw new ErreurCommerciale(`Cette vente date du ${formatJourPiece(livraison)} : son retour ne peut pas la précéder.`, 400)
-      const avantRetour = new Date()
-      await retournerStockCommercial(tx, session.user.id, { factureId: id })
-      if (jourRetour && jourRetour !== aujourdhui) {
-        await tx.mouvementStockCommercial.updateMany({ where: { userId: session.user.id, factureId: id, origineRetourId: { not: null }, createdAt: { gte: avantRetour } }, data: { date: dateCivile(jourRetour) } })
-      }
+      await retournerStockCommercial(tx, session.user.id, { factureId: id, dateRetour: jourRetour && jourRetour !== aujourdhui ? dateCivile(jourRetour) : undefined })
       await tx.documentCommercial.updateMany({ where: livres, data: { statut: 'retourne' } })
       for (const [commandeId, complete] of commandes) {
         if (await ajusterStatut(tx, session.user.id, commandeId, complete, true)) await recalerCommandeRouverte(tx, session.user.id, commandeId)

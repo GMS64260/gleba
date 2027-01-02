@@ -3,8 +3,8 @@ import { ajouterQuantite, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { UNITES_QUANTITE } from '@/lib/recolte/projection'
 import { arrondiEuros } from './arrondi'
 import { chargerIdsRecoltesAvecMiroir } from './recoltes-vendues'
-import { repartirAvoirSurOrigine } from './repartition-avoir'
-import { chargerAvoirsPrecedents } from './avoirs-precedents.server'
+import { chargerAvoirsParOrigine } from './avoirs-precedents.server'
+import { chargerRetoursFactures, partagerAvoirs } from './retours-factures'
 import { normaliserUniteFacture } from './unites-facture'
 import { chargerPartsVentesEnLigne, SELECT_VENTE_EN_LIGNE } from './ventes-en-ligne'
 
@@ -57,7 +57,9 @@ export function ventesParUnite(ventes: ReadonlyArray<Omit<VentesUnite, 'prixMoye
  * répartit au prorata TTC des lignes d'origine au même taux
  * (`repartition-avoir.ts`, revue du 2026-12-19) ; la part d'une ligne libre ou
  * d'un autre stock reste non affectée. Sans ligne de stock à l'origine, il suit
- * `Recolte.factureId`. Il ne retire de quantité que par une ligne liée.
+ * `Recolte.factureId`. Il ne retire de quantité que par une ligne liée, par le
+ * retour enregistré de la marchandise qu'il crédite, ou s'il achève de rendre
+ * la facture (`retours-factures.ts`).
  * Une commande en ligne crédite les cultures des récoltes publiées qu'elle
  * vend, ligne par ligne, et son annulation les débite à sa date
  * (`ventes-en-ligne.ts`, revue du 2026-12-24). Une vente au marché de même,
@@ -111,7 +113,10 @@ export async function chargerVentesCultures(userId: string, debut: Date, fin: Da
   const parLot = new Map(lots.map(l => [String(l.id), l]))
   const lotDeLaLigne = (l: { articleStockType: string | null; articleStockId: string | null }) =>
     parLot.get(l.articleStockType === 'recolte' ? l.articleStockId ?? '' : l.articleStockType === 'boutique' ? String(recolteDuProduit.get(l.articleStockId ?? '') ?? '') : '')
-  const avoirsPrecedents = await chargerAvoirsPrecedents(prisma, userId, factures)
+  // Avoirs sur une facture à ligne de stock : lus tous ensemble, chacun prend sa part après les précédents.
+  const corrigees = [...new Set(factures.flatMap((f) => (f.type === 'avoir' && f.factureOrigineId != null && lignesOrigine.get(f.factureOrigineId)?.some((l) => l.articleStockType) ? [f.factureOrigineId] : [])))]
+  const [avoirsEmis, retours] = await Promise.all([chargerAvoirsParOrigine(prisma, userId, corrigees), chargerRetoursFactures(prisma, userId, corrigees)])
+  const partsAvoirs = new Map(corrigees.flatMap((id) => [...partagerAvoirs(avoirsEmis.get(id) ?? [], lignesOrigine.get(id)!, retours.get(id) ?? [])]))
   const legacyParFacture = new Map<number, typeof lots>()
   for (const lot of lots) {
     if (lot.factureId == null) continue
@@ -144,15 +149,13 @@ export async function chargerVentesCultures(userId: string, debut: Date, fin: Da
     // de repli sur `Recolte.factureId`, que ces factures ne posent pas.
     const origine = f.type === 'avoir' && f.factureOrigineId != null ? lignesOrigine.get(f.factureOrigineId) : undefined
     if (origine?.some(l => l.articleStockType)) {
-      const precedents = avoirsPrecedents(f.id)
-      const parts = repartirAvoirSurOrigine(f, origine, precedents)
-      // L'avoir qui achève de rendre la facture annule la vente : la quantité
+      // La marchandise rendue, ou toute la vente si l'avoir achève de la rendre,
       // n'est plus vendue. Laissée, un lot remis en stock puis revendu comptait
-      // deux fois ses kilos (revue du 2026-12-28). Un avoir partiel reste une remise.
-      const rendue = [f, ...precedents].reduce((s, a) => s + Number(a.totalTTC), 0) >= origine.reduce((s, l) => s + l.montantTTC, 0) - 0.005
+      // deux fois ses kilos (revue du 2026-12-28).
+      const { montants, quantites } = partsAvoirs.get(f.id) ?? { montants: [], quantites: [] }
       origine.forEach((l, i) => {
-        const lot = parts[i] > 0 || rendue ? lotDeLaLigne(l) : undefined
-        if (lot) ajouter(lot.cultureId, -parts[i], rendue ? -l.quantite : 0, l.unite)
+        const lot = montants[i] > 0 || quantites[i] > 0 ? lotDeLaLigne(l) : undefined
+        if (lot) ajouter(lot.cultureId, 0 - montants[i], 0 - quantites[i], l.unite)
       })
       continue
     }

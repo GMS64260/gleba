@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { peremptionDepassee, refusVentePeremption } from '../peremption'
+import { peremptionDepassee, questionPeremptionAvantVente, refusVentePeremption } from '../peremption'
 import { chargerProduitsPerimes, corpsRefusPeremption, ErreurRecoltePerimee } from '../refus-peremption'
 
 const LE_24 = new Date('2026-12-24T00:00:00.000Z')
@@ -50,3 +50,19 @@ describe('produits de boutique périmés', () => {
     expect(corpsRefusPeremption(new Error('autre'))).toBeNull()
   })
 })
+
+// Fiche du 2026-12-31 : péremption d'un lot vendu le 22 ramenée au 21, sans avertissement.
+describe('péremption corrigée après la vente', () => {
+  const vendueLe22 = new Date('2026-12-22T11:00:00.000Z')
+  it('demande une confirmation quand la nouvelle date précède la vente, et rappelle que la vente reste', () => {
+    const question = questionPeremptionAvantVente(new Date('2026-12-21T00:00:00.000Z'), vendueLe22)
+    expect(question).toMatch(/^Ce lot a été vendu le 22\/12\/2026 : avec une péremption au 21\/12\/2026, cette vente tomberait après la date limite du lot\. La vente reste enregistrée telle quelle\./)
+  })
+  it('ne demande rien le jour même de la vente, après, sans péremption ou sans vente', () => {
+    expect(questionPeremptionAvantVente(new Date('2026-12-22T00:00:00.000Z'), vendueLe22)).toBeNull()
+    expect(questionPeremptionAvantVente(new Date('2026-12-28T00:00:00.000Z'), vendueLe22)).toBeNull()
+    expect(questionPeremptionAvantVente(null, vendueLe22)).toBeNull()
+    expect(questionPeremptionAvantVente(new Date('2026-12-21T00:00:00.000Z'), null)).toBeNull()
+  })
+})
+

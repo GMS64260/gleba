@@ -15,6 +15,7 @@ import { nomItpDepuisSaisie } from '@/lib/itp-nom'
 import { requireAuthApi } from '@/lib/auth-utils'
 import { nomEtCleReferentiel, normalizeVarieteName } from '@/lib/normalize'
 import { invalidateKpi } from '@/lib/kpi'
+import { irrigationCache } from '@/lib/irrigation-cache'
 import { rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import { uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
 import { lireUnitePrixGraine } from '@/lib/semences/cout-semis'
@@ -1503,6 +1504,7 @@ export async function POST(request: NextRequest) {
     // Audit #53 : l'import crée cultures/récoltes/planches mais n'invalidait
     // pas le cache KPI → dashboard figé jusqu'à expiration.
     invalidateKpi(userId)
+    irrigationCache.invalidateUser(userId)
 
     return NextResponse.json({
       ...reponse,

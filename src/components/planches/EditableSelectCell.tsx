@@ -48,10 +48,12 @@ export function EditableSelectCell({
       const res = await fetch(`/api/planches/${encodeURIComponent(plancheId)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [field]: next || null }),
+        // La valeur affichée part aussi : corrigée ailleurs depuis, elle n'est pas remplacée sans être vue.
+        body: JSON.stringify({ [field]: next || null, lu: { [field]: value } }),
       })
 
       if (!res.ok) {
+        if (res.status === 409) onUpdate()
         throw new Error(await messageErreurReponse(res))
       }
 

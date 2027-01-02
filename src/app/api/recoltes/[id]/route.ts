@@ -8,7 +8,12 @@ import { deviseDeLaVente } from '@/lib/comptabilite/montant-exigible'
 import { ventilerTTC } from '@/lib/comptabilite/ventilation-ttc'
 import { apresDemain, MESSAGE_RECOLTE_FUTURE } from '@/lib/interventions/date-realisee'
 import { verrouillerRecolteLibre } from '@/lib/commercial/verrou-lot'
+import { controlerMisDeCote, correctionDeLotsGardes, ErreurStockMisDeCote, lireCaissesARefaire, rendreAPreparer, type CaissesARefaire } from '@/lib/commandes/mis-de-cote'
+import { commandeQuiAttend, messageLotReserve } from '@/lib/commandes/lot-reserve'
+import { verrouillerAffectations } from '@/lib/commandes/service'
+import { CODE_STOCK_MIS_DE_COTE } from '@/lib/elevage/lait-indisponible'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
+import { documentQuiPorte, messageLotDeDocument } from '@/lib/commercial/lot-de-document'
 import { verdictDarLegume } from '@/lib/recolte/dar'
 import { CODE_DAR_EN_COURS, corpsRefusDar, ErreurDarEnCours } from '@/lib/phyto/refus-dar'
 import { CODE_DAR_A_CONFIRMER, avecTrace, delaisDuVerdict, messageDarAConfirmer, sansTraceSortie, traceRecolteRedateeSousDar, traceSortieSousDar, vueDelais } from '@/lib/recolte/sortie-sous-dar'
@@ -40,14 +45,15 @@ import {
   jourCivilLocal,
   verrouillerCultures,
 } from '@/lib/cultures/execution'
-import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
-import { CODE_RECOLTE_PERIMEE, refusVentePeremption } from '@/lib/recolte/peremption'
+import { refusPeremptionAvantRecolte, refusRecolteApresFin, refusRecolteAvantDebut } from '@/lib/recolte/date-coherente'
+import { CODE_PEREMPTION_AVANT_VENTE, CODE_RECOLTE_PERIMEE, questionPeremptionAvantVente, refusVentePeremption } from '@/lib/recolte/peremption'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { cederLaLignee, MESSAGE_PLUS_EN_STOCK, suivreDansLesSaisies, suivreLesBlocages } from '@/lib/recolte/lignee'
 import { CODE_FICHE_CHANGEE, etatVu, etatVuPerime, messageFicheChangee, vueRecolte, vueVente } from '@/lib/api/etat-vu'
-import { oublierCreationDe } from '@/lib/api/creation-traces'
+import { CODE_LOT_CHANGE, messageLotChange } from '@/lib/api/lot-change'
 import { normaliserNomClient } from '@/lib/comptabilite/rattachement-client'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
+import { formatQuantite } from '@/lib/recolte/quantites'
 import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { snapshotStatutBio } from '@/lib/statut-bio'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
@@ -149,6 +155,9 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     const userId = session!.user.id
     const data = validation.data
     const resultat = await prisma.$transaction(async tx => {
+      // Poids et dates décident de ce qu'une commande peut prendre dans ce lot : même verrou que
+      // l'enregistrement d'une préparation, pris avant celui du lot comme elle le fait.
+      await verrouillerAffectations(tx, userId)
       // Contre-revue adverse 2 (2026-11-15) : avancer la date d'une récolte ne
       // touche pas la clé étrangère, donc n'attendait pas le verrou commun des
       // étapes de culture. Un PUT culture validé sur l'ancienne première
@@ -289,6 +298,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         (data.especeId !== undefined && data.especeId !== lot.especeId) ||
         (data.cultureId !== undefined && data.cultureId !== lot.cultureId)
       )) throw new ErreurCommerciale('Ce lot est vendu : corrigez ou annulez d’abord sa vente avant de modifier sa quantité ou sa culture.')
+      let caissesARefaire: string[] = []
       const cultureCible = data.cultureId ?? lot.cultureId
       const especeCible = data.especeId ?? lot.especeId
       const dateCible = data.date ?? lot.date
@@ -305,6 +315,14 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           { error: refusPeremption, champ: dateChange ? 'date' : 'datePeremption' }, { status: 400 },
         ) }
       }
+      // Péremption d'un lot vendu ramenée avant sa vente : la vente reste, la correction se confirme
+      // (`confirmerPeremption`, lu dans le corps brut : le schéma ne garde que les champs de la fiche).
+      if (peremptionChange && lot.statut === 'vendu' && (corps as { confirmerPeremption?: unknown } | null)?.confirmerPeremption !== true) {
+        const question = questionPeremptionAvantVente(peremptionCible, lot.dateVente)
+        if (question) return { ok: false as const, response: NextResponse.json(
+          { error: question, code: CODE_PEREMPTION_AVANT_VENTE, champ: 'datePeremption' }, { status: 409 },
+        ) }
+      }
       // Statut bio : le corps n'en porte jamais (schéma), il suit l'origine. Redatée
       // ou rattachée à une autre culture, la récolte reprend le calcul de la
       // création (planche de la culture, à la date de récolte) ; sinon le statut
@@ -315,7 +333,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         const culture = await tx.culture.findUnique({
           where: { id: cultureCible, userId },
           select: {
-            id: true, especeId: true, dateSemis: true, datePlantation: true, semisFait: true, plantationFaite: true,
+            id: true, especeId: true, dateSemis: true, datePlantation: true, semisFait: true, plantationFaite: true, terminee: true, termineeLe: true,
             planche: { select: { statutBio: true, dateDebutConversion: true } },
           },
         })
@@ -323,13 +341,35 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         if (culture.especeId !== especeCible) return { ok: false as const, response: NextResponse.json(
           { error: `L'espèce de la récolte doit correspondre à l'espèce de la culture #${culture.id}`, champ: 'especeId' }, { status: 400 },
         ) }
-        const refusDate = refusRecolteAvantDebut(culture, dateCible)
+        const refusDate = refusRecolteAvantDebut(culture, dateCible) ?? refusRecolteApresFin(culture, dateCible)
         if (refusDate) return { ok: false as const, response: NextResponse.json({ error: refusDate, champ: 'date' }, { status: 400 }) }
         if (cultureCible !== lot.cultureId || dateChange) {
           statutBioSnapshot = culture.planche
             ? snapshotStatutBio(culture.planche.statutBio, culture.planche.dateDebutConversion, dateCible)
             : null
         }
+      }
+      // Mis de côté pour une commande : rangé sous une autre espèce, le lot ne la sert plus ; moins lourd ou
+      // daté autrement, la correction se confirme et la commande repasse « à préparer ». Après tous les
+      // refus : une correction refusée ne change rien aux commandes.
+      if (lot.statut === 'en_stock') {
+        if (especeCible !== lot.especeId) {
+          const attendue = await commandeQuiAttend(tx, userId, [recolteId])
+          if (attendue) throw new ErreurCommerciale(messageLotReserve('Cette récolte', attendue.clientNom), 409)
+          const document = await documentQuiPorte(tx, userId, 'recolte', recolteId)
+          if (document) throw new ErreurCommerciale(messageLotDeDocument(document), 409)
+        }
+        const corriges = [
+          { id: recolteId, quantite: data.quantite ?? undefined, ...(dateChange ? { date: data.date } : {}), ...(peremptionChange ? { datePeremption: data.datePeremption } : {}) },
+          ...(dateChange ? autresParts.filter((p) => p.statut === 'en_stock').map((p) => ({ id: p.id, date: data.date })) : []),
+        ]
+        // Une note ou un poids revu à la hausse ne retire rien à personne : les commandes ne se lisent pas.
+        const peutRetirer = dateChange || peremptionChange || (data.quantite != null && data.quantite < lot.quantite)
+        const garde = peutRetirer ? await correctionDeLotsGardes(tx, userId, corriges) : null
+        if (garde && (corps as { confirmerMisDeCote?: unknown } | null)?.confirmerMisDeCote !== true) {
+          return { ok: false as const, response: NextResponse.json({ error: garde.question, code: CODE_STOCK_MIS_DE_COTE }, { status: 422 }) }
+        }
+        if (garde) { await rendreAPreparer(tx, userId, garde.caisses); caissesARefaire = garde.caisses.clients }
       }
       // Lignée : rattachée à une autre culture ou à une autre espèce, une
       // récolte saisie laisse ses parts à la plus ancienne d'entre elles.
@@ -399,12 +439,12 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         const recalage = etat ? ecrituresApresRetraitRecolte(etat, lot.date, await premierePesee(lot.cultureId)) : {}
         if (Object.keys(recalage).length > 0) await tx.culture.update({ where: { id: lot.cultureId }, data: { ...recalage, ...INCREMENT_VERSION } })
       }
-      if (cultureEcrite) return { ok: true as const, recolte: { ...recolte, culture: cultureEcrite } }
-      return { ok: true as const, recolte }
+      if (cultureEcrite) return { ok: true as const, caissesARefaire, recolte: { ...recolte, culture: cultureEcrite } }
+      return { ok: true as const, caissesARefaire, recolte }
     }, OPTIONS_TRANSACTION_CULTURE)
     if (!resultat.ok) return resultat.response
     invalidateKpi(userId)
-    return NextResponse.json(masquerReferentielsEmbarques(resultat.recolte, userId))
+    return NextResponse.json({ ...masquerReferentielsEmbarques(resultat.recolte, userId), ...(resultat.caissesARefaire.length ? { caissesARefaire: resultat.caissesARefaire } : {}) })
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
@@ -426,8 +466,14 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const recolteId = Number((await params).id)
     if (!Number.isInteger(recolteId) || recolteId <= 0) return NextResponse.json({ error: 'ID de récolte invalide' }, { status: 400 })
     const body = await request.json()
+    const lecture = lireVersionLue(body)
+    if (!lecture.ok) return NextResponse.json({ error: lecture.erreur }, { status: 400 })
     const userId = session!.user.id
     const resultat = await prisma.$transaction(async tx => {
+      // Un changement de statut ou de date limite peut retirer le lot à une commande : même verrou que
+      // l'enregistrement d'une préparation, pris avant celui du lot comme elle le fait, pour qu'une mise de
+      // côté en cours soit vue par le contrôle.
+      if (body?.statut !== undefined || body?.datePeremption !== undefined) await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`${userId}:affectations`}, 0))`
       // Relire TOUT l'état après le verrou : une vente concurrente peut avoir
       // changé statut, quantité et facture pendant l'attente.
       const existing = await verrouillerRecolteLibre(tx, userId, recolteId)
@@ -446,6 +492,15 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         && body.vu !== vueVente({ statut: existing.statut, version: existing.version, clientId: existing.clientId, clientNom: existing.clientNom,
           dateVente: existing.dateVente, montant: existing.prixTotal, factureId: existing.factureId })) {
         return refuser(messageFicheChangee(existing.statut === 'vendu' ? 'Cette vente' : 'Ce lot', 'annulé'), 409, { code: CODE_FICHE_CHANGEE })
+      }
+      // Fenêtre « Vendre » ou « Sortir du stock » restée ouverte pendant qu'un autre poste corrigeait le lot : à
+      // poids égal, les radis affichés étaient devenus des poireaux, et la vente passait (fiche du 2027-01-01).
+      // Un lot déjà sorti du stock a son propre refus, plus bas.
+      const sortDuStock = body.statut === 'vendu' || estSortieRecolte(body.statut)
+      if (sortDuStock && existing.statut === 'en_stock' && versionFichePerimee(lecture.version, existing)) {
+        const variete = existing.culture?.variete
+        const lot = `${existing.espece.nom ?? existing.espece.id}${variete ? ` (${variete.nom ?? variete.id})` : ''}, ${formatQuantite(existing.quantite, (existing.unite ?? 'kg') as UniteQuantite)}, récolté le ${jourSortie(existing.date).split('-').reverse().join('/')}`
+        return refuser(messageLotChange(lot, body.statut === 'vendu' ? 'vendu' : 'sorti'), 409, { code: CODE_LOT_CHANGE, versionActuelle: existing.version })
       }
       const effectif = {
         ...body, statut,
@@ -499,6 +554,23 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
       const reliquat = sortie?.ok ? sortie.reliquat
         : statut === 'vendu' && existing.statut === 'en_stock' ? retirerDuStock(existing.quantite, quantiteVendue) : 0
+      // Vente ou sortie depuis Récoltes : comme une livraison, elle ne prend ce qui est mis de côté pour une
+      // commande que sur confirmation. Les 10 kg d'un lot dont 6 kg attendaient une commande prête partaient
+      // au marché sans un mot (fiche du 2026-12-31). Lu après le verrou du lot, qui attend une préparation en
+      // cours d'enregistrement ; confirmée, la sortie rend « à préparer » les commandes qu'elle entame, mais
+      // seulement une fois tous les refus passés : lues ici, écrites avec la sortie.
+      let caissesARefaire: CaissesARefaire = { ids: [], clients: [] }
+      const quantitePrise = existing.statut !== 'en_stock' ? 0 : sortie?.ok ? existing.quantite - sortie.reliquat : statut === 'vendu' ? quantiteVendue : 0
+      if (quantitePrise > 0) {
+        const prises = [{ articleStockType: 'recolte', articleStockId: String(recolteId), quantite: quantitePrise }]
+        try {
+          await controlerMisDeCote(tx, userId, prises, { confirme: body.confirmerMisDeCote === true })
+        } catch (e) {
+          if (!(e instanceof ErreurStockMisDeCote)) throw e
+          return refuser(e.message, 422, { code: e.code })
+        }
+        if (body.confirmerMisDeCote === true) caissesARefaire = await lireCaissesARefaire(tx, userId, prises)
+      }
       // Le nom enregistré sur la vente est celui de la fiche choisie, comme sur
       // la facture : une fiche renommée pendant la saisie donnait « A » dans la
       // liste des lots vendus et « B » sur la pièce (fiche du 2026-12-31). Jugé
@@ -551,6 +623,18 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       if (body.datePeremption !== undefined && jourCivilStocke(donnees.datePeremption) !== jourCivilStocke(existing.datePeremption)) {
         const refusPeremption = refusPeremptionAvantRecolte(existing.date, donnees.datePeremption)
         if (refusPeremption) return refuser(refusPeremption, 400, { champ: 'datePeremption' })
+        // Même question que la fiche du lot (PUT) : ramenée avant la vente d'un lot vendu, elle se confirme.
+        if (existing.statut === 'vendu' && body.confirmerPeremption !== true) {
+          const question = questionPeremptionAvantVente(donnees.datePeremption, existing.dateVente)
+          if (question) return refuser(question, 409, { code: CODE_PEREMPTION_AVANT_VENTE, champ: 'datePeremption' })
+        }
+        // Ramenée avant une livraison qui attend ce lot en caisse, même question aussi : la commande restait
+        // « Prête » avec un lot que sa date ne permettait plus de livrer (fiche du 2027-01-01).
+        if (existing.statut === 'en_stock' && statut === 'en_stock') {
+          const garde = await correctionDeLotsGardes(tx, userId, [{ id: recolteId, datePeremption: donnees.datePeremption }])
+          if (garde && body.confirmerMisDeCote !== true) return refuser(garde.question, 422, { code: CODE_STOCK_MIS_DE_COTE })
+          if (garde) caissesARefaire = garde.caisses
+        }
       }
       // Revue du 2026-12-19 : le jour de la vente se saisit (une vente de la
       // veille saisie le 1er tombait dans le mois suivant) et se borne comme
@@ -698,6 +782,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         // Mis de côté pour une commande : c'est le reste qui l'attend, pas la part partie.
         await tx.affectationCommande.updateMany({ where: { recolteId, commande: { userId, statut: { in: ['a_confirmer', 'confirmee'] } } }, data: { recolteId: reste.id } })
       }
+      // Plus aucun refus ne suit : les commandes que cette sortie entame repassent « à préparer ».
+      await rendreAPreparer(tx, userId, caissesARefaire)
       // Une vente ou une sortie partielle change la quantité de la fiche : sa
       // version avance. Le statut, le prix et le client seuls ne la touchent pas.
       const recolte = await tx.recolte.update({ where: { id: recolteId }, data: avecVersionSiFiche(updateData, CHAMPS_HORS_FICHE.recolte),
@@ -705,11 +791,11 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       })
       if (statut === 'vendu') await createVenteFromRecolte(userId, recolte, tx)
       else if (existing.statut === 'vendu') await deleteAutoEntry('recolte', recolteId, 'vente', userId, tx)
-      return { ok: true as const, recolte, avertissementsDar: dar?.rappels }
+      return { ok: true as const, recolte, avertissementsDar: dar?.rappels, caissesARefaire: caissesARefaire.clients }
     })
     if (!resultat.ok) return resultat.response
     invalidateKpi(userId)
-    return NextResponse.json({ ...masquerReferentielsEmbarques(resultat.recolte, userId), ...(resultat.avertissementsDar ? { avertissementsDar: resultat.avertissementsDar } : {}) })
+    return NextResponse.json({ ...masquerReferentielsEmbarques(resultat.recolte, userId), ...(resultat.avertissementsDar ? { avertissementsDar: resultat.avertissementsDar } : {}), ...(resultat.caissesARefaire.length ? { caissesARefaire: resultat.caissesARefaire } : {}) })
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
@@ -759,8 +845,8 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       // Lignée : la part la plus ancienne devient la récolte saisie des autres.
       await cederLaLignee(tx, userId, recolteId, true)
       await tx.recolte.delete({ where: { id: recolteId } })
-      // La pesée n'existe plus : sa clé de création ne doit plus rendre sa réponse.
-      await oublierCreationDe(tx, userId, '/api/recoltes', recolteId)
+      // La clé de sa création reste : réessayé au champ, l'envoi dit que la pesée a été retirée (`encoreLa`), comme
+      // après une annulation dans Tâches, au lieu de la recréer (fiches du 2027-01-02).
       // La pesée supprimée datait peut-être le début de récolte de sa culture
       // (saisie par erreur) : la culture reprend le jour de la première pesée
       // restante, ou son plan s'il est antérieur.

@@ -87,6 +87,7 @@ function FicheCommande({ c, children }: { c: CommandeVue; children?: React.React
         <Badge variant={c.statut === "confirmee" || c.statut === "livree" ? "default" : "outline"}>{LIBELLES_STATUT_COMMANDE[c.statut]}</Badge>
         {c.enRetard && <Badge variant="destructive">En retard</Badge>}
         {c.statut === "confirmee" && c.preparation !== "a_preparer" && <Badge variant="outline">Préparation : {LIBELLES_PREPARATION[c.preparation].toLowerCase()}</Badge>}
+        {ouverte && c.bloques.length > 0 && <Badge variant="destructive">{c.bloques.length > 1 ? "Caisses" : "Caisse"} à refaire : lot bloqué</Badge>}
         <span className="text-sm text-muted-foreground first-letter:uppercase">{jourLong(c.dateLivraison)}{c.tournee && `, ${c.tournee}`}</span>
       </div>
       {entamee ? (

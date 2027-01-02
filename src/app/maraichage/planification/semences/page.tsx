@@ -22,7 +22,7 @@ import {
   SelecteurAnneePlanification,
 } from "@/components/maraichage/SelecteurAnneePlanification"
 import { telechargerCsv } from "../export-csv"
-import { besoinEnUnites, formatGraines, formatPlants, formatUnites, selonMarge, type QuantitesSemences } from "./besoin-unites"
+import { besoinEnUnites, formatGraines, formatPlants, formatUnites, mentionReste, mentionStockPris, selonMarge, type QuantitesSemences } from "./besoin-unites"
 import { lignesCsvSemences, type OngletSemences } from "./colonnes-csv"
 import { ColumnDef } from "@tanstack/react-table"
 import { ArrowLeft, Sprout, AlertTriangle, Package, Clock } from "lucide-react"
@@ -264,31 +264,34 @@ function uniteLabel(u: BesoinSemence["uniteDose"]): string {
 
 // Stock opposé au besoin. Les graines comptées, leur poids estimé et
 // l'avertissement « graines/g manquant » restent lisibles sous la quantité.
-function CelluleStock({ b }: { b: BesoinSemence }) {
+function CelluleStock({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarge: boolean }) {
   const unites = besoinEnUnites(b)
   const sousLigne = (texte: string, alerte = false) => (
     <div className={`text-xs ${alerte ? "text-amber-600" : "text-muted-foreground"}`}>{texte}</div>
   )
-  // Des plants prêts ne remplacent pas des graines : ils se disent à part.
-  const plantsPrets = b.mode === "plant_repique" && b.stockPlants > 0
-    ? sousLigne(`et ${formatPlants(b.stockPlants)} en stock`)
-    : null
+  // Des plants prêts ne remplacent pas des graines : ils se disent à part, après ce que les semis ont pris.
+  const suite = (
+    <>
+      <MentionStockPris b={b} appliquerMarge={appliquerMarge} />
+      {b.mode === "plant_repique" && b.stockPlants > 0 && sousLigne(`et ${formatPlants(b.stockPlants)} en stock`)}
+    </>
+  )
   if (unites && b.mode === "plant_repique") {
     return (
       <div>
         <div>{b.stockUnites > 0 ? formatGraines(b.stockUnites) : "—"}</div>
         {b.stockSource === "mesure" && sousLigne(`${formatGrammes(b.stockActuel, "proche")} en stock : graines/g manquant pour les compter`, true)}
-        {plantsPrets}
+        {suite}
       </div>
     )
   }
-  if (unites) return <>{b.stockPlants > 0 ? formatPlants(b.stockPlants) : "—"}</>
+  if (unites) return <div>{b.stockPlants > 0 ? formatPlants(b.stockPlants) : "—"}{suite}</div>
   if (b.stockSource === "estime" && b.stockNbGraines) {
     return (
       <div>
         {b.besoinGraines !== null && <div>{formatGraines(b.stockNbGraines)}</div>}
         {sousLigne(libelleStockEstime(b.stockActuel, b.stockNbGraines))}
-        {plantsPrets}
+        {suite}
       </div>
     )
   }
@@ -296,9 +299,21 @@ function CelluleStock({ b }: { b: BesoinSemence }) {
     <div>
       <div>{formatGrammes(b.stockActuel, "proche")}</div>
       {b.stockSource === "non_convertible" && b.stockMessage && sousLigne(b.stockMessage, true)}
-      {plantsPrets}
+      {suite}
     </div>
   )
+}
+
+/** Sous le besoin de la saison : ce que les semis faits en laissent, seul compté dans la commande. */
+function MentionReste({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarge: boolean }) {
+  const texte = mentionReste(b, appliquerMarge)
+  return texte ? <div className="text-xs text-muted-foreground">{texte}</div> : null
+}
+
+/** Sous le stock : ce que les semis faits depuis le comptage y ont déjà pris. */
+function MentionStockPris({ b, appliquerMarge }: { b: BesoinSemence; appliquerMarge: boolean }) {
+  const texte = mentionStockPris(b, appliquerMarge)
+  return texte ? <div className="text-xs text-muted-foreground">{texte}</div> : null
 }
 
 // Besoin compté en unités (cf. `besoinEnUnites`) : le nombre, à la place d'un
@@ -382,15 +397,21 @@ function makeGrainesColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[]
       header: appliquerMarge ? "Graines, avec marge" : "Graines, sans marge",
       cell: ({ row }) => {
         const unites = besoinEnUnites(row.original, appliquerMarge)
-        if (unites) return <CelluleUnites texte={formatUnites(unites.quantite, unites)} appliquerMarge={appliquerMarge} />
-        return <GrainesTooltip b={row.original} appliquerMarge={appliquerMarge} />
+        return (
+          <div>
+            {unites
+              ? <CelluleUnites texte={formatUnites(unites.quantite, unites)} appliquerMarge={appliquerMarge} />
+              : <GrainesTooltip b={row.original} appliquerMarge={appliquerMarge} />}
+            <MentionReste b={row.original} appliquerMarge={appliquerMarge} />
+          </div>
+        )
       },
     },
     {
       accessorKey: "stockActuel",
       header: "Stock",
       meta: QUANTITE,
-      cell: ({ row }) => <CelluleStock b={row.original} />,
+      cell: ({ row }) => <CelluleStock b={row.original} appliquerMarge={appliquerMarge} />,
     },
     {
       accessorKey: "aCommander",
@@ -428,13 +449,14 @@ function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
       header: appliquerMarge ? "Graines, avec marge" : "Graines, sans marge",
       cell: ({ row }) => {
         const unites = besoinEnUnites(row.original, appliquerMarge)
-        if (unites) return <CelluleUnites texte={formatUnites(unites.quantite, unites)} appliquerMarge={appliquerMarge} />
         const { grammes, graines } = selonMarge(row.original, appliquerMarge)
-        if (!graines) return formatGrammes(grammes)
         return (
           <div>
-            <div>{formatGrammes(grammes)}</div>
-            <div className="text-xs text-muted-foreground">{formatGraines(graines)}</div>
+            {unites
+              ? <CelluleUnites texte={formatUnites(unites.quantite, unites)} appliquerMarge={appliquerMarge} />
+              : <div>{formatGrammes(grammes)}</div>}
+            {!unites && graines ? <div className="text-xs text-muted-foreground">{formatGraines(graines)}</div> : null}
+            <MentionReste b={row.original} appliquerMarge={appliquerMarge} />
           </div>
         )
       },
@@ -443,7 +465,7 @@ function makePlantsColumns(appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
       accessorKey: "stockActuel",
       header: "Stock",
       meta: QUANTITE,
-      cell: ({ row }) => <CelluleStock b={row.original} />,
+      cell: ({ row }) => <CelluleStock b={row.original} appliquerMarge={appliquerMarge} />,
     },
     {
       accessorKey: "aCommander",
@@ -500,14 +522,24 @@ const makeCaieuxColumns = (appliquerMarge: boolean): ColumnDef<BesoinSemence>[] 
     header: appliquerMarge ? "Bulbilles / tubercules nécessaires, marge comprise" : "Bulbilles / tubercules nécessaires, sans marge",
     cell: ({ row }) => {
       const v = selonMarge(row.original, appliquerMarge).unites
-      return `${v.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`
+      return (
+        <div>
+          <div>{`${v.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`}</div>
+          <MentionReste b={row.original} appliquerMarge={appliquerMarge} />
+        </div>
+      )
     },
   },
   {
     accessorKey: "stockUnites",
     header: "Stock",
     meta: QUANTITE,
-    cell: ({ row }) => `${row.original.stockUnites.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`,
+    cell: ({ row }) => (
+      <div>
+        <div>{`${row.original.stockUnites.toLocaleString()} ${uniteSemence(row.original.especeNom ?? row.original.especeId)}`}</div>
+        <MentionStockPris b={row.original} appliquerMarge={appliquerMarge} />
+      </div>
+    ),
   },
   {
     accessorKey: "caieuxACommander",

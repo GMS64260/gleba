@@ -14,6 +14,7 @@ import { creationRejouable } from '@/lib/api/creation-rejouable'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
+import { FicheChangee, exigerFicheVue } from '@/lib/api/suppression-vue'
 import { lireAnnee } from '@/lib/api/annee'
 import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import { createVenteFromAbattage, deleteAutoEntry } from '@/lib/auto-compta'
@@ -33,7 +34,7 @@ import { apresDemain, MESSAGE_ABATTAGE_FUTUR } from '@/lib/interventions/date-re
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { modePaiementDepuisReglement } from '@/lib/validations/reglement'
 import { STATUT_ACTIF, effacementSortieSiActif } from '@/lib/elevage/sortie-animal'
-import { tetesSortablesLe, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
+import { surveillerSolde, tetesSortablesLe, verrouillerLots } from '@/lib/elevage/effectif-au-jour.server'
 import { bornesPeriode } from '@/lib/api/dates-filtre'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 
@@ -562,6 +563,9 @@ export async function PATCH(request: NextRequest) {
       // Le compteur du lot suit la quantité corrigée. Une date corrigée peut aussi
       // faire passer l'abattage d'un côté ou de l'autre d'un comptage.
       const difference = quantite === undefined ? 0 : parseInt(quantite) - existing.quantite
+      // Redaté avant une naissance ou un achat, il abattrait des têtes qui n'étaient pas encore là.
+      const exigerSolde = !overrideCoherence && !courante.animalId && updateData.date && jourChange(updateData.date, courante.date)
+        ? await surveillerSolde(tx, userId, [courante.lotId], { champ: 'date' }) : null
       const lotAvant = difference !== 0 || updateData.date !== undefined ? await lireLotAbattage(tx, userId, existing.lotId) : null
       if (lotAvant && difference !== 0) {
         await tx.lotAnimaux.update({ where: { id: lotAvant.id }, data: { quantiteActuelle: Math.max(0, lotAvant.quantiteActuelle - difference) } })
@@ -575,13 +579,14 @@ export async function PATCH(request: NextRequest) {
           lot: { select: { id: true, nom: true } },
         },
       })
+      await exigerSolde?.()
       await suivreStatutLot(tx, userId, lotAvant)
       // D385 — le registre d'élevage, la déclaration de sortie et l'inventaire
       // lisent la sortie d'un abattage individuel sur la fiche de l'animal :
       // une date ou un abattoir corrigés ici y sont reportés, comme à la création.
       if (updated.animal) {
         await tx.animal.updateMany({
-          where: { id: updated.animal.id, userId, statut: 'abattu', causeSortie: 'Abattage' },
+          where: { id: updated.animal.id, userId, statut: 'abattu' },
           data: {
             dateSortie: updated.date,
             // Le numéro n'est reporté que s'il change ici : le formulaire le
@@ -656,6 +661,8 @@ export async function DELETE(request: NextRequest) {
       await tx.$queryRaw`SELECT id FROM abattages WHERE id = ${existing.id} AND user_id = ${session.user.id} FOR UPDATE`
       const courante = await tx.abattage.findFirst({ where: { id: existing.id, userId: session.user.id } })
       if (!courante || courante.annule) throw new ErreurElevage('Abattage déjà annulé ou introuvable. Rechargez la liste.')
+      // Ce que la question annonçait (effectif rendu, vente retirée) doit être ce qui se fait.
+      exigerFicheVue(request, courante, 'Cet abattage', 'annulé')
       if (courante.lotId) await verrouillerLots(tx, session.user.id, [courante.lotId])
       if (courante.factureId) {
         const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId)
@@ -696,6 +703,7 @@ export async function DELETE(request: NextRequest) {
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof FicheChangee) return error.reponse()
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, code: error.code, details: error.details }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })

@@ -11,6 +11,7 @@ import { signIn } from "next-auth/react"
 import { Loader2, ArrowRight, RefreshCw } from "lucide-react"
 import { GoogleSignInButton } from "./GoogleSignInButton"
 import { REFUS_CONNEXION, attendCode, messageRefusConnexion } from "@/lib/auth-refus"
+import { oublierPortees } from "@/lib/creation-cliente"
 import { DEMO_EMAIL } from "@/lib/demo"
 import { cibleApresConnexion } from "@/lib/auth-retour"
 
@@ -148,6 +149,7 @@ export function LoginForm({ googleEnabled = false }: { googleEnabled?: boolean }
 
       // Succès : `loading` reste vrai, seul le libellé change.
       setRedirecting(true)
+      oublierPortees()
       router.push(callbackUrl)
       router.refresh()
     } catch {

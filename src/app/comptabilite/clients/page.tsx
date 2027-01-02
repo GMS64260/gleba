@@ -20,7 +20,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogClose } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
-import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
+import { CODE_FICHE_MODIFIEE, TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { fetchWithRetry } from "@/lib/fetch-retry"
 import { confirmDialog } from "@/lib/global-dialog"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
@@ -284,7 +284,8 @@ export default function ClientsPage() {
     if (!(await confirmDialog(`Désactiver le client "${client.nom}" ?`))) return
 
     try {
-      const response = await fetch(`/api/comptabilite/clients?id=${client.id}`, {
+      // La demande porte la version de la fiche nommée par la question.
+      const response = await fetch(`/api/comptabilite/clients?id=${client.id}${typeof client.version === "number" ? `&versionLue=${client.version}` : ""}`, {
         method: 'DELETE',
       })
 
@@ -293,6 +294,12 @@ export default function ClientsPage() {
         fetchData()
       } else {
         const p = await response.json().catch(() => null)
+        if (response.status === 409 && p?.code === CODE_FICHE_MODIFIEE) {
+          // Modifiée sur un autre poste pendant la question : rien n'est désactivé, la liste relue montre la fiche du moment.
+          toast({ variant: "destructive", title: TITRE_FICHE_MODIFIEE, description: `« ${client.nom} » a été modifié depuis l’affichage : il n’a pas été désactivé. Relisez la fiche, puis recommencez si c’est toujours voulu.` })
+          fetchData()
+          return
+        }
         toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de désactiver ce client" })
       }
     } catch {

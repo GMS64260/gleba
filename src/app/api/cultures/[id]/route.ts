@@ -12,7 +12,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import prisma from '@/lib/prisma'
 import {
-  MESSAGE_CLOTURE_AVANT_DEBUT, MESSAGE_CLOTURE_FUTURE, MESSAGE_CLOTURE_ILLISIBLE,
+  MESSAGE_CLOTURE_AVANT_DEBUT, MESSAGE_CLOTURE_FUTURE, MESSAGE_CLOTURE_ILLISIBLE, messageClotureAvantRecolte,
   updateCultureSchema, normalizeCultureDateFields, retenirDatesCulture,
 } from '@/lib/validations'
 import { jourCivilStocke, jourLocalISO } from '@/lib/jour-civil'
@@ -26,7 +26,7 @@ import { irrigationCache } from '@/lib/irrigation-cache'
 import { invalidateKpi } from '@/lib/kpi'
 import { etatCulture } from '@/lib/cultures/etat'
 import { type UniteQuantite } from '@/lib/recolte/projection'
-import { ajouterQuantite, arrondirQuantites, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { ajouterQuantite, arrondirQuantitesPesees, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
 import {
   CHAMP_DATE_ETAPE,
@@ -48,6 +48,7 @@ import { masquerReferentielsEmbarques } from '@/lib/referentiel-embarque'
 import { appliquerDecalageItp, decalageItpPourLecteur } from '@/lib/calendrier-climat'
 import { zoneEffectiveUser } from '@/lib/terroir'
 import { supprimerCulture } from '@/lib/cultures/suppression'
+import { etatVu } from '@/lib/api/etat-vu'
 import { quantiteCultureApresModification } from '@/lib/cultures/quantite-plants'
 import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 import { MESSAGE_JOUR_INEXISTANT, jourCivilInexistant } from '@/lib/validations/jour-reel'
@@ -171,8 +172,9 @@ export async function GET(
           }
         : culture.espece,
       etat: etatCulture(culture),
-      totalRecolte: partKg(arrondirQuantites(recolteParUnite)),
-      totalRecolteParUnite: arrondirQuantites(recolteParUnite),
+      // Au gramme : c'est un cumul de pesées, pas une estimation.
+      totalRecolte: partKg(arrondirQuantitesPesees(recolteParUnite)),
+      totalRecolteParUnite: arrondirQuantitesPesees(recolteParUnite),
     }
 
     // Espèce, variété et ITP embarqués : jamais l'id de l'auteur d'une entrée
@@ -292,6 +294,12 @@ export async function PUT(
           // La première des deux : un plant abandonné en pépinière se clôt avant la plantation prévue.
           const debut = [finale('dateSemis'), finale('datePlantation')].flatMap((d) => jourCivilStocke(d) ?? []).sort()[0]
           if (debut && cloture < debut) return refus(MESSAGE_CLOTURE_AVANT_DEBUT)
+          // Une culture ne quitte pas sa planche avant sa dernière pesée : close au 29 décembre avec des pesées du 31
+          // et du 1er, elle contredisait son cahier (fiche du 2027-01-01). Le jour de la dernière convient. Une date
+          // de récolte seulement prévue ne compte pas : un abandon se note quand il a lieu.
+          const pesees = await tx.recolte.findMany({ where: { cultureId: existing.id, userId: session!.user.id, date: { gte: new Date(`${cloture}T00:00:00.000Z`) } }, select: { date: true } })
+          const apres = [...new Set(pesees.flatMap((r) => jourCivilStocke(r.date) ?? []))].filter((j) => j > cloture).sort()
+          if (apres.length) return refus(messageClotureAvantRecolte(apres))
           // Nouvelle marque, même instant qu'en base : le déclencheur croirait la date oubliée et mettrait
           // aujourd'hui. Midi plutôt que minuit dit que ce jour a été choisi.
           if (saisie.getTime() === existing.termineeLe?.getTime()) data.termineeLe = new Date(saisie.getTime() + 12 * 3_600_000)
@@ -651,6 +659,13 @@ export async function PATCH(
         )
       }
 
+      // L'écran qui coche une étape dit la version de la ligne qu'il montrait. Le semis de radis coché au
+      // téléphone validait les navets qui les avaient remplacés au bureau entre-temps (fiche du 2026-12-31).
+      // Sans version envoyée (anciens écrans, assistant), rien ne change.
+      const lecturePatch = lireVersionLue(body)
+      if (!lecturePatch.ok) return NextResponse.json({ error: lecturePatch.erreur }, { status: 400 })
+      if (versionFichePerimee(lecturePatch.version, existing)) return reponseFicheModifiee('Culture', existing.version)
+
       // Champs autorises pour PATCH rapide
       const allowedFields = [
         'semisFait',
@@ -929,10 +944,11 @@ export async function DELETE(
       )
     }
 
-    const resultat = await supprimerCulture(session!.user.id, cultureId)
+    // `vu` : ce que l'écran montrait de la culture et de ses récoltes quand la question s'est affichée.
+    const resultat = await supprimerCulture(session!.user.id, cultureId, { vu: etatVu(request) })
     if (!resultat.ok) {
       return NextResponse.json(
-        resultat.details ? { error: resultat.error, details: resultat.details } : { error: resultat.error },
+        { error: resultat.error, ...(resultat.details ? { details: resultat.details } : {}), ...(resultat.code ? { code: resultat.code } : {}) },
         { status: resultat.status }
       )
     }

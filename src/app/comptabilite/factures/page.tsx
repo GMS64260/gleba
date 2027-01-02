@@ -6,7 +6,7 @@
  */
 
 import * as React from "react"
-import { DEJA_ENREGISTRE } from '@/lib/creation-cliente'
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE, envoiIncertain, STATUTS_SANS_VERDICT, type OptionsCreation } from '@/lib/creation-cliente'
 import { ZoneSaisie } from "@/components/exploitation/ZoneSaisie"
 import { useDevise } from "@/hooks/use-devise"
 import { ReglementsDialog } from "@/components/comptabilite/ReglementsDialog"
@@ -59,6 +59,8 @@ import { ListesNonLues } from '@/components/ui/listes-non-lues'
 interface LigneFacture {
   articleStockType?: string | null
   articleStockId?: string | null
+  /** Nom du stock quand il a été choisi : le serveur refuse la ligne si le lot a été corrigé depuis. */
+  articleNom?: string
   id: string
   description: string
   quantite: number
@@ -434,6 +436,9 @@ export default function FacturesPage() {
   // Numéro de la dernière demande : la réponse d'un exercice quitté entre-temps
   // ne remplace pas la liste de l'exercice affiché (équipe debug, D165).
   const demandeEmises = React.useRef(0)
+  // Base de la portée sous laquelle la clé d'un avoir envoyé est gardée, facture par facture (une référence,
+  // pas un état : rien ne se redessine quand elle arrive).
+  const porteeAvoirs = React.useRef<string | null>(null)
   const fetchFacturesEmises = React.useCallback(async () => {
     const numero = ++demandeEmises.current
     try {
@@ -441,6 +446,7 @@ export default function FacturesPage() {
       if (!res.ok) throw new Error('Factures illisibles')
       const data = await res.json()
       if (numero !== demandeEmises.current) return
+      if (typeof data?.porteeAvoirs === "string") porteeAvoirs.current = data.porteeAvoirs
       setFacturesEmises(Array.isArray(data) ? data : (data.data || data.factures || []))
       setEmisesIllisibles(false)
     } catch {
@@ -600,7 +606,7 @@ export default function FacturesPage() {
     const prix = prixHTDuStock(a, fermeSansTaxe) ?? 0
     const ligne = recalcLigne({ id: crypto.randomUUID(), description: a.nom, quantite: 1, unite: a.unite,
       prixUnitaire: prix, prixAffiche: prixDansUnChamp(prix), tauxTVA: a.tauxTVA, tauxChoisi: a.tauxTVA,
-      montantHT: 0, montantTVA: 0, montantTTC: 0, articleStockType: a.type, articleStockId: a.id })
+      montantHT: 0, montantTVA: 0, montantTTC: 0, articleStockType: a.type, articleStockId: a.id, articleNom: a.nom })
     setLignes((ls) => ls.length === 1 && !ls[0].description ? [ligne] : [...ls, ligne])
   }
   /** « soit 7,00 € TTC » sous un prix repris du stock. */
@@ -681,7 +687,7 @@ export default function FacturesPage() {
           villeLivraison: factureData.livraisonDifferente ? factureData.villeLivraison || null : null,
           paysLivraison: factureData.livraisonDifferente ? factureData.paysLivraison || null : null,
           lignes: lignes.map(l => ({
-            articleStockType: l.articleStockType, articleStockId: l.articleStockId,
+            articleStockType: l.articleStockType, articleStockId: l.articleStockId, articleNom: l.articleNom,
             description: l.description,
             quantite: l.quantite,
             unite: l.unite,
@@ -699,8 +705,8 @@ export default function FacturesPage() {
       if (!res.ok) {
         const precision = Object.values(json.details?.fieldErrors ?? {}).flat().find(Boolean)
         toast({ variant: 'destructive', title: 'Facture non enregistrée', description: precision || json.error || 'Échec de la création' })
-        // La première est partie : une facture voulue ensuite est une autre facture.
-        if (json.code === DEJA_ENREGISTRE) { cleStockFacture.current = null; void fetchFacturesEmises() }
+        // La première est partie, annulée depuis ou non : une facture voulue ensuite est une autre facture.
+        if (json.code === DEJA_ENREGISTRE || json.code === CODE_ENVOI_ANNULE) { cleStockFacture.current = null; void fetchFacturesEmises() }
         return
       }
       toast({
@@ -776,9 +782,24 @@ export default function FacturesPage() {
           totalTTC: totalAvoir("montantTTC"),
           lignes: lignesAvoir,
         }),
-      })
+        // La clé de cet avoir est gardée sous la portée de sa facture jusqu'à la réponse, rechargement
+        // compris : réponse perdue puis même remise ressaisie, un second avoir était émis (fiche du 2026-12-31).
+        ...(porteeAvoirs.current ? { porteeEnvoi: `${porteeAvoirs.current}:${avoirData.factureOrigineId}` } : {}),
+      } as OptionsCreation)
+      // Une passerelle qui répond à la place du serveur ne dit pas si l'avoir est créé.
+      if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
+        // L'avoir précédent était bien émis, et celui-ci ne dit pas la même chose (après relecture, le reste à
+        // créditer a changé et ses lignes avec) : rien n'est émis de plus, la liste se relit pour le montrer.
+        if (err.code === DEJA_ENREGISTRE) {
+          toast({ variant: "destructive", title: "Avoir déjà émis", description: `${err.error || "Votre avoir précédent était bien émis."} La liste vient d’être relue : vérifiez les avoirs de cette facture avant d’en émettre un autre.`, duration: 30_000 })
+          void rafraichirFactures()
+          // La saisie ne reste pas prête : un second clic émettait le second avoir sans question.
+          setAvoirData({ factureOrigineId: "", date: todayLocalISO(), motif: "", montant: "", tauxTVA: "5.5", ventilation: {} })
+          return
+        }
+        if (err.code === CODE_ENVOI_ANNULE) void rafraichirFactures()
         throw new Error(err.error || "Échec de la création")
       }
       const json = await res.json()
@@ -800,11 +821,17 @@ export default function FacturesPage() {
       // Ouvre le PDF généré côté serveur (mentions légales + snapshot émetteur).
       ouvrirApercu(`/api/comptabilite/factures/${created.id}/pdf`, `Avoir ${created.numero ?? ""}`.trim())
     } catch (err) {
+      // Réponse non reçue : l'avoir est peut-être émis. La liste se relit derrière la saisie, qui reste.
+      const sansReponse = envoiIncertain(err)
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: err instanceof Error ? err.message : "Inconnue",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "L’avoir est peut-être émis : la liste se relit, vérifiez les avoirs de cette facture avant de recommencer. S’il l’était, un nouvel essai vous le dira avant d’en émettre un second, même après avoir rechargé la page."
+          : err instanceof Error ? err.message : "Inconnue",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void rafraichirFactures()
     } finally {
       setSavingAvoir(false)
     }
@@ -1297,6 +1324,17 @@ export default function FacturesPage() {
                         Fiche professionnelle sans SIRET ni SIREN : complétez-la avant l&apos;émission, sinon l&apos;export Factur-X sera refusé.
                       </p>
                     )}
+                    {/* L'export lit l'identité figée à l'émission : ce qui manque alors ne se rattrape plus sur la fiche. */}
+                    {!ficheRattachee.email?.trim() && !ficheRattachee.siret && !ficheRattachee.siren && (
+                      <p className="text-xs mt-1 text-amber-800" data-testid="facture-fiche-sans-courriel">
+                        Fiche sans courriel : complétez-la avant l&apos;émission si cette facture doit s&apos;exporter en UBL ou en Factur-X. Une fois émise, elle garde l&apos;identité figée ce jour-là.
+                      </p>
+                    )}
+                    {(!ficheRattachee.adresse?.trim() || !ficheRattachee.codePostal?.trim() || !ficheRattachee.ville?.trim()) && (
+                      <p className="text-xs mt-1 text-amber-800" data-testid="facture-fiche-adresse-incomplete">
+                        Fiche sans adresse complète (rue, code postal, ville) : complétez-la avant l&apos;émission si cette facture doit s&apos;exporter en UBL ou en Factur-X.
+                      </p>
+                    )}
                     <div className="mt-2 flex flex-wrap gap-2">
                       {!ficheChoisie && (
                         <Button type="button" size="sm" variant="outline" onClick={() => choisirFiche(String(ficheRattachee.id))}>
@@ -1318,8 +1356,9 @@ export default function FacturesPage() {
                   </div>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Sans fiche, la facture porte le nom et l&apos;adresse saisis, sans SIRET, TVA intracommunautaire ni courriel du client.
-                    Pour un client professionnel, choisissez sa fiche ou{" "}
+                    Sans fiche, la facture porte le nom et l&apos;adresse saisis, sans SIRET, TVA intracommunautaire ni courriel du client :
+                    elle ne pourra pas s&apos;exporter en UBL ni en Factur-X, et cela ne se corrige plus après l&apos;émission.
+                    Pour un client professionnel, ou pour garder l&apos;export possible, choisissez sa fiche ou{" "}
                     <Link href="/comptabilite/clients" className="underline">créez-la dans Clients</Link>.
                   </p>
                 )}
@@ -1435,7 +1474,7 @@ export default function FacturesPage() {
                               onChange={(e) => updateLigne(ligne.id, 'description', e.target.value)}
                               placeholder="Description"
                             />
-                            {ligne.articleStockId && <div className="mt-1 text-xs text-green-800">Liée au stock <button type="button" className="underline" onClick={() => setLignes((ls) => ls.map((l) => l.id === ligne.id ? { ...l, articleStockType: null, articleStockId: null } : l))}>Détacher</button></div>}
+                            {ligne.articleStockId && <div className="mt-1 text-xs text-green-800">Liée au stock <button type="button" className="underline" onClick={() => setLignes((ls) => ls.map((l) => l.id === ligne.id ? { ...l, articleStockType: null, articleStockId: null, articleNom: undefined } : l))}>Détacher</button></div>}
                           </TableCell>
                           <TableCell>
                             {/* D416 — comme le prix : « 2,5 » kg ne devient pas 25. */}

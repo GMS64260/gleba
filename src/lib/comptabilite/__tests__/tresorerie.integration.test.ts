@@ -1,5 +1,6 @@
 /** Trésorerie prévisionnelle (évolution E61), sur PostgreSQL : solde relevé, pièces, emprunts et prévisions, sans rien compter deux fois. */
 import { randomUUID } from 'node:crypto'
+import { NextRequest } from 'next/server'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/auth-utils', async () => (await import('./fixtures/ferme-comptable')).authFictive)
@@ -108,7 +109,7 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     expect((await tresorerie()).flux.map((f) => [f.jour, f.montant, f.statut])).toEqual([['2027-01-05', -4_000, 'engage'], ['2027-02-04', 30_000, 'engage']])
     au('2027-02-10')
     const t = await tresorerie()
-    expect([t.flux.map((f) => f.montant), t.aTraiter.map((f) => f.piece)]).toEqual([[-4_000], [{ type: 'VenteManuelle', id: vente.id }]])
+    expect([t.flux.map((f) => f.montant), t.aTraiter.map((f) => f.piece)]).toEqual([[-4_000], [{ type: 'VenteManuelle', id: vente.id, attendueLe: null }]])
     await appeler(attendre, `${T}/attendues`, 'PUT', { type: 'VenteManuelle', id: vente.id, jour: '2027-03-01' })
     expect((await tresorerie()).flux.map((f) => [f.jour, f.montant])).toEqual([['2027-02-10', -4_000], ['2027-03-01', 30_000]])
   })
@@ -138,6 +139,21 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     await expect(appeler(modifierPrevision, `${T}/previsions/x`, 'PUT', corps, id)).rejects.toThrow(/modifiée depuis son ouverture/)
     await appeler(supprimerPrevision, `${T}/previsions/x`, 'DELETE', undefined, id)
     expect([await jours(), await prisma.occurrencePrevision.count({ where: { userId } })]).toEqual([[], 0])
+  })
+
+  // Fiche du 2026-12-31 : la suppression demandée pour 35 € effaçait les trois échéances de 127,50 € saisies entre-temps.
+  it('une prévision corrigée sur un autre poste ne se supprime pas depuis l’ancienne question', async () => {
+    await solde(1000, '2027-01-05')
+    const corps = { libelle: 'Solde de semences', nature: 'plants', montant: 35, jour: '2027-01-31', rythme: 'unique', jusquAu: null, engagee: false, atelier: 'potager', notes: null }
+    const id = await prevision(corps)
+    const lue = (await tresorerie()).previsions[0].version
+    await appeler(modifierPrevision, `${T}/previsions/x`, 'PUT', { ...corps, libelle: 'Semences en trois fois', montant: 127.5, rythme: 'mois', jusquAu: '2027-03-31', engagee: true, versionLue: lue }, id)
+    await expect(appeler(supprimerPrevision, `${T}/previsions/x?versionLue=${lue}`, 'DELETE', undefined, id)).rejects.toThrow(/modifiée depuis son ouverture/)
+    expect((await tresorerie()).flux.map((f) => [f.jour, f.montant])).toEqual([['2027-01-31', -12_750], ['2027-02-28', -12_750], ['2027-03-31', -12_750]])
+    // Version illisible : refusée. Sur la prévision du moment : supprimée avec ses échéances.
+    await expect(appeler(supprimerPrevision, `${T}/previsions/x?versionLue=abc`, 'DELETE', undefined, id)).rejects.toThrow(/illisible/)
+    await appeler(supprimerPrevision, `${T}/previsions/x?versionLue=${lue + 1}`, 'DELETE', undefined, id)
+    expect((await tresorerie()).flux).toEqual([])
   })
 
   const manque = (t: Tresorerie, cle: string) => t.manques.find((m) => m.cle === cle)
@@ -171,7 +187,9 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
 
   it('cochée payée à une date à venir, une dépense compte ce jour-là', async () => {
     await solde(2000, '2027-01-05')
-    await depenser({ montant: 2600, description: 'Plants commandés' })
+    // La saisie le refuse désormais (`paiement-futur.ts`) ; une dépense d'avant cette règle reste en base.
+    const { id } = await depenser({ montant: 2600, description: 'Plants commandés', paye: false })
+    await prisma.depenseManuelle.update({ where: { id }, data: { paye: true } })
     const t = await tresorerie()
     expect(t.flux.map((f) => [f.jour, f.montant])).toEqual([['2027-02-10', -260_000]])
     expect(projection(t).premierDecouvert).toEqual({ jour: '2027-02-10', manque: 60_000 })
@@ -204,6 +222,42 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     await expect(geste({ geste: 'relier', previsionId: sortie, occurrence: '2027-02-10', type: 'VenteManuelle', reference: String(vente.id) })).rejects.toThrow(/se relie à une dépense/)
   })
 
+  // Fiche du 2026-12-31 : la fenêtre « Traiter » restée ouverte reportait une échéance qu'un autre poste venait
+  // de relier à sa facture. Détachée, la prévision comptait de nouveau à côté de la dépense : 336,70 € au lieu de 168,35 €.
+  it('un report resté ouvert ne détache pas l’échéance reliée entre-temps à sa pièce, et un rétablissement non plus', async () => {
+    const id = await prevision({ libelle: 'Aliment', nature: 'charges', montant: 168.35, jour: '2027-01-10', engagee: true, atelier: 'elevage' })
+    const flux = async () => (await tresorerie()).flux
+    const ouverte = (await flux()).find((f) => f.prevision?.id === id)!.prevision!
+    expect(ouverte.vu).toBeTruthy()
+    // Sur un autre poste, la dépense arrive et l'échéance lui est reliée.
+    const depense = await depenser({ date: '2027-01-10', montant: 168.35, paye: false, categorie: 'aliments', description: 'Aliment livré', module: 'elevage' })
+    await geste({ geste: 'relier', previsionId: id, occurrence: '2027-01-10', type: 'DepenseManuelle', reference: String(depense.id), vu: ouverte.vu })
+    const sorties = async () => (await flux()).filter((f) => f.montant < 0).map((f) => f.montant)
+    expect(await sorties()).toEqual([-16_835])
+    // Le report de l'ancienne fenêtre : refusé, le lien reste, une seule sortie.
+    await expect(geste({ geste: 'deplacer', previsionId: id, occurrence: '2027-01-10', jour: '2027-01-12', montant: 168.35, vu: ouverte.vu })).rejects.toThrow(/elle est maintenant reliée à une pièce\. Rien n’a été enregistré\.","code":"FICHE_CHANGEE"/)
+    await expect(geste({ geste: 'abandonner', previsionId: id, occurrence: '2027-01-10', vu: ouverte.vu })).rejects.toThrow(/Rien n’a été enregistré/)
+    expect(await prisma.occurrencePrevision.findFirstOrThrow({ where: { userId, previsionId: id } })).toMatchObject({ nouveauJour: null, abandonnee: false, type: 'DepenseManuelle' })
+    expect(await sorties()).toEqual([-16_835])
+    // Rétablir depuis une liste qui montrait « déplacée » : l'échéance, reliée depuis, garde son lien.
+    const autre = await prevision({ libelle: 'Paille', nature: 'charges', montant: 40, jour: '2027-01-20', atelier: 'elevage' })
+    await geste({ geste: 'deplacer', previsionId: autre, occurrence: '2027-01-20', jour: '2027-01-25', montant: 40 })
+    const montree = (await tresorerie()).previsions.find((p) => p.id === autre)!.occurrences[0]
+    const paille = await depenser({ date: '2027-01-25', montant: 40, paye: false, description: 'Paille livrée', module: 'elevage' })
+    await geste({ geste: 'relier', previsionId: autre, occurrence: '2027-01-20', type: 'DepenseManuelle', reference: String(paille.id) })
+    const { vueOccurrence } = await import('@/lib/comptabilite/tresorerie')
+    await expect(geste({ geste: 'retablir', previsionId: autre, occurrence: '2027-01-20', vu: vueOccurrence(montree) })).rejects.toThrow(/reliée à une pièce/)
+    expect(await prisma.occurrencePrevision.count({ where: { userId, previsionId: autre, cle: { not: null } } })).toBe(1)
+    // Sur l'échéance relue, le rétablissement passe ; sans rien dire de ce qu'il voyait, un ancien écran garde le geste d'avant.
+    const relue = (await tresorerie()).previsions.find((p) => p.id === autre)!.occurrences[0]
+    await geste({ geste: 'retablir', previsionId: autre, occurrence: '2027-01-20', vu: vueOccurrence(relue) })
+    expect(await prisma.occurrencePrevision.count({ where: { userId, previsionId: autre } })).toBe(0)
+    // Rétablie entre-temps sur un autre poste : la redemande, avec ce que la liste montrait, ne refuse rien.
+    await geste({ geste: 'retablir', previsionId: autre, occurrence: '2027-01-20', vu: vueOccurrence(relue) })
+    await geste({ geste: 'abandonner', previsionId: autre, occurrence: '2027-01-20' })
+    expect(await prisma.occurrencePrevision.count({ where: { userId, previsionId: autre, abandonnee: true } })).toBe(1)
+  })
+
   it('un découvert en banque ne se cache pas derrière la caisse', async () => {
     await solde(-800, '2027-01-05')
     await solde(1000, '2027-01-05', { type: 'caisse' })
@@ -221,5 +275,95 @@ describe.skipIf(!BASE_JETABLE)('trésorerie prévisionnelle', () => {
     await appeler(retirer, `${T}/soldes/x`, 'DELETE', undefined, t.depart.poches[0].solde!.id!)
     expect((await tresorerie()).depart.total).toBe(100_000)
     await expect(solde(1, '2027-01-06', poche)).rejects.toThrow(/au plus tard aujourd’hui/)
+  })
+
+  // Fiches QA-190 et voisines : deux appareils ouverts sur la même page.
+  const envoi = async (route: unknown, corps: object, cle?: string) => {
+    const r = await (route as (r: NextRequest) => Promise<Response>)(new NextRequest(`http://localhost/api/${T}/soldes`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cle ? { 'x-cle-creation': cle } : {}) }, body: JSON.stringify(corps) }))
+    return [r.status, await r.json()] as const
+  }
+  const caisse = (montant: number, plus: object = {}, jour = '2027-01-05') => ({ poche: { type: 'caisse' }, jour, montant, ...plus })
+  const actifs = async () => (await prisma.soldeTresorerie.findMany({ where: { userId, remplaceLe: null }, orderBy: { jour: 'asc' } })).map((s) => Number(s.montantCentimes))
+
+  it('QA-190 : un comptage corrigé au bureau ne se remplace pas depuis une fenêtre restée ouverte, sauf après l’avoir lu', async () => {
+    const [, { data: { id: premier } }] = await envoi(relever, caisse(60.86, { vu: null }))
+    expect((await envoi(relever, caisse(52.86, { vu: premier })))[0]).toBe(201)
+    const [statut, refus] = await envoi(relever, caisse(72.86, { vu: premier }))
+    expect([statut, refus.code]).toEqual([409, 'FICHE_CHANGEE'])
+    expect(refus.error).toMatch(/^Un solde est déjà relevé, que cette fenêtre ne montrait pas : 52,86\s*€ au soir du 05\/01\/2027\. Rien n’a été enregistré\./)
+    expect([await actifs(), (await tresorerie()).depart.total]).toEqual([[5286], 5286])
+    // Lu, il se corrige ; et un même montant compté des deux côtés ne demande rien.
+    expect((await envoi(relever, caisse(72.86, { vu: refus.actuel.id })))[0]).toBe(201)
+    expect((await envoi(relever, caisse(72.86, { vu: premier })))[0]).toBe(201)
+    expect(await actifs()).toEqual([7286])
+  })
+
+  it('un soir plus ancien que celui affiché : le relevé qu’il porte déjà se dit avant d’être remplacé', async () => {
+    await envoi(relever, caisse(40, {}, '2027-01-03')); await envoi(relever, caisse(50))
+    const [statut, refus] = await envoi(relever, caisse(45, { vu: null }, '2027-01-03'))
+    expect([statut, refus.error]).toEqual([409, expect.stringMatching(/40,00\s*€ au soir du 03\/01\/2027/)])
+    expect((await envoi(relever, caisse(41, { vu: null }, '2027-01-02')))[0]).toBe(201)
+    expect(await actifs()).toEqual([4100, 4000, 5000])
+  })
+
+  it('deux comptages envoyés ensemble : un seul est gardé, l’autre se signale', async () => {
+    const statuts = await Promise.all([10, 20, 30].map(async (montant) => (await envoi(relever, caisse(montant, { vu: null })))[0]))
+    expect(statuts.sort()).toEqual([201, 409, 409])
+    expect(await actifs()).toHaveLength(1)
+  })
+
+  it('renvoyé après une coupure, un relevé remplacé ou retiré depuis n’est pas annoncé relevé', async () => {
+    const cle = randomUUID(), [, { data: { id } }] = await envoi(relever, caisse(72.86, { vu: null }), cle)
+    expect((await envoi(relever, caisse(72.86, { vu: null }), cle))).toEqual([201, { data: { id } }])
+    const [, { data: { id: recompte } }] = await envoi(relever, caisse(52.86, { vu: id }))
+    const [statut, refus] = await envoi(relever, caisse(72.86, { vu: null }), cle)
+    expect([statut, refus.code, refus.actuel]).toEqual([409, 'ENVOI_ANNULE', { id: recompte }])
+    expect(refus.error).toMatch(/^Votre relevé de 72,86\s*€ avait bien été enregistré, puis il a été remplacé : 52,86\s*€ au soir du 05\/01\/2027\./)
+    await appeler(retirer, `${T}/soldes/x`, 'DELETE', undefined, recompte)
+    expect((await envoi(relever, caisse(72.86, { vu: null }), cle))[1]).toMatchObject({ code: 'ENVOI_ANNULE', error: expect.stringMatching(/annulé ou supprimé depuis/) })
+    expect(await actifs()).toEqual([])
+  })
+
+  it('renvoyé après relecture de la page, le même relevé est reconnu, et non dit différent', async () => {
+    const cle = randomUUID(), [, { data: { id } }] = await envoi(relever, caisse(50, { vu: null }), cle)
+    expect(await envoi(relever, caisse(50, { vu: id }), cle)).toEqual([201, { data: { id } }])
+  })
+
+  it('un compte neuf créé par un envoi sans réponse n’est pas créé une seconde fois', async () => {
+    const neuf = (montant: number, nom = 'Compte courant') => ({ poche: { type: 'nouveau', nom }, jour: '2027-01-05', montant, vu: null })
+    const cle = randomUUID(), [, { data: { id } }] = await envoi(relever, neuf(72.86), cle)
+    const compte = await prisma.compteBancaire.findFirstOrThrow({ where: { userId } }), designe = { id: compte.id, nom: 'Compte courant' }
+    const [, { data: { id: corrige } }] = await envoi(relever, { ...neuf(52.86), poche: { type: 'banque', id: compte.id }, vu: id })
+    expect(await envoi(relever, neuf(72.86), cle)).toEqual([409, expect.objectContaining({ code: 'ENVOI_ANNULE', actuel: { id: corrige, compte: designe } })])
+    // Clé neuve, ou réponse oubliée : le nom suffit à reconnaître le compte, avec ou sans relevé ce soir-là.
+    const [statut, refus] = await envoi(relever, neuf(72.86, ' compte COURANT '))
+    expect([statut, refus.code, refus.actuel]).toEqual([409, 'FICHE_CHANGEE', { id: corrige, compte: designe }])
+    expect(refus.error).toMatch(/^Le compte « Compte courant » existe déjà, avec 52,86\s*€ au soir du 05\/01\/2027\. Rien n’a été enregistré\./)
+    expect((await envoi(relever, { ...neuf(40), jour: '2027-01-04' }))[1].actuel).toEqual({ id: null, compte: designe })
+    expect((await envoi(relever, { ...neuf(72.86), poche: { type: 'banque', id: compte.id }, vu: corrige }))[0]).toBe(201)
+    expect([await prisma.compteBancaire.count({ where: { userId } }), (await tresorerie()).depart.total]).toEqual([1, 7286])
+    // Un autre nom, un compte du même nom dans une autre devise, ou archivé : c'est bien un nouveau compte.
+    const francs = await prisma.compteBancaire.create({ data: { userId, nom: 'Compte suisse', devise: 'CHF' } })
+    expect((await envoi(relever, neuf(5, 'Compte suisse')))[0]).toBe(201)
+    expect(await prisma.soldeTresorerie.count({ where: { compteId: francs.id } })).toBe(0)
+    expect((await envoi(relever, neuf(10, 'Livret')))[0]).toBe(201)
+    await prisma.compteBancaire.update({ where: { id: compte.id }, data: { archive: true } })
+    expect((await envoi(relever, neuf(20)))[0]).toBe(201)
+  })
+
+  it('le jour attendu d’une dépense, changé ailleurs, ne se remplace pas depuis une fenêtre ouverte avant', async () => {
+    const { id } = await depenser({ paye: false, modeReglement: null })
+    const piece = async () => (await tresorerie()).flux.find((f) => f.piece?.id === id)!.piece!
+    const reporter = async (jour: string, attendueLe: string | null) => {
+      const r = await attendre(new NextRequest(`http://localhost/api/${T}/attendues`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'DepenseManuelle', id, jour, attendueLe }) }))
+      return [r.status, await r.json()] as const
+    }
+    expect(await piece()).toEqual({ type: 'DepenseManuelle', id, attendueLe: null })
+    expect((await reporter('2027-03-01', null))[0]).toBe(200)
+    const [statut, refus] = await reporter('2027-02-20', null)
+    expect([statut, refus.code, refus.error]).toEqual([409, 'FICHE_CHANGEE', expect.stringContaining('elle est maintenant attendue le 01/03/2027')])
+    expect((await piece()).attendueLe).toBe('2027-03-01')
+    // Le même jour renvoyé, ou un autre après relecture, passe.
+    expect([(await reporter('2027-03-01', null))[0], (await reporter('2027-02-20', '2027-03-01'))[0]]).toEqual([200, 200])
   })
 })

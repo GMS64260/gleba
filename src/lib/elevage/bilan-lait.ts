@@ -83,7 +83,8 @@ export interface AlerteLaitIndisponible extends BilanLait {
 
 export type DbLait = Pick<Prisma.TransactionClient, 'collecteLait' | 'livraisonLait' | 'venteProduit' | 'lotFromage' | 'ligneCommandeBoutique' | 'mouvementStockCommercial'>
 
-const arrondi = (n: number) => Math.round(n * 100) / 100
+// Au millilitre : les collectes se saisissent à cette précision, les postes affichés refont le total.
+const arrondi = (n: number) => Math.round(n * 1000) / 1000
 const EPSILON = 1e-9
 /**
  * Jours lus autour des jours touchés. Avant : amorcer la réserve (les sorties

@@ -53,6 +53,17 @@ describe('saisie de récoltes du formulaire et de l’assistant', () => {
     expect(await preparerRecoltes('ferme', [enBottes])).toMatchObject({ ok: false, error: expect.stringMatching(/^Cette culture se récolte en kg\./) })
   })
 
+  it('une culture terminée ne reçoit plus de récolte après sa fin, le jour même compris dans la culture', async () => {
+    mocks.cultures.mockResolvedValue([{ ...tomate, terminee: 'x', termineeLe: new Date('2026-10-25T09:30:00Z') }])
+    expect(await creerRecoltes('ferme', [entree], true)).toMatchObject({ ok: false, champ: 'date', error: expect.stringContaining('terminée depuis le 25/10/2026') })
+    expect((await creerRecoltes('ferme', [{ ...entree, date: '2026-10-25' }], true)).ok).toBe(true)
+    // Marque ancienne sans jour, ou vivace laissée en place : rien à refuser.
+    mocks.cultures.mockResolvedValue([{ ...tomate, terminee: 'x', termineeLe: null }])
+    expect((await creerRecoltes('ferme', [entree], true)).ok).toBe(true)
+    mocks.cultures.mockResolvedValue([{ ...tomate, terminee: 'v', termineeLe: new Date('2026-10-25T09:30:00Z') }])
+    expect((await creerRecoltes('ferme', [entree], true)).ok).toBe(true)
+  })
+
   it('enregistre deux légumes dans une seule transaction', async () => {
     mocks.cultures.mockResolvedValue([tomate, { ...tomate, id: 2, especeId: 'carotte-id' }])
     const resultat = await creerRecoltes('ferme', [entree, { ...entree, cultureId: 2, especeId: 'carotte-id' }], true)

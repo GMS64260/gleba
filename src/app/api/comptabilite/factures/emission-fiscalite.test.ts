@@ -35,6 +35,7 @@ vi.mock('@/lib/commercial/stock', () => ({
 vi.mock('@/lib/comptabilite/suivi-reglement-source', () => ({
   suiviReglementActif: async () => null,
   suiviReglementParCle: async () => null,
+  detacherVersementsAnnules: async () => null,
 }))
 vi.mock('@/lib/facture-utils', () => ({
   creerFacture: vi.fn(),

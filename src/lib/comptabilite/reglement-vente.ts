@@ -4,8 +4,9 @@ import type { Prisma, VenteManuelle } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { cleMiroirReglement, estAcompteReservation, venteAnnuleePar } from './cle-reglement'
 import { chargerNetsVentesAnnulees } from './commandes-annulees'
-import { verifierModeDetaille, verifierPointageDetaille } from './suivi-reglement-source'
+import { detacherVersementsAnnules, refusSansJustification, verifierModeDetaille, verifierPointageDetaille } from './suivi-reglement-source'
 import { modeEncaisse } from './vente-commande'
+import { ErreurReglement } from './monnaie'
 
 export class ReglementVenteError extends Error {}
 
@@ -91,6 +92,11 @@ export async function enregistrerReglementVente(
       throw new ReglementVenteError('Un acompte de réservation est déjà encaissé : choisissez le mode reçu. S’il n’a pas été versé, remettez-le à 0 sur la réservation, dans Élevage.')
     }
     const projection = await verifierPointageDetaille(tx, userId, cleMiroirReglement('vente', courante), typeof data.montant === 'number' ? data.montant : courante.montant, typeof data.paye === 'boolean' ? data.paye : undefined, modeChange(data, courante))
+    // Ramenée à zéro, la pièce ne justifie plus ses versements annulés une autre année, comme supprimée.
+    if (courante.montant > 0 && typeof data.montant === 'number' && data.montant <= 0) {
+      const garde = await detacherVersementsAnnules(tx, userId, cleMiroirReglement('vente', courante))
+      if (garde) throw new ErreurReglement(refusSansJustification('cette vente', garde))
+    }
     return tx.venteManuelle.update({ where: { id: existing.id, userId }, data: { ...data, ...projection } })
   })
 }

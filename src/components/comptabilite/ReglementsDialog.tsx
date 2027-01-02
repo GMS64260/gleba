@@ -18,6 +18,9 @@ import { MODES_REGLEMENT } from '@/lib/validations/reglement'
 import { todayLocalISO } from '@/lib/format-utils'
 import type { TypeCibleReglement } from '@/lib/comptabilite/cle-reglement'
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
+import { CODE_FICHE_CHANGEE } from '@/lib/api/etat-vu'
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE } from '@/lib/creation-cliente'
+import { CODE_REGLEMENT_DEJA_ANNULE } from '@/lib/comptabilite/annulation-reglement'
 interface LigneReglement {
   id: string
   montant: number
@@ -39,6 +42,9 @@ interface Suivi {
   tropPercu: number
   devise: string
   libelle: string
+  piece?: string | null
+  tiers?: string | null
+  etatPiece?: string
   historiquePaye: boolean
   historiqueDeclarePaye: boolean
   reglements: LigneReglement[]
@@ -122,7 +128,8 @@ export function ReglementsDialog({
   // clé reste celle de la pièce tant que le serveur n'a pas répondu, même si la
   // fenêtre est rouverte, pour qu'une ressaisie identique ne compte qu'une fois.
   const envoiIncertain = React.useRef<{ piece: string; cle: string } | null>(null)
-  const charger = React.useCallback(async (confirmation = '') => {
+  /** Vrai quand la pièce vient d'être relue. */
+  const charger = React.useCallback(async (confirmation = ''): Promise<boolean> => {
     const actuelle = derniereDemande()
     // Une lecture en échec ne doit jamais rouvrir le formulaire avec le
     // montant précédent et une nouvelle clé après un versement confirmé.
@@ -136,20 +143,21 @@ export function ReglementsDialog({
         { cache: 'no-store' },
       )
       const d = await r.json()
-      if (!actuelle()) return
+      if (!actuelle()) return false
       if (!r.ok || !d?.cible || !Array.isArray(d.reglements) || !Number.isFinite(d.resteAPayer)) {
         const detail = r.status < 500 && typeof d?.error === 'string' ? d.error : 'Le solde est indisponible.'
         setErreur({ confirmation, detail })
-        return
+        return false
       }
       setSuivi(d)
       setMontant(
         String(d.resteAPayer || (d.historiquePaye && !d.detaille ? d.montantPieceAvantAvoirs : '')),
       )
       setHistorique(!d.detaille && d.historiquePaye)
+      return true
     } catch {
-      if (!actuelle()) return
-      setErreur({ confirmation, detail: 'Le solde est indisponible. Vérifiez la connexion.' })
+      if (actuelle()) setErreur({ confirmation, detail: 'Le solde est indisponible. Vérifiez la connexion.' })
+      return false
     } finally {
       if (actuelle()) setCharge(false)
     }
@@ -194,6 +202,8 @@ export function ReglementsDialog({
           notes,
           remboursement,
           regularisationHistorique: historique,
+          // Corrigée sur un autre poste depuis l'ouverture, la pièce se relit avant d'être réglée.
+          etatVu: suivi.etatPiece,
           cleIdempotence: cle,
         }),
       })
@@ -201,19 +211,50 @@ export function ReglementsDialog({
       // n'est nécessaire pour relire la pièce, même si ce corps est tronqué.
       if (r.status !== 201) {
         if (r.status >= 400 && r.status < 500 && r.status !== 408) {
-          envoiIncertain.current = null
           const d = await r.json().catch(() => null)
-          if (!memePiece()) return
-          if (dejaIncertain && r.status === 409) {
-            // Le premier envoi, resté sans confirmation, avait abouti avec
-            // d'autres valeurs : le serveur refuse sa clé pour celles-ci, et la
-            // même clé reviendrait au même refus. On relit, puis on repart.
-            setCle(crypto.randomUUID())
-            await charger()
-            if (memePiece()) setRefus('Un règlement avait bien été enregistré lors du premier envoi : l’historique vient d’être relu. Vérifiez-le avant d’en saisir un autre.')
+          // Seul le serveur sait si le premier envoi, resté sans réponse, avait abouti : il le dit par un code.
+          // Un autre refus n'en dit rien, et la clé du premier reste celle de la pièce (QA-186).
+          const connu = d?.code === DEJA_ENREGISTRE || d?.code === CODE_ENVOI_ANNULE
+          if (!dejaIncertain || connu) envoiIncertain.current = null
+          if (d?.code === CODE_FICHE_CHANGEE) {
+            // Le reste relu remplace le montant préparé pour l'ancienne pièce, et le mode se choisit de
+            // nouveau : un second appui machinal ne règle pas ce que personne n'a vérifié.
+            if (memePiece()) {
+              setMode('')
+              await charger()
+              if (memePiece()) {
+                // Le montant d'un remboursement ne vient pas du reste à payer : il reste celui qui a été saisi.
+                if (remboursement) setMontant(montant)
+                setRefus(d.error)
+              }
+            }
+            onChange?.()
             return
           }
-          setRefus(d?.error || 'Enregistrement refusé.')
+          if (connu) {
+            // La même clé reviendrait au même refus. Le versement du premier envoi est dans l'historique relu, ou
+            // annulé : le suivant se saisit de nouveau.
+            try {
+              if (memePiece()) {
+                setCle(crypto.randomUUID())
+                setMode('')
+                if (d.code === DEJA_ENREGISTRE) { setReference(''); setNotes(''); setRemboursement(false) }
+                await charger()
+                if (memePiece()) setRefus(d.error)
+              }
+            } finally {
+              onChange?.()
+            }
+            return
+          }
+          if (!memePiece()) return
+          const motif = d?.error || 'Enregistrement refusé.'
+          if (!dejaIncertain) return setRefus(motif)
+          // Après une coupure, l'historique relu dit ce qui est enregistré ; la saisie refusée reste à corriger.
+          const relue = await charger()
+          if (!memePiece()) return
+          if (relue && ouvertures.current === ouverture) { setMontant(montant); setHistorique(historique) }
+          setRefus(relue ? `${motif} L’historique vient d’être relu.` : motif)
           return
         }
         throw new Error('Confirmation manquante')
@@ -287,15 +328,30 @@ export function ReglementsDialog({
   const confirmerAnnulation = async () => {
     if (!annuler || charge || enCours || lectureSeule) return
     const memePiece = surLaPiece()
+    const ligneAnnulee = suivi?.reglements.find((x) => x.id === annuler)
     setEnCours(true)
     setRefus(null)
     try {
       const r = await fetch('/api/comptabilite/reglements', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: annuler, motif, nature: natureAnnulation }),
+        // La demande dit la référence et la note que cette fenêtre montre : corrigées sur un autre poste
+        // entre-temps (reçu vérifié), le versement n'est pas annulé sans les avoir vues.
+        body: JSON.stringify({ id: annuler, motif, nature: natureAnnulation, ...(ligneAnnulee ? { referenceLue: ligneAnnulee.reference ?? null, notesLue: ligneAnnulee.notes ?? null } : {}) }),
       })
       const d = await r.json()
+      if (!r.ok && (d.code === CODE_FICHE_CHANGEE || d.code === CODE_REGLEMENT_DEJA_ANNULE)) {
+        // Corrigé depuis l'ouverture : la liste relue montre la référence et la note du moment, la fenêtre
+        // d'annulation reste ouverte pour confirmer de nouveau. Déjà annulé autrement : elle se ferme, le
+        // traitement enregistré est dit, et la pièce se relit partout, même si cette fenêtre en montre une autre.
+        if (memePiece()) {
+          if (d.code === CODE_REGLEMENT_DEJA_ANNULE) { setAnnuler(null); setMotif('') }
+          await charger()
+          if (memePiece()) setRefus(d.error || 'Annulation impossible.')
+        }
+        if (d.code === CODE_REGLEMENT_DEJA_ANNULE) onChange?.()
+        return
+      }
       if (!r.ok) throw new Error(d.error || 'Annulation impossible.')
       try {
         if (memePiece()) {
@@ -325,7 +381,9 @@ export function ReglementsDialog({
         <DialogHeader>
           <DialogTitle>Règlements et reste à payer</DialogTitle>
           <DialogDescription>
-            {suivi?.libelle || 'Historique des versements, références et rapprochement.'}
+            {suivi
+              ? [suivi.libelle, suivi.piece && !suivi.libelle.includes(suivi.piece) ? `pièce ${suivi.piece}` : null, suivi.tiers].filter(Boolean).join(' · ')
+              : 'Historique des versements, références et rapprochement.'}
           </DialogDescription>
         </DialogHeader>
         {(refus || erreur) && (

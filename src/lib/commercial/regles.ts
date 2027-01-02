@@ -69,6 +69,8 @@ function horsTaxe(montantTTC: number, tauxTVA: number, decimales: number): numbe
 
 const ligneSchema = z.object({
   ...champsArticleStock,
+  /** Caisse de la préparation que la ligne emporte (bon né d'une commande). */
+  caisse: z.string().trim().max(40).nullable().optional(),
   description: z.string().trim().min(1, 'Description requise').max(500),
   quantite: z.number().positive().max(1_000_000).refine(quantitePrecise, REFUS_PRECISION_QUANTITE),
   unite: z.string().trim().min(1).max(20),

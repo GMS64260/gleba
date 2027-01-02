@@ -46,6 +46,10 @@ export function projeterVentesFromage(sources: SourcesVentesFromage, devise: Dev
   const factures = new Map(sources.factures.filter(f => f.type !== 'avoir').map(f => [f.id, f]))
   const groupes = new Map<string, VenteNetteFromage>()
   const indisponibles = new Map<string, string>()
+  // Kilos attribués par Gleba, par groupe (QA-133). Aucun écran ne pèse une vente
+  // à la pièce : le poids de sa sortie vient du calcul du stock (ferme, bon,
+  // caisse, boutique), et se lisait ici comme une pesée. Un retour reprend les siens.
+  const kgImputes = new Map<string, number>()
   const sourceFacture = (id: number) => `facture:${id}`
   const cle = (source: string, lotId: string) => `${source}:${lotId}`
   const physiques = new Set<string>()
@@ -67,7 +71,7 @@ export function projeterVentesFromage(sources: SourcesVentesFromage, devise: Dev
       const kg = pese ? poidsKg : u?.unite === 'kg' ? quantite * u.facteurKg : u?.unite === 'piece' && moyen != null ? quantite * moyen : null
       if (kg == null) vente.kgVendus = null
       else if (vente.kgVendus != null) vente.kgVendus += kg
-      if (!pese && u?.unite === 'piece' && moyen != null) vente.poidsVenduEstime = true
+      if (u?.unite === 'piece' && kg != null) kgImputes.set(key, (kgImputes.get(key) ?? 0) + kg)
       if (vente.quantite === 0) vente.unite = uniteCanonique
       if (vente.unite === uniteCanonique) vente.quantite += u?.unite === 'kg' ? quantite * u.facteurKg : quantite
       else {
@@ -175,7 +179,7 @@ export function projeterVentesFromage(sources: SourcesVentesFromage, devise: Dev
     ajouter('indisponible', id, 'kg', 0, 0)
     groupes.get(cle('indisponible', id))!.avertissementValorisation = message
   }
-  return [...groupes.values()].map(v => ({ ...v, prixTotal: Math.round(v.prixTotal * 100) / 100,
+  return [...groupes.entries()].map(([key, v]) => ({ ...v, poidsVenduEstime: Math.abs(kgImputes.get(key) ?? 0) >= 0.0005, prixTotal: Math.round(v.prixTotal * 100) / 100,
     kgVendus: v.kgVendus == null ? null : Math.round(v.kgVendus * 1000) / 1000 }))
 }
 

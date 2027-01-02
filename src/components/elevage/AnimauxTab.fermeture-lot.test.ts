@@ -25,6 +25,8 @@ const pondeuses = {
 }
 let lot: Omit<typeof pondeuses, "statut"> & { statut: string }
 let corps: Array<Record<string, unknown>>
+/** Têtes que la route compte encore au moment de chaque envoi. */
+let restantes: number
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -32,6 +34,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", `/elevage?${m.recherche}`)
   lot = { ...pondeuses }
   corps = []
+  restantes = 50
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, options?: RequestInit) => {
     const chemin = String(url).split("?")[0]
@@ -39,8 +42,8 @@ beforeEach(() => {
       const envoye = JSON.parse(String(options.body)) as Record<string, unknown>
       corps.push(envoye)
       // Même refus que la route tant que la fermeture n'est pas confirmée.
-      if (envoye.forcerCloture !== true) {
-        return Response.json({ error: "Le lot compte encore 50 tête(s)", code: "LOT_NON_SOLDE", effectifRestant: 50 }, { status: 409 })
+      if (envoye.forcerCloture !== true || envoye.effectifConfirme !== restantes) {
+        return Response.json({ error: `Le lot compte encore ${restantes} tête(s)`, code: "LOT_NON_SOLDE", effectifRestant: restantes }, { status: 409 })
       }
       return Response.json({ data: lot })
     }
@@ -63,8 +66,19 @@ it("ferme un lot saisi en nombre, sur une seconde confirmation, et date la sorti
   expect(m.confirmer.mock.calls[1][0]).toContain("compte encore 50 têtes")
   expect(corps).toEqual([
     { id: 7, statut: "termine" },
-    { id: 7, statut: "termine", forcerCloture: true, dateReforme: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
+    { id: 7, statut: "termine", forcerCloture: true, effectifConfirme: 50, dateReforme: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
   ])
+})
+
+it("corrigé à 55 têtes pendant la question, le lot ne se ferme qu'après un accord pour 55", async () => {
+  m.confirmer.mockImplementation(async (texte: string) => { if (texte.includes("compte encore 50")) restantes = 55; return true })
+  render(createElement(AnimauxTab))
+  fireEvent.click(await screen.findByRole("button", { name: "Clôturer" }))
+
+  await waitFor(() => expect(m.toast).toHaveBeenCalledWith({ title: "Lot clôturé" }))
+  expect(m.confirmer).toHaveBeenCalledTimes(3)
+  expect(m.confirmer.mock.calls[2][0]).toMatch(/vous aviez confirmé pour 50 têtes\. Le lot Pondeuses 2025 compte encore 55 têtes/)
+  expect(corps.map((c) => c.effectifConfirme)).toEqual([undefined, 50, 55])
 })
 
 it("laisse le lot ouvert si l'éleveur renonce", async () => {

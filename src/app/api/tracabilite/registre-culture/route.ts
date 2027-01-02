@@ -9,14 +9,15 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { periodeDesChronologies } from '@/lib/tracabilite/periode-registre'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import type { UniteQuantite } from '@/lib/recolte/projection'
 import {
   ajouterQuantite,
-  arrondirQuantites,
+  arrondirQuantitesPesees,
   formatQuantite,
-  formatQuantiteParUnite,
+  formatQuantitesPesees,
   fusionnerQuantites,
   partKg,
   type QuantiteParUnite,
@@ -461,11 +462,11 @@ export async function GET(request: NextRequest) {
           saisies.set(cle, saisie)
         }
         for (const { date, dateSaisie, quantites } of saisies.values()) {
-          const arrondies = arrondirQuantites(quantites)
+          const arrondies = arrondirQuantitesPesees(quantites)
           chronologie.push({
             date: dateSaisie ?? date,
             type: 'recolte',
-            description: `Récolte : ${formatQuantiteParUnite(arrondies)}`,
+            description: `Récolte : ${formatQuantitesPesees(arrondies)}`,
             details: { quantites: arrondies },
           })
         }
@@ -504,7 +505,7 @@ export async function GET(request: NextRequest) {
         // Total récolte VENTILÉ par unité : une culture de dahlias se lit en
         // tiges, et un registre réglementaire ne peut pas écrire « 360 kg » sur
         // des tiges. `totalRecolte` (nombre) ne garde que la part pondérale.
-        const totalRecolteParUnite = arrondirQuantites(
+        const totalRecolteParUnite = arrondirQuantitesPesees(
           culture.recoltes.reduce<QuantiteParUnite>(
             (acc, r) => ajouterQuantite(acc, uniteRecolte(r.unite), r.quantite),
             {},
@@ -554,7 +555,7 @@ export async function GET(request: NextRequest) {
           })),
           totalRecolte,
           totalRecolteParUnite,
-          totalRecolteTexte: formatQuantiteParUnite(totalRecolteParUnite),
+          totalRecolteTexte: formatQuantitesPesees(totalRecolteParUnite),
           interventions: autresInterventions.map((i) => ({
             id: i.id,
             date: jour(i.date),
@@ -606,6 +607,7 @@ export async function GET(request: NextRequest) {
       0
     )
 
+    const periode = periodeDesChronologies(registre)
     return NextResponse.json({
       registre,
       parEspece,
@@ -614,16 +616,11 @@ export async function GET(request: NextRequest) {
         nbEspeces: Object.keys(parEspece).length,
         totalRecoltes,
         totalRecoltesParUnite,
-        totalRecoltesTexte: formatQuantiteParUnite(totalRecoltesParUnite),
+        totalRecoltesTexte: formatQuantitesPesees(totalRecoltesParUnite),
         totalInterventions,
-        periodeDebut: registre.length > 0 && registre[0].chronologie.length > 0
-          ? registre[0].chronologie[0].date
-          : null,
-        periodeFin: registre.length > 0
-          ? registre[registre.length - 1].chronologie.length > 0
-            ? registre[registre.length - 1].chronologie[registre[registre.length - 1].chronologie.length - 1].date
-            : null
-          : null,
+        // Sur toutes les dates de toutes les fiches : celles-ci sont rangées par espèce, pas par date.
+        periodeDebut: periode.debut,
+        periodeFin: periode.fin,
       },
       meta: {
         annee,

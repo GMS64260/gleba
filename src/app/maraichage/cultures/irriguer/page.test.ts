@@ -23,7 +23,7 @@ beforeEach(() => {
       return Response.json({ success: true, interventionId: 7 })
     }
     return Response.json({ data: [{
-      id: 8, especeId: 'radis', espece: { nom: 'Radis' },
+      id: 8, plancheId: 'p', especeId: 'radis', espece: { nom: 'Radis' },
       planche: { id: 'p', nom: 'Planche 1', surface: 10 },
       urgence, aIrriguer: true, ageJours: 10, consommationEauSemaine: 35, reserve: null,
     }] })
@@ -38,7 +38,7 @@ it('la pluie ne masque pas la saisie des litres réellement versés', async () =
   fireEvent.click(screen.getByRole('button', { name: /Noter l.arrosage de Radis/ }))
   fireEvent.change(document.getElementById('arrosage-litres')!, { target: { value: '12,5' } })
   fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
-  await waitFor(() => expect(ecritures).toEqual([{ marquerArrosage: true, notes: null, litres: 12.5, cultureIds: [8] }]))
+  await waitFor(() => expect(ecritures).toEqual([{ marquerArrosage: true, notes: null, litres: 12.5, cultureIds: [8], planchesVues: { 8: 'p' } }]))
 })
 
 it('un lecteur ne peut pas ouvrir la saisie, même en urgence haute', async () => {

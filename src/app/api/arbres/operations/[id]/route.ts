@@ -19,7 +19,8 @@ import { ErreurVerger } from "@/lib/verger/erreur"
 import { lireTypeOperation } from "@/lib/verger/operation-label"
 import { lireMesures, MESURES_OPERATION } from "@/lib/verger/mesures"
 import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueTravail } from "@/lib/api/etat-vu"
-import { exigerLotEnPlace } from "@/lib/verger/lot-clos"
+import { exigerCibleEnPlace, SELECT_ARBRE_RETIRABLE } from "@/lib/verger/lot-clos"
+import { correctionConcurrente } from "@/lib/verger/travail-corrige"
 import { exigerTravailSansPesee } from "@/lib/verger/recolte-operation"
 import { resoudreOperateurExploitation } from "@/lib/tracabilite/operateur-exploitation"
 import { MESSAGE_REALISEE_FUTURE, apresDemain } from "@/lib/interventions/date-realisee"
@@ -95,14 +96,13 @@ export async function PUT(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "ID invalide" }, { status: 400 })
     }
 
-    // Première lecture hors transaction : elle ne sert qu'à répondre 404 sans
+    // Première lecture hors transaction : elle sert à répondre 404 sans
     // prendre le verrou. Aucune décision ne s'appuie sur elle.
     const apercu = await prisma.operationArbre.findUnique({
       where: {
         id: operationId,
         userId: session!.user.id,
       },
-      select: { id: true, fait: true, cout: true, date: true },
     })
 
     if (!apercu) {
@@ -110,6 +110,13 @@ export async function PUT(request: NextRequest, { params }: Params) {
     }
 
     const body = await request.json()
+    // Un champ corrigé ici l'a aussi été ailleurs depuis l'ouverture : la personne choisit. Dit avant les
+    // refus de saisie (une date prévue devenue date de réalisation), puis revérifié sous le verrou.
+    const exigerDerniereLecture = (travail: NonNullable<typeof apercu>) => {
+      const concurrente = correctionConcurrente(body.vu, body, travail)
+      if (concurrente) throw new ErreurVerger(concurrente.message, 409, undefined, CODE_FICHE_CHANGEE, { actuel: concurrente.actuel })
+    }
+    exigerDerniereLecture(apercu)
 
     // Lot dar-cadre-legal-blocage : délai de l'étiquette et nature du produit
     // d'un traitement (clé absente = inchangée), lus par le contrôle du délai
@@ -156,11 +163,14 @@ export async function PUT(request: NextRequest, { params }: Params) {
       // planifiée ; la seconde refigeait le contexte sur la fiche du moment et
       // ne journalisait rien. Le contexte et le journal se décident sur l'état
       // que cette transaction modifie réellement.
-      const existing = await tx.operationArbre.findFirst({
+      const lue = await tx.operationArbre.findFirst({
         where: { id: operationId, userId: session!.user.id },
-        include: { lotArbres: { select: { nom: true, closLe: true, effectif: true } } },
+        include: { lotArbres: { select: { nom: true, closLe: true, effectif: true } }, arbre: { select: SELECT_ARBRE_RETIRABLE } },
       })
-      if (!existing) return null
+      if (!lue) return null
+      // L'arbre ne sert qu'au contrôle de son retrait : il reste hors du journal du registre.
+      const { arbre, ...existing } = lue
+      exigerDerniereLecture(existing)
       // « Marquer fait » depuis un calendrier resté ouvert : le travail, déjà noté fait un autre jour sur
       // un autre poste, n'est pas redaté à aujourd'hui (même défaut que les interventions du maraîchage,
       // fiche du 2026-12-31). Une date corrigée exprès passe par la fiche, qui envoie ses autres champs.
@@ -178,7 +188,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const mesures = lireMesures(body, MESURES_OPERATION, existing)
       // Fait ou redaté après l'arrachage : refusé. Solder, annoter ou décocher reste permis.
       const decochee = body.fait === false && existing.fait
-      if (!decochee && ((body.fait === true && !existing.fait) || body.date)) exigerLotEnPlace(existing.lotArbres, nouvelleDate ?? existing.date)
+      const cochee = body.fait === true && !existing.fait
+      if (!decochee && (cochee || body.date)) exigerCibleEnPlace({ arbre, lotArbres: existing.lotArbres }, nouvelleDate ?? existing.date, cochee)
       // Un travail prévu sur un lot prend l'effectif du jour où il est fait.
       const effectifConcerne = existing.lotArbres && body.effectifConcerne != null
         // Décoché, il reprend le nombre prévu, même si le lot a perdu des arbres depuis.
@@ -303,7 +314,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
   } catch (err) {
     const clos = refusExerciceClos(err)
     if (clos) return clos
-    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+    if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, code: err.code, ...err.details }, { status: err.status })
     if (err instanceof ErreurReglement) return NextResponse.json({ error: err.message }, { status: err.status })
     console.error("PUT /api/arbres/operations/[id] error:", err)
     return NextResponse.json(

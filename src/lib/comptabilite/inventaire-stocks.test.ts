@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comparerInventaires, ecrituresStocks, fusionnerReleve, ligneInventaireSchema, manqueLigne, manquesInventaire, NOTES_GLEBA, proposerCout, saisieInventaireSchema, valeurInventaire, valeurLigne, variationsEntre, type LigneInventaire } from './inventaire-stocks'
+import { valeurAncienArrondi, comparerInventaires, ecrituresStocks, fusionnerReleve, ligneInventaireSchema, manqueLigne, manquesInventaire, NOTES_GLEBA, proposerCout, saisieInventaireSchema, valeurInventaire, valeurLigne, variationsEntre, type LigneInventaire } from './inventaire-stocks'
 
 const ligne = (plus: Partial<LigneInventaire> = {}): LigneInventaire => ({ cle: 'aliment-orge', categorie: 'Aliments', famille: 'approvisionnement', atelier: 'elevage', nom: 'Orge', unite: 'kg', releve: 400, compte: 400, cout: 0.5, methode: 'achat', accepte: false, traitement: 'stock', note: '', ...plus })
 
@@ -7,6 +7,20 @@ describe('valeur d’un inventaire', () => {
   it('400 kg d’aliment à 0,50 € valent 200 €', () => {
     expect(valeurLigne(ligne())).toBe(20_000)
     expect(valeurInventaire([ligne(), ligne({ cle: 'b', compte: 3, cout: 1.335 })])).toBe(20_401)
+  })
+
+  // Fiche du 2026-12-31 : 0,875 × 2,44 × 100 = 213,4999… en virgule flottante, et la ligne valait 2,13 €.
+  it('875 g à 2,44 € le kilo valent 2,14 €, arrondis au centime le plus proche', () => {
+    expect(valeurLigne(ligne({ compte: 0.875, cout: 2.44 }))).toBe(214)
+    expect(valeurLigne(ligne({ compte: 1.005, cout: 1 }))).toBe(101)
+    expect(valeurLigne(ligne({ compte: 0.875, cout: 2.43 }))).toBe(213)
+  })
+
+  // Contre-relecture du 2027-01-01 : corriger l'arrondi ne doit pas faire bouger un inventaire déjà validé.
+  it('validée, une ligne vaut ce qui a été arrêté ; l’arrondi de l’époque reste celui des anciens inventaires', () => {
+    expect(valeurLigne({ ...ligne({ compte: 0.875, cout: 2.44 }), valeurCentimes: 213 })).toBe(213)
+    expect(valeurAncienArrondi(ligne({ compte: 0.875, cout: 2.44 }))).toBe(213)
+    expect(valeurAncienArrondi(ligne({ compte: 2, cout: 2.5 }))).toBe(500)
   })
 
   it('ne compte ni un bien durable, ni ce qui est écarté, ni ce qui reste à compter', () => {

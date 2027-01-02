@@ -9,12 +9,12 @@
  */
 import type { Prisma, VenteManuelle } from '@prisma/client'
 import { arrondiEuros } from './arrondi'
-import { cleMiroirReglement, refAnnulationVente, refIndemnite, venteAnnuleePar } from './cle-reglement'
+import { cleSourceReglement, cleMiroirReglement, refAnnulationVente, refIndemnite, venteAnnuleePar } from './cle-reglement'
 import { chargerNetsVentesAnnulees, netVenteAnnulee } from './commandes-annulees'
 import { chargerSoldesReglements } from './lecture-reglements'
 import { enCentimes, ErreurReglement } from './monnaie'
 import { chargerHistoriqueRegimeTva, collecteTvaAu } from './regime-tva-historique'
-import { suiviReglementParCle } from './suivi-reglement-source'
+import { detacherVersementsAnnules, suiviReglementParCle } from './suivi-reglement-source'
 import { annulerVente, modeEncaisse, rembourserVente, type MouvementCommande, type SourceVendue } from './vente-commande'
 
 type Db = Prisma.TransactionClient
@@ -190,5 +190,6 @@ export async function supprimerRecettesReservation(db: Db, acteurId: string, use
     const annulation = refAnnulationVente({ sourceType: 'reservation_elevage', sourceRef })!
     return [sourceRef, annulation, refIndemnite(annulation)]
   }).filter((ref) => !gardees.includes(ref))
+  for (const ref of refs) await detacherVersementsAnnules(db, userId, cleSourceReglement('vente', 'reservation_elevage', ref, true))
   await db.venteManuelle.deleteMany({ where: { userId, auto: true, sourceType: 'reservation_elevage', sourceRef: { in: refs } } })
 }

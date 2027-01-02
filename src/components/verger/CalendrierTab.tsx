@@ -6,6 +6,7 @@
 
 import { todayLocalISO } from "@/lib/format-utils"
 import { jourAffiche } from "@/lib/jour-civil"
+import { cocherTravail } from "@/components/verger/cocher-travail"
 import { DelaiTraitementDialog } from "@/components/verger/DelaiTraitementDialog"
 import { confirmerAvantEcheance } from "@/components/verger/confirmer-echeance"
 import { estTraitementDeLotPrevu, useTraitementLotFait } from "@/components/verger/TraitementLotFait"
@@ -496,13 +497,16 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
           title: "Traitement impossible",
           description: err instanceof Error ? err.message : undefined,
         })
+        // Un arbre retiré ou un lot clos ailleurs quitte la liste : le même geste passe alors pour les autres.
+        void relireOperations()
+        setVersionCalendrier((v) => v + 1)
         return false
       } finally {
         setEnCours(null)
         traitementEnCours.current = false
       }
     },
-    [toast, retirerOperations, demanderRegistre]
+    [toast, retirerOperations, relireOperations, demanderRegistre]
   )
 
   const saisonsDepassees = React.useMemo(() => lotsParSaison(lotsDepasses), [lotsDepasses])
@@ -575,22 +579,21 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
 
   const cocherFait = async (op: OperationArbre) => {
     try {
-      const res = await fetch(`/api/arbres/operations/${op.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fait: true, date: todayLocalISO() }),
-      })
+      const res = await cocherTravail(op.id, { fait: true, date: todayLocalISO() })
       if (res.ok) {
         retirerOperations([op.id])
         setVersionCalendrier((v) => v + 1)
         toast({ title: "Fait !" })
-        if (op.type === "recolte") setRecolteOp({ ...op, fait: true, date: todayLocalISO() })
+        const maj = (await res.json().catch(() => null)) as (OperationDelai & { date?: string }) | null
+        if (op.type === "recolte") setRecolteOp({ ...op, fait: true, date: maj?.date ?? todayLocalISO() })
         // Traitement coché « fait » sans délai : on le demande sur place.
-        const maj = (await res.json().catch(() => null)) as OperationDelai | null
         if (maj && delaiTraitementASaisir(maj)) setDelaiOp(maj)
       } else {
         const refus = await res.json().catch(() => null)
         toast({ variant: "destructive", title: "Validation impossible", description: refus?.error })
+        // L'arbre a été retiré, le lot clos ou le travail supprimé ailleurs : les listes montrent l'état du moment.
+        void relireOperations()
+        setVersionCalendrier((v) => v + 1)
       }
     } catch {
       toast({ variant: "destructive", title: "Erreur" })

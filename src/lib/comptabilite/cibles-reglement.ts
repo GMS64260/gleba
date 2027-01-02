@@ -28,6 +28,8 @@ export interface CibleResolue {
   historiquePaye: boolean
   /** Jour et mode de paiement que porte la pièce : son pointage, tant qu'elle n'a pas de versement détaillé. */
   pointage: { date: Date; mode: string | null }
+  /** Premier jour où ce mouvement peut exister (le capital d'un prêt ne se reçoit ni ne se rend avant son versement), et le refus à donner avant. */
+  pasAvant?: { jour: string; refus: string }
   /** Vente d'une commande de boutique annulée : plus rien n'est dû par le client. */
   commandeAnnulee?: boolean
   miroir?: {
@@ -227,7 +229,7 @@ export async function projeterEtatReglement(
 ) {
   const versements = await lireVersementsActifs(db, userId, dossierId)
   const regle = versements.reduce((n, v) => n + entierCentimes(v.montantCentimes), 0)
-  const solde = versementQuiSolde(versements, cible.total)
+  const solde = versementQuiSolde(versements, cible.total, cible.brut)
   // Réglée en partie, la pièce montre le mode de la dernière somme reçue.
   const affiche = solde ?? versements.filter((v) => v.montantCentimes > 0).at(-1)
   await ecrireEtatPaiement(db, userId, cible, {

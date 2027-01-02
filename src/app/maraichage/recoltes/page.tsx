@@ -54,6 +54,7 @@ import {
 } from "@/components/ui/table"
 import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
 import { nomEspece } from "@/lib/especes/affichage"
 import { confirmDialog } from "@/lib/global-dialog"
@@ -76,7 +77,7 @@ import {
 import {
   ajouterQuantite,
   formatQuantite,
-  formatQuantiteParUnite,
+  formatQuantitesPesees,
   saisieQuantite,
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
@@ -91,7 +92,9 @@ import {
 } from "@/lib/comptabilite/rattachement-client"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { avecEtatVu, CODE_FICHE_CHANGEE, vueRecolte, vueVente } from "@/lib/api/etat-vu"
+import { CODE_LOT_CHANGE } from "@/lib/api/lot-change"
 import { CODE_DAR_A_CONFIRMER } from "@/lib/recolte/sortie-sous-dar"
+import { CODE_STOCK_MIS_DE_COTE } from "@/lib/elevage/lait-indisponible"
 
 /** Unité d'une ligne de récolte ; null = kg (lignes antérieures au 2026-08-20). */
 const uniteRecolte = (unite: string | null | undefined): UniteQuantite =>
@@ -129,6 +132,8 @@ interface RecolteWithRelations extends PieceAvecDevise {
   produitsBoutique?: Array<{ id: number }>
   /** Lot dont le stock vit en boutique, hors du stock de l'espèce (même règle que lui, servie par `GET /api/recoltes`). */
   horsStock?: boolean
+  /** Part confiée à la boutique et pas encore vendue, dans l'unité du lot. */
+  stockBoutique?: number | null
   /** Sorties du journal d'un lot suivi, par nature (livraison, perte, don…). */
   sorties?: Record<string, number>
   blocage?: BlocageActif | null
@@ -283,6 +288,8 @@ export default function RecoltesPage() {
         const [stock, historique] = await Promise.all([stockRes.json(), historiqueRes.json()])
         if (demande !== demandeRef.current) return
         setErreurChargement(false)
+        // La perte d'un lot déjà livré part vers Consommations : sa clé est gardée sous la portée reçue ici.
+        if (stock.porteeSortie) garderSousPortee("/api/consommations", stock.porteeSortie)
         setData([...(stock.data || []), ...(historique.data || [])])
         setHistoriqueTronque(
           typeof historique.total === "number" && historique.total > (historique.data?.length ?? 0)
@@ -335,7 +342,11 @@ export default function RecoltesPage() {
   // Lots dont le stock vit en boutique : ni au stock de l'espèce, ni vendus, ni
   // sortis. Ils n'étaient dans aucun onglet, et le registre semblait vide pour
   // une récolte bien réalisée (fiche du 2026-12-30). Montrés en lecture seule.
-  const enBoutiqueRecoltes = data.filter(r => (!r.statut || r.statut === "en_stock") && r.horsStock)
+  // Une part seulement confiée s'y montre aussi : elle n'est ni à la ferme, ni vendue, et Sorties la disait
+  // « Livrée ou facturée » avant toute commande (fiche du 2026-12-31).
+  const enBoutiqueRecoltes = data.filter(r => (!r.statut || r.statut === "en_stock") && (r.horsStock || (r.stockBoutique ?? 0) > 0))
+  // Un lot en partie à la ferme et en partie en boutique est dans les deux tableaux : il compte une fois.
+  const nombreEnStock = new Set([...stockRecoltes, ...enBoutiqueRecoltes].map((r) => r.id)).size
   const venduRecoltes = data.filter(r => r.statut === "vendu")
   // QA 2026-07-30 — L'auto-consommation était rangée avec les pertes : le KPI
   // annonçait « Pertes 0,8 kg » pour une récolte simplement consommée à la
@@ -388,6 +399,8 @@ export default function RecoltesPage() {
       {},
     )
   const stockParUnite = ventiler(stockRecoltes)
+  // La boutique tient le reste des mêmes récoltes : dit à part, le chiffre de la ferme ne change pas de sens.
+  const boutiqueParUnite = ventiler(enBoutiqueRecoltes.flatMap((r) => ((r.stockBoutique ?? 0) > 0 ? [{ ...r, quantite: r.stockBoutique! }] : [])))
   const venduParUnite = ventiler(venduRecoltes)
   // Chiffre d'affaires par devise, net des avoirs. Une vente à la devise inconnue
   // se signale à part : elle ne masque plus le total des autres.
@@ -403,6 +416,17 @@ export default function RecoltesPage() {
   const stockMethode = libelleMethodesValorisation(
     stockRecoltes.flatMap((r) => (r.valorisation ? [r.valorisation] : [])),
   )
+
+  // Lot corrigé ailleurs pendant qu'une fenêtre le montrait (vente ou sortie refusée) : elle reprend le lot du
+  // moment, ou se ferme s'il n'est plus en stock ou ne se relit pas. Jamais un lot qu'on sait changé à l'écran.
+  const relireLotOuvert = async (lot: RecolteWithRelations): Promise<RecolteWithRelations | null> => {
+    void fetchData()
+    const lu = await fetch(`/api/recoltes/${lot.id}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    return lu?.id === lot.id && lu.statut === "en_stock" ? { ...lot, ...lu, valorisation: null } : null
+  }
+  /** Quantité déjà saisie : elle suit le lot quand c'était le lot entier, sinon elle reste celle de la personne. */
+  const quantiteSuivie = (saisie: string, avant: number, apres: number) =>
+    milliemesDuReste(parseFloat(saisie.replace(",", "."))) === milliemesDuReste(avant) ? apres.toString() : saisie
 
   const handleDelete = async (id: number) => {
     const ligne = data.find((r) => r.id === id)
@@ -576,11 +600,14 @@ export default function RecoltesPage() {
     }
     setVenteSubmitting(true)
     try {
-      const res = await fetch(`/api/recoltes/${selectedRecolte.id}`, {
+      const envoyerVente = (confirmerMisDeCote = false) => fetch(`/api/recoltes/${selectedRecolte.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: "vendu",
+          // La vente vaut pour le lot affiché : corrigé depuis (autre culture, autre espèce), le serveur refuse.
+          versionLue: selectedRecolte.version,
+          ...(confirmerMisDeCote ? { confirmerMisDeCote: true } : {}),
           // Le jour saisi, pas l'instant du clic : une vente de la veille
           // saisie le 1er tombait dans le mois suivant (revue du 2026-12-19).
           dateVente: venteData.dateVente,
@@ -592,13 +619,36 @@ export default function RecoltesPage() {
           creerFacture: venteData.creerFacture,
         }),
       })
+      let res = await envoyerVente()
+      // Lot mis de côté pour une commande : comme à la livraison, la vente n'y prend que sur décision.
+      // Refusée, rien n'est vendu ; confirmée, la commande entamée repasse « à préparer ».
+      if (res.status === 422) {
+        const refus = await res.clone().json().catch(() => null)
+        if (refus?.code === CODE_STOCK_MIS_DE_COTE) {
+          const confirme = await confirmDialog(String(refus.error), {
+            title: "Mis de côté pour une commande",
+            confirmLabel: "Vendre quand même",
+            cancelLabel: "Garder pour la commande",
+            variant: "warning",
+          })
+          if (!confirme) return
+          res = await envoyerVente(true)
+        }
+      }
 
       if (res.ok) {
+        const rendu = await res.clone().json().catch(() => null)
+        const caisses = Array.isArray(rendu?.caissesARefaire) && rendu.caissesARefaire.length > 0
+          ? rendu.caissesARefaire.length > 1
+            ? `Caisses à refaire pour ${rendu.caissesARefaire.join(", ")} : ces commandes sont repassées « à préparer ».`
+            : `Caisse à refaire pour ${rendu.caissesARefaire[0]} : la commande est repassée « à préparer ».`
+          : null
         setShowVenteDialog(false)
         setSelectedRecolte(null)
         toast({
           title: "Vente enregistrée",
-          description: venteData.creerFacture ? "Facture créée" : undefined
+          description: [venteData.creerFacture ? "Facture créée" : null, caisses].filter(Boolean).join(" · ") || undefined,
+          ...(caisses ? { duration: 20_000 } : {}),
         })
         // Une vente partielle scinde la récolte (reliquat en stock) → on
         // recharge la liste plutôt que de patcher la ligne localement.
@@ -610,12 +660,25 @@ export default function RecoltesPage() {
         // Fiche client renommée pendant la saisie : rien n'est vendu. La liste des
         // clients est relue, le champ prend le nom du moment, et la vente se valide à nouveau.
         const renomme = payload?.code === "CLIENT_CHANGE" && typeof payload.clientNomActuel === "string"
+        const corrige = payload?.code === CODE_LOT_CHANGE
         toast({
           variant: "destructive",
-          title: renomme ? "Client renommé" : "Erreur",
+          title: corrige ? "Lot modifié" : renomme ? "Client renommé" : "Erreur",
           description: payload?.error || "La vente n'a pas pu être enregistrée",
-          ...(renomme ? { duration: 15_000 } : {}),
+          ...(corrige || renomme ? { duration: 15_000 } : {}),
         })
+        if (corrige) {
+          const lot = await relireLotOuvert(selectedRecolte)
+          if (!lot) {
+            setShowVenteDialog(false)
+            setSelectedRecolte(null)
+            return
+          }
+          // Le prix saisi était celui des radis : pour une autre espèce ou une autre unité, il se redonne.
+          const memeProduit = lot.especeId === selectedRecolte.especeId && uniteRecolte(lot.unite) === unite
+          setVenteData((v) => ({ ...v, prixKg: memeProduit ? v.prixKg : "", quantiteVendue: quantiteSuivie(v.quantiteVendue, selectedRecolte.quantite, lot.quantite) }))
+          setSelectedRecolte(lot)
+        }
         if (renomme) {
           // La fiche prend son nom du moment ici même : si la relecture échoue,
           // le champ ne doit pas porter un nom qu'aucune fiche de la liste ne
@@ -651,11 +714,12 @@ export default function RecoltesPage() {
     try {
       // Déjà livré en partie, le lot garde sa fiche avec ses documents : la perte
       // de son reste passe par Consommations, qui la montre et l'annule.
-      const requeteDe = (darVu?: string): [string, RequestInit] => sortieRecolte.stockDisponibleCommercial != null ? ["/api/consommations", {
+      const requeteDe = (darVu?: string, confirmerMisDeCote = false): [string, RequestInit] => sortieRecolte.stockDisponibleCommercial != null ? ["/api/consommations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           especeId: sortieRecolte.especeId, recolteId: sortieRecolte.id, destinationId: "Pertes", quantite, unite: uniteRecolte(sortieRecolte.unite),
+          ...(confirmerMisDeCote ? { confirmerMisDeCote: true } : {}),
           date: sortieData.date && sortieData.date !== jourLocalISO(new Date()) ? sortieData.date : undefined,
           ...(sortieData.notes.trim() ? { notes: sortieData.notes.trim() } : {}),
         }),
@@ -664,14 +728,33 @@ export default function RecoltesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           statut: sortieData.motif,
+          // Comme la vente : la sortie vaut pour le lot affiché.
+          versionLue: sortieRecolte.version,
           quantiteSortie: quantite,
           // Aujourd'hui (jour du navigateur) : pas de date, le serveur garde l'instant.
           dateSortie: sortieData.date && sortieData.date !== jourLocalISO(new Date()) ? sortieData.date : undefined,
           ...(sortieData.notes.trim() ? { notes: sortieData.notes.trim() } : {}),
           ...(darVu !== undefined ? { confirmerDar: true, darVu } : {}),
+          ...(confirmerMisDeCote ? { confirmerMisDeCote: true } : {}),
         }),
       }]
       let res = await fetch(...requeteDe())
+      // Lot mis de côté pour une commande : la sortie n'y prend que sur décision, comme une vente.
+      let misDeCoteConfirme = false
+      if (res.status === 422) {
+        const refus = await res.clone().json().catch(() => null)
+        if (refus?.code === CODE_STOCK_MIS_DE_COTE) {
+          const confirme = await confirmDialog(String(refus.error), {
+            title: "Mis de côté pour une commande",
+            confirmLabel: "Sortir quand même",
+            cancelLabel: "Garder pour la commande",
+            variant: "warning",
+          })
+          if (!confirme) return
+          misDeCoteConfirme = true
+          res = await fetch(...requeteDe(undefined, true))
+        }
+      }
       // Don ou consommation d'un lot pesé pendant un délai avant récolte : le
       // serveur montre le délai, et n'enregistre qu'une fois la décision confirmée.
       // La confirmation vaut pour le délai montré : changé entre-temps, il se remontre (trois fois au plus).
@@ -685,18 +768,41 @@ export default function RecoltesPage() {
           variant: "warning",
         })
         if (!confirme) return
-        res = await fetch(...requeteDe(typeof refus.darVu === "string" ? refus.darVu : ""))
+        res = await fetch(...requeteDe(typeof refus.darVu === "string" ? refus.darVu : "", misDeCoteConfirme))
       }
+      // Une passerelle qui répond à la place du serveur ne dit pas si la sortie est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
       if (res.ok) {
         setSortieRecolte(null)
         toast({ title: MOTIFS_SORTIE[sortieData.motif].fait })
         fetchData()
       } else {
         const payload = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: payload?.error || "La sortie n'a pas pu être enregistrée" })
+        const corrige = payload?.code === CODE_LOT_CHANGE
+        toast({ variant: "destructive", title: corrige ? "Lot modifié" : "Erreur", description: payload?.error || "La sortie n'a pas pu être enregistrée", ...(corrige ? { duration: 15_000 } : {}) })
+        if (corrige) {
+          const lot = await relireLotOuvert(sortieRecolte)
+          if (lot) setSortieData((s) => ({ ...s, quantite: quantiteSuivie(s.quantite, sortieRecolte.quantite, lot.quantite) }))
+          setSortieRecolte(lot)
+        }
       }
-    } catch {
-      toast({ title: "Erreur", variant: "destructive" })
+    } catch (cause) {
+      // Réponse non reçue : la sortie est peut-être enregistrée. Ressaisie après rechargement, la même casse
+      // était déduite deux fois (fiche du 2026-12-31). La liste se relit derrière la saisie.
+      const sansReponse = envoiIncertain(cause)
+      toast({
+        variant: "destructive",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        // Seule la perte d'un lot déjà livré part avec une clé (Consommations) : la sortie d'un lot entier
+        // modifie sa fiche, et rien ne la reconnaîtrait si elle était renvoyée.
+        description: sansReponse
+          ? sortieRecolte.stockDisponibleCommercial != null
+            ? "La sortie est peut-être enregistrée : la liste se relit, vérifiez le reste du lot avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+            : "La sortie est peut-être enregistrée : la liste se relit. Vérifiez le reste du lot avant de recommencer : renvoyée, la même sortie serait déduite une seconde fois."
+          : "La sortie n'a pas pu être enregistrée.",
+        ...(sansReponse ? { duration: 30_000 } : {}),
+      })
+      if (sansReponse) fetchData()
     } finally {
       setSortieSubmitting(false)
     }
@@ -828,8 +934,9 @@ export default function RecoltesPage() {
                 <p className="text-sm text-green-700">En stock</p>
               </div>
               <p className="text-2xl font-bold text-green-800">
-                {formatQuantiteParUnite(stockParUnite)}
+                {formatQuantitesPesees(stockParUnite)}
               </p>
+              {Object.keys(boutiqueParUnite).length > 0 && <p className="text-xs text-green-700">et {formatQuantitesPesees(boutiqueParUnite)} en boutique</p>}
               <p className="text-xs text-green-600">Valeur : {formatMontant(stockValeur)}</p>
               {stockMethode && (
                 <p className="text-[11px] text-green-700/80">{stockMethode}</p>
@@ -853,7 +960,7 @@ export default function RecoltesPage() {
                 <p className="text-sm text-blue-700">Vendu</p>
               </div>
               <p className="text-2xl font-bold text-blue-800">
-                {formatQuantiteParUnite(venduParUnite)}
+                {formatQuantitesPesees(venduParUnite)}
               </p>
               <p className="text-xs text-blue-600">{venduRecoltes.length} vente(s)</p>
             </CardContent>
@@ -887,21 +994,21 @@ export default function RecoltesPage() {
                 <p className="text-sm text-orange-700">Pertes</p>
               </div>
               <p className="text-2xl font-bold text-orange-800">
-                {formatQuantiteParUnite(ventiler(perteRecoltes))}
+                {formatQuantitesPesees(ventiler(perteRecoltes))}
               </p>
               {consoPersoRecoltes.length > 0 && (
                 <p className="mt-1 text-xs text-orange-700/80">
-                  dont conso perso à part : {formatQuantiteParUnite(ventiler(consoPersoRecoltes))}
+                  dont conso perso à part : {formatQuantitesPesees(ventiler(consoPersoRecoltes))}
                 </p>
               )}
               {donRecoltes.length > 0 && (
                 <p className="mt-1 text-xs text-orange-700/80">
-                  dons à part : {formatQuantiteParUnite(ventiler(donRecoltes))}
+                  dons à part : {formatQuantitesPesees(ventiler(donRecoltes))}
                 </p>
               )}
               {ecartRecoltes.length > 0 && (
                 <p className="mt-1 text-xs text-orange-700/80">
-                  écarts d&apos;inventaire à part : {formatQuantiteParUnite(ventiler(ecartRecoltes))}
+                  écarts d&apos;inventaire à part : {formatQuantitesPesees(ventiler(ecartRecoltes))}
                 </p>
               )}
             </CardContent>
@@ -914,7 +1021,7 @@ export default function RecoltesPage() {
           <TabsList className="mb-4 flex-wrap h-auto gap-y-1">
             <TabsTrigger value="stock" className="flex items-center gap-2">
               <Package className="h-4 w-4" />
-              Stock ({stockRecoltes.length + enBoutiqueRecoltes.length})
+              Stock ({nombreEnStock})
             </TabsTrigger>
             <TabsTrigger value="vendu" className="flex items-center gap-2">
               <ShoppingCart className="h-4 w-4" />
@@ -960,7 +1067,7 @@ export default function RecoltesPage() {
                           </TableCell>
                           <TableCell>{r.culture?.variete?.nom ?? r.culture?.variete?.id ?? "-"}</TableCell>
                           <TableCell>{r.culture?.planche?.nom || "-"}</TableCell>
-                          <TableCell className="text-right">{formatQuantite(r.quantite, uniteRecolte(r.unite))}</TableCell>
+                          <TableCell className="text-right">{formatQuantite(r.quantite, uniteRecolte(r.unite))}{!r.horsStock && <span className="block text-xs text-muted-foreground">dont {formatQuantite(r.stockBoutique ?? 0, uniteRecolte(r.unite))} en boutique</span>}</TableCell>
                           <TableCell><Badge variant="outline" className="border-blue-300 text-blue-800" title="Son stock se suit et se corrige sur son produit de la boutique">En boutique</Badge></TableCell>
                         </TableRow>
                       ))}
@@ -1263,7 +1370,7 @@ export default function RecoltesPage() {
                           <TableCell className="text-right">{formatQuantite(quantite, unite)}</TableCell>
                           <TableCell className="text-muted-foreground">
                             Part d’un lot de {formatQuantite(r.quantite, uniteRecolte(r.unite))}
-                            {(r.stockDisponibleCommercial ?? 0) > 0 ? `, ${formatQuantite(r.stockDisponibleCommercial!, uniteRecolte(r.unite))} encore en stock` : ", soldé"}
+                            {(r.stockDisponibleCommercial ?? 0) > 0 ? `, ${formatQuantite(r.stockDisponibleCommercial!, uniteRecolte(r.unite))} encore en stock` : (r.stockBoutique ?? 0) > 0 ? "" : ", soldé"}{(r.stockBoutique ?? 0) > 0 && `, ${formatQuantite(r.stockBoutique!, uniteRecolte(r.unite))} en boutique`}
                           </TableCell>
                           <TableCell>-</TableCell>
                           <TableCell className="text-right">

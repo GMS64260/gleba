@@ -83,6 +83,8 @@ describe('validation et synchronisation comptable des injections', () => {
         dateRealisee: null,
         statut: 'a_faire',
       }])
+      // Naissance de l'animal : inconnue.
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{
         id: 'inj-1',
         numero: 1,

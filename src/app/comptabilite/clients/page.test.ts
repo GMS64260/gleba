@@ -7,7 +7,8 @@ import ClientsPage from './page'
 
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
-vi.mock('@/lib/global-dialog', () => ({ confirmDialog: vi.fn() }))
+const { confirmer } = vi.hoisted(() => ({ confirmer: vi.fn(async () => true) }))
+vi.mock('@/lib/global-dialog', () => ({ confirmDialog: confirmer }))
 
 const clientFictif = {
   id: 81, nom: 'Client fictif', type: 'professionnel', email: 'client@example.invalid',
@@ -159,5 +160,32 @@ describe('Clients : noms accessibles du formulaire partagé', () => {
     expect(champs.getByRole('combobox', { name: 'Type' }).textContent).toContain('Particulier')
     expect(champs.getByRole('combobox', { name: 'Conditions de paiement (jours)' }).textContent).toContain('Comptant')
     verifierChamps()
+  })
+})
+
+// Fiche du 2026-12-31 : la question restée ouverte désactivait la fiche renommée depuis sur un autre poste.
+describe('Clients : désactivation sur la fiche affichée', () => {
+  it('la demande porte la version de la fiche nommée par la question', async () => {
+    fetchMock.mockImplementation(async (url, init) => init?.method ? Response.json({ success: true }) : Response.json({ data: [{ ...clientFictif, version: 3 }], stats: null }))
+    await ouvrirPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Désactiver le client Client fictif' }))
+    await waitFor(() => expect(mutations()).toHaveLength(1))
+    expect(String(mutations()[0][0])).toBe('/api/comptabilite/clients?id=81&versionLue=3')
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Client désactivé' })))
+  })
+
+  it('modifiée ailleurs pendant la question : rien n’est désactivé, le message le dit et la liste se relit', async () => {
+    let lectures = 0
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method) return Response.json({ error: 'Client modifié depuis son ouverture.', code: 'MODIFIE_AILLEURS', versionActuelle: 4 }, { status: 409 })
+      lectures++
+      return Response.json({ data: [{ ...clientFictif, version: 3 }], stats: null })
+    })
+    await ouvrirPage()
+    const avant = lectures
+    fireEvent.click(screen.getByRole('button', { name: 'Désactiver le client Client fictif' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', title: 'Modifiée ailleurs', description: expect.stringContaining('n’a pas été désactivé') })))
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Client désactivé' }))
+    await waitFor(() => expect(lectures).toBeGreaterThan(avant))
   })
 })

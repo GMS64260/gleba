@@ -106,6 +106,45 @@ export function adresseDeFiche(client: { adresse?: string | null; codePostal?: s
   return [client.adresse, client.codePostal, client.ville].filter((p) => p && p.trim()).join(', ')
 }
 
+/** Code postal de France et de ses territoires (aussi d'Allemagne, d'Italie, d'Espagne) : cinq chiffres. */
+const CODE_POSTAL_CINQ = /^\d{5}$/
+/** Autres formes, admises seulement pour une fiche dont le pays n'est pas la France : en France, « 1200, route de Pau » est un numéro de rue. */
+const CODE_POSTAL_AILLEURS = /^(?:\d{4}|[A-Z]{1,3}-\d{4,5}|\d{4} [A-Z]{2}|[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2})$/
+/** Début d'une voie, pas d'une commune : « 12 rue… », « route de Pau ». */
+const DEBUT_DE_VOIE = /^(?:\d+\s|(?:rue|avenue|av\.?|boulevard|bd\.?|route|chemin|allées?|allee|impasse|place|quai|cours|lieu-dit|lieudit|lotissement|lot\.?|résidence|residence|bât\.?|bat\.?|bâtiment|batiment|zone|z\.?[ai]\.?|hameau|quartier|square|passage|voie|sentier|montée|montee|traverse|esplanade|faubourg|chaussée|chaussee|ancienne?|r\.?[dn]\.?)\s+\S)/i
+
+/**
+ * Code postal et ville à figer avec l'adresse d'un document (bon, devis) : ceux qui vont avec elle.
+ *
+ * La facture d'un bon garde l'adresse du bon, mais prenait le code postal et la ville de la fiche du jour :
+ * client déménagé de Pau à Brest entre la livraison et la facture, le PDF disait Pau et les fichiers UBL et
+ * Factur-X mêlaient la rue de Pau à « 29200 Brest » (fiche du 2026-12-31).
+ *
+ * Rend `null` quand les colonnes de la fiche, figées par `creerFacture`, vont encore avec cette adresse :
+ * la fiche la porte toujours, ou elle n'a fait que se compléter depuis (même rue, code postal ou ville
+ * ajoutés). Ce cas se juge d'abord : « 125, avenue de la Gare », seule adresse du bon, n'est pas un code
+ * postal suivi d'une ville (contre-relecture du 2027-01-01). Sinon, ce que l'adresse du document contient
+ * (`…, 64000, Pau`, forme de `adresseDeFiche`), à condition d'y lire un code postal et une commune ;
+ * illisible, rien : les éditions structurées signalent alors une adresse incomplète plutôt que d'en donner
+ * une fausse. Le pays n'est pas dans le document : celui de la fiche reste.
+ */
+export function lieuDeLAdresseFigee(
+  adresseDocument: string | null | undefined,
+  client: { adresse?: string | null; codePostal?: string | null; ville?: string | null; pays?: string | null } | null | undefined,
+): { clientCodePostal: string | null; clientVille: string | null } | null {
+  const adresse = adresseDocument?.trim()
+  if (!adresse || !client) return null
+  const rue = client.adresse?.trim() || null, cp = client.codePostal?.trim() || null, ville = client.ville?.trim() || null
+  // La fiche du jour, entière ou telle qu'elle était avant d'être complétée.
+  const formesDeLaFiche = [[rue, cp, ville], [rue], [rue, ville], [rue, cp]].map((f) => f.filter(Boolean).join(', ')).filter(Boolean)
+  if (adresse === adresseDeFiche(client).trim() || formesDeLaFiche.includes(adresse)) return null
+  const morceaux = adresse.split(', ').map((m) => m.trim())
+  const code = morceaux.length >= 2 ? morceaux.at(-2)! : '', commune = morceaux.at(-1)!
+  const horsDeFrance = !!client.pays?.trim() && !/^(?:fr|france)$/i.test(client.pays.trim())
+  if (CODE_POSTAL_CINQ.test(code) || (horsDeFrance && CODE_POSTAL_AILLEURS.test(code) && !DEBUT_DE_VOIE.test(commune))) return { clientCodePostal: code, clientVille: commune }
+  return { clientCodePostal: null, clientVille: null }
+}
+
 /**
  * Adresse à montrer quand une fiche est choisie sur la facture : celle de la
  * fiche. Une fiche sans adresse ne garde l'adresse déjà saisie que si celle-ci
@@ -239,4 +278,26 @@ export function acheteurDeFacture(facture: FactureAcheteur): AcheteurDeFacture {
     type: facture.clientType ?? null,
     fige,
   }
+}
+
+/**
+ * Manques d'une pièce émise, tels qu'il faut les dire. L'export ne lit que ce que la pièce a archivé à son
+ * émission, jamais la fiche du jour : conseiller de « renseigner le courriel du client » ou de « compléter
+ * la fiche » envoyait corriger une fiche que la pièce ne relit pas, et l'export échouait de nouveau (fiche du
+ * 2026-12-31). Les conseils qui visent la fiche sont retirés, pour toute pièce émise, et une phrase dit ce
+ * qui reste possible. Refaire la pièce n'est pas conseillé d'office : une facture payée, déjà créditée, ou
+ * issue d'un bon de livraison ou d'une vente ne se refait pas sans conséquence.
+ */
+export function manquesDUnePieceEmise(facture: { type: string }, issues: readonly string[]): string[] {
+  const VERS_LA_FICHE = / : (?:renseignez le courriel du client|complétez le SIRET ou le SIREN de la fiche client)$/
+  const acheteur = issues.some((i) => VERS_LA_FICHE.test(i) || /client|acheteur/i.test(i))
+  const dites = issues.map((i) => i.replace(VERS_LA_FICHE, ""))
+  if (!acheteur) return dites
+  const avoir = facture.type === "avoir"
+  return [
+    ...dites,
+    `${avoir ? "Cet avoir garde" : "Cette facture garde"} l’identité de l’acheteur enregistrée à son émission : ce qui manquait ce jour-là lui manque encore, et modifier la fiche du client ne la change pas. Transmettez son PDF.${avoir
+      ? ""
+      : " Un export complet supposerait de la refaire (avoir total, puis nouvelle facture), ce qui ne convient pas à une facture déjà payée, créditée, ou issue d’un bon de livraison ou d’une vente."}`,
+  ]
 }

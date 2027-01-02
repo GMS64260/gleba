@@ -10,9 +10,11 @@ import { describe, expect, it } from 'vitest'
 import {
   ajouterQuantite,
   arrondirQuantites,
+  arrondirQuantitesPesees,
   contientHorsKg,
   formatQuantite,
   formatQuantiteParUnite,
+  formatQuantitesPesees,
   fusionnerQuantites,
   partKg,
   quantitesNonNulles,
@@ -119,8 +121,19 @@ describe('poids lu et saisi au gramme (FB-SG53WS)', () => {
     expect(espace(formatQuantite(359.4, 'tige'))).toBe('359 tiges')
   })
 
-  it('un total reste au centième', () => {
+  it('une estimation reste au centième', () => {
     expect(espace(formatQuantiteParUnite({ kg: 9.715 }))).toBe('9,72 kg')
+  })
+
+  it('un total de pesées se vérifie avec ses parts (QA-174)', () => {
+    const lu = (kg: number) => espace(formatQuantitesPesees({ kg }))
+    // 29,48 + 7,88 + 8,13 = 45,49 sous « Total récolté : 45,48 kg ».
+    expect([29.475, 7.875, 8.125, 29.475 + 7.875 + 8.125].map(lu)).toEqual(['29,475 kg', '7,875 kg', '8,125 kg', '45,475 kg'])
+    // Le reste d'un flottant ne s'écrit pas, un gramme si ; une unité comptée garde son entier.
+    expect(lu(0.1 + 0.2)).toBe('0,3 kg')
+    expect(lu(0.001)).toBe('0,001 kg')
+    expect(espace(formatQuantitesPesees({ tige: 359.6, kg: 2.5, botte: 0 }))).toBe('2,5 kg + 360 tiges')
+    expect(formatQuantitesPesees({})).toBe('0 kg')
   })
 
   it('un champ accepte le gramme pour un poids, l’entier pour ce qui se compte', () => {
@@ -128,3 +141,14 @@ describe('poids lu et saisi au gramme (FB-SG53WS)', () => {
     expect(saisieQuantite('botte')).toEqual({ min: '0', entier: true })
   })
 })
+
+// Fiche du 2026-12-31 : 3,125 kg pesés affichés « 3,13 kg » dans le cumul de la culture.
+describe('cumul de pesées', () => {
+  it('garde le gramme pour les kilos et l’arrondi habituel pour les autres unités', () => {
+    expect(arrondirQuantitesPesees({ kg: 3.125 })).toEqual({ kg: 3.125 })
+    expect(arrondirQuantites({ kg: 3.125 })).toEqual({ kg: 3.13 })
+    expect(arrondirQuantitesPesees({ kg: 3.125 + 2.375 })).toEqual({ kg: 5.5 })
+    expect(arrondirQuantitesPesees({ kg: 0.1 + 0.2, botte: 4.4 })).toEqual({ kg: 0.3, botte: 4 })
+  })
+})
+

@@ -76,3 +76,33 @@ describe('périodes et rythmes', () => {
     expect(previsionSchema.safeParse({ ...base, montant: 0 }).success).toBe(false)
   })
 })
+
+// Fiche du 2026-12-31 : un report resté ouvert remplaçait « reliée à la facture » par « déplacée », et la
+// prévision détachée comptait de nouveau à côté de sa pièce.
+describe('traitement d’une échéance, tel que l’écran le montrait', () => {
+  it('change dès que l’échéance est reliée, déplacée, abandonnée, ou que son jour, son montant ou sa pièce changent', async () => {
+    const { vueOccurrence } = await import('./tresorerie')
+    const deplacee = { etat: 'deplacee' as const, nouveauJour: '2027-01-03', montant: 16_835, piece: null }
+    const vues = [
+      vueOccurrence(null),
+      vueOccurrence(deplacee),
+      vueOccurrence({ ...deplacee, nouveauJour: '2027-01-04' }),
+      vueOccurrence({ ...deplacee, montant: 16_900 }),
+      vueOccurrence({ etat: 'reliee', nouveauJour: null, montant: null, piece: 'depense:12' }),
+      vueOccurrence({ etat: 'reliee', nouveauJour: null, montant: null, piece: 'depense:13' }),
+      vueOccurrence({ etat: 'abandonnee', nouveauJour: null, montant: null, piece: null }),
+    ]
+    expect(new Set(vues).size).toBe(vues.length)
+    expect(vueOccurrence(undefined)).toBe(vueOccurrence(null))
+    expect(vueOccurrence({ ...deplacee })).toBe(vues[1])
+  })
+
+  it('le refus dit le traitement du moment', async () => {
+    const { ditOccurrence } = await import('./tresorerie')
+    expect(ditOccurrence({ etat: 'reliee', nouveauJour: null })).toBe('reliée à une pièce')
+    expect(ditOccurrence({ etat: 'deplacee', nouveauJour: '2027-01-03' })).toBe('déplacée au 03/01/2027')
+    expect(ditOccurrence({ etat: 'abandonnee', nouveauJour: null })).toBe('abandonnée')
+    expect(ditOccurrence(null)).toBe('de nouveau prévue à son jour d’origine')
+  })
+})
+

@@ -18,7 +18,7 @@ interface Params {
 function refus(err: unknown, action: string) {
   const clos = refusExerciceClos(err)
   if (clos) return clos
-  if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ }, { status: err.status })
+  if (err instanceof ErreurVerger) return NextResponse.json({ error: err.message, champ: err.champ, ...(err.code ? { code: err.code } : {}) }, { status: err.status })
   // Une part de ce lot est au marché : le reste ne descend pas en dessous.
   const conflit = messageConflitStockCaisse(err)
   if (conflit) return NextResponse.json({ error: conflit }, { status: 409 })

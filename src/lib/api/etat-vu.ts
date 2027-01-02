@@ -54,7 +54,10 @@ export function etatVuPerime(request: { url: string }, actuel: string): boolean 
 
 /** « Cette récolte a changé depuis… » : rien n'est supprimé, on relit puis on recommence. */
 export const messageFicheChangee = (sujet: string, fait: 'supprimé' | 'annulé' = 'supprimé') =>
-  `${sujet} a changé depuis que la question s’est affichée : rien n’a été ${fait}. La liste vient d’être relue, vérifiez-la puis recommencez.`
+  `${constatFicheChangee(sujet, fait)} La liste vient d’être relue, vérifiez-la puis recommencez.`
+/** Le constat seul, pour un refus lu par plusieurs écrans : chacun dit ensuite ce qu'il a relu, ou non. */
+export const constatFicheChangee = (sujet: string, fait: 'supprimé' | 'annulé' = 'supprimé') =>
+  `${sujet} a changé depuis que la question s’est affichée : rien n’a été ${fait}.`
 
 /**
  * Récolte de fruits ou lot de bois : statut, reste en stock, sorties notées, et
@@ -122,6 +125,32 @@ export const vueVente = (vente: {
 /** Fiche à version (`version-fiche.ts`) : toute correction la change. */
 export const vueVersion = (fiche: { version?: number | null }) => empreinteVue({ version: fiche.version })
 
+/** Lot ou animal : sa version, et son statut, que réformer ou clore change sans elle. */
+export const vueFicheElevage = (fiche: { version?: number | null; statut?: string | null }) =>
+  empreinteVue({ version: fiche.version, statut: fiche.statut ?? null })
+
 /** Campagne de plantation : ses étapes et ses observations partent avec elle. */
 export const vueCampagne = (campagne: { updatedAt: Date | string; _count: { etapes: number; observations: number } }) =>
   empreinteVue({ modif: new Date(campagne.updatedAt).toISOString(), etapes: campagne._count.etapes, observations: campagne._count.observations })
+
+/**
+ * Culture à supprimer, avec ses récoltes : la version de la fiche et chaque lot (identifiant et poids). La
+ * version d'une culture n'avance qu'à sa première récolte : sans les lots, une pesée faite au champ pendant
+ * que la question restait ouverte au bureau partait avec la culture (fiche du 2026-12-31).
+ */
+export const vueCulture = (culture: { version?: number | null; recoltes: ReadonlyArray<{ id: number; quantite?: number | null }> }) =>
+  empreinteVue({
+    version: culture.version,
+    recoltes: [...culture.recoltes].sort((a, b) => a.id - b.id).map((r) => `${r.id}:${Math.round((r.quantite ?? 0) * 1000) / 1000}`).join(','),
+  })
+
+/**
+ * Ce qu'un écran peut dire d'une culture au moment de poser la question ; `null` s'il n'a lu ni sa version
+ * ni ses récoltes : la suppression part alors sans empreinte, comme avant, plutôt qu'avec une empreinte fausse.
+ */
+export function vueCultureAffichee(culture: { version?: unknown; recoltes?: unknown } | null | undefined): string | null {
+  if (!culture || typeof culture.version !== 'number' || !Array.isArray(culture.recoltes)) return null
+  if (!culture.recoltes.every((r) => r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'number')) return null
+  return vueCulture(culture as { version: number; recoltes: Array<{ id: number; quantite?: number | null }> })
+}
+

@@ -15,10 +15,11 @@ import { serviceAutorise } from '@/lib/abonnement/serveur'
 import { quantiteDePiece } from '@/lib/commercial/precision-quantite'
 import { ErreurCommerciale } from '@/lib/commercial/regles'
 import { acheteurPiece } from '@/lib/comptabilite/acheteur-piece'
+import { prixUnitaireDuMontant } from '@/lib/comptabilite/arrondi'
 import { factureSansTaxe, REGIMES_TVA_TOUS } from '@/lib/territoires'
 import { mentionDeRegime } from '@/lib/comptabilite/fiscalite-emission'
 import { classementsAGarder } from '@/lib/comptabilite/categorie-fec-lecture'
-import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
+import { detacherVersementsAnnules, suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
 import { chargerHistoriqueRegimeTva, regimeTvaAu } from '@/lib/comptabilite/regime-tva-historique'
 import { cleFacture } from '@/lib/comptabilite/cle-reglement'
 import { monnaieFacture } from '@/lib/comptabilite/devise-reglement'
@@ -472,6 +473,9 @@ export async function annulerFactureLiee(
     where: { id: facture.id },
     data: { statut: 'annulee' },
   })
+  // Annulée, elle sort du journal : ses versements annulés une autre année n'y restent pas seuls. Notés sur la
+  // vente, ils suivent son écriture, retirée ensuite par l'atelier.
+  await detacherVersementsAnnules(db, userId, cleFacture(facture.id))
   return { ok: true }
 }
 
@@ -550,7 +554,12 @@ export async function creerFacture(tx: PrismaTx, params: CreerFactureParams) {
   if (sansTva) {
     lignes = params.lignes.map((l) => ({
       ...l,
-      prixUnitaire: l.quantite > 0 ? l.montantTTC / l.quantite : l.montantTTC,
+      // Le prix convenu reste sur la pièce quand il redonne le montant : 1,875 kg à 5,24 € font 9,83 €, et
+      // le quotient du total arrondi imprimait 5,2427 €/kg (fiche du 2026-12-31). Le prix connu est le
+      // toutes taxes de la ligne reçue (hors taxes × taux) ; s'il ne redonne pas le montant, le quotient.
+      prixUnitaire: l.quantite > 0
+        ? prixUnitaireDuMontant(l.quantite, l.montantTTC, Math.round(l.prixUnitaire * (1 + l.tauxTVA / 100) * 1e10) / 1e10, emetteur?.devise ?? null)
+        : l.montantTTC,
       tauxTVA: 0,
       montantHT: l.montantTTC,
       montantTVA: 0,

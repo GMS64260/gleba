@@ -33,12 +33,13 @@ import {
 import { chargerSurchargesRendement, rendementEffectif } from './recolte/rendement-effectif'
 import { doseDeSemis, quantiteEntiereAvecMarge, type BesoinSemenceInput, type StatutSemence } from './semences/calcul'
 import { stockSemencesEffectifG, type SourceStockSemences } from './semences/stock-effectif'
+import { datesDeComptage, MESURES_STOCK, SELECT_COMPTAGES, type MesureStock } from './stocks/stock-variete'
 import { zoneEffectiveUser } from './terroir'
 import { etapeCycleRotation } from './rotation/etape-cycle'
 import { evaluerOccupationPlanche } from './planche-validation'
 import { lireVivaceEspeces, selectCulturesOccupation, vivaceACreer } from './planches/occupation'
 import { debutOccupation, estVivaceEnPlace, finDeCycle, finRecolteDepuisItp, type CycleCulture } from './cultures/fenetre-recolte'
-import { nbPlantsCulture } from './cultures/quantite-plants'
+import { compteDesSupports, nbPlantsCulture } from './cultures/quantite-plants'
 import { dateJourSeul, jourCivilStocke } from './jour-civil'
 import { surfaceCultureM2 } from './culture-surface'
 import { ensurePlaceholderVariete } from './varietes'
@@ -145,6 +146,19 @@ export interface CulturePrevue {
   surface: number
   existante: boolean // Culture deja creee ?
   cultureId: number | null // ID si existante
+  /**
+   * Plantation rangée avant la semaine 1 de l'année affichée, et qui prend ses
+   * plants dans le stock avant elle : voir `plantationServieAvant`. Semaine ISO
+   * de cette plantation (« 2026-53 »), absente sinon.
+   */
+  planteeAvant?: string
+  /** Étapes cochées faites : ce qui est semé ou planté ne se commande plus (QA-184, QA-185). */
+  semisFait?: boolean
+  plantationFaite?: boolean
+  /** Étapes faites qui ont pris dans le stock compté (option `stockPreleve`). */
+  prisAuStock?: { semis: MesureStock[]; plantation: MesureStock[] }
+  /** Terminée, en récolte ou d'un autre millésime : lue pour ce qu'elle a pris au stock, jamais pour un besoin. */
+  prelevementSeul?: boolean
 }
 
 /**
@@ -209,6 +223,14 @@ export interface RecoltePrevue {
 /** Unités possibles de `Espece.uniteDose` (cf. prisma/schema.prisma). */
 export type UniteDoseSemence = 'g_m2' | 'pieces_m2' | 'graines_plant' | 'caieux_m2' | null
 
+type QuantitesASemer = { grammes: number; graines: number | null; unites: number }
+export interface ResteASemer {
+  /** Nombre de cultures ni semées ni plantées : zéro, tout est en culture. */
+  cultures: number
+  avecMarge: QuantitesASemer
+  sansMarge: QuantitesASemer
+}
+
 export interface BesoinSemence {
   especeId: string
   especeCouleur: string | null
@@ -272,6 +294,14 @@ export interface BesoinSemence {
   grainesACommanderSansMarge: number | null
   statutSansMarge: BesoinSemence['statut']
   /**
+   * Ce qui reste à semer (à planter, pour un bulbe) quand une partie des cultures
+   * l'est déjà : les champs ci-dessus disent le besoin de la saison, et seul ce
+   * reste se compare au stock. Absent tant que rien n'est fait (QA-185).
+   */
+  reste?: ResteASemer
+  /** Part du stock que les semis faits depuis son comptage ont déjà prise, récoltés compris. */
+  stockDejaSeme?: { avecMarge: QuantitesASemer; sansMarge: QuantitesASemer }
+  /**
    * Statut métier : OK / LOW / MISSING / IGNORE / DONNEE_MANQUANTE
    * (QA cmswxo3ri — culture planifiée dont le référentiel ne permet aucun calcul).
    */
@@ -289,6 +319,14 @@ export interface BesoinPlant {
   nbPlants: number
   semainePlantation: number | null
   stockActuel: number
+  /** Première ligne de la variété : plants du stock déjà pris par des plantations d'avant la semaine 1. */
+  stockPrisAvant?: number
+  /** Part de `nbPlants` déjà en place : elle ne se commande plus (QA-184). */
+  dejaPlantes?: number
+  /** Part de `stockActuel` plantée depuis le comptage du stock, par elle ou par une culture sans ligne. */
+  stockPlante?: number
+  /** Ce qui reste à planter n'a ni quantité ni dimensions : le besoin est inconnu, pas couvert. */
+  aPreciser: boolean
   aCommander: number
   cultures: {
     plancheId: string
@@ -372,6 +410,48 @@ function semaineFinRecolteDans(fin: Date | null, annee: number): number | null {
   if (anneeIso < annee) return null
   if (anneeIso > annee) return getISOWeeksInYear(new Date(annee, 6, 1))
   return getISOWeek(midi)
+}
+
+/**
+ * QA-134 : semaine ISO (« 2026-53 ») d'une plantation rangée avant la semaine 1
+ * de l'année affichée et servie avant elle par le même stock de plants ;
+ * `undefined` sinon.
+ *
+ * Le dimanche 3 janvier 2027 est en semaine 53 de 2026 : la vue 2026 lui donnait
+ * ses plants, et la vue 2027 redistribuait tout le stock aux suivantes. Une
+ * culture du millésime, plantée dans ces premiers jours de l'année, compte
+ * comme si elle tombait le lundi. Toute autre ne compte que si elle reste à
+ * planter : une plantation passée a déjà pris ses plants.
+ */
+function plantationServieAvant(
+  culture: { annee: number | null; datePlantation: Date | null; plantationFaite: boolean },
+  annee: number,
+): string | undefined {
+  const midi = culture.datePlantation ? midiDuJourCivil(culture.datePlantation) : null
+  if (!midi || getISOWeekYear(midi) >= annee) return undefined
+  const jour = jourCivilStocke(culture.datePlantation)!
+  const jonction = culture.annee === annee && jour.startsWith(`${annee}-`)
+  if (!jonction && (culture.plantationFaite || jour < jourCivilParis())) return undefined
+  return `${getISOWeekYear(midi)}-${String(getISOWeek(midi)).padStart(2, '0')}`
+}
+
+/** Jour civil du moment à Paris, AAAA-MM-JJ. */
+const jourCivilParis = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' })
+
+/**
+ * Une étape faite a-t-elle pris dans le stock affiché ? Aucune étape ne le décompte :
+ * il est celui du dernier comptage. Compté avant l'étape, il contient encore ses plants
+ * ou ses graines, et les redonner à la suivante ferait commander trop peu. Compté le
+ * même jour ou après, il est ce qui reste (QA-184). Jamais daté : compté avant.
+ *
+ * `noteeLe` : dernière écriture de la fiche, donc au plus tôt le jour où la case a été
+ * cochée. Une étape cochée en avance sur sa date, ou sans date, est faite ce jour-là.
+ */
+function prisSurLeStock(etape: Date | null, noteeLe: Date, comptage: Date | null): boolean {
+  const compteLe = jourCivilStocke(comptage)
+  if (!compteLe) return true
+  const note = jourCivilStocke(noteeLe)!, prevue = jourCivilStocke(etape) ?? note
+  return (prevue < note ? prevue : note) > compteLe
 }
 
 /**
@@ -502,6 +582,18 @@ type OptionsCulturesPrevues = {
    * leurs dates réelles sont lues, jamais les semaines de l'itinéraire.
    */
   inclureReportees?: boolean
+  /**
+   * Ajoute les cultures d'avant l'année demandée qui restent à planter : elles
+   * prennent leurs plants dans le même stock (QA-134). Aucune semaine de l'année
+   * ne les porte, seul `planteeAvant` les signale.
+   */
+  inclurePlantationsAVenir?: boolean
+  /**
+   * Dit de chaque étape faite si elle a pris dans le stock compté (`prisAuStock`), et
+   * ajoute en fin de liste les cultures qui l'ont fait sans plus y figurer : leurs plants
+   * et leurs graines reviendraient sinon au stock dès leur première récolte.
+   */
+  stockPreleve?: boolean
   /** Les suggestions de rotation seulement, sans lire les cultures créées. */
   suggestionsSeules?: boolean
 }
@@ -762,6 +854,18 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
   const quatreJanvier = new Date(Date.UTC(annee + 1, 0, 4))
   const lundiSemaineUn = new Date(quatreJanvier.getTime() - ((quatreJanvier.getUTCDay() + 6) % 7) * 86_400_000)
   const avantPremiereSemaineSuivante = { gte: debutAnnee, lt: lundiSemaineUn }
+  const include = {
+    espece: {
+      select: {
+        id: true,
+        couleur: true,
+        rendement: true,
+        vivace: true,
+      },
+    },
+    itp: true,
+    planche: true,
+  } satisfies Prisma.CultureInclude
   const culturesDirectes = await prisma.culture.findMany({
     where: {
       userId,
@@ -780,6 +884,8 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
             { annee },
             { annee: { lt: annee }, OR: [{ dateRecolte: dansAnnee }, { datePlantation: dansAnnee }] },
             { annee: annee + 1, OR: [{ dateRecolte: avantPremiereSemaineSuivante }, { datePlantation: avantPremiereSemaineSuivante }, { dateSemis: avantPremiereSemaineSuivante }] },
+            // Un jour de marge : `plantationServieAvant` juge le jour civil.
+            ...(options.inclurePlantationsAVenir ? [{ annee: { lt: annee }, plantationFaite: false, datePlantation: { gte: new Date(Date.now() - 2 * 86_400_000), lt: finAnnee } }] : []),
           ] }
         : { annee }),
       ...(!options?.includeAllCultures && {
@@ -796,24 +902,48 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         },
       }),
     },
-    include: {
-      espece: {
-        select: {
-          id: true,
-          couleur: true,
-          rendement: true,
-          vivace: true,
-        },
-      },
-      itp: true,
-      planche: true,
-    },
+    include,
   })
+
+  const comptages = options?.stockPreleve
+    ? new Map((await prisma.userStockVariete.findMany({
+      where: { userId, varieteId: { in: [...new Set(culturesDirectes.flatMap((c) => c.varieteId ?? []))] } },
+      select: { varieteId: true, ...SELECT_COMPTAGES },
+    })).map((s) => [s.varieteId, datesDeComptage(s)]))
+    : null
+  // Graines pesées, graines comptées et plants ont chacun leur jour de comptage : une étape peut
+  // avoir pris sur l'un et précéder l'autre. `datee` : un comptage sans date ne compte pas.
+  const prisAuStockPar = (c: (typeof culturesDirectes)[number], datee = false) => {
+    const comptage = c.varieteId ? comptages?.get(c.varieteId) : undefined
+    if (!comptage) return undefined
+    const surLesquels = (faite: boolean, etape: Date | null) => MESURES_STOCK.filter((m) =>
+      faite && (!datee || comptage[m] !== null) && prisSurLeStock(etape, c.updatedAt, comptage[m]))
+    return {
+      // Un semis sans date a précédé la plantation de ses plants.
+      semis: surLesquels(c.semisFait, c.dateSemis ?? (c.plantationFaite ? c.datePlantation : null)),
+      plantation: surLesquels(c.plantationFaite, c.datePlantation),
+    }
+  }
+  const dates = [...(comptages ?? [])].flatMap(([varieteId, le]) => MESURES_STOCK.flatMap((m) => (le[m] ? [{ varieteId, le: le[m] }] : [])))
+  const servies = dates.length
+    ? (await prisma.culture.findMany({
+      where: {
+        userId,
+        varieteId: { in: [...new Set(dates.map((d) => d.varieteId))] },
+        id: { notIn: culturesDirectes.map((c) => c.id) },
+        OR: [{ semisFait: true }, { plantationFaite: true }],
+        // Cochée après le comptage, la fiche a été écrite après lui.
+        updatedAt: { gte: new Date(Math.min(...dates.map((d) => d.le.getTime()))) },
+      },
+      include,
+    })).filter((c) => { const pris = prisAuStockPar(c, true); return !!pris && pris.semis.length + pris.plantation.length > 0 })
+    : []
+  const idsServies = new Set(servies.map((c) => c.id))
 
   // Le mode 1 n'émet plus de culture créée : toutes viennent d'ici. Garde-fou
   // conservé contre un doublon.
   const idsDejaPrevus = new Set(culturesPrevues.map((cp) => cp.cultureId))
-  for (const culture of culturesDirectes) {
+  for (const culture of [...culturesDirectes, ...servies]) {
     // `CulturePrevue.plancheId` contient le NOM affiché tandis que
     // `Culture.plancheId` contient le cuid. Les comparer empêchait la
     // déduplication et ajoutait une seconde ligne après création depuis une
@@ -892,6 +1022,11 @@ export async function getCulturesPrevuesEtEtapesNonSuivies(
         surface: surfaceCultureM2({ longueur: culture.longueur, planche }),
         existante: true, // Culture déjà créée
         cultureId: culture.id,
+        ...(options?.inclurePlantationsAVenir ? { planteeAvant: plantationServieAvant(culture, annee) } : {}),
+        semisFait: culture.semisFait,
+        plantationFaite: culture.plantationFaite,
+        prisAuStock: prisAuStockPar(culture, idsServies.has(culture.id)),
+        ...(idsServies.has(culture.id) ? { prelevementSeul: true } : {}),
       })
     }
   }
@@ -973,7 +1108,8 @@ export interface RecoltesPrevuesDetail {
   projectionCreeesParUnite: QuantiteParUnite
   projectionSuggestionsParUnite: QuantiteParUnite
   /** Chaque culture créée, avec la période où sa récolte commence et le jour où elle finit. */
-  recoltesCreees: { especeId: string; unite: UniteQuantite; quantite: number; rendementInconnu: boolean; periodeNum: number; fin: string | null }[]
+  /** `debut` : jour prévu d'une récolte pas encore commencée ; `null` quand elle est en cours ou sans date. */
+  recoltesCreees: { especeId: string; unite: UniteQuantite; quantite: number; rendementInconnu: boolean; periodeNum: number; fin: string | null; debut: string | null }[]
 }
 
 export async function getRecoltesPrevues(
@@ -1126,7 +1262,7 @@ export async function getRecoltesPrevuesDetail(
     const especeGroup = group.especes.get(key)!
     ajouterQuantite(especeGroup.quantiteParUnite, unite, quantite)
     if (culture.existante) {
-      recoltesCreees.push({ especeId: key, unite, quantite, rendementInconnu: inconnu, periodeNum, fin: creee?.finRecolte ? jourCivilStocke(creee.finRecolte) : null })
+      recoltesCreees.push({ especeId: key, unite, quantite, rendementInconnu: inconnu, periodeNum, fin: creee?.finRecolte ? jourCivilStocke(creee.finRecolte) : null, debut: creee && !creee.recolteFaite && creee.dateRecolte ? jourCivilStocke(creee.dateRecolte) : null })
     }
     if (unite === 'kg') especeGroup.quantite += quantite
     especeGroup.surface += surfaceRetenue
@@ -1297,7 +1433,7 @@ export async function getBesoinsSemences(
   // est couvert depuis par deux garde-fous : pas de suggestion sur une planche
   // déjà occupée par des cultures réelles, et planche partagée entre cultures
   // simultanées (BUG-21), identiques à ceux de Plants.
-  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee)
+  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { stockPreleve: true })
   const { surface: surfaceDe } = await chargerSurfacesRetenues(userId, culturesPrevues, cyclesSuggeres)
 
   // Référentiel : modes/dose par espèce, graines/g par variété, stocks user.
@@ -1341,6 +1477,7 @@ export async function getBesoinsSemences(
         tauxGermination: true,
         margeSecuritePct: true,
         densite: true,
+        type: true,
         famille: { select: { couleur: true } },
       },
     }),
@@ -1354,10 +1491,7 @@ export async function getBesoinsSemences(
       where: { userId, varieteId: { in: varieteIdsPrevues } },
       select: {
         varieteId: true,
-        stockGraines: true,
-        stockNbGraines: true,
-        stockPlants: true,
-        dateStock: true,
+        ...SELECT_COMPTAGES,
       },
     }),
     chargerRangsDeRepli(userId, especeIdsPrevues),
@@ -1375,25 +1509,44 @@ export async function getBesoinsSemences(
   const itpDoseMap = new Map(itpsRattaches.map(i => [i.id, i]))
   // Un seul mode par espèce et variété : dès qu'une de leurs cultures se plante,
   // l'écran « Plants » compte ses plants, et celui-ci leurs graines.
-  const plantees = new Set(culturesPrevues.filter((c) => c.semainePlantation !== null).map((c) => `${c.especeId}|${c.varieteId || ''}`))
+  const plantees = new Set(culturesPrevues.filter((c) => c.semainePlantation !== null && !c.prelevementSeul).map((c) => `${c.especeId}|${c.varieteId || ''}`))
   const modeRetenu = (especeId: string, varieteId: string | null) =>
     modeDeSemisRetenu(especeMap.get(especeId)?.modeSemis, plantees.has(`${especeId}|${varieteId || ''}`))
+  // La quantité comptée que `calculerBesoin` oppose au besoin d'une variété : ses pièces (caïeux, boutures, dose
+  // en pièces/m²), ses graines à l'unité quand leur poids ne dit rien, sinon leur poids ou, à défaut, leur nombre.
+  const mesureRetenue = (especeId: string, varieteId: string | null, mode: string): MesureStock => {
+    const espece = especeMap.get(especeId), stock = varieteId ? userStockMap.get(varieteId) : undefined
+    if (mode === 'bulbe_caieu' || mode === 'bouture' || (mode === 'graine_directe' && espece?.uniteDose === 'pieces_m2')) return 'plants'
+    if (mode === 'plant_repique' && !grainesParGrammeRetenues(varieteId ? varieteMap.get(varieteId)?.nbGrainesG : null, espece?.nom ?? especeId)) return 'nbGraines'
+    return (stock?.stockGraines ?? 0) > 0 || (stock?.stockGraines != null && !((stock.stockNbGraines ?? 0) > 0)) ? 'graines' : 'nbGraines'
+  }
 
-  // Accumulation par couple espèce + variété.
-  type Acc = {
-    especeId: string
-    especeCouleur: string | null
-    varieteId: string | null
+  // Accumulation par couple espèce + variété : le besoin de la saison, ce qui reste
+  // à semer, et ce qui l'a été depuis le dernier comptage du stock (`prisSurLeStock`).
+  // Opposer au stock un semis déjà fait redemandait ses graines (QA-185).
+  type Cumul = {
     surfaceTotale: number
     nbPlants: number
     sommeDosePonderee: number
-    doses: Set<number>
     doseManquante: boolean
-    aDoseItp: boolean
     /** Bulbes : caïeux des cultures sans nombre de plants, comptés à leur surface. */
     caieuxALaSurface: number
     /** Bulbes : une culture sans nombre de plants n'a pas non plus de dose en caïeux/m². */
     caieuxInconnus: boolean
+  }
+  const cumulVide = (): Cumul => ({ surfaceTotale: 0, nbPlants: 0, sommeDosePonderee: 0, doseManquante: false, caieuxALaSurface: 0, caieuxInconnus: false })
+  type Acc = {
+    especeId: string
+    especeCouleur: string | null
+    varieteId: string | null
+    doses: Set<number>
+    aDoseItp: boolean
+    saison: Cumul
+    aSemer: Cumul
+    semeDepuisComptage: Cumul
+    nbSemees: number
+    nbFaites: number
+    nbAFaire: number
   }
   const densiteFallbackSemences = new Map<string, number>()
   for (const e of especes) {
@@ -1402,8 +1555,10 @@ export async function getBesoinsSemences(
 
   const accMap = new Map<string, Acc>()
   for (const culture of culturesPrevues) {
-    if (!culture.especeId) continue
+    // Un champignon s'ensemence au mycélium : ses sacs ne sont ni des plants ni des graines à commander.
+    if (!culture.especeId || compteDesSupports(especeMap.get(culture.especeId)?.type)) continue
     const key = `${culture.especeId}|${culture.varieteId || ''}`
+    if (culture.prelevementSeul && !accMap.has(key)) continue
 
     // Mesure commune aux deux écrans de besoins (cf. `mesurerCulture`) :
     // `Culture.quantite` fait foi, et le prorata de planche partagée ne
@@ -1414,40 +1569,60 @@ export async function getBesoinsSemences(
       densiteFallback: densiteFallbackSemences,
     })
 
-    const cur = accMap.get(key) || {
+    const cur: Acc = accMap.get(key) || {
       especeId: culture.especeId,
       especeCouleur: culture.especeCouleur,
       varieteId: culture.varieteId,
-      surfaceTotale: 0,
-      nbPlants: 0,
-      sommeDosePonderee: 0,
       doses: new Set<number>(),
-      doseManquante: false,
       aDoseItp: false,
-      caieuxALaSurface: 0,
-      caieuxInconnus: false,
+      saison: cumulVide(),
+      aSemer: cumulVide(),
+      semeDepuisComptage: cumulVide(),
+      nbSemees: 0,
+      nbFaites: 0,
+      nbAFaire: 0,
     }
-    cur.surfaceTotale += mesure.surfaceM2
-    cur.nbPlants += mesure.nbPlants
+    const mode = modeRetenu(culture.especeId, culture.varieteId).mode
+    const cumuls: Cumul[] = []
+    if (!culture.prelevementSeul) {
+      cumuls.push(cur.saison)
+      // Plantée sans semis coché : des plants achetés, ou un semis oublié. Ses graines ne manquent plus.
+      if (culture.semisFait || culture.plantationFaite) cur.nbFaites++
+      else { cur.nbAFaire++; cumuls.push(cur.aSemer) }
+    }
+    // Repiquée sans semis coché, elle vient de plants achetés : elle n'a pris aucune graine.
+    const etapePrise = culture.semisFait || mode === 'plant_repique' ? culture.prisAuStock?.semis : culture.prisAuStock?.plantation
+    if (etapePrise?.includes(mesureRetenue(culture.especeId, culture.varieteId, mode))) {
+      cur.nbSemees++
+      cumuls.push(cur.semeDepuisComptage)
+    }
     // Chaque culture garde la dose de SA conduite. La moyenne permet de
     // cumuler le besoin avant marge/arrondi et de déduire le stock une seule
     // fois, sans dépendre de l'ordre des cultures d'une même variété.
     const espece = especeMap.get(culture.especeId)
     const unite = (espece?.uniteDose ?? null) as UniteDoseSemence
-    const { dose, deLItineraire } = doseDeSemis(espece && { ...espece, modeSemis: modeRetenu(culture.especeId, culture.varieteId).mode }, culture.itpId ? itpDoseMap.get(culture.itpId) : null)
+    const { dose, deLItineraire } = doseDeSemis(espece && { ...espece, modeSemis: mode }, culture.itpId ? itpDoseMap.get(culture.itpId) : null)
     const poids = unite === 'graines_plant' ? mesure.nbPlants : mesure.surfaceM2
-    cur.aDoseItp ||= deLItineraire
-    if (dose != null) cur.doses.add(dose)
-    if (poids > 0) {
-      if (dose == null || dose <= 0) cur.doseManquante = true
-      else cur.sommeDosePonderee += dose * poids
+    if (!culture.prelevementSeul) {
+      cur.aDoseItp ||= deLItineraire
+      if (dose != null) cur.doses.add(dose)
+    }
+    for (const cumul of cumuls) {
+      cumul.surfaceTotale += mesure.surfaceM2
+      cumul.nbPlants += mesure.nbPlants
+      if (poids > 0) {
+        if (dose == null || dose <= 0) cumul.doseManquante = true
+        else cumul.sommeDosePonderee += dose * poids
+      }
     }
     // Bulbe sans nombre de plants (planche connue par sa seule surface) : ses
     // caïeux se comptent à SA surface et s'ajoutent aux plants des autres
     // planches, au lieu de disparaître dès que l'une d'elles porte une quantité.
     if (espece?.modeSemis === 'bulbe_caieu' && mesure.nbPlants <= 0 && mesure.surfaceM2 > 0) {
-      if (unite === 'caieux_m2' && dose != null && dose > 0) cur.caieuxALaSurface += mesure.surfaceM2 * dose
-      else cur.caieuxInconnus = true
+      for (const cumul of cumuls) {
+        if (unite === 'caieux_m2' && dose != null && dose > 0) cumul.caieuxALaSurface += mesure.surfaceM2 * dose
+        else cumul.caieuxInconnus = true
+      }
     }
     accMap.set(key, cur)
   }
@@ -1470,13 +1645,15 @@ export async function getBesoinsSemences(
     // correspond. Une espèce comptée en pièces/m² ou en caïeux/m² garde donc
     // la sienne — substituer des g/m² à des pièces/m² changerait la grandeur.
     const uniteEspece = (espece?.uniteDose ?? null) as UniteDoseSemence
-    const poidsTotal = uniteEspece === 'graines_plant' ? acc.nbPlants : acc.surfaceTotale
     // Une culture sans dose n'annule plus le besoin de tout son couple : comptée
     // à dose nulle, la moyenne sur toute la surface (ou tous les plants) redonne
     // la somme des seules cultures dosées. Aucune culture dosée : pas de dose.
-    const doseEffective = acc.doseManquante && acc.sommeDosePonderee <= 0 ? null : poidsTotal > 0
-      ? acc.sommeDosePonderee / poidsTotal
-      : acc.doses.values().next().value ?? null
+    const doseMoyenneDe = (cumul: Cumul) => {
+      const poids = uniteEspece === 'graines_plant' ? cumul.nbPlants : cumul.surfaceTotale
+      return cumul.doseManquante && cumul.sommeDosePonderee <= 0 ? null : poids > 0
+        ? cumul.sommeDosePonderee / poids
+        : acc.doses.values().next().value ?? null
+    }
     const uniteEffective: UniteDoseSemence =
       acc.aDoseItp && uniteEspece === null ? 'g_m2' : uniteEspece
 
@@ -1487,13 +1664,17 @@ export async function getBesoinsSemences(
       stockNbGraines: stock?.stockNbGraines,
       nbGrainesG: grainesParGramme,
     })
+    const grainesComptees = stockEffectif.source === 'mesure' ? null : stock?.stockNbGraines ?? null
 
     const { mode, deduit: modeDeduit } = modeRetenu(acc.especeId, acc.varieteId)
-    const entree: BesoinSemenceInput = {
+    // Un plant à repiquer se sème : des plants prêts n'en sont pas les graines.
+    const stockUnites = (mode === 'plant_repique' ? stock?.stockNbGraines : stock?.stockPlants) ?? 0
+    const entreeDe = (cumul: Cumul): BesoinSemenceInput => ({
       mode: mode as 'graine_directe' | 'plant_repique' | 'bulbe_caieu' | 'bouture',
-      surfaceM2: acc.surfaceTotale,
-      nbPlants: acc.nbPlants,
-      caieuxALaSurface: acc.caieuxALaSurface,
+      surfaceM2: cumul.surfaceTotale,
+      nbPlants: cumul.nbPlants,
+      caieuxALaSurface: cumul.caieuxALaSurface,
+      doseGParM2: doseMoyenneDe(cumul),
       uniteDose: uniteEffective,
       tauxGerminationPct: espece?.tauxGermination ?? null,
       // Fallback PMG par espèce si la variété n'a pas de graines/g saisi
@@ -1501,33 +1682,71 @@ export async function getBesoinsSemences(
       grainesParGramme,
       margeSecuritePct: espece?.margeSecuritePct ?? 15,
       stockGrammes: stockEffectif.grammes,
-      grainesComptees: stockEffectif.source === 'mesure' ? null : stock?.stockNbGraines ?? null,
-      // Un plant à repiquer se sème : des plants prêts n'en sont pas les graines.
-      stockUnites: (mode === 'plant_repique' ? stock?.stockNbGraines : stock?.stockPlants) ?? 0,
+      grainesComptees,
+      stockUnites,
+    })
+
+    /** Besoin et statut d'un cumul, face au stock moins ce qui y est déjà pris. */
+    const juger = (cumul: Cumul, pris?: { avecMarge: QuantitesASemer; sansMarge: QuantitesASemer }) => {
+      const entree = entreeDe(cumul)
+      const face = (p: QuantitesASemer | undefined): BesoinSemenceInput => {
+        if (!p) return entree
+        // Compté en graines, le stock se décompte en graines : deux poids arrondis laissaient une graine fantôme.
+        const restantes = grainesComptees === null ? null : grainesComptees - (p.graines ?? 0)
+        return {
+          ...entree,
+          stockGrammes: p.graines
+            ? stockSemencesEffectifG({ stockGraines: null, stockNbGraines: restantes, nbGrainesG: grainesParGramme }).grammes
+            : Math.round((stockEffectif.grammes - p.grammes) * 1e6) / 1e6,
+          grainesComptees: restantes,
+          stockUnites: stockUnites - p.unites,
+        }
+      }
+      const avec = calculerBesoin(face(pris?.avecMarge))
+      const sans = calculerBesoin({ ...face(pris?.sansMarge), margeSecuritePct: 0 })
+      // Besoin partiel : sans les cultures dosées, la dose manquante l'annulait.
+      // Il garde le statut « Dose manquante » (bandeau qui renvoie au référentiel,
+      // jamais de « OK » sur un besoin sous-estimé) et n'affiche pas de dose.
+      // Même règle pour un bulbe : des caïeux comptés sur certaines planches
+      // seulement ne font pas un besoin complet.
+      const partiel = (cumul.doseManquante && avec.statut !== 'DONNEE_MANQUANTE' &&
+        calculerBesoin({ ...entree, doseGParM2: null }).statut === 'DONNEE_MANQUANTE') ||
+        (cumul.caieuxInconnus && avec.besoinCaieux > 0)
+      // Toute ligne vient d'une culture prévue : sans planche, ni longueur, ni
+      // plants, elle dit ce qui manque au lieu de sortir de l'écran (`IGNORE`).
+      const manqueSansDimension: StatutSemence | null = avec.statut !== 'IGNORE' ? null
+        : calculerBesoin({ ...entree, surfaceM2: 1, nbPlants: 1 }).statut === 'DONNEE_MANQUANTE'
+          ? 'DONNEE_MANQUANTE'
+          : 'SURFACE_MANQUANTE'
+      const statutDe = (b: typeof avec): StatutSemence => partiel ? 'DONNEE_MANQUANTE' : manqueSansDimension ?? b.statut
+      return { avec, sans, partiel, statut: statutDe(avec), statutSansMarge: statutDe(sans) }
     }
-    const calc = calculerBesoin({ ...entree, doseGParM2: doseEffective })
-    const calcSansMarge = calculerBesoin({ ...entree, margeSecuritePct: 0, doseGParM2: doseEffective })
-    // Besoin partiel : sans les cultures dosées, la dose manquante l'annulait.
-    // Il garde le statut « Dose manquante » (bandeau qui renvoie au référentiel,
-    // jamais de « OK » sur un besoin sous-estimé) et n'affiche pas de dose.
-    // Même règle pour un bulbe : des caïeux comptés sur certaines planches
-    // seulement ne font pas un besoin complet.
-    const besoinPartiel = (acc.doseManquante && calc.statut !== 'DONNEE_MANQUANTE' &&
-      calculerBesoin({ ...entree, doseGParM2: null }).statut === 'DONNEE_MANQUANTE') ||
-      (acc.caieuxInconnus && calc.besoinCaieux > 0)
-    // Toute ligne vient d'une culture prévue : sans planche, ni longueur, ni
-    // plants, elle dit ce qui manque au lieu de sortir de l'écran (`IGNORE`).
-    const manqueSansDimension: StatutSemence | null = calc.statut !== 'IGNORE' ? null
-      : calculerBesoin({ ...entree, surfaceM2: 1, nbPlants: 1, doseGParM2: doseEffective }).statut === 'DONNEE_MANQUANTE'
-        ? 'DONNEE_MANQUANTE'
-        : 'SURFACE_MANQUANTE'
+    const saison = juger(acc.saison)
+    const { avec: calc, sans: calcSansMarge, partiel: besoinPartiel } = saison
+    // Une ligne comptée en graines le reste quand il n'y a plus rien à semer : zéro graine, pas « sans objet ».
+    const enGraines = (n: number | null) => n ?? (calc.besoinGraines === null ? null : 0)
+    const quantitesDe = (b: typeof calc): QuantitesASemer => ({ grammes: b.besoinGrammes, graines: enGraines(b.besoinGraines), unites: b.besoinCaieux })
+    /** Ce que les semis faits depuis le comptage ont pris au stock, au plus ce qu'il contenait. */
+    const semes = acc.nbSemees > 0 ? juger(acc.semeDepuisComptage) : null
+    const prisDe = (b: typeof calc): QuantitesASemer => ({
+      grammes: Math.min(stockEffectif.grammes, b.besoinGrammes),
+      graines: grainesComptees === null ? null : Math.min(grainesComptees, b.besoinGraines ?? 0),
+      // Des graines sont parties avec leur marge ; des caïeux ou des plants en terre se comptent tels quels.
+      unites: Math.min(stockUnites, (mode === 'plant_repique' ? b : semes!.sans).besoinCaieux),
+    })
+    const pris = semes && { avecMarge: prisDe(semes.avec), sansMarge: prisDe(semes.sans) }
+    const aPris = pris && [pris.avecMarge.grammes, pris.avecMarge.graines ?? 0, pris.avecMarge.unites].some((n) => n > 0)
+    // Le manque et le statut se jugent sur ce qui reste à semer ; le besoin affiché reste celui de la saison.
+    const reste = acc.nbFaites > 0 || pris ? juger(acc.aSemer, pris ?? undefined) : saison
+    // Tout est en culture : plus rien à compléter ni à acheter, même si le besoin de la saison reste inconnu.
+    const statutDuReste = (statut: StatutSemence): StatutSemence => acc.nbAFaire === 0 ? 'OK' : statut
 
     results.push({
       especeId: acc.especeId,
       especeCouleur: acc.especeCouleur,
       varieteId: acc.varieteId,
-      surfaceTotale: Math.round(acc.surfaceTotale * 10) / 10,
-      nbPlants: acc.nbPlants,
+      surfaceTotale: Math.round(acc.saison.surfaceTotale * 10) / 10,
+      nbPlants: acc.saison.nbPlants,
       mode: calc.mode,
       modeDeduit,
       grainesNecessaires: calc.besoinGrammes,
@@ -1545,24 +1764,26 @@ export async function getBesoinsSemences(
       nbGrainesG: grainesParGramme,
       nbGrainesGEstime: variete?.nbGrainesG == null,
       // Diluée par les cultures sans dose, la moyenne n'est pas une dose : « - ».
-      doseSemis: acc.doseManquante ? null : doseEffective,
+      doseSemis: acc.saison.doseManquante ? null : doseMoyenneDe(acc.saison),
       doseMoyenne: acc.doses.size > 1,
       besoinPartiel,
       uniteDose: uniteEffective,
       tauxGerminationPct: espece?.tauxGermination ?? null,
-      aCommander: calc.manqueGrammes,
-      caieuxACommander: calc.manqueCaieux,
+      aCommander: reste.avec.manqueGrammes,
+      caieuxACommander: reste.avec.manqueCaieux,
       besoinCaieuxSansMarge: calcSansMarge.besoinCaieux,
-      caieuxACommanderSansMarge: calcSansMarge.manqueCaieux,
+      caieuxACommanderSansMarge: reste.sans.manqueCaieux,
       grainesNecessairesSansMarge: calcSansMarge.besoinGrammes,
-      aCommanderSansMarge: calcSansMarge.manqueGrammes,
+      aCommanderSansMarge: reste.sans.manqueGrammes,
       besoinGraines: calc.besoinGraines,
-      grainesACommander: calc.manqueGraines,
+      grainesACommander: enGraines(reste.avec.manqueGraines),
       besoinGrainesSansMarge: calcSansMarge.besoinGraines,
-      grainesACommanderSansMarge: calcSansMarge.manqueGraines,
-      statutSansMarge: besoinPartiel ? 'DONNEE_MANQUANTE' : manqueSansDimension ?? calcSansMarge.statut,
-      statut: besoinPartiel ? 'DONNEE_MANQUANTE' : manqueSansDimension ?? calc.statut,
-      stockDateMaj: stock?.dateStock?.toISOString() ?? null,
+      grainesACommanderSansMarge: enGraines(reste.sans.manqueGraines),
+      ...(acc.nbFaites > 0 ? { reste: { cultures: acc.nbAFaire, avecMarge: quantitesDe(reste.avec), sansMarge: quantitesDe(reste.sans) } } : {}),
+      ...(aPris ? { stockDejaSeme: pris } : {}),
+      statutSansMarge: statutDuReste(reste.statutSansMarge),
+      statut: statutDuReste(reste.statut),
+      stockDateMaj: datesDeComptage(stock)[mesureRetenue(acc.especeId, acc.varieteId, mode)]?.toISOString() ?? null,
     })
   }
 
@@ -1586,7 +1807,7 @@ export async function getBesoinsPlants(
   userId: string,
   annee: number
 ): Promise<BesoinPlant[]> {
-  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { inclureReportees: true })
+  const { cultures: culturesPrevues, cyclesSuggeres } = await getCulturesPrevuesEtEtapesNonSuivies(userId, annee, { inclureReportees: true, inclurePlantationsAVenir: true, stockPreleve: true })
 
   // Bug R5 : « Plants à produire » ne concerne que les espèces semées en pépinière
   // puis repiquées (ou bouturées). Les bulbes/caïeux/tubercules (oignon, ail, PdT)
@@ -1599,13 +1820,16 @@ export async function getBesoinsPlants(
   ]
   const especesRef = await prisma.espece.findMany({
     where: { id: { in: especeIdsPrevues } },
-    select: { id: true, modeSemis: true, densite: true },
+    select: { id: true, type: true, modeSemis: true, densite: true },
   })
   const modeMap = new Map(especesRef.map(e => [e.id, e.modeSemis]))
+  const sansPlants = new Set(especesRef.filter((e) => compteDesSupports(e.type)).map((e) => e.id))
 
   // Filtrer les cultures avec plantation (hors bulbe/caïeu et semis direct)
+  // Celles d'avant la semaine 1, ou sorties de la liste, ne font pas de ligne : elles ne prennent que du stock.
+  const sansLigne = (c: CulturePrevue) => c.prelevementSeul || (c.semainePlantation === null && !c.planteeAvant)
   const culturesAvecPlantation = culturesPrevues.filter((c) => {
-    if (c.semainePlantation === null || !c.especeId) return false
+    if (!c.especeId || sansPlants.has(c.especeId) || (sansLigne(c) && !c.prisAuStock?.plantation.includes('plants'))) return false
     const mode = modeMap.get(c.especeId)
     return mode !== 'bulbe_caieu' && mode !== 'graine_directe'
   })
@@ -1628,7 +1852,7 @@ export async function getBesoinsPlants(
     // Stocks du compte, pour les seules variétés affichées.
     prisma.userStockVariete.findMany({
       where: { userId, varieteId: { in: varieteIds } },
-      select: { varieteId: true, stockGraines: true, stockPlants: true },
+      select: { varieteId: true, ...SELECT_COMPTAGES },
     }),
   ])
   // Feedback Marc 2026-05-16 — Bug 12 : fallback densite (plants/m²)
@@ -1641,6 +1865,13 @@ export async function getBesoinsPlants(
 
   // Grouper par espece/variete
   const besoinsMap = new Map<string, BesoinPlant>()
+  /** Plants des plantations d'avant la semaine 1, par variété puis par semaine ISO. */
+  const avantAnnee = new Map<string, Map<string, number>>()
+  /** Plants en place mis en terre depuis le comptage : par variété avant la semaine 1, par ligne ensuite. */
+  const plantesAvant = new Map<string, number>()
+  const plantesDepuis = new Map<BesoinPlant, number>()
+  /** Mis en terre depuis le comptage par des cultures qui n'ont plus de ligne ici (récolte faite, autre millésime). */
+  const plantesSansLigne = new Map<string, number>()
 
   for (const culture of culturesAvecPlantation) {
     if (!culture.especeId) continue
@@ -1663,6 +1894,24 @@ export async function getBesoinsPlants(
       densiteFallback,
     })
 
+    const surLeStock = !!culture.prisAuStock?.plantation.includes('plants')
+    const cle = `${culture.especeId}|${culture.varieteId || ''}`
+    if (sansLigne(culture)) {
+      // Des plants comptés sans date ne disent pas lesquelles de ces plantations passées ils ont servies.
+      if (datesDeComptage(userStockMap.get(culture.varieteId!)).plants) plantesSansLigne.set(cle, (plantesSansLigne.get(cle) ?? 0) + nbPlants)
+      continue
+    }
+    if (culture.semainePlantation === null) {
+      if (culture.plantationFaite) {
+        if (surLeStock) plantesAvant.set(cle, (plantesAvant.get(cle) ?? 0) + nbPlants)
+        continue
+      }
+      const semaines = avantAnnee.get(cle) ?? new Map<string, number>()
+      semaines.set(culture.planteeAvant!, (semaines.get(culture.planteeAvant!) ?? 0) + nbPlants)
+      avantAnnee.set(cle, semaines)
+      continue
+    }
+
     if (!besoinsMap.has(key)) {
       besoinsMap.set(key, {
         especeId: culture.especeId,
@@ -1672,6 +1921,7 @@ export async function getBesoinsPlants(
         nbPlants: 0,
         semainePlantation: culture.semainePlantation,
         stockActuel: culture.varieteId ? (userStockMap.get(culture.varieteId)?.stockPlants || 0) : 0,
+        aPreciser: false,
         aCommander: 0,
         cultures: [],
       })
@@ -1679,6 +1929,9 @@ export async function getBesoinsPlants(
 
     const besoin = besoinsMap.get(key)!
     besoin.nbPlants += nbPlants
+    if (surLeStock) plantesDepuis.set(besoin, (plantesDepuis.get(besoin) ?? 0) + nbPlants)
+    if (culture.plantationFaite) besoin.dejaPlantes = (besoin.dejaPlantes ?? 0) + nbPlants
+    else besoin.aPreciser ||= nbPlants <= 0
     besoin.cultures.push({
       plancheId: culture.plancheId,
       plancheRef: culture.plancheRef ?? null,
@@ -1704,18 +1957,37 @@ export async function getBesoinsPlants(
     lignes.push(besoin)
     parVariete.set(cle, lignes)
   }
-  for (const lignes of parVariete.values()) {
+  for (const [cle, lignes] of parVariete) {
     lignes.sort(
       (a, b) => (a.semainePlantation ?? Infinity) - (b.semainePlantation ?? Infinity)
     )
     let stockRestant = lignes[0]?.stockActuel ?? 0
+    const prendre = (n: number) => {
+      const pris = Math.min(stockRestant, n)
+      stockRestant -= pris
+      return pris
+    }
+    // D'abord ce qui est en terre depuis le comptage : ses plants n'y sont plus, sans marge.
+    const plantesAvantPris = prendre(plantesAvant.get(cle) ?? 0)
+    for (const [i, besoin] of lignes.entries()) {
+      // Sans ligne à elles, les autres plantations se lisent sous la première.
+      const pris = prendre((plantesDepuis.get(besoin) ?? 0) + (i === 0 ? plantesSansLigne.get(cle) ?? 0 : 0))
+      if (pris > 0) besoin.stockPlante = pris
+    }
+    // Les plantations d'avant la semaine 1 se servent d'abord, avec la même marge
+    // par semaine que la ligne qui les montre dans la vue de leur année.
+    const demandeAvant = [...(avantAnnee.get(cle)?.values() ?? [])].reduce((s, n) => s + quantiteEntiereAvecMarge(n, 10), 0)
+    const prisAvant = plantesAvantPris + prendre(demandeAvant)
+    if (prisAvant > 0) lignes[0].stockPrisAvant = prisAvant
     for (const besoin of lignes) {
-      // Ajouter 10% de marge pour pertes
-      const nbPlantsAvecMarge = quantiteEntiereAvecMarge(besoin.nbPlants, 10)
-      const couvert = Math.min(stockRestant, nbPlantsAvecMarge)
-      besoin.stockActuel = couvert
-      besoin.aCommander = Math.max(0, nbPlantsAvecMarge - couvert)
-      stockRestant -= couvert
+      // Ajouter 10% de marge pour pertes. Ce qui est planté n'attend plus rien.
+      const aPlanter = besoin.nbPlants - (besoin.dejaPlantes ?? 0)
+      besoin.aPreciser &&= aPlanter <= 0
+      const nbPlantsAvecMarge = quantiteEntiereAvecMarge(aPlanter, 10)
+      const couvert = prendre(nbPlantsAvecMarge)
+      besoin.stockActuel = (besoin.stockPlante ?? 0) + couvert
+      // Un semis fait ne change rien ici : ses plants manquent tant qu'ils ne sont ni comptés en stock, ni plantés.
+      besoin.aCommander = nbPlantsAvecMarge - couvert
     }
   }
 

@@ -23,6 +23,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth-utils", () => ({ requireAuthApi: mocks.requireAuthApi }))
 vi.mock("@/lib/kpi", () => ({ invalidateKpi: vi.fn() }))
+// Lots mis de côté pour une commande : jugés en base (`commandes.integration.test.ts`) ; ici, rien n'est gardé.
+const misDeCote = vi.hoisted(() => ({ controler: vi.fn<(...appel: unknown[]) => Promise<void>>(async () => {}), lire: vi.fn<(...appel: unknown[]) => Promise<{ ids: string[]; clients: string[] }>>(async () => ({ ids: [], clients: [] })), rendre: vi.fn<(...appel: unknown[]) => Promise<void>>(async () => {}) }))
+vi.mock("@/lib/commandes/mis-de-cote", async (original) => ({
+  ...(await original<typeof import("@/lib/commandes/mis-de-cote")>()),
+  controlerMisDeCote: misDeCote.controler,
+  lireCaissesARefaire: misDeCote.lire,
+  rendreAPreparer: misDeCote.rendre,
+}))
 vi.mock("@/lib/auto-compta", () => ({ createVenteFromRecolte: vi.fn(), deleteAutoEntry: vi.fn() }))
 vi.mock("@/lib/facture-utils", () => ({ creerFacture: mocks.creerFacture, annulerFactureLiee: vi.fn() }))
 vi.mock("@/lib/prisma", () => {
@@ -30,7 +38,7 @@ vi.mock("@/lib/prisma", () => {
     blocageLot: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn(), updateMany: vi.fn() },
     // Aucune commande de client n'attend ces lots.
     affectationCommande: { updateMany: vi.fn() },
-    commandeClient: { findFirst: vi.fn() },
+    commandeClient: { findFirst: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     // Fiche du client choisi pour une vente (fiche du 2026-12-31).
     client: { findFirst: mocks.clientFindFirst },
     caisseLot: { findMany: async () => [] },
@@ -48,7 +56,7 @@ vi.mock("@/lib/prisma", () => {
     // Verdict DAR de la mise en vente : aucun traitement sur ce lot.
     intervention: { findMany: vi.fn().mockResolvedValue([]) },
     planche: { findFirst: vi.fn().mockResolvedValue(null) },
-    // Trace de création de la pesée (`creation-rejouable.ts`), oubliée avec elle.
+    // Trace de création de la pesée (`creation-rejouable.ts`), gardée quand elle est supprimée.
     genericCache: { deleteMany: mocks.traceDeleteMany },
     $queryRaw: vi.fn().mockResolvedValue([]),
     $executeRaw: vi.fn().mockResolvedValue(1),
@@ -672,10 +680,8 @@ describe("lignée d'une récolte scindée", () => {
       { where: { userId: "u1", id: 1151 }, data: { recolteOrigineId: null } },
     ])
     expect(mocks.recolteUpdateMany.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.recolteDelete.mock.invocationCallOrder[0])
-    // Contre-revue du 2026-12-31 : la réponse gardée pour cette pesée ne doit plus être rejouée.
-    expect(mocks.traceDeleteMany).toHaveBeenCalledWith({
-      where: { key: { startsWith: "creation:u1:/api/recoltes:" }, data: { path: ["reponse", "corps", "id"], equals: 1150 } },
-    })
+    // Fiche du 2027-01-02 : la clé de sa création reste, le réessai du téléphone dit que la pesée a été retirée.
+    expect(mocks.traceDeleteMany).not.toHaveBeenCalled()
   })
 
   it("vendue depuis : supprimée par une application (prudent) ou par un écran qui ne l'a pas vue vendue, elle reste avec sa vente", async () => {

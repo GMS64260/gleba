@@ -6,6 +6,8 @@
  */
 
 import { useDernierChargeur } from "@/hooks/use-chargement"
+import { CODE_FICHE_MODIFIEE } from "@/hooks/use-version-fiche"
+import { CULTURE_MODIFIEE_AILLEURS, REPONSE_PERDUE, useVersionsLues } from "@/hooks/use-versions-lues"
 import { TITRE_AVERTISSEMENT_CULTURE, avertissementsReponse } from "@/lib/cultures/avertissements-reponse"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
 import { noterRecolte } from "@/lib/accueil/client"
@@ -40,7 +42,7 @@ import {
 import { Info } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import type { ArrosageDuJour } from "@/lib/irrigation/a-arroser"
-import { annulerArrosage, noterArrosage } from "@/lib/irrigation/noter-arrosage"
+import { annulerArrosage, noterArrosage, surPlanche } from "@/lib/irrigation/noter-arrosage"
 import { detailArrosageNote } from "@/lib/irrigation/quantite-versee"
 import { notifierEnregistrement } from "@/lib/notifications-ecran"
 import { LigneArrosage, LigneTache } from "@/components/potager/LigneTache"
@@ -54,7 +56,7 @@ import { IrrigationAdvisor } from "@/components/meteo"
 import { format, startOfWeek, endOfWeek, addWeeks } from "date-fns"
 import { fr } from "date-fns/locale"
 import { kpiCardClass, kpiSubtleClass } from "@/lib/kpi-theme"
-import { formatQuantiteParUnite, saisieQuantite, type QuantiteParUnite } from "@/lib/recolte/quantites"
+import { formatQuantiteParUnite, formatQuantitesPesees, saisieQuantite, type QuantiteParUnite } from "@/lib/recolte/quantites"
 import { libelleUniteQuantite, type UniteQuantite } from "@/lib/recolte/projection"
 import { ChampNombre } from "@/components/ui/champ-decimal"
 
@@ -99,6 +101,8 @@ interface TacheItem {
   fait: boolean
   couleur: string | null
   retardJours: number
+  /** Version de la culture lue avec la ligne. */
+  version?: number | null
 }
 
 interface TachesData {
@@ -182,6 +186,8 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // (sinon les tâches restent figées sur l'année courante).
   // La dernière demande gagne, et un rechargement après une action relit avec
   // les filtres affichés (jamais ceux de la fermeture qui l'a lancé).
+  // Versions des cultures affichées et file des gestes par culture (étape cochée).
+  const versionsCultures = useVersionsLues()
   const chargerTaches = React.useCallback(async (estActuelle: () => boolean) => {
     setLoadingTaches(true)
     try {
@@ -192,6 +198,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         const result = await res.json()
         if (!estActuelle()) return
         setTaches(result)
+        versionsCultures.retenir([...(result?.semis ?? []), ...(result?.plantations ?? []), ...(result?.recoltes ?? [])])
       } else if (estActuelle()) {
         // Lecture refusée : les tâches d'une autre semaine ne restent pas actionnables.
         setTaches(null)
@@ -201,7 +208,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     } finally {
       if (estActuelle()) setLoadingTaches(false)
     }
-  }, [year, weekStart, weekEnd])
+  }, [year, weekStart, weekEnd, versionsCultures])
   const fetchTaches = useDernierChargeur(chargerTaches)
 
   React.useEffect(() => {
@@ -250,9 +257,13 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const resultat = await noterRecolte({ cultureId, especeId, unite }, quantite)
       setHarvestLoading(false)
       if (!resultat.ok) {
-        toast({ variant: "destructive", title: "Récolte non enregistrée", description: resultat.error })
+        // Unité de la ferme changée depuis l'affichage : la quantité tapée reste, l'unité montrée devient la bonne.
+        const nouvelle = resultat.unite
+        if (nouvelle) setPendingHarvest((p) => p && { ...p, unite: nouvelle })
+        toast({ variant: "destructive", title: resultat.titre ?? "Récolte non enregistrée", description: resultat.error, ...(resultat.incertain ? { duration: 30_000 } : {}) })
         return
       }
+      versionsCultures.oublier(cultureId)
       // La récolte existe : fenêtre laissée ouverte, elle était saisie deux fois.
       setPendingHarvest(null)
       toast({
@@ -266,20 +277,29 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       return
     }
 
+    // Un geste à la fois par culture, avec la version de la ligne affichée : la culture remplacée sur un autre
+    // poste depuis l'affichage n'est pas validée sous son ancien nom (fiche du 2026-12-31).
+    const affichee = taches?.[({ semis: "semis", plantation: "plantations", recolte: "recoltes" } as const)[type]].find((t) => t.id === cultureId)?.version
+    await versionsCultures.enFile(cultureId, async () => {
     try {
+      const lue = versionsCultures.joindre(cultureId, affichee)
       const fieldMap = { semis: "semisFait", plantation: "plantationFaite", recolte: "recolteFaite" }
       const res = await fetch(`/api/cultures/${cultureId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [fieldMap[type]]: !currentValue }),
+        body: JSON.stringify({ [fieldMap[type]]: !currentValue, ...lue }),
       })
       if (!res.ok) {
         const p = await res.json().catch(() => null)
-        toast({ variant: "destructive", title: "Erreur", description: p?.error || "Impossible de mettre à jour la tâche" })
+        toast(p?.code === CODE_FICHE_MODIFIEE
+          ? { variant: "destructive", title: "Culture modifiée ailleurs", description: CULTURE_MODIFIEE_AILLEURS, duration: 15000 }
+          : { variant: "destructive", title: "Erreur", description: p?.error || "Impossible de mettre à jour la tâche" })
         fetchTaches()
         return
       }
-      const avertissements = avertissementsReponse(await res.json().catch(() => null))
+      const reponse = await res.json().catch(() => null)
+      versionsCultures.adopter(cultureId, reponse?.version, lue.versionLue)
+      const avertissements = avertissementsReponse(reponse)
       setTaches((prev) => {
         if (!prev) return prev
         const key = type === "semis" ? "semis" : type === "plantation" ? "plantations" : "recoltes"
@@ -295,8 +315,9 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
         toast({ title: currentValue ? "Annulé" : "Fait !" })
       }
     } catch {
-      toast({ variant: "destructive", title: "Erreur" })
+      toast({ variant: "destructive", title: "Réponse perdue", description: REPONSE_PERDUE, duration: 15000 })
     }
+    })
   }
 
   // PROMPT 20a — Bulk "Tout fait" pour semis ou plantation (récolte exclu : qty manuelle)
@@ -314,9 +335,14 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
       const res = await fetch("/api/cultures/bulk-fait", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, type }),
+        // La version de chaque ligne affichée : la culture remplacée ailleurs n'est pas cochée sous son ancien nom.
+        body: JSON.stringify({ ids, type, versions: Object.fromEntries(ids.flatMap((id) => { const v = versionsCultures.joindre(id, taches[key].find((t) => t.id === id)?.version).versionLue; return v === undefined ? [] : [[String(id), v]] })) }),
       })
       if (!res.ok) throw new Error("Échec")
+      // Chaque culture cochée a changé de version : l'étape suivante ne dit rien d'elle tant que la liste
+      // n'est pas relue, sinon l'écran se refusait son propre geste (contre-relecture du 2027-01-01).
+      ids.forEach((id) => versionsCultures.oublier(id))
+      fetchTaches()
       relireAutour()
       // Une culture refusée par le serveur reste « à faire » : on recharge pour
       // défaire l'affichage optimiste. Un débordement de planche, lui, est
@@ -360,9 +386,11 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
   // compte comme complet.
   const noterArrosagePlanche = async (arrosage: ArrosageDuJour, litres: number | null, notes: string | null) => {
     setArrosageEnCours(true)
-    const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "calendrier", arrosage.porteeArrosage)
+    const resultat = await noterArrosage(arrosage.cultureIds, notes, litres, "calendrier", arrosage.porteeArrosage, surPlanche(arrosage.cultureIds, arrosage.plancheRefId))
     setArrosageEnCours(false)
     if (!resultat.ok) {
+      // Culture retirée ou déplacée : la ligne ouverte n'existe plus, les tâches se relisent.
+      if (resultat.perimee) setArrosageANoter(null)
       toast({ variant: "destructive", title: "Erreur", description: resultat.erreur })
       return
     }
@@ -380,7 +408,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
     // Un tap de trop s'annule : inverse exact (revue du 2026-10-10).
     notifierEnregistrement({
       titre: "Arrosage noté",
-      detail: detailArrosageNote(arrosage.plancheNom ?? arrosage.especes, litres),
+      detail: detailArrosageNote(resultat.plancheNom ?? arrosage.plancheNom ?? arrosage.especes, litres),
       annuler: async () => {
         const annule = await annulerArrosage(resultat.annulation)
         if (!annule.ok) throw new Error(annule.erreur)
@@ -529,7 +557,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 {loadingStats
                   ? "..."
                   : stats
-                    ? formatQuantiteParUnite(stats.recoltesAnneeParUnite ?? {})
+                    ? formatQuantitesPesees(stats.recoltesAnneeParUnite ?? {})
                     : "—"}
               </CardTitle>
             </CardHeader>
@@ -541,7 +569,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
                 <p className={`text-xs ${kpiSubtleClass("revenu")} mb-0.5`}>
                   + {formatQuantiteParUnite(stats?.recoltesProjectionParUnite ?? {})} à venir
                   {stats?.recoltesTotalAttenduParUnite
-                    ? ` (total attendu ${formatQuantiteParUnite(stats.recoltesTotalAttenduParUnite)})`
+                    ? ` (total attendu ${formatQuantitesPesees(stats.recoltesTotalAttenduParUnite)})`
                     : ""}
                 </p>
               )}
@@ -552,7 +580,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
               )}
               {!stats ? null : aucuneRecolteN ? (
                 <p className={`text-xs ${kpiSubtleClass("revenu")} italic`}>
-                  Saison à venir (N-1 : {formatQuantiteParUnite(stats?.recoltesAnneePrecedenteParUnite ?? {})})
+                  Saison à venir (N-1 : {formatQuantitesPesees(stats?.recoltesAnneePrecedenteParUnite ?? {})})
                 </p>
               ) : premiereAnnee ? (
                 <p className={`text-xs ${kpiSubtleClass("revenu")} italic`}>
@@ -676,6 +704,7 @@ export function CalendrierTab({ year }: CalendrierTabProps) {
             year={year}
             version={versionCalendrier}
             onModifie={() => { void fetchTaches(); void fetchStats() }}
+            versions={versionsCultures}
           />
         ) : (
           <Card>

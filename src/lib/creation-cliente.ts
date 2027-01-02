@@ -25,6 +25,35 @@ export const ENTETE_CREATION_EN_COURS = 'x-creation-en-cours'
 export const ENTETE_DEJA_CREE = 'x-creation-deja-faite'
 /** Le premier envoi est enregistré, et celui-ci dit autre chose. */
 export const DEJA_ENREGISTRE = 'DEJA_ENREGISTRE'
+/** L'envoi avait abouti, puis a été annulé (`api/cle-annulee.ts`) : il n'est pas refait, l'écran prend une clé neuve. */
+export const CODE_ENVOI_ANNULE = 'ENVOI_ANNULE'
+
+/** Statuts d'une passerelle : la demande a pu aboutir sans que sa réponse revienne. */
+export const STATUTS_SANS_VERDICT: readonly number[] = [502, 503, 504]
+/**
+ * Vrai quand on ne sait pas si l'envoi a enregistré : coupure (`TypeError` du navigateur), ou réponse reçue
+ * sans la fiche créée (« Confirmation … incomplète », levée plus bas). L'écran dit alors « Réponse non
+ * reçue » et relit sa liste, au lieu d'annoncer un refus (contre-relecture du 2027-01-01).
+ */
+export const envoiIncertain = (erreur: unknown): boolean =>
+  erreur instanceof TypeError || (erreur instanceof Error && /^Confirmation .* incomplète/.test(erreur.message))
+
+/**
+ * Créations dont la clé doit survivre à un rechargement de la page : adresse → geste qui nomme sa portée
+ * (`porteeDeCreation`, `src/lib/api/portee-creation.ts`).
+ */
+export const GESTES_PAR_ADRESSE = {
+  '/api/consommations': 'sortie',
+  '/api/cultures': 'culture',
+  '/api/interventions': 'intervention',
+  '/api/comptabilite/factures': 'facture',
+  '/api/comptabilite/depenses-manuelles': 'depense-manuelle',
+  '/api/comptabilite/ventes-manuelles': 'vente-manuelle',
+  '/api/elevage/ventes': 'vente-elevage',
+  '/api/elevage/stock-oeufs': 'sortie-oeufs',
+  '/api/elevage/stock-ruche': 'sortie-ruche',
+} as const
+export type AdresseAPortee = keyof typeof GESTES_PAR_ADRESSE
 
 /** `portee` : celle sous laquelle la clé est gardée dans le navigateur, si elle l'est. */
 type Envoi = { cle: string; corps: unknown; enVol: boolean; expiration?: number; portee?: string }
@@ -38,6 +67,12 @@ export type OptionsCreation = RequestInit & {
    * comptait 100 et le conseil baissait d'un cran (fiche du 2026-12-31).
    */
   porteeArrosage?: string
+  /**
+   * Portée donnée par l'écran pour cet envoi, quand l'adresse sert à plusieurs gestes et que la clé ne vaut
+   * que pour l'un d'eux : l'avoir d'une facture part à l'adresse des factures, et sa clé ne doit pas être
+   * reprise par la création d'une autre pièce (fiche du 2026-12-31 : deux avoirs pour une seule remise).
+   */
+  porteeEnvoi?: string
   avantSecondePesee?: (premiere: { id: number; unite?: string }) => void
 }
 
@@ -52,6 +87,55 @@ const porteesParAdresse = new Map<string, string>()
 export function garderSousPortee(chemin: string, portee: string | null | undefined): void {
   if (portee) porteesParAdresse.set(chemin, portee)
   else porteesParAdresse.delete(chemin)
+}
+
+/**
+ * En-tête d'une lecture : les portées des créations que ses écrans envoient ensuite, sous la forme
+ * `/api/adresse=portée;/api/autre=portée`. Une même création part de plusieurs écrans (une culture : le
+ * formulaire, le plan du jardin, l'assistant), qui ne lisent pas les mêmes listes ; posée par le serveur
+ * sur ces lectures (`avecPortees`, `src/lib/api/portee-creation.ts`) et relevée ici pour tous, la portée
+ * n'a pas à être recopiée écran par écran.
+ */
+export const ENTETE_PORTEES_CREATION = 'x-portees-creation'
+function noterPortees(valeur: string | null | undefined): void {
+  if (!valeur) return
+  for (const paire of valeur.split(';')) {
+    const [chemin, portee] = paire.split('=')
+    if (chemin?.startsWith('/api/') && /^[0-9a-f]{64}$/.test(portee ?? '')) porteesParAdresse.set(chemin, portee)
+  }
+}
+
+/** À la connexion : elle ne recharge pas la page, et les portées du compte précédent resteraient en mémoire. */
+export const oublierPortees = (): void => porteesParAdresse.clear()
+
+/** Lecture qui ne rend que ces portées, et le temps qu'un envoi l'attend. */
+const ADRESSE_PORTEES = '/api/portees-creation'
+const ATTENTE_PORTEES_MS = 5_000
+let lecturePortees: Promise<void> | null = null
+/**
+ * Portée d'une adresse au moment d'y envoyer. L'écran la reçoit d'ordinaire avec sa liste, mais le formulaire
+ * s'ouvre et se valide avant que la liste n'arrive : sans portée, la clé restait en mémoire seule, et la même
+ * saisie refaite après rechargement comptait deux fois (recette du 2027-01-01 : vente de six œufs, achat de
+ * 23,47 €, binage). L'envoi la demande donc quand il ne l'a pas. Lecture refusée, coupée ou trop longue : il
+ * part sans elle, et sa reprise ne vaut que dans la page ouverte.
+ */
+async function porteeDe(brut: typeof fetch, chemin: string): Promise<string | undefined> {
+  if (!porteesParAdresse.has(chemin) && chemin in GESTES_PAR_ADRESSE) {
+    lecturePortees ??= (async () => {
+      const arret = new AbortController()
+      const minuterie = setTimeout(() => arret.abort(), ATTENTE_PORTEES_MS)
+      try {
+        noterPortees((await brut(ADRESSE_PORTEES, { signal: arret.signal }))?.headers?.get?.(ENTETE_PORTEES_CREATION))
+      } catch {
+        // L'envoi lui-même dira s'il n'y a pas de réseau.
+      } finally {
+        clearTimeout(minuterie)
+        lecturePortees = null
+      }
+    })()
+    await lecturePortees
+  }
+  return porteesParAdresse.get(chemin)
 }
 
 /**
@@ -85,10 +169,16 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
   /** Envois sans réponse, par adresse. */
   const sansReponse = new Map<string, Envoi[]>()
   const envoyer: typeof fetch = async (entree, init) => {
-    if (typeof entree !== 'string' || !entree.startsWith('/api/') || entree.startsWith('/api/auth/') || init?.method?.toUpperCase() !== 'POST') return brut(entree, init)
+    if (typeof entree !== 'string' || !entree.startsWith('/api/') || entree.startsWith('/api/auth/')) return brut(entree, init)
+    if (init?.method?.toUpperCase() !== 'POST') {
+      const lue = await brut(entree, init)
+      // Une lecture peut porter les portées des créations que son écran enverra ensuite.
+      if (!init?.method || init.method.toUpperCase() === 'GET') noterPortees(lue?.headers?.get?.(ENTETE_PORTEES_CREATION))
+      return lue
+    }
     const chemin = entree.split('?')[0]
-    const { porteePesee, porteeArrosage, avantSecondePesee, ...options } = init as OptionsCreation
-    const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : porteesParAdresse.get(chemin)
+    const { porteePesee, porteeArrosage, porteeEnvoi, avantSecondePesee, ...options } = init as OptionsCreation
+    const portee = chemin === '/api/recoltes' ? porteePesee : chemin === '/api/cultures/irriguer' ? porteeArrosage : porteeEnvoi ?? await porteeDe(brut, chemin)
     // Un arrosage se note depuis plusieurs écrans (Tâches, Irriguer, calendrier,
     // conseiller, plan) et, sur Irriguer, depuis chaque culture d'une planche :
     // en mémoire ses envois sans réponse restent rangés sous la seule adresse,
@@ -117,8 +207,12 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       const autres = cultures ? culturesDe(e.corps) : null
       return cultures && autres ? autres.some((id) => cultures.includes(id)) : e.corps === init.body
     }
+    // Un envoi sans portée ne reprend pas non plus la clé d'un envoi gardé sous une portée, sauf s'il dit la
+    // même chose : un avoir resté sans réponse, puis la création d'une facture à la même adresse, et la
+    // facture partait avec la clé de l'avoir. Refusée à tort, elle libérait cette clé, et l'avoir ressaisi
+    // après rechargement était émis une seconde fois (contre-relecture du 2027-01-01).
     const parents = (portee ? envois.filter((e) => e.portee === portee || (!e.portee && memeCible(e)))
-      : cultures ? envois.filter(memeCible) : envois)
+      : cultures ? envois.filter(memeCible) : envois.filter((e) => !e.portee || e.corps === init.body))
       .filter((e) => actionDe(e.corps) === action)
     // Même contenu d'abord ; à défaut, le plus ancien resté sans réponse : corrigé
     // entre-temps, il ne doit pas non plus créer un second enregistrement.
@@ -145,8 +239,15 @@ export function avecCleDeCreation(brut: typeof fetch, encoreUne: (premier: Date)
       // Seul le lot effectivement relu confirme la pesée.
       const lot = portee && reponse.ok ? await reponse.clone().json().catch(() => null) : null
       // Ce que la réponse doit porter pour valoir confirmation : le lot pesé, ou l'intervention d'arrosage créée.
+      // Les routes d'élevage rendent leur fiche sous `data` : le mouvement de stock d'œufs (clé texte), la vente.
       const arrosage = chemin === '/api/cultures/irriguer'
-      if (portee && reponse.ok && !Number.isSafeInteger(arrosage ? lot?.interventionId : lot?.id)) {
+      const confirmee = arrosage ? Number.isSafeInteger(lot?.interventionId)
+        : chemin === '/api/elevage/stock-oeufs' ? typeof lot?.data?.id === 'string' && lot.data.id !== ''
+        : chemin === '/api/elevage/ventes' || chemin === '/api/comptabilite/factures' ? Number.isSafeInteger(lot?.data?.id)
+        // La sortie de la ruche rend l'opération qui regroupe ses mouvements.
+        : chemin === '/api/elevage/stock-ruche' ? typeof lot?.operationId === 'string' && lot.operationId !== ''
+        : Number.isSafeInteger(lot?.id)
+      if (portee && reponse.ok && !confirmee) {
         throw new Error(`Confirmation ${arrosage ? 'de l’arrosage' : chemin === '/api/recoltes' ? 'de la pesée' : 'de l’enregistrement'} incomplète. Réessayez avec les mêmes valeurs.`)
       }
       const premier = reponse.headers.get(ENTETE_DEJA_CREE)

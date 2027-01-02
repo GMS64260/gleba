@@ -21,7 +21,7 @@ import { ErreurDevisesIncompatibles, verifierDeviseCalcul } from './totaux-devis
 import { uniteQuantiteRecolte, type UniteQuantite } from '@/lib/recolte/projection'
 import {
   ajouterQuantite,
-  arrondirQuantites,
+  arrondirQuantitesPesees,
   fusionnerQuantites,
   partKg,
   type QuantiteParUnite,
@@ -36,7 +36,8 @@ import { chargerCoutsSemis } from '@/lib/semences/couts-semis-cultures'
 import { arrondiEuros, lignesAuCentime } from './arrondi'
 import { repartirAuProrata } from './categorie-fec'
 import { bucketModuleCompta, MODULES_COMPTA, type ModuleCompta } from './modules'
-import { culturesDuJour } from './occupation-du-jour'
+import { annuellesEnPlace, culturesDuTravail } from './occupation-du-jour'
+import { chargerPlantesRestees } from './plantes-restees'
 import { compteAchat } from './plan-comptable-agricole'
 import { POSTES_COUT, type CoutsParPoste } from './postes-couts'
 import { lignesParAtelier, type BaseRepartition } from './repartition-charges'
@@ -177,7 +178,7 @@ export function productionTotaleParUnite(
   productionEspeces: QuantiteParUnite,
   vergerKg: number,
 ): QuantiteParUnite {
-  return arrondirQuantites(fusionnerQuantites(productionEspeces, { kg: vergerKg }))
+  return arrondirQuantitesPesees(fusionnerQuantites(productionEspeces, { kg: vergerKg }))
 }
 
 export async function computeCoutsProduction(userId: string, year: number) {
@@ -207,11 +208,28 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // ============================================================
   // 1. POTAGER : Cultures + Récoltes + Interventions + Fertilisations
   // ============================================================
+  // Travaux de l'exercice, lus avant les cultures : une vivace plantée les années d'avant n'était là que pesée
+  // cette année. Ses 15 minutes et ses 7,50 € restaient au maraîchage sans culture, apparaissaient avec une
+  // pesée et repartaient avec elle (fiche du 2027-01-01). Un travail nomme sa culture, ou revient aussi aux
+  // plantes en place ce jour-là sur sa planche, même d'une campagne d'avant (vivace, ail d'octobre) ; seuls le rendement et le coût par kilo attendent la pesée.
+  const travaux = await prisma.intervention.findMany({ where: { userId, fait: true, date: dateRange } })
+  const fertilisations = await prisma.fertilisation.findMany({
+    where: { userId, date: dateRange },
+    include: { fertilisant: { select: selectPrixFertilisant(userId) } },
+  })
+  const surPlanche = [...travaux.filter((i) => !i.cultureId), ...fertilisations].flatMap((t) => (t.plancheId ? [{ plancheId: t.plancheId, date: t.date }] : []))
+  const planchesTravaillees = surPlanche.map((t) => t.plancheId)
+  const plantesRestees = await chargerPlantesRestees(prisma, userId, planchesTravaillees)
+  const occupantsTravailles = await chargerOccupantsPlanches(prisma, userId, planchesTravaillees)
+  const resteesTravaillees = new Set(surPlanche.flatMap((t) => [...plantesRestees(t.plancheId, t.date), ...annuellesEnPlace(occupantsTravailles.get(t.plancheId) ?? [], t.date)]))
+  const travaillees = new Set([...resteesTravaillees, ...travaux.flatMap((i) => i.cultureId ?? [])])
+
   const cultures = await prisma.culture.findMany({
     where: {
       userId,
       OR: [
         ...(ventesParCulture.size ? [{ id: { in: [...ventesParCulture.keys()] } }] : []),
+        ...(travaillees.size ? [{ id: { in: [...travaillees] } }] : []),
         { annee: year },
         { recoltes: { some: { date: dateRange } } },
         { dateSemis: dateRange },
@@ -247,12 +265,6 @@ export async function computeCoutsProduction(userId: string, year: number) {
     userId,
     [...new Set(cultures.map(c => c.especeId).filter(Boolean))],
   )
-
-  // Fertilisations sur les planches
-  const fertilisations = await prisma.fertilisation.findMany({
-    where: { userId, date: dateRange },
-    include: { fertilisant: { select: selectPrixFertilisant(userId) } },
-  })
 
   // Toutes les charges de l'exercice, lues une fois : chacune tombe dans un seul
   // poste, celui de son atelier, sinon les frais généraux. Une opération du
@@ -314,17 +326,17 @@ export async function computeCoutsProduction(userId: string, year: number) {
 
   // Interventions par culture, par planche partagée, ou sans culture cette année
   // Une culture finie, présente ici pour son seul reliquat vendu, n'a rien reçu de sa planche cette année.
-  const surPiedDansLAnnee = (c: (typeof cultures)[number]) => c.annee === year || c.recoltes.length > 0
+  const surPiedDansLAnnee = (c: (typeof cultures)[number]) => c.annee === year || c.recoltes.length > 0 || resteesTravaillees.has(c.id)
     || [c.dateSemis, c.datePlantation].some((d) => d !== null && d >= startOfYear && d <= finAnnee)
   const culturesParPlanche = new Map<string, number[]>()
   for (const c of cultures) if (c.plancheId && surPiedDansLAnnee(c)) culturesParPlanche.set(c.plancheId, [...(culturesParPlanche.get(c.plancheId) ?? []), c.id])
   // Un travail de planche revient aux cultures en place ce jour-là, sinon à la suivante.
   // `[]` : à aucune de cet exercice, il reste au maraîchage. Sans dates, à toutes celles de l'année.
   const culturesVisees = (plancheId: string, date: Date): number[] => {
-    const deLAnnee = culturesParPlanche.get(plancheId) ?? [], visees = culturesDuJour(occupants.get(plancheId) ?? [], date)
+    const deLAnnee = culturesParPlanche.get(plancheId) ?? [], visees = culturesDuTravail(occupants.get(plancheId) ?? [], plantesRestees(plancheId, date), date)
     return visees.length === 0 ? deLAnnee : deLAnnee.filter((id) => visees.includes(id))
   }
-  const interventions = (await prisma.intervention.findMany({ where: { userId, fait: true, date: dateRange } }))
+  const interventions = travaux
     .map((i) => ({ ...i, auVerger: i.arbreId != null || interventionsAuVerger.has(i.id) }))
   const idsCultures = new Set(cultures.map((c) => c.id))
   const intByCulture = new Map<number, typeof interventions>()
@@ -378,7 +390,11 @@ export async function computeCoutsProduction(userId: string, year: number) {
   // Semences ; sans planche mesurée, un mètre carré (revue du 2026-12-27).
   const poidsSemences = cultures.map((c, i) => !semeeDansLAnnee(c) ? 0 : surfaceCultureM2(c) > 0 ? surfaces[i] : 1)
   const partsSemences = totalSemences <= 0 ? [] : partager(totalSemences, poidsSemences.some((p) => p > 0) ? poidsSemences : cultures.map((c) => (semeeDansLAnnee(c) ? 1 : 0)))
-  const coutsSemis = totalSemences > 0 ? null : await chargerCoutsSemis(userId, cultures.filter(semeeDansLExercice))
+  // Sans achat de semences, le coût calculé attend que le semis ait eu lieu : une culture seulement prévue
+  // retirait déjà 17,25 € à la marge réalisée, puis plus rien une fois l'échéance reportée au lendemain
+  // (fiche du 2026-12-31). Plantée ou déjà récoltée, une culture a bien été semée.
+  const semisRealise = (c: (typeof cultures)[number]) => c.semisFait || c.plantationFaite || c.recolteFaite
+  const coutsSemis = totalSemences > 0 ? null : await chargerCoutsSemis(userId, cultures.filter((c) => semeeDansLExercice(c) && semisRealise(c)))
 
   // Calcul coûts par culture
   const cultureCosts: CultureCost[] = []
@@ -423,7 +439,9 @@ export async function computeCoutsProduction(userId: string, year: number) {
       // Nom lisible : pour une espèce perso, especeId est un cuid opaque ;
       // le nom affiché vit dans espece.nom (= id pour l'officiel).
       especeNom: culture.espece?.nom ?? culture.especeId,
-      variete: culture.varieteId || null,
+      // Le nom affiché : l'identifiant d'une variété personnelle est une clé opaque (fiche du 2026-12-31).
+      // Une variété que la ferme ne peut plus lire se dit telle quelle, sans montrer la clé.
+      variete: culture.variete ? (culture.variete.nom ?? culture.variete.id) : culture.varieteId ? 'Variété indisponible' : null,
       plancheNom: culture.planche?.nom || null,
       surface: round2(surface),
       production: auGramme(production),
@@ -627,7 +645,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
   const especesRevenus = potagerRevenusRecoltes
   const especesCouts = coutsDesEspeces
   const especesMarge = especesRevenus - especesCouts
-  const productionEspecesParUnite = arrondirQuantites(fusionnerQuantites(...parEspece.map((e) => e.productionParUnite)))
+  const productionEspecesParUnite = arrondirQuantitesPesees(fusionnerQuantites(...parEspece.map((e) => e.productionParUnite)))
   const totauxEspeces = {
     revenus: round2(especesRevenus),
     coutTotal: round2(especesCouts),
@@ -695,7 +713,7 @@ export async function computeCoutsProduction(userId: string, year: number) {
         revenus: round2(vergerRevenus),
         couts: round2(vergerCouts),
         marge: round2(vergerRevenus - vergerCouts),
-        production: round2(vergerProduction),
+        production: auGramme(vergerProduction),
         heures: Math.round(vergerHeures * 10) / 10,
         ...analyse('verger', vergerRevenus, vergerCouts, vergerHeures * 60, payeesAuVerger),
       },

@@ -37,15 +37,18 @@ vi.mock("@/lib/prisma", () => ({
     lotAnimaux: { findFirst: mocks.lotFindFirst },
     productionOeuf: { findFirst: mocks.productionFindFirst, create: mocks.productionCreate, update: mocks.productionUpdate, findMany: mocks.productionFindMany, aggregate: mocks.productionAggregate, count: mocks.productionCount },
     animal: { findFirst: vi.fn() },
+    // Arrivée du lot : inconnue dans ces essais ; `avant-entree.postgres.integration` la joue en base.
+    $queryRaw: async () => [],
     // La correction et la suppression passent par une transaction sous verrou.
     $transaction: (fn: (tx: unknown) => unknown) => fn({
-      $executeRaw: vi.fn(),
+      $executeRaw: vi.fn(), $queryRaw: async () => [],
       mouvementStockOeuf: { findMany: mocks.sortiesFindMany, aggregate: mocks.sortiesAggregate, count: mocks.sortiesCount },
       productionOeuf: { update: mocks.productionUpdate, delete: mocks.productionDelete, create: mocks.productionCreate, findFirst: mocks.productionFindFirstSousVerrou },
     }),
   },
 }))
 
+import { vueVersion } from "@/lib/api/etat-vu"
 import { DELETE, GET, PATCH, POST } from "./route"
 
 it("la liste garde une ponte future corrigeable sans la compter comme produite", async () => {
@@ -286,6 +289,24 @@ describe("collecte d'œufs entamée — correction et suppression", () => {
     expect(res.status).toBe(409)
     expect((await res.json()).error).toContain("Annulez d'abord les ventes")
     expect(mocks.productionUpdate).not.toHaveBeenCalled()
+  })
+
+  // Fiche du 2026-12-31 : la question de suppression restée ouverte emportait la collecte corrigée de 8 à 13 œufs.
+  it("la suppression vaut pour la collecte affichée : corrigée depuis, elle reste ; sans empreinte, comme avant", async () => {
+    mocks.sortiesAggregate.mockResolvedValue({ _count: 0, _sum: { quantite: null } })
+    mocks.productionFindFirst.mockResolvedValue({ ...COLLECTE, version: 1 })
+    const perimee = await DELETE(requete("DELETE", undefined, `?id=910&vu=${encodeURIComponent(vueVersion({ version: 0 }))}`))
+    expect(perimee.status).toBe(409)
+    expect(await perimee.json()).toMatchObject({ code: "FICHE_CHANGEE", error: expect.stringContaining("Cette collecte a changé") })
+    expect(mocks.productionDelete).not.toHaveBeenCalled()
+
+    expect((await DELETE(requete("DELETE", undefined, `?id=910&vu=${encodeURIComponent(vueVersion({ version: 1 }))}`))).status).toBe(200)
+    expect(mocks.productionDelete).toHaveBeenCalledTimes(1)
+    // Ancien écran : aucune empreinte, la suppression passe comme avant.
+    expect((await DELETE(requete("DELETE", undefined, "?id=910"))).status).toBe(200)
+    // Supprimée entre la lecture et le verrou : introuvable, pas une erreur du serveur.
+    mocks.productionFindFirstSousVerrou.mockResolvedValueOnce(null)
+    expect((await DELETE(requete("DELETE", undefined, "?id=910"))).status).toBe(404)
   })
 
   it("refuse la suppression en 409, plus en 500", async () => {

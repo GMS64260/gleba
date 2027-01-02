@@ -48,8 +48,9 @@ export async function GET(request: NextRequest) {
     // Une espèce à commander n'est « sans stock » que si aucune de ses lignes n'a reçu de plants :
     // le stock se répartit dans l'ordre des semaines, la première peut tout prendre. Avec 90 plants
     // pour 145 à produire, le récapitulatif annonçait « sans stock » (fiche du 2026-12-31).
+    // Les plants déjà en terre depuis le comptage ne sont plus du stock.
     const especesACommander = new Set(besoins.filter(b => b.aCommander > 0).map(b => b.especeId))
-    const especesEnStock = new Set(besoins.filter(b => b.stockActuel > 0).map(b => b.especeId))
+    const especesEnStock = new Set(besoins.filter(b => b.stockActuel > (b.stockPlante ?? 0) || (b.stockPrisAvant ?? 0) > 0).map(b => b.especeId))
     const especesACompleter = [...especesACommander].filter(id => especesEnStock.has(id)).length
 
     // Grouper par semaine de plantation

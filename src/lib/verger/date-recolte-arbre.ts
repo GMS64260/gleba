@@ -9,6 +9,7 @@ import { dateIsoFacture, formatJourPiece } from '@/lib/facture-regles'
 import { apresDemain } from '@/lib/interventions/date-realisee'
 import { cibleDe, SELECT_LOT_CIBLE } from './cible'
 import { ErreurVerger } from './erreur'
+import { libelleOperationArbre } from './operation-label'
 
 /**
  * Un jour de marge, comme au maraîchage : en Nouvelle-Calédonie, la récolte du
@@ -61,11 +62,12 @@ export function exigerDateRecolteArbre(date: Date, datePlantation: Date | null |
 }
 
 /**
- * Sens inverse : dater le retrait avant une récolte déjà enregistrée la rendrait
- * impossible. Seulement si le jour change : une fiche déjà incohérente reste
+ * Sens inverse : dater le retrait avant une récolte, un travail fait ou une
+ * observation déjà enregistrés les rendrait impossibles (même règle que la
+ * clôture d'un lot). Seulement si le jour change : une fiche déjà incohérente reste
  * corrigeable sur ses autres champs. Effacer la date reste toujours permis.
  */
-export async function exigerRetraitApresRecoltes(
+export async function exigerRetraitCoherent(
   tx: Prisma.TransactionClient, userId: string,
   arbre: { id: number; nom: string; dateSuppression: Date | null }, nouvelle: Date | null | undefined,
 ) {
@@ -76,6 +78,20 @@ export async function exigerRetraitApresRecoltes(
   if (derniere && dateIsoFacture(derniere.date) > jour) {
     throw new ErreurVerger(
       `Date de retrait refusée : « ${arbre.nom} » a une récolte du ${formatJourPiece(derniere.date)}, après le ${formatJourPiece(nouvelle)}. Corrigez d’abord cette récolte dans Verger > Productions, ou choisissez une date de retrait postérieure.`,
+      409, 'dateSuppression',
+    )
+  }
+  const travail = await tx.operationArbre.findFirst({ where: { userId, arbreId: arbre.id, fait: true }, orderBy: { date: 'desc' }, select: { date: true, type: true } })
+  if (travail && dateIsoFacture(travail.date) > jour) {
+    throw new ErreurVerger(
+      `Date de retrait refusée : « ${arbre.nom} » a un travail fait le ${formatJourPiece(travail.date)} (${libelleOperationArbre(travail.type).toLocaleLowerCase('fr-FR')}), après le ${formatJourPiece(nouvelle)}. Corrigez d’abord ce travail dans Verger > Opérations, ou choisissez une date de retrait postérieure.`,
+      409, 'dateSuppression',
+    )
+  }
+  const observation = await tx.observationSante.findFirst({ where: { userId, arbreId: arbre.id }, orderBy: { date: 'desc' }, select: { date: true } })
+  if (observation && dateIsoFacture(observation.date) > jour) {
+    throw new ErreurVerger(
+      `Date de retrait refusée : « ${arbre.nom} » a une observation du ${formatJourPiece(observation.date)}, après le ${formatJourPiece(nouvelle)}. Corrigez d’abord cette observation dans Verger > Santé & Phyto, ou choisissez une date de retrait postérieure.`,
       409, 'dateSuppression',
     )
   }

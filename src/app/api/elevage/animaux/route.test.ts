@@ -55,6 +55,10 @@ vi.mock('@/lib/prisma', () => ({
       animal: { create: mocks.animalCreate, update: mocks.animalUpdate, findFirst: mocks.animalFindFirst },
       venteProduit: { findFirst: vi.fn().mockResolvedValue(null) },
       abattage: { findFirst: vi.fn().mockResolvedValue(null) },
+      // Événements que la nouvelle date de naissance pourrait contredire : aucun ici.
+      naissanceAnimale: { findFirst: async () => null }, saillie: { findFirst: async () => null }, pesee: { findFirst: async () => null }, soinAnimal: { findFirst: async () => null }, injectionSoin: { findFirst: async () => null },
+      // Productions notées avant une arrivée repoussée : aucune ici.
+      productionOeuf: { findMany: async () => [] }, collecteLait: { findMany: async () => [] }, productionRuche: { findMany: async () => [] }, consommationAliment: { findMany: async () => [] },
     }),
     especeAnimale: { findUnique: mocks.especeFindUnique, findFirst: mocks.especeFindFirst },
     raceAnimale: { findFirst: mocks.raceFindFirst },
@@ -66,8 +70,6 @@ vi.mock('@/lib/prisma', () => ({
       update: mocks.animalUpdate,
     },
     lotAnimaux: { findFirst: mocks.lotAnimauxFindFirst },
-    // Événements que la nouvelle date de naissance pourrait contredire : aucun ici.
-    naissanceAnimale: { findFirst: async () => null }, saillie: { findFirst: async () => null }, pesee: { findFirst: async () => null },
   },
 }))
 

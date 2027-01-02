@@ -6,6 +6,8 @@ import { statutLotOeufs, stockRestantLotOeufs } from "./stock-oeufs"
 import { chargerBlocages } from "@/lib/blocage/blocage.server"
 import { blocagesVetoPontes } from "./stock-oeufs-lots"
 import { finJourLivraison } from '@/lib/commercial/dates-stock'
+import { CONSEIL_RETOUR_POSTERIEUR, revenuDepuis } from '@/lib/commercial/solde-date'
+import { dateIsoFacture } from '@/lib/facture-regles'
 
 export class StockOeufsVenteError extends Error {
   constructor(
@@ -63,8 +65,11 @@ export async function synchroniserStockOeufsVente(
   // Une vente corrigée après le blocage d'un lot garde les œufs qu'elle en avait
   // déjà pris : les reporter sur un autre lot perdrait la trace du destinataire.
   const servis = new Map<number, number>()
-  for (const m of await tx.mouvementStockOeuf.findMany({ where: dejaSortis, select: { productionId: true, quantite: true } })) {
+  const jour = dateIsoFacture(input.date)
+  let avancee = false
+  for (const m of await tx.mouvementStockOeuf.findMany({ where: dejaSortis, select: { productionId: true, quantite: true, date: true } })) {
     servis.set(m.productionId, (servis.get(m.productionId) ?? 0) + m.quantite)
+    if (jour < dateIsoFacture(m.date)) avancee = true
   }
   await tx.mouvementStockOeuf.deleteMany({ where: dejaSortis })
 
@@ -76,7 +81,7 @@ export async function synchroniserStockOeufsVente(
     },
     orderBy: [{ date: "asc" }, { id: "asc" }],
     include: {
-      mouvementsStock: { select: { quantite: true } },
+      mouvementsStock: { select: { quantite: true, date: true } },
     },
   })
 
@@ -95,15 +100,18 @@ export async function synchroniserStockOeufsVente(
     - reserves.filter(l => l.ponteId === p.id).reduce((q, l) => q + resteLot(l), 0))
   const vendables = productions.filter(p => !blocagesVeto.has(p.id) && statutLotOeufs(p.date, input.date) === 'commercialisable')
   const pris = new Map<number, number>()
-  const prendre = (p: (typeof productions)[number], max: number) => {
-    const deja = pris.get(p.id) ?? 0, quantite = Math.min(restantAVentiler, max, libre(p) - deja)
+  // Œufs revenus après le jour de la vente : ils n'étaient pas là pour elle.
+  const revenus = new Map(vendables.map(p => [p.id, revenuDepuis(p.mouvementsStock, jour)]))
+  const prendre = (p: (typeof productions)[number], max: number, aLaDate = true) => {
+    const present = aLaDate ? stockRestantLotOeufs({ quantite: p.quantite, casses: p.casses, sales: p.sales, sorties: p.mouvementsStock }) - revenus.get(p.id)! : Infinity
+    const deja = pris.get(p.id) ?? 0, quantite = Math.min(restantAVentiler, max, libre(p) - deja, present - deja)
     if (quantite <= 0) return
     pris.set(p.id, deja + quantite)
     restantAVentiler -= quantite
   }
   // D'abord les lots qu'elle avait pris, puis les plus anciens : corriger un prix
   // ou un nom ne change pas les œufs que ce client a reçus.
-  for (const p of vendables) prendre(p, servis.get(p.id) ?? 0)
+  for (const p of vendables) prendre(p, servis.get(p.id) ?? 0, avancee)
   for (const p of vendables) if (!retraits.has(p.id)) prendre(p, Infinity)
   for (const production of vendables) {
     const quantite = pris.get(production.id)
@@ -120,8 +128,10 @@ export async function synchroniserStockOeufsVente(
   }
 
   if (restantAVentiler > 0) {
+    // Écartés pour leur seule date de retour : une autre date ne servirait à rien s'ils ne suffisent pas.
+    const plusTard = vendables.reduce((q, p) => q + (retraits.has(p.id) ? 0 : libre(p) - (pris.get(p.id) ?? 0)), 0)
     throw new StockOeufsVenteError(
-      `Stock d’œufs commercialisables insuffisant : il manque ${restantAVentiler} œuf(s).${retraits.size ? ' Des pontes bloquées ne se vendent pas.' : ''}`,
+      `Stock d’œufs commercialisables insuffisant : il manque ${restantAVentiler} œuf(s).${retraits.size ? ' Des pontes bloquées ne se vendent pas.' : ''}${restantAVentiler <= plusTard ? ` ${CONSEIL_RETOUR_POSTERIEUR}` : ''}`,
       409,
     )
   }

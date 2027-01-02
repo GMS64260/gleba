@@ -26,7 +26,10 @@ import { visibiliteReferentiel } from '@/lib/referentiel-communaute'
 import { libelleUniteQuantite, type UniteQuantite } from '@/lib/recolte/projection'
 import { chargerUnitesStock } from '@/lib/stocks/sortie-stock'
 import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
-import { sortirParLots } from '@/lib/stocks/sortie-lots'
+import { sortirParLots, type SortieParLots } from '@/lib/stocks/sortie-lots'
+import { gardesDeLEspece, quantitesGardees, questionCaissesEntamees, rendreAPreparer } from '@/lib/commandes/mis-de-cote'
+import { verrouillerAffectations } from '@/lib/commandes/service'
+import { CODE_STOCK_MIS_DE_COTE } from '@/lib/elevage/lait-indisponible'
 import { STATUT_ECART_INVENTAIRE } from '@/lib/validations/recolte'
 import { chargerIdsRecoltesHorsStock } from '@/lib/stocks-helpers'
 import { milliemesDuReste } from '@/lib/stocks/milliemes'
@@ -42,7 +45,7 @@ export type AjustementLots =
   /** Le comptage trouve plus que les lots : un lot d'inventaire porte la différence. */
   | { type: 'lot_inventaire'; quantite: number; lotId: number }
   /** Le comptage trouve moins : la différence sort des lots libres (écart d'inventaire). */
-  | { type: 'ecart'; quantite: number; sortiSurLots: number; nonSorti: number }
+  | { type: 'ecart'; quantite: number; sortiSurLots: number; nonSorti: number; entames: SortieParLots['entames'] }
 
 /** Le comptage trouve moins que les lots, mais une part ne peut pas sortir d'ici. */
 class ComptageNonAlignable extends Error {
@@ -51,6 +54,9 @@ class ComptageNonAlignable extends Error {
     super(`Ce comptage trouve moins que les lots, mais ${q} de l'écart ${nonSorti > 1 ? 'sont réservés' : 'est réservé'} au marché en cours : la part emportée ne sort pas d'ici. Recomptez après la clôture du marché.`)
   }
 }
+
+/** Le comptage prend dans une caisse préparée : il se confirme, et rien n'est écrit d'ici là. */
+class ComptageSousUneCaisse extends Error {}
 
 /** Corps reçu d'un client : `stock` null = « plus de comptage manuel ». */
 export const inventaireEspeceSchema = z.object({
@@ -67,8 +73,13 @@ export type EnregistrementInventaire =
       unite: UniteQuantite
       ligne: { inventaire: number | null; dateInventaire: Date | null }
       ajustement: AjustementLots
+      /** Clients dont la caisse est à refaire après ce comptage confirmé. */
+      caissesARefaire: string[]
     }
-  | { ok: false; status: 400 | 404 | 409; error: string }
+  | { ok: false; status: 400 | 404 | 409 | 422; error: string; code?: string }
+
+/** L'espèce se compte dans une autre unité que celle que l'écran montrait : un nombre de tiges n'est pas un nombre de bottes. */
+export const CODE_UNITE_CHANGEE = 'UNITE_CHANGEE'
 
 /**
  * Une tige, une pièce ou une botte se compte : « 2,5 tiges » est refusé, comme
@@ -99,6 +110,8 @@ export async function enregistrerInventaireEspece(
   userId: string,
   especeId: string,
   saisie: InventaireEspeceSaisi,
+  /** Unité que l'écran montrait, et réponse à la question d'un comptage qui entame une caisse. */
+  { uniteVue, confirmerMisDeCote = false }: { uniteVue?: string; confirmerMisDeCote?: boolean } = {},
 ): Promise<EnregistrementInventaire> {
   const espece = await prisma.espece.findFirst({
     where: { AND: [{ id: especeId }, visibiliteReferentiel(userId)] },
@@ -110,9 +123,16 @@ export async function enregistrerInventaireEspece(
 
   try {
     return await prisma.$transaction(async (tx): Promise<EnregistrementInventaire> => {
+      // Même verrou que l'enregistrement d'une préparation, pris avant celui du stock comme elle le fait.
+      await verrouillerAffectations(tx, userId)
       await verrouillerStockCommercial(tx, userId)
       await verrouillerStockNetRecolte(tx, userId, espece.id)
       const unite = (await chargerUnitesStock(userId, [espece.id], tx)).get(espece.id) ?? 'kg'
+      // 7 tiges comptées sur un écran resté ouvert, l'espèce passée en bottes : sept bottes entraient en stock à côté
+      // des trois tiges (fiche du 2027-01-01). Sans unité (assistant, écran d'avant), comme avant.
+      if (uniteVue !== undefined && uniteVue !== unite) {
+        return { ok: false, status: 409, code: CODE_UNITE_CHANGEE, error: `Cette espèce se compte maintenant en ${libelleUniteQuantite(unite, 2)}, plus dans l’unité affichée : rien n’a été enregistré. Recomptez dans la nouvelle unité.` }
+      }
       const refus = refusInventaire(saisie.stock, unite)
       if (refus) return { ok: false, status: 400, error: refus }
       // L4.1 : un comptage aligne les lots à l'instant où il est fait ; antidaté,
@@ -129,15 +149,20 @@ export async function enregistrerInventaireEspece(
         update: comptage,
         select: { inventaire: true, dateInventaire: true },
       })
+      const gardes = saisie.stock != null ? await gardesDeLEspece(tx, userId, espece.id) : []
       const ajustement: AjustementLots = saisie.stock != null
-        ? await ajusterLotsAuComptage(tx, userId, espece.id, unite, saisie.stock, comptage.dateInventaire!)
+        ? await ajusterLotsAuComptage(tx, userId, espece.id, unite, saisie.stock, comptage.dateInventaire!, quantitesGardees(gardes))
         : { type: 'aucun' }
       // L4.1 : un comptage qui ne peut pas aligner tous les lots (une part de
       // l'écart est réservée au marché en cours) est refusé en entier.
       if (ajustement.type === 'ecart' && ajustement.nonSorti > 0) throw new ComptageNonAlignable(ajustement.nonSorti, unite)
-      return { ok: true, especeId: espece.id, unite, ligne, ajustement }
+      const atteinte = ajustement.type === 'ecart' ? questionCaissesEntamees(gardes, ajustement.entames, 'ce comptage') : null
+      if (atteinte && !confirmerMisDeCote) throw new ComptageSousUneCaisse(atteinte.question)
+      if (atteinte) await rendreAPreparer(tx, userId, atteinte.caisses)
+      return { ok: true, especeId: espece.id, unite, ligne, ajustement, caissesARefaire: atteinte?.caisses.clients ?? [] }
     })
   } catch (error) {
+    if (error instanceof ComptageSousUneCaisse) return { ok: false, status: 422, code: CODE_STOCK_MIS_DE_COTE, error: error.message }
     if (error instanceof ComptageNonAlignable) return { ok: false, status: 409, error: error.message }
     const message = messageConflitStockCaisse(error)
     if (message) return { ok: false, status: 409, error: message }
@@ -169,6 +194,8 @@ export async function ajusterLotsAuComptage(
   unite: UniteQuantite,
   compte: number,
   date: Date,
+  /** Ce que chaque lot garde pour des commandes : pris en dernier. */
+  gardes?: ReadonlyMap<number, number>,
 ): Promise<AjustementLots> {
   // Mêmes lots que le stock de l'espèce : hors boutique selon sa règle, datés
   // au plus tard à l'INSTANT du comptage (le stock ajoute ceux d'après).
@@ -204,8 +231,9 @@ export async function ajusterLotsAuComptage(
     // Le manque se prend sur les lots les plus récents : le stock reste aux plus
     // anciens, comme le répartit le catalogue de la caisse.
     ordre: 'recents',
+    gardes,
   })
-  return { type: 'ecart', quantite: -ecart, sortiSurLots: sortie.couvert, nonSorti: sortie.horsLots }
+  return { type: 'ecart', quantite: -ecart, sortiSurLots: sortie.couvert, nonSorti: sortie.horsLots, entames: sortie.entames }
 }
 
 /** Phrase de l'écran après un comptage : ce que les lots sont devenus. */

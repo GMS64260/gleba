@@ -61,6 +61,11 @@ describe("buildCiiInvoice (Factur-X EN 16931, règles BR-FR)", () => {
     expect(xml).toContain("<ram:ShipToTradeParty><ram:Name>Épicerie &lt;Bio&gt;</ram:Name><ram:PostalTradeAddress><ram:PostcodeCode>64100</ram:PostcodeCode><ram:LineOne>9 route du Marché</ram:LineOne><ram:CityName>Bayonne</ram:CityName><ram:CountryID>FR</ram:CountryID></ram:PostalTradeAddress></ram:ShipToTradeParty>")
   })
 
+  it("avance reçue avant l'émission : cadre x1, TotalPrepaidAmount et le reste en DuePayableAmount", () => {
+    const xml = buildCiiInvoice({ ...facture(), avance: 20.05 })
+    expect(xml).toMatch(/<ram:GrandTotalAmount>57\.10<[\s\S]*<ram:TotalPrepaidAmount>20\.05<[\s\S]*<ram:DuePayableAmount>37\.05</)
+    expect(xml).toContain("<ram:ID>M1</ram:ID>")
+  })
   it("facture déjà payée : cadre x2, TotalPrepaidAmount = TTC, DuePayableAmount 0, échéance = paiement", () => {
     const f = facture()
     f.cadreFacturation = "M2"
@@ -70,6 +75,8 @@ describe("buildCiiInvoice (Factur-X EN 16931, règles BR-FR)", () => {
     expect(xml).toContain("<ram:ID>M2</ram:ID>")
     expect(xml).toContain('<ram:DueDateDateTime><udt:DateTimeString format="102">20260725</udt:DateTimeString>')
     expect(xml).toContain("<ram:GrandTotalAmount>57.10</ram:GrandTotalAmount><ram:TotalPrepaidAmount>57.10</ram:TotalPrepaidAmount><ram:DuePayableAmount>0.00</ram:DuePayableAmount>")
+    const offerte = { ...f, lines: f.lines.map((l) => ({ ...l, unitPrice: 0, netAmount: 0 })), totalNet: 0, totalVat: 0, totalGross: 0, paiement: { ...f.paiement, montant: 0 } }
+    expect(buildCiiInvoice(offerte)).toContain("<ram:TotalPrepaidAmount>0.00</ram:TotalPrepaidAmount>")
   })
 
   it("refuse une franchise avec une ligne taxée, un avoir sans facture d'origine et un cadre inconnu", () => {

@@ -25,7 +25,7 @@ import { LigneRegistre } from "@/components/accueil/LigneRegistre"
 import { PastilleEtat, type EtatRegistre } from "@/components/accueil/PastilleEtat"
 import { formatNombre, formatPluie } from "@/lib/format-utils"
 import { libelleIrrigation } from "@/lib/planches/libelle-irrigation"
-import { annulerArrosage, noterArrosage } from "@/lib/irrigation/noter-arrosage"
+import { annulerArrosage, noterArrosage, surPlanche } from "@/lib/irrigation/noter-arrosage"
 import { aideQuantite, detailArrosageNote, lireLitres, litresConseilles, litresEnregistrables } from "@/lib/irrigation/quantite-versee"
 import {
   afficheMesuresMeteo,
@@ -192,13 +192,13 @@ function IrrigationAdvisorInterne({ parcelleId, lat, lng, scopeLabel }: Irrigati
   const marquerArrosee = React.useCallback(async (reco: RecommandationIrrigation, litres: number | null) => {
     setSavingPlancheId(reco.plancheId)
     try {
-      const resultat = await noterArrosage(reco.cultureIds, null, litres, "advisor")
+      const resultat = await noterArrosage(reco.cultureIds, null, litres, "advisor", undefined, surPlanche(reco.cultureIds, reco.plancheId))
       if (!resultat.ok) throw new Error(resultat.erreur)
       await fetchRecos(true)
       // QA cmsioeku5 — l'arrosage est tracé : on dit où le retrouver.
       notifierEnregistrement({
         titre: "Arrosage noté",
-        detail: detailArrosageNote(reco.plancheName, litres),
+        detail: detailArrosageNote(resultat.plancheNom ?? reco.plancheName, litres),
         // L'annulation émet « gleba:irrigation-updated » : le conseil se recharge.
         annuler: async () => {
           const annule = await annulerArrosage(resultat.annulation)

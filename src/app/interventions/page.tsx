@@ -39,8 +39,9 @@ import {
 import { AppHeader } from "@/components/shell/AppHeader"
 
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { lireConflitVersion } from "@/hooks/use-version-fiche"
-import { confirmDialog } from "@/lib/global-dialog"
+import { alertDialog, confirmDialog } from "@/lib/global-dialog"
 import { libelleCulture } from "@/lib/cultures/label"
 import { lignesDe, lireListesDeChoix, useListesDeChoix } from "@/hooks/use-listes-de-choix"
 import { ListesNonLues } from "@/components/ui/listes-non-lues"
@@ -294,6 +295,12 @@ function formatDuration(minutes: number | null) {
 
 const AUCUNE_INTERVENTION: Intervention[] = []
 
+/** Traitement noté ou fait après coup : les récoltes cueillies pendant son délai se disent dans une fenêtre, sans attendre qu'elle soit fermée. */
+async function direRecoltesAVerifier(res: Response) {
+  const ecrite = await res.json().catch(() => null)
+  if (typeof ecrite?.recoltesAVerifier?.message === "string") void alertDialog(ecrite.recoltesAVerifier.message, { title: "Récoltes à vérifier" })
+}
+
 export default function InterventionsPage() {
   const peutEcrire = usePeutEcrire()
   const devise = useDevise()
@@ -343,8 +350,12 @@ export default function InterventionsPage() {
   const urlListe = `/api/interventions?${demande}`
   const { donnees, erreur: erreurListe, enChargement: isLoading, recharger: fetchInterventions } = useChargement(
     session?.user && anneeRestauree ? urlListe : null,
-    (signal) => lireJson<{ data: Intervention[]; stats: StatsInterventions | null; total?: number }>(urlListe, signal),
+    (signal) => lireJson<{ data: Intervention[]; stats: StatsInterventions | null; total?: number; porteeSaisie?: string }>(urlListe, signal),
   )
+  // Sous cette portée, la clé d'une intervention envoyée est gardée jusqu'à sa réponse, rechargement compris.
+  React.useEffect(() => {
+    if (donnees?.porteeSaisie) garderSousPortee("/api/interventions", donnees.porteeSaisie)
+  }, [donnees?.porteeSaisie])
   const interventions = donnees?.data ?? AUCUNE_INTERVENTION
   const stats = donnees?.stats ?? null
   const nonAffichees = Math.max(0, (donnees?.total ?? 0) - interventions.length)
@@ -510,6 +521,15 @@ export default function InterventionsPage() {
     setForm((f) => (f.plancheId && f.plancheId !== deduiteAvant ? f : { ...f, plancheId: valeur }))
   }, [form.cultureId, cultures, planches])
 
+  // Fiche du 2027-01-01 : radis de la planche A notés sur la planche B, sans un mot ; le serveur le refuse aussi.
+  const cultureChoisie = form.cultureId && form.plancheId ? cultures.find((c) => String(c.id) === form.cultureId) : undefined
+  const plancheDeLaCulture = cultureChoisie ? valeurOptionPlanche(cultureChoisie, planches) : ""
+  // Ligne ancienne dont la culture a changé de planche depuis : elle dit où le travail a eu lieu, rien à corriger.
+  const referencesInchangees = !!editingIntervention && form.cultureId === (editingIntervention.cultureId?.toString() || "") && form.plancheId === valeurOptionPlancheRef(editingIntervention.plancheId, planches)
+  const plancheContredite = plancheDeLaCulture && plancheDeLaCulture !== form.plancheId && !referencesInchangees
+    ? `Cette culture est sur la planche « ${planches.find((p) => p.id === plancheDeLaCulture)?.nom ?? cultureChoisie?.planche?.nom ?? "d’origine"} ». Choisissez-la, ou videz la culture si le travail concerne toute cette planche-ci.`
+    : null
+
   // QA cmswubyce — deux cultures homonymes (même espèce/variété/planche)
   // étaient indiscernables dans le sélecteur : on suffixe l'identifiant
   // uniquement quand le libellé est porté par plusieurs cultures.
@@ -669,6 +689,8 @@ export default function InterventionsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si l'intervention est créée.
+      if (!editingIntervention && STATUTS_SANS_VERDICT.includes(res.status)) throw new TypeError("Réponse de passerelle")
 
       if (res.ok) {
         toast({
@@ -679,6 +701,8 @@ export default function InterventionsPage() {
         setEditingIntervention(null)
         setArrosageAComplete(null)
         setForm(emptyForm)
+        // Traitement noté après coup : les récoltes cueillies pendant son délai, parties ou non, se disent ici.
+        await direRecoltesAVerifier(res)
         // Attendue : rouvrir la ligne avant la relecture renverrait son
         // ancienne version, refusée par sa propre écriture.
         await fetchInterventions()
@@ -705,11 +729,18 @@ export default function InterventionsPage() {
         throw new Error(d.error ?? `Erreur ${res.status}`)
       }
     } catch (e) {
+      // Réponse non reçue : l'intervention est peut-être créée. Ressaisie après rechargement, elle comptait
+      // deux fois ses heures et sa dépense (fiche du 2026-12-31). La liste se relit derrière la saisie.
+      const sansReponse = !editingIntervention && envoiIncertain(e)
       toast({
         variant: "destructive",
-        title: "Erreur",
-        description: e instanceof Error && e.message ? e.message : "Impossible d'enregistrer l'intervention",
+        title: sansReponse ? "Réponse non reçue" : "Erreur",
+        description: sansReponse
+          ? "L'intervention est peut-être enregistrée : la liste se relit, vérifiez-la avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : e instanceof Error && e.message ? e.message : "Impossible d'enregistrer l'intervention",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void fetchInterventions()
     } finally {
       setIsSubmitting(false)
     }
@@ -742,6 +773,7 @@ export default function InterventionsPage() {
       })
       if (res.ok) {
         toast({ title: "Fait", description: "Intervention marquée comme réalisée" })
+        await direRecoltesAVerifier(res)
         fetchInterventions()
       } else if (await lireConflitVersion(res)) {
         // Rien n'est imposé ici : la ligne à jour se relit, la décision se reprend sur elle.
@@ -1138,6 +1170,8 @@ export default function InterventionsPage() {
                         ))}
                       </select>
                       {erreurChamp("plancheId")}
+                      {/* Une planche choisie à la main reste quand la culture change : le désaccord se voit avant l'envoi. */}
+                      <p role="status" className={plancheContredite ? "mt-1 text-sm text-amber-800" : "sr-only"}>{plancheContredite ?? ""}</p>
                     </div>
                   </div>
 

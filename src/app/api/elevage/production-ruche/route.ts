@@ -12,6 +12,7 @@ import { creationRejouable } from "@/lib/api/creation-rejouable"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from "@/lib/api/version-fiche"
+import { FicheChangee, exigerFicheVue } from "@/lib/api/suppression-vue"
 import {
   estLotApicole,
   PRODUITS_RUCHE,
@@ -26,8 +27,12 @@ import {
   verrouillerStockRuche,
 } from "@/lib/elevage/stock-ruche"
 import { computeProductionsRuche } from "@/lib/elevage/productions-ruche-lecture"
+import { porteeDeCreation } from "@/lib/api/portee-creation"
 import { productionRucheSchema } from "@/lib/validations/elevage-production-ruche"
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
+import { refuserAvantEntree } from "@/lib/elevage/avant-entree.server"
+import { jourChange } from "@/lib/elevage/chronologie"
+import { ErreurElevage } from "@/lib/elevage/erreurs"
 
 const especeApicoleSelect = {
   select: {
@@ -185,6 +190,9 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({
+      // Sous cette portée, l'écran garde la clé d'une sortie envoyée jusqu'à sa réponse : réponse perdue, page
+      // rechargée, la même destruction de 125 g de miel était comptée deux fois (fiche du 2026-12-31).
+      porteeSortie: porteeDeCreation('sortie-ruche', session),
       data: lecture.data,
       stats: lecture.stats,
       aVenir: lecture.aVenir,
@@ -225,6 +233,8 @@ async function creer(request: NextRequest) {
 
     const production = await prisma.$transaction(async (tx) => {
       await verrouillerStockRuche(tx, session.user.id, parsed.data.produit)
+      // Le miel de la veille de son arrivée entrait au stock à vendre, comme les œufs (fiche du 2027-01-02).
+      await refuserAvantEntree(tx, session.user.id, parsed.data, parsed.data.date ?? new Date(), "Récolte de la ruche")
       return tx.productionRuche.create({
         data: {
           userId: session.user.id,
@@ -263,6 +273,7 @@ async function creer(request: NextRequest) {
     if (clos) return clos
     const conflitCaisse = messageConflitStockCaisse(cause)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
+    if (cause instanceof ErreurElevage) return NextResponse.json({ error: cause.message, code: cause.code, ...(cause.details as object | undefined) }, { status: cause.status })
     console.error("POST /api/elevage/production-ruche error:", cause)
     return NextResponse.json({ error: "Impossible d’enregistrer la récolte" }, { status: 500 })
   }
@@ -314,6 +325,8 @@ export async function PATCH(request: NextRequest) {
           id: true,
           version: true,
           date: true,
+          lotId: true,
+          animalId: true,
           produit: true,
           unite: true,
           mouvementsStock: {
@@ -345,6 +358,10 @@ export async function PATCH(request: NextRequest) {
         )
       }
       const nouvelleDate = parsed.data.date ?? courante.date
+      const cible = { lotId: parsed.data.lotId ?? null, animalId: parsed.data.animalId ?? null }
+      if (cible.lotId !== courante.lotId || cible.animalId !== courante.animalId || jourChange(nouvelleDate, courante.date)) {
+        await refuserAvantEntree(tx, session.user.id, cible, nouvelleDate, "Récolte de la ruche")
+      }
       const premiereSortie = courante.mouvementsStock[0]?.date
       if (premiereSortie && nouvelleDate > premiereSortie) {
         throw new StockRucheError(
@@ -395,6 +412,7 @@ export async function PATCH(request: NextRequest) {
     if (cause instanceof StockRucheError) {
       return NextResponse.json({ error: cause.message }, { status: cause.status })
     }
+    if (cause instanceof ErreurElevage) return NextResponse.json({ error: cause.message, code: cause.code, ...(cause.details as object | undefined) }, { status: cause.status })
     console.error("PATCH /api/elevage/production-ruche error:", cause)
     return NextResponse.json({ error: "Impossible de modifier la récolte" }, { status: 500 })
   }
@@ -429,6 +447,10 @@ export async function DELETE(request: NextRequest) {
       })
       if (!courante) throw new StockRucheError("Récolte introuvable", 404)
       await verrouillerStockRuche(tx, session.user.id, courante.produit as ProduitRuche)
+      // Relue sous le verrou : corrigée depuis que la question s'est affichée, la récolte reste.
+      const vue = await tx.productionRuche.findFirst({ where: { id: courante.id, userId: session.user.id }, select: { version: true } })
+      if (!vue) throw new StockRucheError("Récolte introuvable", 404)
+      exigerFicheVue(request, vue, "Cette récolte")
       const mouvements = await tx.mouvementStockRuche.count({
         where: { productionId: courante.id, userId: session.user.id },
       })
@@ -443,6 +465,7 @@ export async function DELETE(request: NextRequest) {
   } catch (cause) {
     const clos = refusExerciceClos(cause)
     if (clos) return clos
+    if (cause instanceof FicheChangee) return cause.reponse()
     const conflitCaisse = messageConflitStockCaisse(cause)
     if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
     if (cause instanceof StockRucheError) {

@@ -26,7 +26,7 @@ import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogClose } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
-import { TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
+import { CODE_FICHE_MODIFIEE, TITRE_FICHE_MODIFIEE, avecVersionLigne, conflitDansDialogue } from "@/hooks/use-version-fiche"
 import { useSession } from "next-auth/react"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { normalizeReferentielKey } from "@/lib/normalize"
@@ -252,12 +252,17 @@ export default function FournisseursPage() {
     }))) return
 
     try {
-      const response = await fetch(`/api/comptabilite/fournisseurs?id=${encodeURIComponent(fournisseur.id)}`, {
+      // La demande porte la version de la fiche nommée par la question.
+      const response = await fetch(`/api/comptabilite/fournisseurs?id=${encodeURIComponent(fournisseur.id)}${typeof fournisseur.version === "number" ? `&versionLue=${fournisseur.version}` : ""}`, {
         method: 'DELETE',
       })
       const p = await response.json().catch(() => null)
       if (response.ok) {
         toast({ title: p?.supprime ? "Fournisseur supprimé" : "Fournisseur désactivé" })
+        fetchData()
+      } else if (response.status === 409 && p?.code === CODE_FICHE_MODIFIEE) {
+        // Corrigée sur un autre poste pendant la question : rien n'est retiré, la liste relue montre la fiche du moment.
+        toast({ variant: "destructive", title: TITRE_FICHE_MODIFIEE, description: `« ${fournisseur.nom} » a été modifié depuis l’affichage : il n’a pas été retiré. Relisez la fiche, puis recommencez si c’est toujours voulu.` })
         fetchData()
       } else {
         toast({ variant: "destructive", title: "Erreur", description: p?.error || "Ce fournisseur n'a pas pu être retiré. Réessayez." })

@@ -46,6 +46,7 @@ export type EspeceType =
   | "aromatique"
   | "fleur"
   | "engrais_vert"
+  | "champignon"
   | "arbre_fruitier"
   | "petit_fruit"
   | "liane"
@@ -72,6 +73,7 @@ const TABS: { key: TabKey; label: string }[] = [
   // des légumes ; sans cet onglet, ses espèces restaient introuvables au tri.
   { key: "fleur", label: "Fleurs" },
   { key: "engrais_vert", label: "Engrais verts" },
+  { key: "champignon", label: "Champignons" },
   { key: "arbre_fruitier", label: "Arbres fruitiers" },
   { key: "petit_fruit", label: "Petits fruits" },
   { key: "liane", label: "Lianes" },
@@ -134,7 +136,7 @@ export function EspeceCombobox({
   value,
   onChange,
   defaultTypes,
-  visibleTabs = ["all", "legume", "aromatique", "fleur", "engrais_vert", "arbre_fruitier", "petit_fruit", "liane"],
+  visibleTabs = ["all", "legume", "aromatique", "fleur", "engrais_vert", "champignon", "arbre_fruitier", "petit_fruit", "liane"],
   placeholder = "Rechercher une espèce…",
   recentStorageKey = "espece-recents-default",
   disabled,

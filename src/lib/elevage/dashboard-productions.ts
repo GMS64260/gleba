@@ -1,3 +1,4 @@
+import { avoirsParVenteElevage, netDAvoirs, type ClientAvoirs, type VenteFacturable } from "@/lib/elevage/avoirs-ventes"
 import { libelleTypeVente } from "@/lib/elevage/types-vente"
 import { formatNombre } from "@/lib/format-utils"
 
@@ -20,13 +21,13 @@ interface VenteDashboard {
   prixTotal: number
 }
 
-interface VenteDashboardClient {
+interface VenteDashboardClient extends ClientAvoirs {
   venteProduit: {
     findMany: (args: {
       where: { userId: string; annule: false; date: { gte: Date; lte: Date } }
-      select: { type: true; date: true; prixTotal: true }
+      select: { id: true; factureId: true; type: true; date: true; prixTotal: true }
       orderBy: { date: "asc" }
-    }) => Promise<VenteDashboard[]>
+    }) => Promise<Array<VenteDashboard & VenteFacturable>>
   }
 }
 
@@ -129,10 +130,23 @@ export async function agregerVentesDashboard(
 ) {
   const ventes = await client.venteProduit.findMany({
     where: { userId, annule: false, date: { gte: startOfYear, lte: endOfYear } },
-    select: { type: true, date: true, prixTotal: true },
+    select: { id: true, factureId: true, type: true, date: true, prixTotal: true },
     orderBy: { date: "asc" },
   })
-  return construireVentesDashboard(ventes)
+  // Chiffre d'affaires net : une vente créditée par un avoir ne compte que pour ce qui en reste.
+  const avoirs = await avoirsParVenteElevage(client, userId, ventes)
+  return { ...construireVentesDashboard(ventes.map((v) => ({ ...v, prixTotal: netDAvoirs(v, avoirs) }))), avoirsTTC: Math.round([...avoirs.values()].reduce((s, a) => s + a, 0) * 100) / 100 }
+}
+
+/** Total des avoirs à déduire des ventes d'une période (année précédente du tableau de bord). */
+export async function totalAvoirsVentes(client: VenteDashboardClient, userId: string, debut: Date, fin: Date): Promise<number> {
+  const ventes = await client.venteProduit.findMany({
+    where: { userId, annule: false, date: { gte: debut, lte: fin } },
+    select: { id: true, factureId: true, type: true, date: true, prixTotal: true },
+    orderBy: { date: "asc" },
+  })
+  const avoirs = await avoirsParVenteElevage(client, userId, ventes)
+  return Math.round([...avoirs.values()].reduce((s, a) => s + a, 0) * 100) / 100
 }
 
 /**

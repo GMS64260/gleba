@@ -19,6 +19,8 @@
  */
 import * as React from "react"
 
+import { compteDesSupports } from "@/lib/cultures/quantite-plants"
+
 export function useQuantiteManuelle() {
   const ref = React.useRef(false)
   const [manuelle, setManuelle] = React.useState(false)
@@ -39,9 +41,13 @@ export function useQuantiteManuelle() {
   return { manuelle, estManuelle, saisir, definir }
 }
 
-export function libelleQuantitePlants(manuelle: boolean): string {
+export function libelleQuantitePlants(manuelle: boolean, typeEspece?: string | null): string {
+  if (compteDesSupports(typeEspece)) return "Nombre de sacs, ballots ou bûches"
   return manuelle ? "Quantité / plants (saisie à la main)" : "Quantité / plants (auto)"
 }
 
-export const AIDE_QUANTITE_PLANTS =
+const AIDE_QUANTITE_PLANTS =
   "Formule : nbRangs × ⌊longueur (cm) ÷ espacement⌋. Si vous modifiez ce champ, la valeur n'est plus recalculée ; videz-le pour revenir au calcul automatique."
+
+export const aideQuantitePlants = (typeEspece?: string | null): string =>
+  compteDesSupports(typeEspece) ? "Nombre de supports ensemencés pour cette culture." : AIDE_QUANTITE_PLANTS

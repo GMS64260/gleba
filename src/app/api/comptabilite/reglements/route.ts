@@ -18,8 +18,9 @@ import { refusExerciceClos } from '@/lib/comptabilite/exercice-clos'
 function erreurReponse(e: unknown) {
   const clos = refusExerciceClos(e)
   if (clos) return clos
+  // Certains refus portent un code : pièce ou versement changé depuis l'ouverture, ou déjà annulé autrement.
   if (e instanceof ErreurReglement)
-    return NextResponse.json({ error: e.message }, { status: e.status })
+    return NextResponse.json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, { status: e.status })
   // Ne jamais imprimer une charge bancaire, une clé ou un jeton de connexion.
   console.error('/api/comptabilite/reglements error:', e instanceof Error ? e.name : 'inconnue')
   return NextResponse.json(
@@ -91,6 +92,7 @@ export async function DELETE(request: NextRequest) {
       entree.data.id,
       entree.data.motif,
       entree.data.nature,
+      { referenceLue: entree.data.referenceLue, notesLue: entree.data.notesLue },
     )
     return NextResponse.json({ success: true })
   } catch (e) {

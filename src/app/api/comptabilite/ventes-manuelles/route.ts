@@ -16,12 +16,13 @@ import { avecDeviseVersee } from '@/lib/comptabilite/devise-ecritures'
 import { lignesAuCentime } from '@/lib/comptabilite/arrondi'
 import { sommerParDevise, totalSiUneDevise } from '@/lib/comptabilite/totaux-devise'
 import { cleMiroirReglement } from '@/lib/comptabilite/cle-reglement'
-import { suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
+import { detacherVersementsAnnules, refusSansJustification, suiviReglementActif } from '@/lib/comptabilite/suivi-reglement-source'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { Prisma } from '@prisma/client'
 import { schemaCreationVenteManuelle, refusTotal, updateVenteManuelleSchema } from '@/lib/validations/vente-manuelle'
 import { invalidateKpi } from '@/lib/kpi'
 import { accorderCredit, REFUS_PAYEE_A_CREDIT } from '@/lib/comptabilite/encaissement-vente'
+import { refusPaiementFutur } from '@/lib/comptabilite/paiement-futur'
 import { ventilationRetenue } from '@/lib/comptabilite/ventilation-ttc'
 import { ventilationSousVerrou } from '@/lib/comptabilite/ventilation-sous-verrou'
 import { champsEnvoyes, refusModificationDerivee } from '@/lib/comptabilite/ecriture-derivee'
@@ -40,6 +41,7 @@ import { vueEcritureManuelle } from '@/lib/comptabilite/vue-ecriture-manuelle'
 
 /** L'écriture n'est plus celle que la liste montrait quand la suppression a été demandée. */
 class EcritureChangee extends Error {}
+const ECRITURE_CHANGEE = 'Cette vente a été modifiée ailleurs depuis son ouverture : rien n’a été enregistré. Relisez-la avant de la corriger.'
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -100,7 +102,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export const POST = creationRejouable(creer)
+// La vente gardée sous sa clé peut avoir été supprimée depuis : le réessai le dit, sans la refaire.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? corps.id : null
+    return typeof id !== 'number' || (await prisma.venteManuelle.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -119,6 +127,8 @@ async function creer(request: NextRequest) {
 
     const userId = session.user.id
     const { montant, tauxTVA, ...rest } = parsed.data
+    const futur = refusPaiementFutur('vente', rest.paye, rest.date)
+    if (futur) return NextResponse.json({ error: futur, champ: 'paye' }, { status: 400 })
 
     // COM-02 (revue Codex du 2026-11-12) : TTC et taux font foi, HT + TVA = TTC
     // au centime ; une ventilation fournie a déjà été contrôlée par le schéma.
@@ -253,6 +263,9 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Vente non trouvée' }, { status: 404 })
     }
 
+    // Avant toute écriture (client créé, bien suivi) ; comparée de nouveau sous le verrou plus bas.
+    if (etatVuPerime(request, vueEcritureManuelle(existing))) return NextResponse.json({ error: ECRITURE_CHANGEE, code: CODE_FICHE_CHANGEE }, { status: 409 })
+
     // Une vente dérivée appartient à sa source (récolte, vente d'atelier,
     // commande boutique) : montant, date et périmètre ne se corrigent que là.
     // Le suivi du règlement reste ouvert — `markAsPaid` de l'écran des impayés
@@ -260,6 +273,12 @@ export async function PATCH(request: NextRequest) {
     const refus = refusModificationDerivee(existing, envoyes, 'vente')
     if (refus) {
       return NextResponse.json(refus, { status: 400 })
+    }
+
+    // Jugé si le paiement ou le jour change : une ancienne écriture déjà ainsi reste corrigeable ailleurs.
+    if ((envoyes.has('paye') && updates.paye !== undefined) || updates.date !== undefined) {
+      const futur = refusPaiementFutur('vente', envoyes.has('paye') && updates.paye !== undefined ? updates.paye : existing.paye, updates.date ?? existing.date)
+      if (futur) return NextResponse.json({ error: futur, champ: 'paye' }, { status: 400 })
     }
 
     if (updates.paye && updates.modeReglement === 'À crédit') {
@@ -323,17 +342,23 @@ export async function PATCH(request: NextRequest) {
     // l'écriture relue sous le verrou, pas sur la lecture d'avant : deux
     // corrections concurrentes du montant et du taux laissaient sinon une
     // ventilation fausse. Ventilation fournie contrôlée au même endroit (COM-02).
-    const vente = await enregistrerReglementVente(session.user.id, existing, (courante) => accorderCredit({
-      ...updateData,
-      ...mesureSousVerrou(courante, envoyes, updates, devise),
-      ...ventilationSousVerrou(courante, envoyes, updateData, updates, 5.5),
-    }, courante))
+    const vente = await enregistrerReglementVente(session.user.id, existing, (courante) => {
+      // Pointée « Payée » sur 18 € affichés, l'écriture portée à 26 € entre-temps était soldée pour 26 € (fiche du
+      // 2027-01-01) : la correction vaut pour l'écriture que l'écran montrait. Sans empreinte, comme avant.
+      if (etatVuPerime(request, vueEcritureManuelle(courante))) throw new EcritureChangee(ECRITURE_CHANGEE)
+      return accorderCredit({
+        ...updateData,
+        ...mesureSousVerrou(courante, envoyes, updates, devise),
+        ...ventilationSousVerrou(courante, envoyes, updateData, updates, 5.5),
+      }, courante)
+    })
 
     invalidateKpi(session.user.id)
     return NextResponse.json({ data: vente })
   } catch (error) {
     const clos = refusExerciceClos(error)
     if (clos) return clos
+    if (error instanceof EcritureChangee) return NextResponse.json({ error: error.message, code: CODE_FICHE_CHANGEE }, { status: 409 })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ReglementVenteError) {
       return NextResponse.json({ error: error.message, champ: 'paye' }, { status: 409 })
@@ -384,6 +409,9 @@ export async function DELETE(request: NextRequest) {
       // Un dossier dont tous les versements sont annulés ne bloque plus la suppression.
       const suivi = await suiviReglementActif(db, session.user.id, cleMiroirReglement('vente', existing))
       if (suivi) throw new ErreurReglement('Régularisez les règlements avant de supprimer cette pièce.')
+      // Annulés une autre année, ils ne restent pas seuls au journal.
+      const garde = await detacherVersementsAnnules(db, session.user.id, cleMiroirReglement('vente', existing))
+      if (garde) throw new ErreurReglement(refusSansJustification('cette vente', garde))
       await refuserSiBienLie(db, session.user.id, { venteId: existing.id })
       await db.venteManuelle.delete({ where: { id: existing.id, userId: session.user.id } })
     })

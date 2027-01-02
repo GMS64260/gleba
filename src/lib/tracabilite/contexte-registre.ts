@@ -180,7 +180,8 @@ export function estConduiteBio(lieu: LieuBio | null | undefined, jour: Date): bo
 
 /** Compose le contexte d'une ligne à partir des fiches qui la localisent. Fonction pure. */
 export function composerContexteRegistre(s: SourcesContexte, jour: Date): ContexteRegistre {
-  const planche = s.culture?.planche ?? s.planche ?? null
+  // Le lieu enregistré sur le traitement prime : la culture a pu changer de planche depuis.
+  const planche = s.planche ?? s.culture?.planche ?? null
   const parcelle = s.parcelle ?? planche?.parcelleGeo ?? s.arbre?.parcelleGeo ?? s.lotArbres?.parcelleGeo ?? null
 
   let cultureRegistre: string | null = null
@@ -306,7 +307,7 @@ export async function chargerContexteRegistre(
         },
       })
     : null
-  const plancheId = !culture?.planche && refs.plancheId ? await resoudreIdPlanche(db, refs.plancheId, userId) : null
+  const plancheId = refs.plancheId ? await resoudreIdPlanche(db, refs.plancheId, userId) : null
   const planche = plancheId
     ? await db.planche.findFirst({ where: { id: plancheId, userId }, select: PLANCHE_SELECT })
     : null

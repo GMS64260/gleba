@@ -1,7 +1,7 @@
-import { jourChange, motifArriveeAvantNaissance, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
+import { jourChange, refusDatesFiche, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { motifNaissanceContredite } from '@/lib/elevage/naissance-contredite.server'
 import { refusSortieAnimalFuture } from '@/lib/interventions/date-realisee'
-import { INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { INCREMENT_VERSION, avecVersionSiFiche } from '@/lib/api/version-fiche'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 /**
@@ -29,6 +29,9 @@ import { aDesTracesAnimal, compterTracesAnimal, messageSuppressionAnimalRefusee 
 import { invalidateKpi } from '@/lib/kpi'
 import { corpsRefusElevage, garantirAttenteViandeFiche, garantirRemiseActifPossible, lireFicheSousVerrou, refusRemiseActif } from '@/lib/elevage/sortie-animal.server'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
+import { refuserEntreeApresProductions } from '@/lib/elevage/avant-entree.server'
+import { vueFicheElevage } from '@/lib/api/etat-vu'
+import { FicheChangee, exigerVue } from '@/lib/api/suppression-vue'
 import { garderSansDate, placerFiches } from '@/lib/elevage/effectif-au-jour.server'
 import { reponseEnPlus } from '@/lib/elevage/effectif-au-jour'
 import { creerMouvementCheptel, ErreurMouvementCheptel } from '@/lib/elevage/creation-mouvement-cheptel'
@@ -209,7 +212,7 @@ export async function PATCH(
       // État de référence relu sous verrou : `existing`, lu avant la
       // transaction, peut dater d'avant une requête concurrente.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
-      await garantirRemiseActifPossible(tx, session.user.id, avant, body.statut)
+      await garantirRemiseActifPossible(tx, session.user.id, avant, body.statut, { dateSortie: data.dateSortie as Date | null | undefined, statutLu: body.statutLu })
       // Un décès (ou toute sortie) ne se date pas avant l'arrivée de l'animal :
       // le registre l'inscrivait mort avant son entrée (équipe debug, D278).
       // Seulement quand le jour change, pour qu'une fiche ancienne reste modifiable.
@@ -461,19 +464,12 @@ export async function PUT(
       }
     }
 
-    if ((dateNaissance && jourChange(dateNaissance, existing.dateNaissance)) || (dateArrivee && jourChange(dateArrivee, existing.dateArrivee))) {
-      const refusChronologie = motifArriveeAvantNaissance({
-        dateNaissance: dateNaissance ? new Date(dateNaissance) : existing.dateNaissance,
-        dateArrivee: dateArrivee ? new Date(dateArrivee) : existing.dateArrivee,
-      })
-      if (refusChronologie) {
-        return NextResponse.json({ error: refusChronologie, champ: 'dateArrivee' }, { status: 400 })
-      }
-    }
-    if (dateNaissance && jourChange(dateNaissance, existing.dateNaissance)) {
-      const contredite = await motifNaissanceContredite(prisma, session.user.id, existing.id, new Date(dateNaissance))
-      if (contredite) return NextResponse.json({ error: contredite, champ: 'dateNaissance' }, { status: 422 })
-    }
+    const refusDates = refusDatesFiche(existing, {
+      dateNaissance: dateNaissance ? new Date(dateNaissance) : existing.dateNaissance,
+      dateArrivee: dateArrivee ? new Date(dateArrivee) : existing.dateArrivee,
+      dateSortie: statut === 'actif' ? null : dateSortie ? new Date(dateSortie) : existing.dateSortie,
+    })
+    if (refusDates) return NextResponse.json(refusDates, { status: 400 })
 
     let fromagesEcartes: SignalementFromages | null = null
     const animal = await prisma.$transaction(async (tx) => {
@@ -482,10 +478,21 @@ export async function PUT(
       // transaction, peut dater d'avant une requête concurrente. Le redatage,
       // le changement de lot, le déplacement et la garde partent de `avant`.
       const avant = await lireFicheSousVerrou(tx, session.user.id, existing.id)
-      await garantirRemiseActifPossible(tx, session.user.id, avant, statut)
+      await garantirRemiseActifPossible(tx, session.user.id, avant, statut, { dateSortie: dateSortie ? new Date(dateSortie) : undefined })
+      // Sous le verrou de la fiche : un soin enregistré au même moment attend, puis se juge sur la nouvelle date.
+      if (dateNaissance && jourChange(dateNaissance, avant.dateNaissance)) {
+        const contredite = await motifNaissanceContredite(tx, session.user.id, avant.id, new Date(dateNaissance))
+        if (contredite) throw new ErreurElevage(contredite, 422, undefined, { champ: 'dateNaissance' })
+      }
+      await refuserEntreeApresProductions(tx, session.user.id, { animalId: avant.id }, avant, {
+        dateNaissance: dateNaissance ? new Date(dateNaissance) : avant.dateNaissance,
+        dateArrivee: dateArrivee ? new Date(dateArrivee) : avant.dateArrivee,
+      })
       const updated = await tx.animal.update({
         where: { id: parseInt(id) },
-        data: {
+        // Comme la correction depuis la liste : la version avance, pour qu'un formulaire ou une suppression
+        // ouverts avant soient prévenus.
+        data: avecVersionSiFiche({
         especeAnimaleId,
         // La valeur VALIDÉE ci-dessus (`Number`), jamais une seconde conversion :
         // `parseInt("1e3")` vaut 1 quand `Number("1e3")` vaut 1000, et l'écart
@@ -516,7 +523,7 @@ export async function PUT(
         notes,
         // Ticket cmud1e386 — un animal remis « actif » ne garde aucune sortie.
         ...effacementSortieSiActif(statut),
-      },
+      }, ['posX', 'posY']),
         include: {
           especeAnimale: true,
           lot: true,
@@ -595,28 +602,18 @@ export async function DELETE(
   try {
     const { id } = await params
 
-    const existing = await prisma.animal.findFirst({
-      where: { id: parseInt(id), userId: session.user.id },
-    })
-
-    if (!existing) {
-      return NextResponse.json({ error: 'Animal non trouvé' }, { status: 404 })
-    }
-
-    // Audit 2026-10-08 — soins, mouvements, productions, naissances… retiennent
-    // l'animal : les supprimer avec lui (ou les détacher) abîmait le registre
-    // d'élevage. Un animal réel se déclare sorti ; seule une fiche sans aucune
-    // saisie se supprime.
-    const traces = await compterTracesAnimal(prisma, existing.id, session.user.id)
-    if (aDesTracesAnimal(traces)) {
-      return NextResponse.json(
-        { error: messageSuppressionAnimalRefusee(existing, traces), details: traces },
-        { status: 409 }
-      )
-    }
-
     await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session!.user.id)
+      // La réponse vaut pour la fiche affichée : un prix d'achat saisi depuis sur un autre poste partait
+      // avec l'animal, sans avoir été vu (fiche du 2027-01-02, comme pour un lot).
+      const existing = await lireFicheSousVerrou(tx, session.user.id, parseInt(id))
+      exigerVue(request, vueFicheElevage(existing), 'Cet animal')
+      // Audit 2026-10-08 — soins, mouvements, productions, naissances… retiennent
+      // l'animal : les supprimer avec lui (ou les détacher) abîmait le registre
+      // d'élevage. Un animal réel se déclare sorti ; seule une fiche sans aucune
+      // saisie se supprime.
+      const traces = await compterTracesAnimal(tx, existing.id, session.user.id)
+      if (aDesTracesAnimal(traces)) throw new ErreurElevage(messageSuppressionAnimalRefusee(existing, traces), 409, undefined, traces)
       await deleteAutoEntry(
         'achat_animal_individuel',
         existing.id,
@@ -636,6 +633,8 @@ export async function DELETE(
     const clos = refusExerciceClos(error)
     if (clos) return clos
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof FicheChangee) return error.reponse()
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message, ...(error.details ? { details: error.details } : {}) }, { status: error.status })
     console.error('DELETE /api/elevage/animaux/[id] error:', error)
     return NextResponse.json(
       { error: 'Erreur lors de la suppression', details: "Erreur interne du serveur" },

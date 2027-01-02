@@ -144,6 +144,8 @@ export const preparationSchema = z.object({
     recolteId: z.number().int().positive(),
     quantite: z.number('Indiquez la quantité prise dans chaque lot').positive('Indiquez la quantité prise dans chaque lot').max(1_000_000),
     caisse: texteCourt(40, 'Nom de caisse trop long (40 caractères au plus)'),
+    /** Espèce du lot à l'écran : corrigé depuis, il serait mis de côté pour un autre produit de la commande. */
+    especeLue: z.string().max(200).optional(),
   })).max(100, 'Cent lots au plus par commande'),
 })
 export type ContenuPreparation = z.infer<typeof preparationSchema>

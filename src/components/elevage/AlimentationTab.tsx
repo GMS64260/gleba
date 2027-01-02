@@ -2,9 +2,11 @@
 
 import { ChampDecimal, ChampNombre } from "@/components/ui/champ-decimal"
 import { lireNombreSaisi, versChampNombre } from "@/lib/saisie/nombre"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import { PAS_LISTE } from "@/lib/api/plafond-liste"
 import { SuiteListe } from "@/components/ui/suite-liste"
 import { useSaisieDelaisAttente } from "@/components/elevage/SaisieDelaisAttente"
+import { refusValidationSoin } from "@/lib/elevage/vue-soin"
 import { useDevise } from "@/hooks/use-devise"
 
 /**
@@ -615,6 +617,8 @@ function StocksSubTab() {
 // ============================================================
 
 interface Consommation {
+  /** Version de fiche, renvoyée à la modification et à la suppression. */
+  version?: number
   id: number
   date: string
   quantite: number
@@ -668,7 +672,8 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
   // de test (« accepté silencieusement »). Migration vers ConfirmDialog
   // in-app. `stockConfirm` porte le message serveur (422 STOCK_*).
   const [stockConfirm, setStockConfirm] = React.useState<{ message: string } | null>(null)
-  const [deletingConsoId, setDeletingConsoId] = React.useState<number | null>(null)
+  // La consommation telle que la question la montre : c'est elle, et pas une autre version, qu'on supprime.
+  const [consoASupprimer, setConsoASupprimer] = React.useState<Consommation | null>(null)
   const [isSubmittingConso, setIsSubmittingConso] = React.useState(false)
 
   const resetConsoForm = (open = false) => {
@@ -810,11 +815,17 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
   }
 
   const handleDeleteConfirm = async () => {
-    if (deletingConsoId == null) return
+    if (consoASupprimer == null) return
     try {
-      const res = await fetch(`/api/elevage/consommations-aliments?id=${deletingConsoId}`, { method: "DELETE" })
+      const res = await fetch(avecEtatVu(`/api/elevage/consommations-aliments?id=${consoASupprimer.id}`, vueVersion(consoASupprimer)), { method: "DELETE" })
       if (!res.ok) {
         const p = await res.json().catch(() => null)
+        if (p?.code === CODE_FICHE_CHANGEE) {
+          // Corrigée sur un autre poste : rien n'est supprimé, la décision se reprend sur la liste relue.
+          toast({ variant: "destructive", title: "Consommation modifiée ailleurs", description: p.error })
+          fetchData()
+          return
+        }
         toast({ variant: "destructive", title: "Erreur", description: p?.error || "Suppression impossible" })
         return
       }
@@ -823,7 +834,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
     } catch {
       toast({ variant: "destructive", title: "Erreur" })
     } finally {
-      setDeletingConsoId(null)
+      setConsoASupprimer(null)
     }
   }
 
@@ -858,7 +869,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
           <Card>
             <CardHeader className="pb-1 pt-3 px-4">
               <CardDescription className="text-xs">Total consommé</CardDescription>
-              <CardTitle className="text-2xl">{formatNombre(statsView.totalKg, 1)} kg</CardTitle>
+              <CardTitle className="text-2xl">{formatNombre(statsView.totalKg, 3)} kg</CardTitle>
             </CardHeader>
             <CardContent className="pb-3 px-4">
               <p className="text-xs text-muted-foreground">{statsView.nbEnregistrements} enregistrements</p>
@@ -868,7 +879,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
             <Card key={a.alimentId}>
               <CardHeader className="pb-1 pt-3 px-4">
                 <CardDescription className="text-xs">{a.nom}</CardDescription>
-                <CardTitle className="text-2xl">{formatNombre(a.totalKg, 1)} kg</CardTitle>
+                <CardTitle className="text-2xl">{formatNombre(a.totalKg, 3)} kg</CardTitle>
               </CardHeader>
               <CardContent className="pb-3 px-4">
                 <p className="text-xs text-muted-foreground">{a.count} distributions</p>
@@ -992,14 +1003,14 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
                     <TableCell>{jourAffiche(c.date)}</TableCell>
                     <TableCell className="font-medium">{c.aliment.nom}</TableCell>
                     <TableCell>{c.animal ? (c.animal.nom || c.animal.identifiant || `Animal #${c.animal.id}`) : c.lot?.nom || (c.lot ? `Lot #${c.lot.id}` : "Global")}</TableCell>
-                    <TableCell className="text-right font-bold">{formatNombre(c.quantite, 2)} kg</TableCell>
+                    <TableCell className="text-right font-bold">{formatNombre(c.quantite, 3)} kg</TableCell>
                     <TableCell className="text-muted-foreground text-sm max-w-[200px] truncate">{c.notes || "-"}</TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
                         <Button variant="ghost" size="sm" onClick={() => handleEditConso(c)} title="Modifier" className="text-slate-600 hover:text-slate-900">
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setDeletingConsoId(c.id)} className="text-red-600 hover:text-red-700" title="Supprimer">
+                        <Button variant="ghost" size="sm" disabled={!peutEcrire} onClick={() => setConsoASupprimer(c)} className="text-red-600 hover:text-red-700" title="Supprimer">
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
@@ -1035,10 +1046,10 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
 
       {/* Suppression d'une consommation — modale in-app (remplace confirm()). */}
       <ConfirmDialog
-        open={deletingConsoId !== null}
-        onOpenChange={(o) => !o && setDeletingConsoId(null)}
+        open={consoASupprimer !== null}
+        onOpenChange={(o) => !o && setConsoASupprimer(null)}
         title="Supprimer cette consommation ?"
-        description="Le stock de l'aliment sera restauré. Cette action est irréversible."
+        description={consoASupprimer ? `${consoASupprimer.aliment.nom}, ${formatNombre(consoASupprimer.quantite, 3)} kg le ${jourAffiche(consoASupprimer.date)} : cette quantité revient en stock. Cette action est irréversible.` : undefined}
         confirmLabel="Supprimer"
         variant="destructive"
         onConfirm={handleDeleteConfirm}
@@ -1053,6 +1064,7 @@ export function ConsommationsSubTab({ year }: { year?: number } = {}) {
 
 interface Soin {
   id: number
+  version?: number
   date: string
   type: string
   description: string | null
@@ -1089,6 +1101,8 @@ interface Soin {
     datePrevue: string
     dateRealisee: string | null
     statut: "a_faire" | "realisee" | "annulee"
+    /** Ce que la ligne montrait (`vueInjection`), renvoyé avec le geste. */
+    vu?: string
   }[]
   animal: {
     id: number
@@ -1229,7 +1243,7 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
   const editingSoinIdRef = React.useRef<number | null>(null)
   editingSoinIdRef.current = editingSoinId
   const [datationInjection, setDatationInjection] = React.useState<
-    { soinId: number; injectionId: string; numero: number; valeur: string; marquerFaite: boolean } | null
+    { soinId: number; injectionId: string; numero: number; valeur: string; marquerFaite: boolean; vu?: string } | null
   >(null)
 
   const [formData, setFormData] = React.useState(soinFormVide)
@@ -1290,7 +1304,10 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
     ))) return
     setIsDeletingSoin(true)
     try {
-      const effacer = (rappels?: "annuler" | "garder") => fetch(`/api/elevage/soins?id=${editingSoinId}`, {
+      // La version ouverte part avec la demande : corrigé depuis sur un autre poste, le soin reste.
+      const versionLue = versionSoin.lue()
+      const adresse = `/api/elevage/soins?id=${editingSoinId}`
+      const effacer = (rappels?: "annuler" | "garder") => fetch(typeof versionLue === "number" ? avecEtatVu(adresse, vueVersion({ version: versionLue })) : adresse, {
         method: "DELETE",
         ...(annulation || rappels
           ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(annulation ? { annulation } : {}), ...(rappels ? { rappels } : {}) }) }
@@ -1304,6 +1321,14 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
         if (!choix) return
         res = await effacer(choix)
         payload = await res.json().catch(() => null)
+      }
+      if (payload?.code === CODE_FICHE_CHANGEE) {
+        // Le formulaire montre l'ancien soin : il se ferme, la liste relue montre celui du moment.
+        toast({ variant: "destructive", title: "Soin modifié ailleurs", description: payload.error })
+        setIsDialogOpen(false)
+        resetSoinForm()
+        fetchData()
+        return
       }
       if (!res.ok) {
         toast({ variant: "destructive", title: "Suppression impossible", description: payload?.error })
@@ -1629,27 +1654,30 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
   const envoyerInjection = async (
     soinId: number,
     injectionId: string,
-    corps: { statut?: "a_faire" | "realisee" | "annulee"; dateRealisee?: string | null; annulation?: DemandeAnnulationSoin },
+    corps: { statut?: "a_faire" | "realisee" | "annulee"; dateRealisee?: string | null; annulation?: DemandeAnnulationSoin; etatVu?: string },
     titre: string,
-  ): Promise<boolean> => {
+  ): Promise<"enregistree" | "a_relire" | "refusee"> => {
+    let aRelire = false
     try {
       const res = await validerSoin(`/api/elevage/soins/${soinId}/injections`, { injectionId, ...corps })
       if (!res.ok) {
-        const body = await res.json().catch(() => null)
-        throw new Error(body?.error || "Mise à jour impossible")
+        const { motif, change } = await refusValidationSoin(res)
+        aRelire = change
+        if (change) fetchData()
+        throw new Error(motif || "Mise à jour impossible")
       }
       toast({ title: titre })
       fetchData()
-      return true
+      return "enregistree"
     } catch (error) {
       toast({ variant: "destructive", title: "Erreur", description: error instanceof Error ? error.message : "Mise à jour impossible" })
-      return false
+      return aRelire ? "a_relire" : "refusee"
     }
   }
 
   const changerInjection = async (
     soinId: number,
-    injection: { id: string; numero: number; datePrevue: string; statut?: "a_faire" | "realisee" | "annulee" },
+    injection: { id: string; numero: number; datePrevue: string; statut?: "a_faire" | "realisee" | "annulee"; vu?: string },
     statut: "a_faire" | "realisee" | "annulee",
   ) => {
     if (statut === "realisee") {
@@ -1659,10 +1687,10 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
       // délai d'attente. Une injection du jour reste validée en un clic.
       const prevue = new Date(injection.datePrevue)
       if (Date.now() - prevue.getTime() > 24 * 3_600_000) {
-        setDatationInjection({ soinId, injectionId: injection.id, numero: injection.numero, valeur: versDateHeureLocale(prevue), marquerFaite: true })
+        setDatationInjection({ soinId, injectionId: injection.id, numero: injection.numero, valeur: versDateHeureLocale(prevue), marquerFaite: true, vu: injection.vu })
         return
       }
-      await envoyerInjection(soinId, injection.id, { statut, dateRealisee: new Date().toISOString() }, "Injection enregistrée")
+      await envoyerInjection(soinId, injection.id, { statut, dateRealisee: new Date().toISOString(), etatVu: injection.vu }, "Injection enregistrée")
       return
     }
     let annulation: DemandeAnnulationSoin | null = null
@@ -1677,18 +1705,19 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
     await envoyerInjection(
       soinId,
       injection.id,
-      { statut, dateRealisee: null, ...(annulation ? { annulation } : {}) },
+      { statut, dateRealisee: null, etatVu: injection.vu, ...(annulation ? { annulation } : {}) },
       statut === "annulee" ? "Injection annulée" : "Injection rouverte",
     )
   }
 
-  const ouvrirDatation = (soinId: number, injection: { id: string; numero: number; datePrevue: string; dateRealisee: string | null }) => {
+  const ouvrirDatation = (soinId: number, injection: { id: string; numero: number; datePrevue: string; dateRealisee: string | null; vu?: string }) => {
     setDatationInjection({
       soinId,
       injectionId: injection.id,
       numero: injection.numero,
       valeur: versDateHeureLocale(injection.dateRealisee ?? injection.datePrevue),
       marquerFaite: false,
+      vu: injection.vu,
     })
   }
 
@@ -1699,13 +1728,14 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
       toast({ variant: "destructive", title: "Date invalide", description: "Saisissez la date et l'heure de l'injection." })
       return
     }
-    const ok = await envoyerInjection(
+    const suite = await envoyerInjection(
       datationInjection.soinId,
       datationInjection.injectionId,
-      { statut: "realisee", dateRealisee: date.toISOString() },
+      { statut: "realisee", dateRealisee: date.toISOString(), etatVu: datationInjection.vu },
       datationInjection.marquerFaite ? "Injection enregistrée" : "Date de l'injection corrigée",
     )
-    if (ok) setDatationInjection(null)
+    // Changée ailleurs, l'injection se reprend depuis la liste relue : laissée ouverte, la fenêtre serait refusée sans fin.
+    if (suite !== "refusee") setDatationInjection(null)
   }
 
   // Bug testeur 2026-05-31 — arrivée depuis « + Soin » d'une fiche animale :
@@ -1908,10 +1938,11 @@ function SoinsSubTab({ initialAnimalId = null, initialOpen = false, onOpened, ye
       if (!annulation) return
     }
     try {
-      const response = await validerSoin('/api/elevage/soins', { id, fait: !fait, date: dateFait, ...(annulation ? { annulation } : {}) })
+      const response = await validerSoin('/api/elevage/soins', { id, fait: !fait, date: dateFait, versionLue: soinCoche?.version, ...(annulation ? { annulation } : {}) })
       if (!response.ok) {
-        const corps = await response.json().catch(() => null)
-        throw new Error(corps?.error || 'Mise à jour impossible')
+        const { motif, change } = await refusValidationSoin(response)
+        if (change) fetchData()
+        throw new Error(motif || 'Mise à jour impossible')
       }
       fetchData()
     } catch (error) {

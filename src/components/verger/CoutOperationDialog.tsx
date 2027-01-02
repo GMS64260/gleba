@@ -17,13 +17,16 @@ import { AIDE_COUT_TRAVAIL } from "@/lib/interventions/couts"
 import { libelleOperationArbre } from "@/lib/verger/operation-label"
 import { lireCoutOperation } from "@/lib/verger/cout-operation"
 import { cibleDe, type LigneCiblee } from "@/lib/verger/cible"
+import { valeursVues } from "@/lib/verger/travail-corrige"
+import { formatNombre } from "@/lib/format-utils"
 
 interface Props {
   /** Opération à corriger ; `null` ferme la fenêtre. */
   operation: { id: number; type: string; fait: boolean; cout: number | null; tempsHeures?: number | null } & LigneCiblee | null
   symbole: string
   onClose: () => void
-  onSaved: (maj: { id: number; cout: number | null; tempsHeures?: number | null }) => void
+  /** Coût et temps lus au serveur : un champ corrigé ailleurs en fait partie. */
+  onSaved: (maj: { id: number; cout?: number | null; tempsHeures?: number | null }) => void
 }
 
 export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Props) {
@@ -32,12 +35,15 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
   const [temps, setTemps] = React.useState("")
   const [envoi, setEnvoi] = React.useState(false)
   const [erreur, setErreur] = React.useState<string | null>(null)
+  // Coût et temps que la fenêtre a montrés : seul un champ changé part, le serveur le compare à l'état du moment.
+  const [vu, setVu] = React.useState<{ cout: number | null; tempsHeures: number | null }>({ cout: null, tempsHeures: null })
   // Fenêtre sans déclencheur : au clavier, la place revient au bouton de la ligne.
   const origine = React.useRef<HTMLElement | null>(null)
 
   React.useEffect(() => {
     setCout(operation?.cout != null ? String(operation.cout) : "")
     setTemps(operation?.tempsHeures != null ? String(operation.tempsHeures) : "")
+    setVu({ cout: operation?.cout ?? null, tempsHeures: operation?.tempsHeures ?? null })
     setErreur(null)
   }, [operation])
 
@@ -47,7 +53,8 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
   const enregistrer = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!operation || envoi) return
-    const lecture = lireCoutOperation(cout)
+    // Un ancien coût négatif, laissé tel quel, ne bloque pas la saisie du temps.
+    const lecture = cout === (vu.cout != null ? String(vu.cout) : "") ? { cout: vu.cout } : lireCoutOperation(cout)
     if ("refus" in lecture) {
       setErreur(lecture.refus)
       return
@@ -57,22 +64,39 @@ export function CoutOperationDialog({ operation, symbole, onClose, onSaved }: Pr
       setErreur("Le temps de travail est un nombre d’heures positif, par exemple 2,5.")
       return
     }
-    const maj = { cout: lecture.cout ?? null, ...(operation.fait && tempsHeures !== (operation.tempsHeures ?? null) ? { tempsHeures } : {}) }
+    const maj = {
+      ...((lecture.cout ?? null) !== vu.cout ? { cout: lecture.cout ?? null } : {}),
+      ...(operation.fait && tempsHeures !== vu.tempsHeures ? { tempsHeures } : {}),
+    }
+    if (Object.keys(maj).length === 0) {
+      onClose()
+      return
+    }
     setEnvoi(true)
     setErreur(null)
     try {
       const res = await fetch(`/api/arbres/operations/${operation.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(maj),
+        body: JSON.stringify({ ...maj, vu: valeursVues(vu, maj) }),
       })
       const detail = await res.json().catch(() => null)
       if (!res.ok) {
         setErreur(detail?.error || "Enregistrement refusé")
+        // Corrigé ailleurs : la liste reprend la valeur du moment, la saisie reste pour un second envoi.
+        if (detail?.actuel) {
+          setVu((v) => ({ ...v, ...detail.actuel }))
+          onSaved({ id: operation.id, ...detail.actuel })
+        }
         return
       }
-      onSaved({ id: operation.id, ...maj })
-      toast({ title: operation.fait ? "Coût et temps enregistrés" : "Coût prévu enregistré" })
+      const enregistre = { ...vu, ...maj, ...(detail?.cout !== undefined ? { cout: detail.cout } : {}), ...(detail?.tempsHeures !== undefined ? { tempsHeures: detail.tempsHeures } : {}) }
+      onSaved({ id: operation.id, ...enregistre })
+      const coutAilleurs = !("cout" in maj) && enregistre.cout !== vu.cout
+      toast({
+        title: operation.fait ? "Coût et temps enregistrés" : "Coût prévu enregistré",
+        description: coutAilleurs ? `Le coût, corrigé entre-temps sur un autre écran, reste à ${formatNombre(enregistre.cout ?? 0, 2)} ${symbole}.` : undefined,
+      })
       onClose()
     } catch {
       setErreur("Enregistrement impossible, réessayez.")

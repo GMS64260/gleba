@@ -19,6 +19,7 @@ function base(actifs: number, regle = 0) {
   const db = {
     $queryRaw: vi.fn(async () => [{ dossier_id: 'dossier-qa', regle: BigInt(regle), actifs: BigInt(actifs) }]),
     cibleReglement: { findFirst: vi.fn(async () => null) },
+    reglement: { findMany: vi.fn(async () => []) },
     dossierReglement: { update: dossierUpdate },
   }
   return { db: db as unknown as Prisma.TransactionClient, dossierUpdate }

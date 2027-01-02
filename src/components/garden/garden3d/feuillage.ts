@@ -152,6 +152,8 @@ const eclairer: Compilation = (shader, rendu) => {
 }
 
 export const estLimbe = (m: THREE.Material) => m.name.startsWith("Limbes")
+/** Crinières et grandes plumes : découpées comme des feuilles, mais opaques à la lumière. */
+const estPhanere = (m: THREE.Material) => /^(Franges|Plumes)/.test(m.name)
 
 /**
  * À appliquer une fois à chaque matériau d'un modèle chargé.
@@ -164,7 +166,7 @@ export function preparerMateriau(m: THREE.Material, rameaux: boolean = m.userDat
   for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) t.anisotropy = 4
   m.onBeforeCompile = abriter
   m.customProgramCacheKey = () => "plante"
-  if (!estLimbe(m)) return
+  if (!estLimbe(m) && !estPhanere(m)) return
   m.side = THREE.DoubleSide
   m.alphaToCoverage = m.alphaTest > 0
   // La couverture se règle par l'alpha écrit : sans ce mélange, il resterait dans
@@ -174,6 +176,7 @@ export function preparerMateriau(m: THREE.Material, rameaux: boolean = m.userDat
   m.blendDst = THREE.ZeroFactor
   m.blendSrcAlpha = THREE.ZeroFactor
   m.blendDstAlpha = THREE.OneFactor
+  if (!estLimbe(m)) return
   // Des cartes tournées en tous sens montrent trop de revers : l'arbre vrai tend ses feuilles au jour.
   m.defines = { ...m.defines, REVERS_PALE: rameaux ? "0.2" : "0.5", MATITE: rameaux ? "0.14" : "0.06", ...(rameaux && { RAMEAUX: "" }) }
   m.onBeforeCompile = eclairer

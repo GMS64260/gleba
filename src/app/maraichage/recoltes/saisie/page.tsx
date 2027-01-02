@@ -4,10 +4,11 @@
  * Page de saisie rapide des recoltes
  */
 
-import { DEJA_ENREGISTRE, type OptionsCreation } from "@/lib/creation-cliente"
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE, ENTETE_DEJA_CREE, type OptionsCreation } from "@/lib/creation-cliente"
 import { lireNombreSaisi } from "@/lib/saisie/nombre"
 import { ChampDecimal } from "@/components/ui/champ-decimal"
 import { signalerAvertissementsRecolte } from "@/lib/recolte/dar-ecran"
+import { cleLignee } from "@/lib/recolte/lignee"
 import * as React from "react"
 import Link from "next/link"
 import { ArrowLeft, BarChart3, Save } from "lucide-react"
@@ -21,8 +22,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useToast } from "@/hooks/use-toast"
 import { AppHeader, PageToolbar } from "@/components/shell/AppHeader"
 import {
-  UNITES_QUANTITE,
+  RENDEMENT_COMPTE_EN,
   libelleUniteQuantite,
+  lireUniteQuantite,
   rendementParM2,
   uniteQuantiteRecolte,
   type UniteQuantite,
@@ -34,7 +36,7 @@ import { jourLocalISO } from "@/lib/jour-civil"
 import { MESSAGE_RECOLTE_FUTURE } from "@/lib/interventions/date-realisee"
 import {
   ajouterQuantite,
-  formatQuantiteParUnite,
+  formatQuantitesPesees,
   type QuantiteParUnite,
 } from "@/lib/recolte/quantites"
 import { libelleUniteRendement } from "@/lib/validations/espece"
@@ -61,6 +63,17 @@ interface Culture {
   recoltes?: { id: number }[]
   totalRecolte: number
   totalRecolteParUnite?: Partial<Record<UniteQuantite, number>>
+}
+
+/** Lot relu sur la fiche de la culture ; vendu ou sorti en partie, une pesée y tient en plusieurs. */
+interface PeseeLue { id: number; quantite: number; unite?: string | null; recolteOrigineId?: number | null }
+
+/** Poids actuel d'une pesée, parts vendues ou sorties comprises : 1,5 kg partis de 2 kg n'en corrigent pas le poids. */
+function peseeEntiere(lots: readonly PeseeLue[], id: number): { quantite: number; unite?: string | null } | null {
+  const lot = lots.find((l) => l.id === id)
+  if (!lot) return null
+  const parts = lots.filter((l) => cleLignee(l) === cleLignee(lot))
+  return { quantite: Math.round(parts.reduce((s, l) => s + l.quantite, 0) * 1000) / 1000, unite: lot.unite }
 }
 
 /** Une seule page à la fois ; les suivantes restent accessibles au formulaire. */
@@ -133,6 +146,9 @@ export default function SaisieRecoltePage() {
   const [datePeremption, setDatePeremption] = React.useState<string>("")
   const [notes, setNotes] = React.useState<string>("")
   const [isSubmitting, setIsSubmitting] = React.useState(false)
+  // Ce que le formulaire montre à l'instant, pour la remise à zéro qui suit un envoi lent.
+  const saisieCourante = React.useRef({ culture: selectedCulture, quantite, datePeremption, notes })
+  saisieCourante.current = { culture: selectedCulture, quantite, datePeremption, notes }
   // Un refus du serveur (récolte avant la plantation…) reste affiché sous le
   // formulaire : un toast de quelques secondes passait inaperçu (cmsp5927v).
   const [submitError, setSubmitError] = React.useState<string | null>(null)
@@ -243,16 +259,17 @@ export default function SaisieRecoltePage() {
     const dejaRecolteDB =
       selectedCultureData.totalRecolteParUnite?.[uniteCulture] ??
       (uniteCulture === 'kg' ? selectedCultureData.totalRecolte || 0 : 0)
-    const restant = Math.max(0, rendementTotal - dejaRecolteDB)
-
-    const decimales = uniteCulture === 'kg' ? 2 : 0
-    const arrondi = (valeur: number) =>
-      Math.round(valeur * 10 ** decimales) / 10 ** decimales
+    // L'estimation s'arrondit au centième de kilo ; ce qui est pesé, et le reste qui s'en déduit, au gramme.
+    // Les deux au centième, 3,125 kg pesés devenaient 3,13 kg et le reste 11,88 kg : 15,01 kg pour 15 prévus
+    // (fiche du 2026-12-31).
+    const arrondi = (valeur: number, decimales: number) => Math.round(valeur * 10 ** decimales) / 10 ** decimales
+    const estime = arrondi(rendementTotal, uniteCulture === 'kg' ? 2 : 0)
+    const pese = arrondi(dejaRecolteDB, uniteCulture === 'kg' ? 3 : 0)
 
     return {
-      rendementTotal: arrondi(rendementTotal),
-      dejaRecolte: arrondi(dejaRecolteDB),
-      restant: arrondi(restant),
+      rendementTotal: estime,
+      dejaRecolte: pese,
+      restant: arrondi(Math.max(0, estime - pese), uniteCulture === 'kg' ? 3 : 0),
       surface: Math.round(surface * 100) / 100,
       rendementM2: Math.round(parM2 * 1000) / 1000,
     }
@@ -275,6 +292,7 @@ export default function SaisieRecoltePage() {
     e.preventDefault()
     if (isSubmitting) return
     setSubmitError(null)
+    const envoyee = { ...saisieCourante.current }
 
     // QA cmv2r0qua — filet FormData (même règle que la récolte de fruits,
     // cmv2ejjvp) : la date visible dans le champ gagne sur l'état React, qu'un
@@ -300,6 +318,9 @@ export default function SaisieRecoltePage() {
     const peremptionSoumise = String(champsSoumis.get("datePeremption") || "").trim() || datePeremption
     if (dateSoumise !== date) setDate(dateSoumise)
     if (peremptionSoumise !== datePeremption) setDatePeremption(peremptionSoumise)
+    // La date lue dans le champ (remplie par le navigateur sans prévenir React) est celle qui part :
+    // c'est elle que la remise à zéro d'après envoi compare, sinon elle passait à la cagette suivante.
+    envoyee.datePeremption = peremptionSoumise
     // Un champ vidé partait en `new Date("")`, que le serveur lisait 01/01/1970.
     if (!dateSoumise) {
       setSubmitError("Indiquez la date de la récolte.")
@@ -337,9 +358,7 @@ export default function SaisieRecoltePage() {
     }
 
     const compterPesee = (lot: { id: number; unite?: string }) => {
-      const unite = lot.unite && (UNITES_QUANTITE as readonly string[]).includes(lot.unite)
-        ? lot.unite as UniteQuantite
-        : uniteQuantiteRecolte(cultureData.espece.uniteRendement)
+      const unite = lireUniteQuantite(lot.unite) ?? uniteQuantiteRecolte(cultureData.espece.uniteRendement)
       // Après rechargement, la réponse perdue a souvent déjà été comptée
       // par GET /api/cultures. Vérifier l'identifiant sur chaque copie.
       appliquer((c) => c.recoltes?.some((r) => r.id === lot.id) ? c : {
@@ -355,12 +374,36 @@ export default function SaisieRecoltePage() {
       return unite
     }
 
+    /**
+     * Relit les pesées de la culture quand un envoi était déjà enregistré : le lot a pu être corrigé depuis au
+     * bureau, et le cumul du téléphone additionnait encore l'ancien poids (fiche du 2027-01-02). Sans réponse,
+     * l'affichage reste tel quel.
+     */
+    const relirePesees = async (): Promise<PeseeLue[]> => {
+      const lue = await fetch(`/api/cultures/${cultureData.id}`, { cache: "no-store" })
+        .then((r) => r.ok ? r.json() : null).catch(() => null)
+      if (lue?.id !== cultureData.id || !Array.isArray(lue.recoltes)) return []
+      const pesees: PeseeLue[] = lue.recoltes
+      appliquer((c) => ({ ...c, recoltes: pesees, totalRecolte: lue.totalRecolte, totalRecolteParUnite: lue.totalRecolteParUnite }))
+      setRecentRecoltes((liste) => liste.flatMap((r) => {
+        if (r.cultureId !== cultureData.id || r.id === null) return [r]
+        const lot = peseeEntiere(pesees, r.id)
+        return lot ? [{ ...r, quantite: lot.quantite, unite: lireUniteQuantite(lot.unite) ?? r.unite }] : []
+      }))
+      return pesees
+    }
+
+    // Vrai quand le serveur reconnaît un envoi précédent, y compris avant d'ajouter une seconde pesée.
+    let dejaFaite = false
     setIsSubmitting(true)
     try {
       const options: OptionsCreation = {
         method: "POST",
         porteePesee: cultureData.porteePesee,
-        avantSecondePesee: compterPesee,
+        avantSecondePesee: (premiere) => {
+          dejaFaite = true
+          compterPesee(premiere)
+        },
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           especeId: cultureData.especeId,
@@ -375,34 +418,53 @@ export default function SaisieRecoltePage() {
       const response = await fetch("/api/recoltes", options)
       if (!response.ok) {
         const error = await response.json().catch(() => null)
-        if (error?.code === DEJA_ENREGISTRE) {
-          // La saisie a changé entre les deux essais. Montrer le cumul de
-          // la première sans jamais y ajouter la quantité corrigée refusée.
-          const lue = await fetch(`/api/cultures/${cultureData.id}`, { cache: "no-store" })
-            .then((r) => r.ok ? r.json() : null).catch(() => null)
-          if (lue?.id === cultureData.id) {
-            appliquer((c) => ({ ...c, recoltes: lue.recoltes, totalRecolte: lue.totalRecolte, totalRecolteParUnite: lue.totalRecolteParUnite }))
-          }
+        if (error?.code === DEJA_ENREGISTRE || error?.code === CODE_ENVOI_ANNULE) {
+          // La saisie a changé entre les deux essais, ou la première a été retirée au bureau. Montrer le
+          // cumul du moment sans jamais y ajouter la quantité refusée.
+          await relirePesees()
+        }
+        // Unité de la ferme changée depuis l'affichage : la quantité tapée reste, l'unité montrée devient la bonne,
+        // pour toutes les cultures de l'espèce. Le rendement affiché comptait dans l'ancienne : 20 tiges/m² ne
+        // font pas 20 bottes/m², l'estimation se tait jusqu'au prochain chargement.
+        const nouvelle = lireUniteQuantite(error?.unite)
+        if (nouvelle) {
+          const changer = (c: Culture): Culture => c.especeId === cultureData.especeId
+            ? { ...c, espece: { ...c.espece, uniteRendement: RENDEMENT_COMPTE_EN[nouvelle], rendement: null } } : c
+          setSelectedCultureData((actuelle) => actuelle && changer(actuelle))
+          setCultures((liste) => liste.map(changer))
+          // Proposée par l'estimation, pas tapée : 200 tiges restantes ne deviennent pas 200 bottes.
+          // Un autre poids tapé pendant l'envoi reste.
+          const maintenant = saisieCourante.current
+          if (estimation && quantite === estimation.restant.toString() && maintenant.culture === envoyee.culture && maintenant.quantite === envoyee.quantite) setQuantite("")
         }
         throw new Error(error?.error || "Erreur lors de l'enregistrement")
       }
 
       const creee = await response.json()
       const uniteEnregistree = compterPesee(creee)
+      if (response.headers.has(ENTETE_DEJA_CREE)) dejaFaite = true
+      const actuelle = dejaFaite ? peseeEntiere(await relirePesees(), creee.id) : null
+      const corrigee = actuelle && Math.abs(actuelle.quantite - quantiteLue) >= 0.0005 ? actuelle : null
+      const poids = corrigee?.quantite ?? quantiteLue
 
       toast({
-        title: "Récolte enregistrée",
-        description: `${formatNombre(quantiteLue, 3)} ${libelleUniteQuantite(uniteEnregistree, quantiteLue)} de ${especeNom}`,
+        title: corrigee ? "Récolte déjà enregistrée, corrigée depuis" : "Récolte enregistrée",
+        description: `${formatNombre(poids, 3)} ${libelleUniteQuantite(lireUniteQuantite(corrigee?.unite) ?? uniteEnregistree, poids)} de ${especeNom}`,
       })
 
       // Délai avant récolte d'un traitement encore en cours : la récolte est
       // enregistrée, l'avertissement reste affiché jusqu'à sa fermeture.
       signalerAvertissementsRecolte(creee, toast)
 
-      // Réinitialiser le formulaire (garder la culture sélectionnée)
-      setQuantite("")
-      setDatePeremption("")
-      setNotes("")
+      // Réinitialiser le formulaire (garder la culture sélectionnée), mais seulement la saisie qui est
+      // partie : sur une connexion lente, la cagette suivante (autre planche, 3,75 kg, sa note) était
+      // déjà tapée quand la réponse revenait, et elle était vidée avec la première (fiche du 2026-12-31).
+      const maintenant = saisieCourante.current
+      if (maintenant.culture === envoyee.culture) {
+        if (maintenant.quantite === envoyee.quantite) setQuantite("")
+        if (maintenant.datePeremption === envoyee.datePeremption) setDatePeremption("")
+        if (maintenant.notes === envoyee.notes) setNotes("")
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Erreur inconnue"
       // Garder le conseil près du bouton, avec la saisie intacte. La réponse
@@ -634,7 +696,7 @@ export default function SaisieRecoltePage() {
                     )}
                     {selectedCultureData && !estimation && selectedCultureData.planche && (
                       <p className="text-xs text-muted-foreground italic">
-                        Pas de rendement renseigné pour cette espèce
+                        Pas d’estimation : le rendement de cette espèce ou la surface de la planche n’est pas renseigné, ou l’unité vient de changer.
                       </p>
                     )}
                   </div>
@@ -743,7 +805,7 @@ export default function SaisieRecoltePage() {
                 {/* Une session peut mêler des kilos et des tiges : on ventile
                     plutôt que d'additionner. */}
                 <span className="text-green-600">
-                  {formatQuantiteParUnite(
+                  {formatQuantitesPesees(
                     recentRecoltes.reduce<QuantiteParUnite>(
                       (acc, r) => ajouterQuantite(acc, r.unite, r.quantite),
                       {},

@@ -38,6 +38,12 @@ describe('buildUblInvoice', () => {
     expect(xml).toContain('</CreditNote>')
   })
 
+  it('avance reçue avant l’émission : cadre x1, montant prépayé et reste à payer ; une avance du total est refusée', () => {
+    const avance = { ...factureStructuree(), avance: 20.05 }
+    expect(buildUblInvoice(avance)).toMatch(/<cbc:ProfileID>M1<[\s\S]*PrepaidAmount currencyID="EUR">20\.05<[\s\S]*PayableAmount currencyID="EUR">37\.05</)
+    expect(validerFactureStructuree(avance)).toEqual([])
+    expect(validerFactureStructuree({ ...factureStructuree(), avance: 57.1 })).toEqual([expect.stringContaining('inférieur au total TTC')])
+  })
   it('facture déjà payée : cadre x2, montant prépayé égal au TTC, net à payer 0, échéance = date de paiement', () => {
     const payee = factureStructuree()
     payee.cadreFacturation = 'M2'
@@ -47,6 +53,9 @@ describe('buildUblInvoice', () => {
     expect(xml).toContain('<cbc:ProfileID>M2</cbc:ProfileID>')
     expect(xml).toContain('<cbc:DueDate>2026-07-25</cbc:DueDate>')
     expect(xml).toContain('<cbc:PrepaidAmount currencyID="EUR">57.10</cbc:PrepaidAmount><cbc:PayableAmount currencyID="EUR">0.00</cbc:PayableAmount>')
+    // Facture de 0 € pointée payée : le montant déjà réglé se dit aussi.
+    const offerte = { ...payee, lines: payee.lines.map((l) => ({ ...l, unitPrice: 0, netAmount: 0 })), totalNet: 0, totalVat: 0, totalGross: 0, paiement: { ...payee.paiement, montant: 0 } }
+    expect(buildUblInvoice(offerte)).toContain('<cbc:PrepaidAmount currencyID="EUR">0.00</cbc:PrepaidAmount>')
   })
 
   it('franchise en base et option débits : catégorie E avec VATEX-FR-FRANCHISE, identifiant fiscal FC sans TVA, InvoicePeriod 3', () => {

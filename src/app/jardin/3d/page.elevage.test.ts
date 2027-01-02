@@ -9,7 +9,9 @@ vi.mock("@/hooks/use-fond-plan", () => ({ useFondPlan: () => ({ fond: null, load
 vi.mock("@/hooks/use-exploitation", () => ({ useExploitation: () => ({ contexte: { tenantId: "ferme" }, peutEcrire: contexte.peutEcrire }) }))
 vi.mock("@/hooks/use-acces-service", () => ({ useAccesService: () => ({ acces: { meteo: false } }) }))
 vi.mock("@/components/garden/garden3d", () => ({
-  Garden3DView: ({ data, visite, onVisite, onSelectPlanche }: Garden3DViewProps) => createElement("div", { "data-testid": "scene", "data-visite": JSON.stringify(visite) },
+  Garden3DView: ({ data, visite, onVisite, onSelectPlanche, betes, onCompte }: Garden3DViewProps) => createElement("div", { "data-testid": "scene", "data-visite": JSON.stringify(visite), "data-betes": JSON.stringify([...betes ?? []]) },
+    // La scène dit combien de bêtes tiennent dans le bâtiment.
+    createElement("button", { onClick: () => onCompte?.(1, 9) }, "Dessiner 9 bêtes"), createElement("button", { onClick: () => onCompte?.(1, 0) }, "Ne plus rien dessiner"), createElement("button", { onClick: () => onCompte?.(1, 12) }, "Dessiner 12 bêtes"),
     ...data.planches.map(p => createElement("button", { key: p.id, onClick: () => onSelectPlanche?.(p) }, `Toucher ${p.nom}`)),
     ...data.objets.map(o => createElement("button", { key: o.id, onClick: () => onVisite?.(o) }, `Toucher ${o.nom ?? o.type}`))),
 }))
@@ -17,11 +19,11 @@ vi.mock("@/components/garden/garden3d", () => ({
 import Jardin3DPage from "./page"
 import { ATTENTE_MAX_MS } from "@/hooks/use-elevage-batiments"
 import type { Garden3DViewProps } from "@/components/garden/garden3d"
-import type { BatimentElevage, ElevageDesBatiments, LotLoge } from "@/lib/elevage/batiments"
+import type { BatimentElevage, ElevageDesBatiments, LotAuBatiment, LotLoge } from "@/lib/elevage/batiments"
 
 const objet = (id: number, type: string, nom: string, posX: number) => ({ id, nom, type, largeur: 8, longueur: 12, posX, posY: 0, rotation2D: 0, couleur: null })
 const lot = (id: number, nom: string, tetes: number, plus: Partial<LotLoge> = {}): LotLoge => ({ id, nom, espece: "Chèvre", famille: "chevre", tetes, soins: [], attentes: [], ...plus })
-const batiment = (id: number, nom: string, type: string, lots: LotLoge[] = []): BatimentElevage => ({ id, nom, type, largeur: 8, longueur: 12, ouvrable: true, lots })
+const batiment = (id: number, nom: string, type: string, lots: LotAuBatiment[] = []): BatimentElevage => ({ id, nom, type, largeur: 8, longueur: 12, ouvrable: true, lots })
 let objets: object[], planches: object[], elevage: ElevageDesBatiments, reponseElevage: () => Response | Promise<Response>
 const lectures = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/elevage"))
 
@@ -79,6 +81,21 @@ describe("les animaux d'un bâtiment ouvert en coupe", () => {
     expect(within(fiche()!).queryAllByRole("textbox")).toEqual([])
     // Annoncée au lecteur d'écran, la vue en coupe n'est pas dite deux fois à l'écran.
     expect(pastille()?.className).toBe("sr-only")
+  })
+
+  it("se montrent dans la scène, qui dit s'il en manque", async () => {
+    const chevres = { modele: "chevre/alpine", stature: "femelle" as const, nombre: 11 }, bouc = { modele: "chevre/alpine", stature: "male" as const, nombre: 1 }
+    elevage.batiments[0].lots[0].allures = [chevres, bouc]
+    await ouvrir()
+    expect(new Map(JSON.parse(screen.getByTestId("scene").getAttribute("data-betes")!))).toEqual(new Map([[1, [chevres, bouc]], [2, []], [3, []]]))
+    appuyer("Toucher Chèvrerie")
+    expect(texte(fiche())).not.toContain("dessine")
+    appuyer("Dessiner 9 bêtes")
+    expect(texte(fiche())).toContain("La vue 3D dessine 9 des 12 animaux")
+    appuyer("Ne plus rien dessiner")
+    expect(texte(fiche())).not.toContain("dessine")
+    appuyer("Dessiner 12 bêtes")
+    expect(texte(fiche())).not.toContain("dessine")
   })
 
   it("se ferment avec le bâtiment, par Échap comme par le bouton", async () => {

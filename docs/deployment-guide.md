@@ -82,7 +82,7 @@ DELETE FROM double_authentifications
 
 Le Caddyfile (situé dans `/etc/caddy/Caddyfile`) configure le reverse proxy HTTPS vers le port 3000.
 
-## Modèles 3D de plantes
+## Modèles 3D de plantes, d’animaux et de champignons
 
 La vue 3D lit ses modèles de plantes sur le même domaine, sous `/dl/plan-3d/modeles/` : un index
 `catalogue.json` et un fichier GLB par étape de pousse. Ils pèsent environ 2 Go et ne sont ni dans
@@ -98,6 +98,14 @@ handle /dl/* {
 	file_server
 }
 ```
+
+Deux autres dossiers se servent de la même façon, chacun avec son `catalogue.json`, sa licence et ses
+GLB au même niveau :
+
+| Dossier | Contenu | Sans lui |
+| --- | --- | --- |
+| `/dl/plan-3d/animaux/` | animaux des bâtiments ouverts dans la vue 3D (environ 330 Mo) | les bâtiments s’ouvrent vides |
+| `/dl/plan-3d/champignons/` | galerie Maraîchage › Espèces › Champignons en 3D, avec ses vignettes dans `miniatures/` (40 Mo) | la galerie dit qu’elle n’a pas pu être chargée ; le type « Champignon » reste utilisable |
 
 Le nom d'un modèle est l'empreinte de son contenu : une nouvelle version ajoute des fichiers sans
 en remplacer. Déposer les modèles d'abord, et `catalogue.json` en dernier.

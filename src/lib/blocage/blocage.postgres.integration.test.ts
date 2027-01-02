@@ -29,7 +29,7 @@ import { chargerMouvementsLait } from '@/lib/elevage/bilan-lait'
 import { chargerCatalogueStock } from '@/lib/commercial/catalogue-stock'
 import type { ContenuDocument } from '@/lib/commercial/regles'
 import { agirSurDocument, creerDocument } from '@/lib/commercial/service'
-import { creerLotTransforme } from '@/lib/verger/transformation'
+import { annulerLotTransforme, creerLotTransforme } from '@/lib/verger/transformation'
 import { sortirReliquatVerger } from '@/lib/verger/sortie-stock'
 import { computeStockOeufsParLots } from '@/lib/elevage/stock-oeufs-lots'
 import type { TypeLot } from './blocage'
@@ -283,7 +283,33 @@ describe.skipIf(!active)('lot suspect', () => {
     expect(await suivre('transforme', jus.id)).toMatchObject({ lot: { produit: 12, restant: 0 }, sorties: [{ genre: 'autre', canal: 'Perte', quantite: 12 }], inconnus: [] })
     const annuler = () => ANNULER_PERTE(req(`arbres/transformations/${jus.id}/pertes?perte=${perte.id}`, 'DELETE'), params(jus.id)).then((r) => lire(r))
     expect([await annuler(), await annuler()]).toEqual([{ dejaAnnulee: false }, { dejaAnnulee: true }])
-    expect((await db.lotTransforme.findUniqueOrThrow({ where: { id: jus.id } })).stockDisponibleCommercial).toBe(12)
+    const reste = async () => (await db.lotTransforme.findUniqueOrThrow({ where: { id: jus.id } })).stockDisponibleCommercial
+    expect(await reste()).toBe(12)
+    // « Réessayer » laissé ouvert sur l'autre écran : la perte annulée ne se dit plus enregistrée (fiche du 2027-01-01).
+    expect(await lire(await perdre({}), 409)).toMatchObject({ code: 'ENVOI_ANNULE' })
+    expect(await reste()).toBe(12)
+    // Nouvelle clé : c'est une nouvelle perte.
+    await lire(await perdre({ cleIdempotence: randomUUID() }), 201)
+    expect(await reste()).toBe(0)
+  })
+
+  // Fiche du 2027-01-01 : pressage annulé au bureau, puis réessayé au téléphone : 18 kg repris sur deux récoltes.
+  it('un pressage annulé ne se refait pas par un renvoi du premier formulaire', async () => {
+    const arbre = await db.arbre.create({ data: { userId: auth.id, nom: 'Pommier fictif', type: 'fruitier', espece: 'Pommier', posX: 0, posY: 0 } })
+    const cueillir = (quantite: number) => db.recolteArbre.create({ data: { userId: auth.id, arbreId: arbre.id, date: midi(-5), quantite } })
+    const [a, b] = [await cueillir(13.2), await cueillir(11.8)]
+    const saisie = { sources: [{ fruitId: a.id, quantite: 10.4 }, { fruitId: b.id, quantite: 7.6 }], produit: 'Jus fictif', quantite: 12, unite: 'bouteille', date: jour(-2), cleIdempotence: randomUUID() }
+    const disponible = async () => Promise.all([a, b].map(async ({ id }) => { const f = await db.recolteArbre.findUniqueOrThrow({ where: { id } }); return f.stockDisponibleCommercial ?? f.quantite }))
+    const jus = await creerLotTransforme(auth.id, saisie)
+    expect((await creerLotTransforme(auth.id, saisie)).id).toBe(jus.id)
+    expect((await disponible()).map((n) => Math.round(n * 1000) / 1000)).toEqual([2.8, 4.2])
+    await annulerLotTransforme(auth.id, jus.id)
+    expect(await disponible()).toEqual([13.2, 11.8])
+    await expect(creerLotTransforme(auth.id, saisie)).rejects.toMatchObject({ status: 409, code: 'ENVOI_ANNULE' })
+    expect([await disponible(), await db.lotTransforme.count({ where: { userId: auth.id } })]).toEqual([[13.2, 11.8], 0])
+    // Une nouvelle fabrication, voulue, reprend les fruits.
+    await creerLotTransforme(auth.id, { ...saisie, cleIdempotence: randomUUID() })
+    expect(await db.lotTransforme.count({ where: { userId: auth.id } })).toBe(1)
   })
 
   it('commande en ligne : ni payée ni livrée, elle attend ; payée, c’est une vente', async () => {

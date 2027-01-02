@@ -37,15 +37,18 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useToast } from "@/hooks/use-toast"
+import { envoiIncertain, garderSousPortee, STATUTS_SANS_VERDICT } from "@/lib/creation-cliente"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 import { refusDansDialogue, useVersionFiche } from "@/hooks/use-version-fiche"
+import { CODE_FICHE_CHANGEE, avecEtatVu, vueVersion } from "@/lib/api/etat-vu"
 import {
   PRODUITS_RUCHE,
   PRODUITS_RUCHE_LABELS,
   type ProduitRuche,
+  recoltesADetruire,
   uniteProduitRucheParDefaut,
 } from "@/lib/elevage/produits-ruche"
-import { todayLocalISO } from "@/lib/format-utils"
+import { formatNombre, todayLocalISO } from "@/lib/format-utils"
 import { rangeeAilleurs } from "@/lib/rangement-annee"
 import { confirmDialog } from "@/lib/global-dialog"
 import { ChampNombre } from "@/components/ui/champ-decimal"
@@ -59,6 +62,10 @@ interface ProductionRuche {
   produit: ProduitRuche
   quantite: number
   quantiteDisponible: number
+  /** Reste présent mais retenu par un blocage : ne sort que pour une destruction qui désigne la récolte. */
+  quantiteBloquee?: number
+  /** Le blocage en clair (date et motif), ou rien. */
+  blocage?: string | null
   unite: "kg" | "g"
   numeroLot: string | null
   notes: string | null
@@ -105,6 +112,8 @@ interface StockRuche {
   quantiteProduite: number
   sorti: number
   disponible: number
+  /** Reste des récoltes bloquées, hors du disponible. */
+  bloque?: number
 }
 
 interface MouvementStockRuche {
@@ -187,6 +196,8 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
       const result = await response.json().catch(() => ({}))
       if (!actuelle()) return
       if (!response.ok) throw new Error(result?.error || "Impossible de charger les récoltes")
+      // Sous cette portée, la clé d'une sortie envoyée est gardée jusqu'à sa réponse, rechargement compris.
+      if (result.porteeSortie) garderSousPortee("/api/elevage/stock-ruche", result.porteeSortie)
       setProductions(result.data ?? [])
       setStats(result.stats ?? [])
       setAVenir(result.aVenir ?? [])
@@ -286,11 +297,17 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
     }
   }
 
-  const handleDelete = async (id: number) => {
-    if (!(await confirmDialog("Supprimer cette récolte ?"))) return
+  const handleDelete = async (production: ProductionRuche) => {
+    if (!(await confirmDialog(`Supprimer cette récolte de ${formatNombre(production.quantite, 3)} ${production.unite} (${PRODUITS_RUCHE_LABELS[production.produit]}) ?`))) return
     try {
-      const response = await fetch(`/api/elevage/production-ruche?id=${id}`, { method: "DELETE" })
+      const response = await fetch(avecEtatVu(`/api/elevage/production-ruche?id=${production.id}`, vueVersion(production)), { method: "DELETE" })
       const result = await response.json().catch(() => ({}))
+      if (result?.code === CODE_FICHE_CHANGEE) {
+        // Corrigée sur un autre poste : rien n'est supprimé, la décision se reprend sur la liste relue.
+        toast({ variant: "destructive", title: "Récolte modifiée ailleurs", description: result.error })
+        await fetchData()
+        return
+      }
       if (!response.ok) throw new Error(result?.error || "Impossible de supprimer la récolte")
       toast({ title: "Récolte supprimée" })
       await fetchData()
@@ -317,6 +334,8 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...sortieData, recolte: undefined, productionId: sortieData.type === "destruction" && sortieData.recolte ? Number(sortieData.recolte) : null, quantite, notes: sortieData.notes || null }),
       })
+      // Une passerelle qui répond à la place du serveur ne dit pas si la sortie est enregistrée.
+      if (STATUTS_SANS_VERDICT.includes(response.status)) throw new TypeError("Réponse de passerelle")
       const result = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(result?.error || "Impossible d’enregistrer la sortie")
       toast({ title: "Sortie de stock enregistrée" })
@@ -324,11 +343,18 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
       setSortieData(sortieInitiale())
       await fetchData()
     } catch (cause) {
+      // Réponse non reçue : la sortie est peut-être enregistrée. Annoncée en échec puis ressaisie après
+      // rechargement, la même perte comptait deux fois (fiche du 2026-12-31). Les sorties se relisent.
+      const sansReponse = envoiIncertain(cause)
       toast({
         variant: "destructive",
-        title: "Stock de la ruche",
-        description: cause instanceof Error ? cause.message : "Impossible d’enregistrer la sortie",
+        title: sansReponse ? "Réponse non reçue" : "Stock de la ruche",
+        description: sansReponse
+          ? "La sortie est peut-être enregistrée : les sorties se relisent, vérifiez-les avant de recommencer. Un nouvel essai avec les mêmes valeurs ne sera pas compté deux fois sans vous le demander, même après avoir rechargé la page."
+          : cause instanceof Error ? cause.message : "Impossible d’enregistrer la sortie",
+        ...(sansReponse ? { duration: 30_000 } : {}),
       })
+      if (sansReponse) void fetchData()
     } finally {
       setIsSubmitting(false)
     }
@@ -371,7 +397,7 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
         size="icon"
         aria-label={`Supprimer la récolte de ${PRODUITS_RUCHE_LABELS[production.produit]}`}
         disabled={!peutEcrire}
-        onClick={() => handleDelete(production.id)}
+        onClick={() => handleDelete(production)}
       >
         <Trash2 className="h-4 w-4 text-red-600" />
       </Button>
@@ -414,6 +440,11 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground">
                 {formatQuantite(stock.quantiteProduite)} récolté · {formatQuantite(stock.sorti)} sorti
+                {(stock.bloque ?? 0) > 0 && (
+                  <p className="mt-1 font-medium text-red-700">
+                    Bloqué : {formatQuantite(stock.bloque!)} {stock.unite}, en rayon mais hors du disponible. Depuis son blocage, ne sort que pour une destruction qui désigne la récolte.
+                  </p>
+                )}
               </CardContent>
             </Card>
           ))}
@@ -566,8 +597,8 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                   <Label htmlFor="sortie-ruche-recolte">Récolte détruite</Label>
                   <SelectNatif id="sortie-ruche-recolte" value={sortieData.recolte} onChange={(event) => setSortieData((current) => ({ ...current, recolte: event.target.value }))}>
                     <option value="">La plus ancienne d’abord</option>
-                    {productions.filter((p) => p.produit === sortieData.produit && p.quantiteDisponible > 0).map((p) => (
-                      <option key={p.id} value={p.id}>{jourAffiche(p.date)}{p.numeroLot ? `, lot ${p.numeroLot}` : ""} : {formatQuantite(p.quantiteDisponible)} {p.unite}</option>
+                    {recoltesADetruire(productions, sortieData.produit).map(({ recolte: p, reste, bloquee }) => (
+                      <option key={p.id} value={p.id}>{jourAffiche(p.date)}{p.numeroLot ? `, lot ${p.numeroLot}` : ""} : {formatQuantite(reste)} {p.unite}{bloquee ? ", bloquée" : ""}</option>
                     ))}
                   </SelectNatif>
                   <p className="text-xs text-muted-foreground">Une récolte bloquée ne se détruit qu’en la choisissant ici.</p>
@@ -768,9 +799,15 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                       <p className="mt-2 text-lg font-semibold">
                         {formatQuantite(production.quantite)} {production.unite}
                       </p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatQuantite(production.quantiteDisponible)} {production.unite} disponible
-                      </p>
+                      {(production.quantiteBloquee ?? 0) > 0 ? (
+                        <p className="text-xs font-medium text-red-700" title={production.blocage ?? undefined}>
+                          Bloqué : {formatQuantite(production.quantiteBloquee!)} {production.unite} · 0 disponible
+                        </p>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          {formatQuantite(production.quantiteDisponible)} {production.unite} disponible
+                        </p>
+                      )}
                     </div>
                     {actions(production)}
                   </div>
@@ -810,9 +847,15 @@ export function ProduitsRucheSubTab({ year }: { year?: number } = {}) {
                       <TableCell>{production.numeroLot || "—"} <LienSuiviLot type="ruche" id={production.id} nom={production.numeroLot || `du ${jourAffiche(production.date)}`} /></TableCell>
                       <TableCell className="text-right font-medium">
                         <span>{formatQuantite(production.quantite)} {production.unite}</span>
-                        <span className="block text-xs font-normal text-muted-foreground">
-                          {formatQuantite(production.quantiteDisponible)} disponible
-                        </span>
+                        {(production.quantiteBloquee ?? 0) > 0 ? (
+                          <span className="block text-xs font-medium text-red-700" title={production.blocage ?? undefined}>
+                            Bloqué : {formatQuantite(production.quantiteBloquee!)} · 0 disponible
+                          </span>
+                        ) : (
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            {formatQuantite(production.quantiteDisponible)} disponible
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell>{actions(production)}</TableCell>
                     </TableRow>

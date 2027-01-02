@@ -84,7 +84,12 @@ const colonnes: ColumnDef<ApportsPlanche>[] = [
   })),
 ]
 
-const arrondi = (n: number, decimales: number): number => Number(n.toFixed(decimales))
+/**
+ * Au nombre de décimales voulu, et toujours trois chiffres significatifs : une trace n'est pas une absence. 0,3 g de
+ * P₂O₅ s'exportait « 0 » en kilos comme en g/m², quand l'écran disait « < 1 g » (fiche du 2027-01-02).
+ */
+const arrondi = (n: number, decimales: number): number =>
+  n === 0 ? 0 : Number(n.toFixed(Math.min(20, Math.max(decimales, 2 - Math.floor(Math.log10(Math.abs(n)))))))
 
 /**
  * Lignes du fichier CSV : une planche par ligne, kilos puis doses au mètre carré.

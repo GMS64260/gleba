@@ -100,6 +100,18 @@ describe('genererRegistrePhyto — 3ᵉ source operations_arbres', () => {
     mocks.operationFindMany.mockResolvedValue([])
   })
 
+  it('nomme la planche traitée, pas celle où la culture a été déplacée depuis', async () => {
+    mocks.interventionFindMany.mockResolvedValue([fakeIntervention({ cultureId: 7, plancheId: 'pl-levant' })])
+    const culture = { espece: { id: 'radis', nom: 'Radis' }, variete: null, planche: { nom: 'Couchant', ilot: 'Serres', type: null } }
+    mocks.cultureFindUnique.mockResolvedValue(culture)
+    mocks.cultureFindFirst.mockResolvedValue(culture)
+    mocks.plancheFindFirst.mockResolvedValue({ id: 'pl-levant', nom: 'Levant', ilot: 'Tunnels', type: null })
+
+    const { registre } = await genererRegistrePhyto('user-1', 2026)
+
+    expect(registre[0]).toMatchObject({ culture: 'Radis', parcelle: 'Levant', localisation: 'Tunnels', localisationReglementaire: 'Planche Levant (îlot Tunnels)' })
+  })
+
   it("inclut une opération d'arbre type traitement au format écran (SanteTab)", async () => {
     mocks.operationFindMany.mockResolvedValue([fakeOperation()])
 

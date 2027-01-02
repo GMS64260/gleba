@@ -2,6 +2,7 @@ import { CODE_LOT_BLOQUE } from '@/lib/blocage/blocage'
 import { refusSortieBloquee } from '@/lib/blocage/blocage.server'
 import { NextRequest, NextResponse } from "next/server"
 import { creationRejouable } from "@/lib/api/creation-rejouable"
+import { porteeDeCreation } from "@/lib/api/portee-creation"
 import { z } from "zod"
 import { requireAuthApi } from "@/lib/auth-utils"
 import prisma from "@/lib/prisma"
@@ -11,6 +12,8 @@ import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import { apresDemain, MESSAGE_SORTIE_STOCK_FUTURE } from '@/lib/interventions/date-realisee'
 import { refusExerciceClos } from "@/lib/comptabilite/exercice-clos"
 import { dateReelle } from '@/lib/validations/jour-reel'
+import { dateIsoFacture } from "@/lib/facture-regles"
+import { CONSEIL_RETOUR_POSTERIEUR, quandLeLotManque, soldeMinimalDepuis } from "@/lib/commercial/solde-date"
 
 const sortieSchema = z.object({
   productionId: z.coerce.number().int().positive(),
@@ -25,10 +28,18 @@ export async function GET() {
   if (error) return error
   // Le calcul vit dans src/lib/elevage/stock-oeufs-lots.ts (SSOT partagée
   // avec l'outil assistant `get_stock_oeufs`) — lot assistant 2026-08-11.
-  return NextResponse.json(await computeStockOeufsParLots(session.user.id))
+  // `porteeSortie` : sous elle, l'écran garde la clé d'une sortie envoyée jusqu'à sa réponse (fiche du 2026-12-31 :
+  // trois œufs cassés, réponse perdue, page rechargée, la même casse ressaisie était déduite deux fois).
+  return NextResponse.json({ ...(await computeStockOeufsParLots(session.user.id)), porteeSortie: porteeDeCreation('sortie-oeufs', session) })
 }
 
-export const POST = creationRejouable(creer)
+// Le mouvement gardé sous sa clé peut avoir été retiré depuis : le réessai le dit, sans le refaire.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? (corps.data as { id?: unknown } | null)?.id : null
+    return typeof id !== 'string' || (await prisma.mouvementStockOeuf.count({ where: { id, userId } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -61,7 +72,7 @@ async function creer(request: NextRequest) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:stock-oeufs:${session.user.id}`}))`
   const production = await tx.productionOeuf.findFirst({
     where: { id: input.productionId, userId: session.user.id },
-    include: { mouvementsStock: { select: { quantite: true } } },
+    include: { mouvementsStock: { select: { quantite: true, date: true } } },
   })
   if (!production) return NextResponse.json({ error: "Lot de ponte introuvable" }, { status: 404 })
   const blocage = ['autoconsommation', 'don'].includes(input.type) ? await refusSortieBloquee(tx, session.user.id, 'oeufs', production.id, input.date ?? new Date()) : null
@@ -82,6 +93,14 @@ async function creer(request: NextRequest) {
   if (input.quantite > restant) {
     return NextResponse.json(
       { error: `Sortie impossible : ${restant} œuf(s) seulement restent dans ce lot.` },
+      { status: 422 },
+    )
+  }
+  // Le lot doit couvrir la sortie à sa date et à chaque mouvement suivant, comme une récolte livrée.
+  const manque = soldeMinimalDepuis(restant, production.mouvementsStock, dateIsoFacture(dateSortie))
+  if (input.quantite > manque.quantite) {
+    return NextResponse.json(
+      { error: `Sortie impossible à cette date : ce lot n’avait que ${Math.max(0, manque.quantite)} œuf(s) ${quandLeLotManque(manque, dateSortie)}, pour ${restant} aujourd’hui. ${CONSEIL_RETOUR_POSTERIEUR}`, champ: 'date' },
       { status: 422 },
     )
   }

@@ -51,6 +51,13 @@ export interface FicheDePlanche extends CycleCulture {
   closeLe: Date | null
 }
 
+/**
+ * Une étape faite SUR LA PLANCHE, d'après les cases de la fiche et ses pesées. Un plant semé en pépinière et
+ * abandonné avant son repiquage n'y a jamais été.
+ */
+export const etapeFaiteSurPlanche = (c: { plantationFaite: boolean | null; recolteFaite: boolean | null; semisFait: boolean | null; datePlantation?: Date | null; _count: { recoltes: number } }): boolean =>
+  !!c.plantationFaite || !!c.recolteFaite || c._count.recoltes > 0 || (!!c.semisFait && !c.datePlantation)
+
 export type PlancheMesuree = { surface?: number | null; largeur?: number | null; longueur?: number | null }
 
 const MS_JOUR = 86_400_000

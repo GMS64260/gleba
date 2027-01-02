@@ -22,7 +22,10 @@ import { champFromagesEcartes, fromagesTouchesParEcartement, type SignalementFro
 import { reconstituerEffectifsLots } from '@/lib/elevage/effectif'
 import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 import { ErreurElevage } from '@/lib/elevage/erreurs'
-import { protegerCollecteAffectee, refuserAffectationHorsFabrication } from '@/lib/elevage/collecte-affectee'
+import { refuserAvantEntree } from '@/lib/elevage/avant-entree.server'
+import { fromageVerrouille, HISTORIQUE_FROMAGE, protegerCollecteAffectee, rectifierLaitDuFromage, refuserAffectationHorsFabrication, refuserSuppressionCollecteAffectee } from '@/lib/elevage/collecte-affectee'
+import { avecTrace } from '@/lib/recolte/sortie-sous-dar'
+import { messageConflitStockCaisse } from '@/lib/caisse/conflit-stock'
 import {
   estAnimalCollectableLait,
   estLotCollectableLait,
@@ -182,7 +185,7 @@ export async function GET(request: NextRequest) {
     include: {
       animal: { select: { id: true, identifiant: true, nom: true } },
       lot: { select: { id: true, nom: true } },
-      lotFromage: { select: { id: true, numeroLot: true, typeFromage: true } },
+      lotFromage: { select: { id: true, numeroLot: true, typeFromage: true, volumeLaitUtiliseL: true, _count: { select: HISTORIQUE_FROMAGE } } },
     },
   })
   const causes = await causesAttenteCollectes(
@@ -199,6 +202,8 @@ export async function GET(request: NextRequest) {
   const blocages = await chargerBlocages(prisma, session.user.id, 'lait', collectes.map((collecte) => collecte.id))
   const data = collectes.map((collecte) => ({
     ...collecte,
+    // `verrouille` : des ventes, même annulées, ou des sorties de cave interdisent de supprimer la fabrication.
+    lotFromage: collecte.lotFromage && (({ _count, ...lot }) => ({ ...lot, verrouille: fromageVerrouille(_count) }))(collecte.lotFromage),
     causeAttente: causes.get(collecte.id) ?? null,
     // Traite bloquée à la main : la fabrication la refuse dès le jour du blocage.
     blocage: blocages.get(collecte.id) ?? null,
@@ -272,8 +277,12 @@ export async function POST(request: NextRequest) {
           lotId: data.lotId ?? null,
         },
       })
-      if (existing) protegerCollecteAffectee(existing, { ...data, date: day })
-      else refuserAffectationHorsFabrication(data.lotFromageId)
+      if (existing) await protegerCollecteAffectee(tx, session.user.id, existing, { ...data, date: day })
+      else {
+        refuserAffectationHorsFabrication(data.lotFromageId)
+        // Une traite déjà notée avant l'arrivée se corrige encore ; on n'en crée plus (fiche du 2027-01-02).
+        await refuserAvantEntree(tx, session.user.id, data, day, 'Traite')
+      }
       const ecarte = soinCouvrant !== null || (body.ecarteAttente !== undefined ? data.ecarteAttente : existing?.ecarteAttente ?? false)
 
       const payload = {
@@ -315,7 +324,7 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     const clos = refusExerciceClos(err)
     if (clos) return clos
-    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
+    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code, ...(err.details as object | undefined) }, { status: err.status })
     console.error('POST /api/elevage/collectes-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }
@@ -331,7 +340,7 @@ export async function PATCH(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ error: 'Données invalides', details: parsed.error.flatten() }, { status: 400 })
     }
-    const { id, confirmerVolumeInhabituel, ...updates } = parsed.data
+    const { id, confirmerVolumeInhabituel, rectifierFromage, ...updates } = parsed.data
     if (updates.lotFromageId) {
       const refusLot = await refusLotFromageHorsCompte(updates.lotFromageId, session.user.id)
       if (refusLot) return refusLot
@@ -360,14 +369,15 @@ export async function PATCH(request: NextRequest) {
     // gardait l'ancien flag), et jamais pour un écartement demandé par
     // l'éleveur (`ecarteManuel`, revue du 2026-12-19).
     let info: string | null = null
-    const { collecte, fromagesEcartes } = await prisma.$transaction(async (tx) => {
+    const { collecte, fromagesEcartes, fromageRectifie } = await prisma.$transaction(async (tx) => {
       await verrouillerReglements(tx, session.user.id)
       const existing = await tx.collecteLait.findFirst({ where: { id, userId: session.user.id } })
       if (!existing) throw new ErreurElevage('Collecte non trouvée', 404)
       const jour = updates.date !== undefined ? jourTraite(updates.date) : undefined
       // Redater dans le même jour n'est pas un changement de date (heure seule).
       const jourChange = jour !== undefined && jour.getTime() !== jourTraite(existing.date).getTime()
-      protegerCollecteAffectee(existing, { ...updates, date: jourChange ? jour : undefined })
+      const fromage = await protegerCollecteAffectee(tx, session.user.id, existing, { ...updates, date: jourChange ? jour : undefined }, rectifierFromage)
+      if (jourChange) await refuserAvantEntree(tx, session.user.id, existing, jour, 'Traite')
       // Une traite par jour et par cible : redater une collecte ou changer sa
       // traite vers une clé qui porte déjà une collecte créait un doublon (la
       // saisie, elle, complète la collecte existante). L'index unique de la
@@ -405,14 +415,19 @@ export async function PATCH(request: NextRequest) {
         else if (jourChange && updates.ecarteAttente === undefined) data.ecarteAttente = existing.ecarteAttente && existing.ecarteManuel
       }
 
+      // Volume d'une traite déjà transformée : le lait du fromage suit (QA-132).
+      const rectifie = fromage ? await rectifierLaitDuFromage(tx, session.user.id, existing, fromage, updates.quantiteLitres!) : null
+      if (rectifie) data.notes = avecTrace(updates.notes !== undefined ? updates.notes : existing.notes, rectifie.trace, 2000)
       const collecte = await tx.collecteLait.update({ where: { id }, data })
-      return { collecte, fromagesEcartes: await fromagesDeLaTraite(tx, session.user.id, existing, collecte) }
+      return { collecte, fromageRectifie: rectifie?.fromage, fromagesEcartes: await fromagesDeLaTraite(tx, session.user.id, existing, collecte) }
     })
-    return NextResponse.json({ data: collecte, info, ...champFromagesEcartes(fromagesEcartes) })
+    return NextResponse.json({ data: collecte, info, ...(fromageRectifie ? { fromageRectifie } : {}), ...champFromagesEcartes(fromagesEcartes) })
   } catch (err) {
     const clos = refusExerciceClos(err)
     if (clos) return clos
-    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
+    const conflitCaisse = messageConflitStockCaisse(err)
+    if (conflitCaisse) return NextResponse.json({ error: conflitCaisse, code: 'CONFLIT_STOCK_CAISSE' }, { status: 409 })
+    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code, ...(err.details as object | undefined) }, { status: err.status })
     console.error('PATCH /api/elevage/collectes-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }
@@ -431,14 +446,14 @@ export async function DELETE(request: NextRequest) {
       await verrouillerReglements(tx, session.user.id)
       const existing = await tx.collecteLait.findFirst({ where: { id, userId: session.user.id } })
       if (!existing) throw new ErreurElevage('Collecte non trouvée', 404)
-      if (existing.lotFromageId) throw new ErreurElevage('Cette collecte est affectée à une fabrication. Annulez cette fabrication avant de supprimer la collecte.')
+      await refuserSuppressionCollecteAffectee(tx, session.user.id, existing.lotFromageId)
       await tx.collecteLait.delete({ where: { id } })
     })
     return NextResponse.json({ success: true })
   } catch (err) {
     const clos = refusExerciceClos(err)
     if (clos) return clos
-    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message }, { status: err.status })
+    if (err instanceof ErreurElevage) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status })
     console.error('DELETE /api/elevage/collectes-lait error:', err)
     return NextResponse.json({ error: 'Erreur interne du serveur' }, { status: 500 })
   }

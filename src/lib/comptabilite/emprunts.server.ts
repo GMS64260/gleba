@@ -10,14 +10,17 @@ import { createHash } from 'node:crypto'
 import { Prisma, type EcheanceEmprunt, type Emprunt } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { formatJourPiece } from '@/lib/facture-regles'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { invalidateKpi } from '@/lib/kpi'
 import { lirePartsAteliers, type PartsAteliers } from './amortissements'
 import { pieceEmprunt } from './cibles-emprunt'
 import { cleEcheanceEmprunt, cleEmprunt, cleSourceReglement } from './cle-reglement'
+import { detacherVersementsAnnules, refusSansJustification } from './suivi-reglement-source'
 import { deviseCouranteExploitation } from './devise-reglement'
 import { totalEcheance, type EmpruntDemande } from './emprunts'
 import { chargerSoldesReglements } from './lecture-reglements'
+import { refusDejaEnregistre, refuserEnvoiAnnule } from './envoi-repris'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
 import { ajouterReglementTx, annulerReglementTx, verifierAllocationBancaire, type LienBancaire } from './reglements'
 import { ATELIERS_REPARTIS } from './repartition-charges'
@@ -115,7 +118,10 @@ async function synchroniserCharges(db: Tx, userId: string, echeances: readonly E
     const montant = montants(e)[c.champ], cle = cleCharge(c.sourceType, e.id), existante = existantes.get(cle), etat = etats.get(e.id)!
     const voulue = montant > 0 && (jourSql(e.date) <= jour || payees.has(e.id) || etat.versements.length > 0)
     if (!voulue) {
-      if (existante && !etat.versements.some((v) => v.part === c.champ)) await db.depenseManuelle.delete({ where: { id: existante.id } })
+      if (existante && !etat.versements.some((v) => v.part === c.champ)) {
+        await detacherVersementsAnnules(db, userId, cleSourceReglement('depense', c.sourceType, e.id))
+        await db.depenseManuelle.delete({ where: { id: existante.id } })
+      }
       continue
     }
     const parts = lirePartsAteliers(e.emprunt.ateliers), euros = montant / 100
@@ -227,6 +233,17 @@ async function verrouillerEmprunt(tx: Tx, userId: string, id: number, versionLue
   return e
 }
 
+/** Premier mouvement de capital encore actif du prêt : son versement, ou le remboursement d'une échéance. */
+async function premierMouvementCapital(tx: Tx, userId: string, e: Emprunt & { echeances: EcheanceEmprunt[] }): Promise<{ date: string; echeance: string | null } | null> {
+  const jourDe = new Map<string, string | null>([[cleEmprunt(e.id), null], ...e.echeances.map((l) => [cleEcheanceEmprunt(l.id), jourSql(l.date)] as const)])
+  const cibles = await tx.cibleReglement.findMany({
+    where: { userId, cle: { in: [...jourDe.keys()] } },
+    select: { cle: true, dossier: { select: { reglements: { where: { userId, annuleLe: null, montantCentimes: { gt: 0 } }, orderBy: [{ date: 'asc' }, { id: 'asc' }], take: 1, select: { date: true } } } } },
+  })
+  const mouvements = cibles.flatMap((c) => c.dossier.reglements.map((r) => ({ date: jourCivilStocke(r.date)!, echeance: jourDe.get(c.cle) ?? null })))
+  return mouvements.sort((a, b) => a.date.localeCompare(b.date) || Number(a.echeance !== null) - Number(b.echeance !== null))[0] ?? null
+}
+
 export async function enregistrerEmprunt(userId: string, auteur: string | null, id: number | null, d: EmpruntDemande, versionLue?: number): Promise<number> {
   const enregistre = await prisma.$transaction(async (tx) => {
     await verrouillerReglements(tx, userId)
@@ -244,6 +261,16 @@ export async function enregistrerEmprunt(userId: string, auteur: string | null, 
     if (ancien) {
       const recu = (await chargerSoldesReglements(userId, [cleEmprunt(ancien.id)], tx)).get(cleEmprunt(ancien.id))?.regleCentimes ?? 0
       if (recu > (d.reprise ? 0 : enCentimes(d.capital))) throw new ErreurReglement('Le versement déjà noté dépasse ce capital. Annulez d’abord ce versement.', 409)
+      // Décaler le début du prêt après un mouvement de capital déjà noté effaçait la dette du bilan d'une
+      // année dont le journal gardait l'encaissement (fiche du 2027-01-02). Un prêt déjà contradictoire
+      // se corrige encore sur le reste, et sur sa date dans le bon sens.
+      const debut = d.reprise?.au ?? d.dateDeblocage
+      if (debut !== jourSql(ancien.repriseAu ?? ancien.dateDeblocage)) {
+        const premier = await premierMouvementCapital(tx, userId, ancien)
+        if (premier && debut > premier.date) throw new ErreurReglement(premier.echeance
+          ? `L’échéance du ${jourLu(premier.echeance)} a été payée le ${jourLu(premier.date)} : ${d.reprise ? 'la reprise du prêt ne peut pas être datée d’après' : 'le prêt ne peut pas être versé après'}. Gardez une date jusqu’au ${jourLu(premier.date)}, ou annulez d’abord ce paiement.`
+          : `Le versement de ce prêt est noté reçu le ${jourLu(premier.date)} : il ne peut pas être versé après. Gardez une date jusqu’au ${jourLu(premier.date)}, ou annulez d’abord ce versement sur la fiche du prêt, puis notez-le à sa vraie date.`, 409)
+      }
     }
     const exploitation = await tx.exploitation.findUnique({ where: { userId }, select: { devise: true, territoire: true } })
     const data = {
@@ -253,6 +280,7 @@ export async function enregistrerEmprunt(userId: string, auteur: string | null, 
     const emprunt = ancien ? await tx.emprunt.update({ where: { id: ancien.id }, data: { ...data, ...INCREMENT_VERSION } }) : await tx.emprunt.create({ data: { ...data, userId, auteur, devise: deviseCouranteExploitation(exploitation) } })
     const retirees = [...connues.keys()].filter((x) => !gardees.has(x))
     if (retirees.length) {
+      for (const x of retirees) for (const cle of [cleEcheanceEmprunt(x), ...CHARGES_EMPRUNT.map((c) => cleSourceReglement('depense', c.sourceType, x))]) await detacherVersementsAnnules(tx, userId, cle)
       await tx.depenseManuelle.deleteMany({ where: { userId, auto: true, sourceType: { in: CHARGES_EMPRUNT.map((c) => c.sourceType) }, sourceId: { in: retirees } } })
       await tx.echeanceEmprunt.deleteMany({ where: { userId, id: { in: retirees } } })
     }
@@ -282,6 +310,12 @@ export async function supprimerEmprunt(userId: string, id: number, versionLue?: 
     const e = await verrouillerEmprunt(tx, userId, id, versionLue), etats = await lireEtats(tx, userId, e.echeances)
     const verse = (await chargerSoldesReglements(userId, [cleEmprunt(id)], tx)).get(cleEmprunt(id))?.regleCentimes ?? 0
     if (verse !== 0 || [...etats.values()].some((x) => totalEcheance(x.regle) > 0)) throw new ErreurReglement('Cet emprunt a déjà des paiements. Annulez-les d’abord, ou gardez-le : terminé, il ne pèse plus rien.', 409)
+    // Paiements tous annulés, dont un une autre année : ils ne restent pas seuls au journal (prêt et charges).
+    const cles = [cleEmprunt(id), ...e.echeances.flatMap((x) => [cleEcheanceEmprunt(x.id), ...CHARGES_EMPRUNT.map((c) => cleSourceReglement('depense', c.sourceType, x.id))])]
+    for (const { cle } of await tx.cibleReglement.findMany({ where: { userId, cle: { in: cles } }, select: { cle: true } })) {
+      const garde = await detacherVersementsAnnules(tx, userId, cle)
+      if (garde) throw new ErreurReglement(refusSansJustification('cet emprunt', garde))
+    }
     await tx.depenseManuelle.deleteMany({ where: { userId, auto: true, sourceType: { in: CHARGES_EMPRUNT.map((c) => c.sourceType) }, sourceId: { in: e.echeances.map((x) => x.id) } } })
     await tx.emprunt.delete({ where: { id } })
   })
@@ -295,8 +329,16 @@ export async function payerEcheanceTx(db: Tx, userId: string, acteurId: string, 
   await db.$queryRaw`SELECT id FROM echeances_emprunt WHERE id = ${echeanceId} AND user_id = ${userId} FOR UPDATE`
   const e = await db.echeanceEmprunt.findFirst({ where: { id: echeanceId, userId }, include: { emprunt: true } })
   if (!e) throw new ErreurReglement('Cette échéance n’existe plus. Rechargez la page.', 404)
-  const deja = await db.reglement.findFirst({ where: { userId, cleIdempotence: { in: PARTS.map((x) => `${p.cleIdempotence}:${x}`) }, annuleLe: null } })
-  if (deja) return deja
+  const cles = PARTS.map((x) => `${p.cleIdempotence}:${x}`)
+  const deja = await db.reglement.findFirst({ where: { userId, cleIdempotence: { in: cles }, annuleLe: null } })
+  if (deja) {
+    // Renvoyé avec un autre jour, un autre mode ou pour une autre échéance, le paiement se disait noté alors que seul le premier existait.
+    const autre = !(await lireEtats(db, userId, [e])).get(e.id)!.versements.some((v) => v.id === deja.id)
+    if (autre || deja.date.getTime() !== p.date.getTime() || deja.modeReglement !== p.modeReglement || deja.reference !== (p.reference || null) || (lien && deja.operationBancaireId !== lien.operationId))
+      throw refusDejaEnregistre(`${autre ? 'une autre échéance' : 'échéance'} payée le ${formatJourPiece(deja.date)}, par ${deja.modeReglement.toLowerCase()}`)
+    return deja
+  }
+  await refuserEnvoiAnnule(db, userId, cles)
   await synchroniserCharges(db, userId, [e], new Set([e.id]))
   const etat = (await lireEtats(db, userId, [e])).get(e.id)!, reste = totalEcheance(etat.reste)
   if (p.vu !== undefined && p.vu !== vueEcheance(e, etat)) throw refusEcheanceChangee(e)

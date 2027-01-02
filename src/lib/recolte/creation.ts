@@ -5,7 +5,7 @@ import { createRecolteSchema } from '@/lib/validations/recolte'
 import { snapshotStatutBio } from '@/lib/statut-bio'
 import { ecrituresPassageAFait, verrouillerCultures } from '@/lib/cultures/execution'
 import { invalidateKpi } from '@/lib/kpi'
-import { refusPeremptionAvantRecolte, refusRecolteAvantDebut } from './date-coherente'
+import { refusPeremptionAvantRecolte, refusRecolteApresFin, refusRecolteAvantDebut } from './date-coherente'
 import { MESSAGE_PRECISION_LOT } from './sortie-lot'
 import { estAuMillieme } from '@/lib/stocks/milliemes'
 import { chargerSurchargesRendement, rendementEffectif } from './rendement-effectif'
@@ -62,13 +62,13 @@ export async function preparerRecoltes(userId: string, entrees: unknown[], unite
     const uniteSaisie = donnee.unite ?? unite
     if (uniteSaisie !== unite && !(uniteSaisie === 'g' && unite === 'kg')) {
       const laquelle = donnees.length > 1 ? `Récolte ${i + 1}, ${culture.espece.nom || culture.especeId} : cette` : 'Cette'
-      return { ok: false as const, error: `${laquelle} culture se récolte en ${unite}. Quelle quantité dans cette unité ? Je ne peux pas convertir des pièces, bottes ou tiges en poids.` }
+      return { ok: false as const, error: `${laquelle} culture se récolte en ${unite}. Quelle quantité dans cette unité ? Je ne peux pas convertir des pièces, bottes ou tiges en poids.`, unite }
     }
     const quantite = uniteSaisie === 'g' ? donnee.quantite / 1000 : donnee.quantite
     if (quantite <= 0) return { ok: false as const, error: `Récolte ${i + 1} : la quantité est trop petite pour être enregistrée.` }
     if (unite !== 'kg' && !Number.isInteger(quantite)) return { ok: false as const, error: `Récolte ${i + 1} : indiquez un nombre entier de ${unite}.` }
     if (!estAuMillieme(quantite)) return { ok: false as const, error: uniteSaisie === 'g' ? `Récolte ${i + 1} : indiquez un nombre entier de grammes.` : `Récolte ${i + 1} : ${MESSAGE_PRECISION_LOT}`, champ: 'quantite' }
-    const refus = refusRecolteAvantDebut(culture, donnee.date)
+    const refus = refusRecolteAvantDebut(culture, donnee.date) ?? refusRecolteApresFin(culture, donnee.date)
     if (refus) return { ok: false as const, error: refus, champ: 'date' }
     const refusPeremption = refusPeremptionAvantRecolte(donnee.date, donnee.datePeremption)
     if (refusPeremption) return { ok: false as const, error: refusPeremption, champ: 'datePeremption' }
@@ -97,11 +97,11 @@ export async function ecrireRecoltesPreparees(tx: Prisma.TransactionClient, prep
     await verrouillerCultures(tx, preparees[0].data.userId, cultureIds)
     const fraiches = await tx.culture.findMany({
       where: { id: { in: cultureIds }, userId: preparees[0].data.userId },
-      select: { id: true, recolteFaite: true, dateRecolte: true, dateRecoltePlan: true, dateSemis: true, datePlantation: true, semisFait: true, plantationFaite: true },
+      select: { id: true, recolteFaite: true, dateRecolte: true, dateRecoltePlan: true, dateSemis: true, datePlantation: true, semisFait: true, plantationFaite: true, terminee: true, termineeLe: true },
     })
     for (const { data } of preparees) {
       const culture = fraiches.find(c => c.id === data.cultureId)
-      const refus = culture && refusRecolteAvantDebut(culture, data.date)
+      const refus = culture && (refusRecolteAvantDebut(culture, data.date) ?? refusRecolteApresFin(culture, data.date))
       if (refus) throw new RecolteRefusee(refus)
     }
     // Une même culture peut être citée plusieurs fois : sa date initiale est

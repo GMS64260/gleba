@@ -24,8 +24,8 @@ export async function envoyerSaisie(adresse: string, method: "POST" | "PUT" | "D
   const res = await fetch(adresse, { method, ...(corps === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) }) })
   if (!res.ok) {
     const refus = await res.json().catch(() => null)
-    // Le code suit l'erreur : l'écran distingue « modifié ailleurs » d'un autre refus.
-    throw Object.assign(new Error(refus?.error || "L’enregistrement a été refusé."), { code: refus?.code as string | undefined })
+    // Le code suit l'erreur : l'écran distingue « modifié ailleurs » d'un autre refus. `actuel` : ce qui est enregistré à la place.
+    throw Object.assign(new Error(refus?.error || "L’enregistrement a été refusé."), { code: refus?.code as string | undefined, actuel: refus?.actuel as unknown })
   }
 }
 

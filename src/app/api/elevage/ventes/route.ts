@@ -12,6 +12,8 @@ import { verrouillerReglements } from '@/lib/comptabilite/verrou-reglements'
 
 import { NextRequest, NextResponse } from 'next/server'
 import { creationRejouable } from '@/lib/api/creation-rejouable'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
+import { avoirsParVenteElevage } from '@/lib/elevage/avoirs-ventes'
 import { requireAuthApi } from '@/lib/auth-utils'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION, lireVersionLue, versionFichePerimee } from '@/lib/api/version-fiche'
@@ -21,6 +23,7 @@ import { lireAnnee } from '@/lib/api/annee'
 import { PLAFOND_LISTE } from '@/lib/api/plafond-liste'
 import {
   StockFromageError,
+  refusStockFromageALaDate,
   refusVenteFromage,
   INFO_FROMAGE_REVENU_EN_AFFINAGE,
   recalerEtatLotFromage,
@@ -46,7 +49,8 @@ import { suiviReglementActif, verifierPointageDetaille } from '@/lib/comptabilit
 import { ErreurReglement } from '@/lib/comptabilite/monnaie'
 import { invalidateKpi } from '@/lib/kpi'
 import { CODE_RETOUR_A_CONFIRMER, ErreurElevage } from '@/lib/elevage/erreurs'
-import { jourChange } from '@/lib/elevage/chronologie'
+import { CODE_FICHE_CHANGEE, etatVuPerime, messageFicheChangee, vueVersion } from '@/lib/api/etat-vu'
+import { jourChange, refuserSortieAvantEntree } from '@/lib/elevage/chronologie'
 import { MESSAGE_VENTE_FUTURE, venteTropEnAvance } from '@/lib/interventions/date-realisee'
 import { corpsLaitIndisponible, estVenteEnLitres, jourParis, LaitIndisponibleError, verifierDisponibiliteLait } from '@/lib/elevage/bilan-lait'
 import { CODE_FROMAGE_LAIT_ECARTE } from '@/lib/elevage/lait-indisponible'
@@ -66,6 +70,7 @@ import {
 } from '@/lib/elevage/produits-ruche'
 import { libelleTypeVente } from '@/lib/elevage/types-vente'
 import { formatMontantDevise, formatNombre } from '@/lib/format-utils'
+import { chargerMonnaiesVentesBrutes, monnaieVenteBrute } from '@/lib/comptabilite/devise-ecritures'
 import { deviseCouranteExploitation } from '@/lib/comptabilite/devise-reglement'
 import type { Devise } from '@/lib/territoires'
 import { avertissementAttenteLaitVente } from '@/lib/elevage/avertissement-lait-vente'
@@ -139,6 +144,13 @@ export async function GET(request: NextRequest) {
     const suivi = await chargerSuiviDesSources(session.user.id, {
       sources: ventes.filter((v) => !v.factureId).map((v) => ({ sourceType: 'vente_produit', sourceId: v.id })),
     })
+    // La monnaie réelle de chaque vente : celle de sa facture, sinon celle de son écriture. Sans elle, l'écran
+    // ne pouvait ni afficher ni additionner une vente facturée, et le chiffre d'affaires de l'atelier devenait
+    // « — » dès la première facture, même dans une seule devise (fiche du 2026-12-31 ; même règle que Récoltes).
+    const deviseCourante = ventes.length
+      ? deviseCouranteExploitation(await prisma.exploitation.findUnique({ where: { userId: session.user.id }, select: { devise: true, territoire: true } }))
+      : null
+    const monnaies = await chargerMonnaiesVentesBrutes(session.user.id, ventes.map((v) => ({ sourceType: 'vente_produit' as const, id: v.id, factureId: v.factureId })), deviseCourante)
     const parType = new Map<string, { type: string; total: number; count: number; quantiteParUnite: Record<string, number> }>()
     for (const s of statsParType) {
       const ligne = parType.get(s.type) ?? { type: s.type, total: 0, count: 0, quantiteParUnite: {} }
@@ -147,10 +159,39 @@ export async function GET(request: NextRequest) {
       ligne.quantiteParUnite[s.unite] = (ligne.quantiteParUnite[s.unite] ?? 0) + (s._sum.quantite ?? 0)
       parType.set(s.type, ligne)
     }
+    // Chiffre d'affaires net des avoirs, comme le tableau de bord et les revenus de la comptabilité : une vente
+    // créditée en entier comptait encore ici pour son prix (contre-relecture du 2027-01-01). Les avoirs se
+    // cherchent sur tout le filtre, pas sur la seule page chargée, puisque le total porte sur tout le filtre.
+    const facturees = await prisma.venteProduit.findMany({ where: { AND: [where, { factureId: { not: null } }] }, select: { id: true, factureId: true, prixTotal: true, type: true } })
+    const avoirs = await avoirsParVenteElevage(prisma, session.user.id, facturees)
+    const arrondir2 = (n: number) => Math.round(n * 100) / 100
+    let avoirsTTC = 0
+    // Ventes créditées en entier : elles restent dans la liste, pas dans le panier moyen.
+    let nbVentesCreditees = 0
+    for (const v of facturees) {
+      const part = avoirs.get(v.id) ?? 0
+      if (!part) continue
+      avoirsTTC += part
+      if ((v.prixTotal ?? 0) > 0 && part >= (v.prixTotal ?? 0) - 0.005) nbVentesCreditees++
+      const ligne = parType.get(v.type)
+      if (ligne) ligne.total = arrondir2(ligne.total - part)
+    }
+    avoirsTTC = arrondir2(avoirsTTC)
     return NextResponse.json({
-      data: (await enrichirVentesElevageReglements(session.user.id, ventes)).map((v) => ({ ...v, modeReglement: suivi.parSource.get(cleSource('vente_produit', v.id))?.suivi.modeReglement ?? null })),
+      // Sous cette portée, l'écran garde la clé d'une vente envoyée jusqu'à sa réponse : réponse perdue, page
+      // rechargée, la même vente ressaisie sortait deux fois le stock et comptait deux recettes (fiche du 2026-12-31).
+      porteeVente: porteeDeCreation('vente-elevage', session),
+      data: (await enrichirVentesElevageReglements(session.user.id, ventes)).map((v) => ({
+        ...v,
+        modeReglement: suivi.parSource.get(cleSource('vente_produit', v.id))?.suivi.modeReglement ?? null,
+        monnaie: monnaieVenteBrute(monnaies, { sourceType: 'vente_produit', id: v.id }, deviseCourante),
+        // Ce que les avoirs ont repris de cette vente : l'écran le dit sous son total.
+        avoirsTTC: avoirs.get(v.id) ?? 0,
+      })),
       stats: {
-        totalVentes: stats._sum.prixTotal || 0,
+        totalVentes: arrondir2((stats._sum.prixTotal || 0) - avoirsTTC),
+        avoirsTTC,
+        nbVentesCreditees,
         nbVentes: stats._count,
         parType: [...parType.values()].map((s) => {
           const unites = Object.keys(s.quantiteParUnite)
@@ -172,7 +213,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export const POST = creationRejouable(creer)
+// La vente gardée sous sa clé peut avoir été annulée depuis : le réessai le dit, sans la refaire.
+export const POST = creationRejouable(creer, {
+  encoreLa: async (corps, userId) => {
+    const id = corps && typeof corps === 'object' && !Array.isArray(corps) ? (corps.data as { id?: unknown } | null)?.id : null
+    return typeof id !== 'number' || (await prisma.venteProduit.count({ where: { id, userId, annule: { not: true } } })) > 0
+  },
+})
 
 async function creer(request: NextRequest) {
   const { session, error } = await requireAuthApi()
@@ -333,6 +380,8 @@ async function creer(request: NextRequest) {
         if (!animal || animal.statut !== 'actif') {
           throw new ErreurElevage("Cet animal n'est plus disponible à la vente. Rechargez le cheptel.")
         }
+        // Née et arrivée le 2, une chevrette se vendait le 1er (fiche du 2027-01-01) : même garde que l'abattage.
+        refuserSortieAvantEntree(date || new Date(), animal, { evenement: 'Vente', sujet: "de l'animal" })
       }
       // Œufs, miel ou fromage promis à une commande de la boutique : jugé après
       // la sortie, comme pour un bon de livraison (FB-YZENNB).
@@ -346,7 +395,10 @@ async function creer(request: NextRequest) {
           session.user.id,
           fromageSortie.lotFromageId,
           fromageSortie.nbPieces,
-          fromageSortie.poidsKg
+          fromageSortie.poidsKg,
+          undefined,
+          false,
+          date || new Date(),
         )
         // Pièces d'un lot déjà sorti en partie au poids : même poids que par un
         // bon ou une commande, sinon le lot se viderait avant sa dernière pièce.
@@ -537,6 +589,10 @@ export async function DELETE(request: NextRequest) {
       await tx.$queryRaw`SELECT id FROM ventes_produits WHERE id = ${existing.id} AND user_id = ${session.user.id} FOR UPDATE`
       const courante = await tx.venteProduit.findFirst({ where: { id: existing.id, userId: session.user.id } })
       if (!courante || courante.annule) throw new ErreurElevage('Vente déjà annulée ou introuvable. Rechargez la liste.')
+      // La suppression vaut pour la vente affichée : demandée pour 12 œufs, elle annulait la vente
+      // corrigée depuis à 18 et retirait ses 6,30 € du journal (fiche du 2026-12-31). Sans empreinte
+      // (ancien écran), comme avant.
+      if (etatVuPerime(request, vueVersion(courante))) throw new ErreurElevage(messageFicheChangee('Cette vente'), 409, CODE_FICHE_CHANGEE)
       // Symétrie annulation ↔ facture + miroir dans la même transaction.
       if (courante.factureId) {
         const liee = await annulerFactureLiee(tx, session.user.id, courante.factureId, searchParams.get('prudent') === '1')
@@ -852,6 +908,11 @@ export async function PATCH(request: NextRequest) {
         const alerte = await verifierDisponibiliteLait(tx, userId, controleLait)
         if (alerte) throw new LaitIndisponibleError(alerte)
       }
+      // Seulement si le jour change : une vente ancienne déjà incohérente reste modifiable.
+      if (courante.type === 'animal_vivant' && courante.animalId && updateData.date && jourChange(updateData.date, courante.date)) {
+        const animal = await tx.animal.findFirst({ where: { id: courante.animalId, userId }, select: { dateArrivee: true, dateNaissance: true } })
+        if (animal) refuserSortieAvantEntree(updateData.date, animal, { evenement: 'Vente', sujet: "de l'animal" })
+      }
       // FOOD-01 (revue du 2026-11-11) : corriger le jour d'une vente de fromage
       // repasse la garde de date de la vente directe, sous le verrou du lot.
       // Sans elle, une vente saisie dans les règles pouvait être redatée après
@@ -860,9 +921,14 @@ export async function PATCH(request: NextRequest) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gleba:fromage:${courante.lotFromageId}`}))`
         const lot = await tx.lotFromage.findFirst({
           where: { id: courante.lotFromageId, userId },
-          select: { dateFabrication: true, dlc: true },
+          select: { dateFabrication: true, dlc: true, nbPieces: true, poidsTotalKg: true, mouvements: { select: { nbPieces: true, poidsKg: true, type: true, date: true, venteProduitId: true } } },
         })
-        const refusDate = lot ? refusVenteFromage(lot, updateData.date) : null
+        // Avancée avant un retour, la vente prendrait des pièces qui n'étaient pas en cave : jugée sans sa propre sortie.
+        const sienne = (m: { venteProduitId: number | null }) => m.venteProduitId === courante.id
+        const sortie = lot?.mouvements.filter(sienne) ?? []
+        const refusDate = lot && (refusVenteFromage(lot, updateData.date) ?? (updateData.date < courante.date
+          ? refusStockFromageALaDate({ ...lot, mouvements: lot.mouvements.filter((m) => !sienne(m)) }, sortie.reduce((s, m) => s + m.nbPieces, 0), sortie.reduce((s, m) => s + Number(m.poidsKg ?? 0), 0), updateData.date)
+          : null))
         if (refusDate) throw new StockFromageError(refusDate)
       }
       if (!courante.factureId) {
@@ -941,11 +1007,11 @@ export async function PATCH(request: NextRequest) {
       // sortie (POST) ; corriger la date de la vente la laissait à l'ancienne,
       // et le registre d'élevage, la déclaration de sortie et l'inventaire
       // gardaient une sortie fausse. La sortie suit la vente, tant que
-      // l'animal est bien sorti par elle.
+      // l'animal est bien sorti par elle ; la cause, texte libre de la fiche, n'en décide pas.
       if (updated.type === 'animal_vivant' && updated.animalId && updateData.date
         && updateData.date.getTime() !== existing.date.getTime()) {
         await tx.animal.updateMany({
-          where: { id: updated.animalId, userId, statut: 'vendu', causeSortie: 'Vente' },
+          where: { id: updated.animalId, userId, statut: 'vendu' },
           data: { dateSortie: updateData.date },
         })
       }
@@ -1029,6 +1095,7 @@ export async function PATCH(request: NextRequest) {
     const refusPromis = corpsRefusStockPromis(error)
     if (refusPromis) return NextResponse.json(refusPromis.corps, { status: refusPromis.status })
     if (error instanceof ErreurCommerciale) return NextResponse.json({ error: error.message }, { status: error.status })
+    if (error instanceof ErreurElevage) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ErreurReglement) return NextResponse.json({ error: error.message }, { status: error.status })
     if (error instanceof ReglementVenteError) return NextResponse.json({ error: error.message }, { status: 409 })
     if (error instanceof StockOeufsVenteError) {

@@ -31,6 +31,7 @@ export function interieur(volume: Volume, id: number, usage: Usage): Lots {
     const k = 0.62 + 0.38 * doux(0, 0.9, d)
     return [k, k, k]
   }
+  a.accueil = { x1, z1, sol: murs.sol, emprises: [], postes: [] }
   plancher(a, x1, z1, murs, usage)
   for (const cote of murs.cotes) a.pan(cote.pan, () => a.dans(cote.m, () => doubler(a, volume, murs, cote, x1)))
   charpenter(a, volume, murs, x1, z1)
@@ -40,7 +41,7 @@ export function interieur(volume: Volume, id: number, usage: Usage): Lots {
 
 /** Sol fini : planches d'une cabane ou d'un logis, litière des animaux, terre battue ou béton. */
 function plancher(a: Atelier, x1: number, z1: number, { forme, sol }: Murs, usage: Usage) {
-  const litiere = usage === "volailles" || usage === "betail"
+  const litiere = usage === "volailles" || usage === "betail" || usage === "clapier"
   a.dans(repere([-x1, sol, z1], [1, 0, 0], [0, 0, -1]), () => {
     const dalle: Paroi = { x0: 0, x1: 2 * x1, bas: 0, haut: () => 2 * z1, cassures: [], baies: [] }
     if (litiere) maconner(a, "paille", dalle, [0.94, 0.93, 0.9])

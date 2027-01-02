@@ -296,7 +296,7 @@ describe("PATCH /api/elevage/abattages — même plafond que le POST sur la quan
 
     expect(res.status).toBe(200)
     expect(mocks.animalUpdateMany).toHaveBeenCalledWith({
-      where: { id: 500, userId: "user-1", statut: "abattu", causeSortie: "Abattage" },
+      where: { id: 500, userId: "user-1", statut: "abattu" },
       data: { dateSortie: new Date("2026-11-30"), nExploitationDestination: "QA-DEST-031" },
     })
   })

@@ -159,3 +159,28 @@ it("au téléphone, la dose et les graines par gramme restent lisibles sous la v
   render(createElement(SemencesPage))
   expect((await ligne("Fève")).querySelector("td.max-md\\:sticky")!.textContent).toContain("Dose 2 g/m²")
 })
+
+it("QA-185 : sous le besoin de la saison, l'écran et le fichier disent ce qui reste à semer", async () => {
+  const rien = { grammes: 0, graines: 0, unites: 0 }
+  const seme = { ...TOMATE, especeId: "Semée", especeNom: "Semée", aCommander: 0, aCommanderSansMarge: 0, grainesACommander: 0, grainesACommanderSansMarge: 0, statut: "OK", statutSansMarge: "OK", reste: { cultures: 0, avecMarge: rien, sansMarge: rien } }
+  const enPartie = { ...PHYSALIS, caieuxACommander: 23, grainesACommander: 23, caieuxACommanderSansMarge: 15, grainesACommanderSansMarge: 15, reste: { cultures: 1, avecMarge: { grammes: 0, graines: 46, unites: 46 }, sansMarge: { grammes: 0, graines: 40, unites: 40 } }, stockDejaSeme: { avecMarge: { grammes: 0, graines: 12, unites: 12 }, sansMarge: { grammes: 0, graines: 10, unites: 10 } } }
+  servir([seme, enPartie, TOMATE])
+  render(createElement(SemencesPage))
+  const partielle = await ouvrirPlants()
+  const faite = await ligne("Semée")
+  expect(faite.textContent).toContain("36 graines")
+  expect(faite.textContent).toContain("déjà en culture")
+  expect(faite.textContent).toContain("OK")
+  expect(partielle.textContent).toContain("92 graines")
+  expect(partielle.textContent).toContain("reste 46 graines à semer")
+  expect(partielle.textContent).toMatch(/35 graines.*dont 12 graines déjà semées, marge comprise.*et 80 plants en stock/)
+  expect((await ligne("Tomate")).textContent).not.toMatch(/en culture|reste|déjà/)
+  exporter()
+  // De quoi refaire la commande : 46 à semer, 35 en stock dont 12 déjà semées (le calcul est prouvé en base).
+  expect(enregistrement("Semée")).toMatchObject({ "Besoin (graines), marge comprise": 36, "Reste à semer (graines)": 0, "À commander (graines)": 0, "Reste à semer (g)": 0, "À commander (g)": 0, Statut: "OK" })
+  expect(enregistrement("Physalis")).toMatchObject({ "Besoin (graines), marge comprise": 92, "Reste à semer (graines)": 46, "Graines comptées en stock": 35, "Stock déjà semé (graines)": 12, "À commander (graines)": 23 })
+  expect(enregistrement("Tomate")).toMatchObject({ "Besoin (graines), marge comprise": 36, "Reste à semer (graines)": 36, "Graines comptées en stock": 35, "À commander (graines)": 1 })
+
+  fireEvent.click(screen.getByRole("switch", { name: /Marge sécurité/ }))
+  await waitFor(() => expect(partielle.textContent).toContain("reste 40 graines à semer"))
+})

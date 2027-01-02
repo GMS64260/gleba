@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuthApi } from '@/lib/auth-utils'
+import { porteeDeCreation } from '@/lib/api/portee-creation'
 import { messagesBlocages } from '@/lib/blocage/blocage.server'
 import prisma from '@/lib/prisma'
 import { commandesARevoirDesLots } from '@/lib/boutique/fromages-a-revoir'
@@ -104,7 +105,8 @@ export async function GET(request: NextRequest) {
     nbAlerteDlc: enStock.filter((l) => l.joursRestants != null && l.joursRestants <= 7).length,
   }
 
-  return NextResponse.json({ data: visibles, stats })
+  // `porteeVente` : la cave vend aussi (`POST /api/elevage/ventes`) ; sous elle, la clé d'une vente envoyée est gardée jusqu'à sa réponse.
+  return NextResponse.json({ data: visibles, stats, porteeVente: porteeDeCreation('vente-elevage', session) })
 }
 
 const patchSchema = z.object({

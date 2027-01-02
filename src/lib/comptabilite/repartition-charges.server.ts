@@ -1,12 +1,13 @@
 /** Clés de partage des charges communes (E65) : lecture pour les rapports, saisie et historique. */
 import type { Prisma } from '@prisma/client'
+import { CODE_FICHE_CHANGEE } from '@/lib/api/etat-vu'
 import prisma from '@/lib/prisma'
 import { arrondiEuros } from './arrondi'
 import { deviseCouranteExploitation } from './devise-reglement'
 import { bucketModuleCompta } from './modules'
 import { ErreurReglement } from './monnaie'
 import { decimalesMontant } from './prix-unitaire'
-import { lireCle, repartirCharge, type CleRepartition, type RepartitionDemandee } from './repartition-charges'
+import { AUCUN_PARTAGE, lireCle, repartirCharge, type CleRepartition, type RepartitionDemandee } from './repartition-charges'
 
 type Db = Prisma.TransactionClient
 
@@ -67,14 +68,27 @@ export async function lireRepartition(userId: string, depenseId: number, periode
   }
 }
 
-/** Remplace la clé en vigueur (ou la retire). Elle reste lisible, avec qui l'a changée et pourquoi. */
-export async function enregistrerRepartition(userId: string, auteur: string | null, depenseId: number, demande: RepartitionDemandee | null, motif: string | null): Promise<void> {
+/** Le partage en vigueur n'est plus celui que la fenêtre montrait : rien n'est remplacé ni retiré. */
+export class RepartitionChangee extends ErreurReglement {
+  readonly code = CODE_FICHE_CHANGEE
+  constructor() { super('Le partage de cette dépense a été modifié ailleurs depuis l’ouverture de la fenêtre : rien n’a été changé. Vérifiez celui du moment avant de recommencer.', 409) }
+}
+
+/**
+ * Remplace la clé en vigueur (ou la retire). Elle reste lisible, avec qui l'a changée et pourquoi.
+ *
+ * `vue` : identifiant du partage que l'écran montrait, « aucun » s'il n'y en avait pas ; absent (`null`), rien n'est
+ * comparé. Retirer un partage à 60 / 40 resté ouvert supprimait à la place celui à 25 / 75 fait entre-temps
+ * (fiche du 2027-01-01).
+ */
+export async function enregistrerRepartition(userId: string, auteur: string | null, depenseId: number, demande: RepartitionDemandee | null, motif: string | null, vue: string | null = null): Promise<void> {
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM depenses_manuelles WHERE id = ${depenseId} AND user_id = ${userId} FOR UPDATE`
     const depense = await lireDepense(tx, userId, depenseId)
     if (depense.auto) throw new ErreurReglement('Cette dépense est générée par un autre écran : elle suit l’atelier de sa source.', 409)
     if (!depense.comptable) throw new ErreurReglement('Ce coût interne n’est pas une charge comptable : il ne se partage pas.', 409)
     const active = await tx.repartitionCharge.findFirst({ where: { userId, depenseId, remplaceeLe: null } })
+    if (vue !== null && vue !== (active?.id ?? AUCUN_PARTAGE)) throw new RepartitionChangee()
     if (!demande && !active) throw new ErreurReglement('Cette dépense n’est pas partagée. Rechargez la page.', 409)
     if (active && !motif) throw new ErreurReglement('Indiquez pourquoi la répartition change.', 400)
     const total = demande?.parts.reduce((s, p) => s + p.valeur, 0) ?? 0

@@ -176,7 +176,7 @@ export async function GET(request: NextRequest) {
 
     const recoltesFruitsMois = moisNoms.map((nom, i) => ({
       mois: nom,
-      quantite: Math.round(monthlyFruits[i] * 100) / 100,
+      quantite: Math.round(monthlyFruits[i] * 1000) / 1000,
     }))
 
     // Production de bois de l'annee
@@ -322,7 +322,7 @@ export async function GET(request: NextRequest) {
         lotArbresId: r.lotArbresId,
         nom: cible?.libelle ?? `Arbre #${r.arbreId}`,
         type: cible?.type ?? "fruitier",
-        quantite: Math.round((r._sum.quantite || 0) * 100) / 100,
+        quantite: Math.round((r._sum.quantite || 0) * 1000) / 1000,
       }
     })
 
@@ -389,9 +389,9 @@ export async function GET(request: NextRequest) {
         arbresSansParcelle,
         arbresEnLot,
         nbLots: lots._count._all,
-        recoltesFruitsAnnee: Math.round((recoltesFruitsYear._sum.quantite || 0) * 100) / 100,
+        recoltesFruitsAnnee: Math.round((recoltesFruitsYear._sum.quantite || 0) * 1000) / 1000,
         recoltesFruitsCount: recoltesFruitsYear._count?.id || 0,
-        recoltesFruitsAnneePrecedente: Math.round((recoltesFruitsLastYear._sum.quantite || 0) * 100) / 100,
+        recoltesFruitsAnneePrecedente: Math.round((recoltesFruitsLastYear._sum.quantite || 0) * 1000) / 1000,
         productionBoisAnnee: Math.round((productionBoisYear._sum.volumeM3 || 0) * 100) / 100,
         productionBoisKg: Math.round(poidsBoisSansVolume * 100) / 100,
         venteBoisAnnee: Math.round(venteBoisAnnee * 100) / 100,

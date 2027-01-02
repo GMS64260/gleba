@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit"
 import { describe, expect, it } from "vitest"
 
+import { paiementParMode, type PaiementFacture } from "@/lib/comptabilite/encaissement-facture"
 import {
   decimalesPrixUnitaire,
   formatPrixUnitaire,
@@ -67,7 +68,7 @@ const facture = (extra: Record<string, unknown> = {}): FacturePourExport =>
 type Evenement = { page: true } | { texte: string; y: number }
 
 /** Dessine la facture en relevant chaque texte posé et chaque page ouverte. */
-async function dessiner(f: FacturePourExport): Promise<Evenement[]> {
+async function dessiner(f: FacturePourExport, paiement?: PaiementFacture | null): Promise<Evenement[]> {
   const doc = new PDFDocument({ size: "A4", margin: 50 })
   const evenements: Evenement[] = []
   doc.on("pageAdded", () => evenements.push({ page: true }))
@@ -78,7 +79,7 @@ async function dessiner(f: FacturePourExport): Promise<Evenement[]> {
   }
   const fin = new Promise<void>((resolve) => doc.on("end", () => resolve()))
   doc.on("data", () => {})
-  dessinerFacture(doc, f, emetteur)
+  dessinerFacture(doc, f, emetteur, null, paiement)
   doc.end()
   await fin
   return evenements
@@ -281,6 +282,33 @@ describe("PDF de facture : caractères imprimables en police standard (revue du 
     expect(payee).toContain("Payée le")
     expect(annulee).toContain("FACTURE ANNULÉE")
     expect(payee + annulee).not.toMatch(/[✓✗]/)
+  })
+
+  // Fiche du 2027-01-01 : 7,25 € de virement puis 16,75 € d'espèces s'imprimaient « Espèces » pour les 24 €.
+  it("plusieurs moyens de paiement : chacun avec son montant, un seul : comme avant", async () => {
+    const payee = facture({ statut: "payee", datePaiement: new Date("2027-01-01T10:00:00Z"), modePaiement: "especes" })
+    const le = new Date("2027-01-01T00:00:00Z")
+    const verse = (montant: number, modeReglement: string) => ({ date: le, montantCentimes: BigInt(Math.round(montant * 100)), modeReglement })
+    const mention = async (...versements: ReturnType<typeof verse>[]) => textes(await dessiner(payee, paiementParMode(le, versements))).filter((t) => t.startsWith("Payée"))
+    expect(await mention(verse(7.25, "Virement"), verse(16.75, "Espèces"))).toEqual(["Payée le 01/01/2027 — Paiement mixte : Virement 7,25 €, Espèces 16,75 €"])
+    expect(await mention(verse(10, "CB"), verse(14, "CB"))).toEqual(["Payée le 01/01/2027 — Carte bancaire"])
+    expect(await mention(verse(10, "Chèque"), verse(16, "Espèces"), verse(-2, "Espèces"))).toEqual(["Payée le 01/01/2027 — Paiement mixte : Chèque 10,00 €, Espèces 16,00 € (dont 2,00 € remboursés)"])
+    // Le reste soldé par un avoir : les sommes dites font bien le total de la facture.
+    expect(textes(await dessiner(payee, paiementParMode(le, [verse(7.25, "Virement"), verse(10, "Espèces")], 675))).filter((t) => t.startsWith("Payée")))
+      .toEqual(["Payée le 01/01/2027 — Paiement mixte : Virement 7,25 €, Espèces 10,00 €, avoir déduit 6,75 €"])
+    // Sans journal, le mode que porte la facture ; rien à dire quand l'appelant le dit.
+    expect(await mention()).toEqual(["Payée le 01/01/2027 — Espèces"])
+    expect(textes(await dessiner(payee)).filter((t) => t.startsWith("Payée"))).toEqual(["Payée le 01/01/2027 — Espèces"])
+    expect(textes(await dessiner(payee, null)).join("\n")).not.toContain("Payée")
+  })
+
+  it("la mention des cinq moyens de paiement tient sur la page et ne recouvre pas la suite", async () => {
+    const le = new Date("2027-01-01T00:00:00Z")
+    const ev = await dessiner(facture({ statut: "payee", datePaiement: le }), paiementParMode(le, ["Virement", "Espèces", "Chèque", "CB", "Prélèvement"].map((modeReglement) => ({ date: le, montantCentimes: 123456, modeReglement }))))
+    const i = ev.findIndex((e) => "texte" in e && e.texte.startsWith("Payée"))
+    const [mention, suite] = ev.slice(i, i + 2) as { y: number }[]
+    expect(pagesAjoutees(ev)).toBe(0)
+    expect(suite.y - mention.y).toBeGreaterThan(24)
   })
 })
 

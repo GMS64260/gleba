@@ -8,8 +8,8 @@ import prisma from '@/lib/prisma'
 import { requireAuthApi, getUserId } from '@/lib/auth-utils'
 import { lireAnnee } from '@/lib/api/annee'
 import { getRecoltesPrevuesDetail } from '@/lib/planification'
-import { getRecoltesAnneeAggregat } from '@/lib/kpi/recoltes-annee'
-import { arrondirQuantites, fusionnerQuantites, type QuantiteParUnite } from '@/lib/recolte/quantites'
+import { getRecoltesAnneeAggregat, getRecoltesRealiseesAnneeIso } from '@/lib/kpi/recoltes-annee'
+import { arrondirQuantites, arrondirQuantitesPesees, fusionnerQuantites, partKg, type QuantiteParUnite } from '@/lib/recolte/quantites'
 
 export async function GET(request: NextRequest) {
   const { error, session } = await requireAuthApi()
@@ -28,9 +28,10 @@ export async function GET(request: NextRequest) {
     // BUG-03 : projection détaillée (utilisée pour le tableau par mois/sem
     // avec breakdown par espèce) + agrégat unifié (réalisé + projection)
     // utilisé par les 3 écrans Planif / Calendrier / Récoltes.
+    // Le réalisé se prend sur le calendrier de la projection : année ISO par semaines, année civile par mois.
     const [detailPrevues, aggregat] = await Promise.all([
       getRecoltesPrevuesDetail(userId, annee, groupBy),
-      getRecoltesAnneeAggregat(userId, annee),
+      groupBy === 'semaine' ? getRecoltesRealiseesAnneeIso(userId, annee) : getRecoltesAnneeAggregat(userId, annee),
     ])
     const recoltesPrevues = detailPrevues.periodes
 
@@ -95,16 +96,17 @@ export async function GET(request: NextRequest) {
     const arrondi = (n: number) => Math.round(n * 100) / 100
     const projectionRotationsKg = detailPrevues.projectionSuggestionsKg
     const projectionKg = arrondi(detailPrevues.projectionCreeesKg + projectionRotationsKg)
-    const totalAttenduKg = arrondi(aggregat.realiseesKg + projectionKg)
     const projectionParUnite = arrondirQuantites(
       fusionnerQuantites(
         detailPrevues.projectionCreeesParUnite,
         detailPrevues.projectionSuggestionsParUnite,
       ),
     )
-    const totalAttenduParUnite = arrondirQuantites(
+    // Le réalisé est au gramme, la prévision au centième : le total affiché est leur somme, à vérifier à l'œil.
+    const totalAttenduParUnite = arrondirQuantitesPesees(
       fusionnerQuantites(aggregat.realiseesParUnite, projectionParUnite),
     )
+    const totalAttenduKg = partKg(totalAttenduParUnite)
 
     return NextResponse.json({
       data,
@@ -112,7 +114,7 @@ export async function GET(request: NextRequest) {
         // Compat ancien front : totalAnnee = projection pure (champ déjà utilisé).
         totalAnnee: Math.round(projectionAnnee * 100) / 100,
         totalAnneeParUnite: projectionAnneeParUnite,
-        // BUG-03 : nouveaux champs unifiés (alignés avec Dashboard/Calendrier).
+        // BUG-03 : nouveaux champs unifiés (alignés avec Dashboard/Calendrier pour les mois).
         realiseesKg: aggregat.realiseesKg,
         projectionKg,
         projectionRotationsKg,

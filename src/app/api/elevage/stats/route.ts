@@ -21,6 +21,7 @@ import {
   aUneActiviteOeufsDashboard,
   agregerProductionsLaitieresDashboard,
   agregerVentesDashboard,
+  totalAvoirsVentes,
   construireProductionsDashboard,
 } from '@/lib/elevage/dashboard-productions'
 
@@ -293,8 +294,11 @@ export async function GET(request: NextRequest) {
 
     const nbOeufsAnnee = productionOeufsAnnee._sum.quantite || 0
     const nbOeufsAnneePrecedente = productionOeufsAnneePrecedente._sum.quantite || 0
-    const ventesTotal = ventesAnnee._sum.prixTotal || 0
-    const ventesTotalPrecedente = ventesAnneePrecedente._sum.prixTotal || 0
+    // Chiffre d'affaires net des avoirs, comme le détail de l'atelier et les revenus de la comptabilité : une
+    // vente créditée en entier restait comptée ici (fiche du 2026-12-31).
+    const arrondir2 = (n: number) => Math.round(n * 100) / 100
+    const ventesTotal = arrondir2((ventesAnnee._sum.prixTotal || 0) - ventesParCategorie.avoirsTTC)
+    const ventesTotalPrecedente = arrondir2((ventesAnneePrecedente._sum.prixTotal || 0) - await totalAvoirsVentes(prisma, userId, startOfPrevYear, finN1))
     const consoAlimentsKg = totalConsommationAliments._sum.quantite || 0
     const poidsCarcasseTotal = abattagesAnnee._sum.poidsCarcasse || 0
     const activiteOeufs = aUneActiviteOeufsDashboard({
@@ -428,6 +432,8 @@ export async function GET(request: NextRequest) {
         ventesAnnee: ventesTotal,
         ventesAnneePrecedente: ventesTotalPrecedente,
         nbVentes: ventesAnnee._count,
+        // Ce que les avoirs ont repris des ventes de l'année : un total nul n'est alors pas un prix manquant.
+        avoirsVentesAnnee: ventesParCategorie.avoirsTTC,
         abattagesAnnee: abattagesAnnee._sum.quantite || 0,
         poidsCarcasseAnnee: poidsCarcasseTotal,
         alimentsStockBas,
@@ -452,7 +458,7 @@ export async function GET(request: NextRequest) {
         fcr: fcr !== null ? Math.round(fcr * 100) / 100 : null,
         consoAlimentsKg: Math.round(consoAlimentsKg * 10) / 10,
         // PROMPT 17 — KPI Lait
-        laitTotalAnnee: Math.round(laitTotalAnnee * 100) / 100,
+        laitTotalAnnee: Math.round(laitTotalAnnee * 1000) / 1000,
         laitMoyenJourJ30,
         bilanLait30j: bilanLait30.nbCollectes > 0 ? bilanLait30 : null,
         nbCollectesAnnee: productionsLaitieres.nbCollectes,

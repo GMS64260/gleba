@@ -7,13 +7,16 @@
 import * as React from "react"
 import { useDerniereDemande } from "@/hooks/use-derniere-demande"
 import { useExploitation } from "@/hooks/use-exploitation"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { ColumnDef } from "@tanstack/react-table"
 import { Leaf, Salad, TreeDeciduous, Cherry, Sprout, Flower, Flower2, Grape } from "lucide-react"
+import { IconeChampignon } from "@/components/icone-champignon"
 
 import { DataTable } from "@/components/tables/DataTable"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useToast } from "@/hooks/use-toast"
 import { getEspeceEmoji } from "@/lib/categories-emojis"
@@ -36,6 +39,7 @@ const ESPECE_TYPES = [
   // Ticket FB-PMWX8O — production florale.
   { value: "fleur", label: "Fleurs", icon: Flower },
   { value: "engrais_vert", label: "Engrais verts", icon: Sprout },
+  { value: "champignon", label: "Champignons", icon: IconeChampignon },
   { value: "arbre_fruitier", label: "Arbres fruitiers", icon: TreeDeciduous },
   { value: "petit_fruit", label: "Petits fruits", icon: Cherry },
   { value: "liane", label: "Lianes", icon: Grape },
@@ -273,8 +277,16 @@ export function ReferentielTab({ year }: ReferentielTabProps) {
         </TabsList>
       </Tabs>
 
-      {/* Filtre par origine (catalogue communautaire) */}
-      <FiltreOrigine value={filtreOrigine} onChange={setFiltreOrigine} labelPerso="Mes espèces" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Filtre par origine (catalogue communautaire) */}
+        <FiltreOrigine value={filtreOrigine} onChange={setFiltreOrigine} labelPerso="Mes espèces" />
+        <Button asChild variant="outline" size="sm">
+          <Link href="/maraichage/especes/champignons-3d">
+            <IconeChampignon className="h-4 w-4 mr-2" aria-hidden="true" />
+            Champignons en 3D
+          </Link>
+        </Button>
+      </div>
 
       <DataTable
         columns={[...columns, origineColumn]}

@@ -293,6 +293,7 @@ export const CATEGORIES_ESPECES = {
   aromatique: { label: 'Aromatique', emoji: '🌿' },
   fleur: { label: 'Fleur', emoji: '🌸' },
   engrais_vert: { label: 'Engrais vert', emoji: '🌱' },
+  champignon: { label: 'Champignon', emoji: '🍄' },
   fruit: { label: 'Fruit', emoji: '🍎' },
   autre: { label: 'Autre', emoji: '🌾' },
 } as const

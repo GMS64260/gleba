@@ -89,3 +89,19 @@ export function estLotApicole(lot: {
     /\bruches?\b/.test(valeur)
   )
 }
+
+/**
+ * Récoltes qu'une destruction peut désigner : celles qui ont encore un reste, bloquées comprises. Le choix ne
+ * proposait que le « disponible », donc jamais la récolte bloquée, alors qu'elle ne se détruit qu'en la
+ * désignant (fiche du 2026-12-31).
+ */
+export function recoltesADetruire<R extends { produit: string; quantiteDisponible: number; quantiteBloquee?: number }>(
+  recoltes: readonly R[],
+  produit: string,
+): Array<{ recolte: R; reste: number; bloquee: boolean }> {
+  return recoltes
+    .filter((r) => r.produit === produit)
+    .map((r) => ({ recolte: r, bloquee: (r.quantiteBloquee ?? 0) > 0, reste: (r.quantiteBloquee ?? 0) > 0 ? r.quantiteBloquee! : r.quantiteDisponible }))
+    .filter((r) => r.reste > 0)
+}
+

@@ -13,6 +13,7 @@ Stocké en `snake_case` en base, mappé vers un label français à l'affichage v
 | `aromatique`     | Aromatique       | Basilic, Thym, Sauge             |
 | `fleur`          | Fleur            | Zinnia, Cosmos, Dahlia           |
 | `engrais_vert`   | Engrais vert     | Trèfle incarnat, Tournesol       |
+| `champignon`     | Champignon       | Pleurote, Shiitaké, Hydne        |
 | `arbre_fruitier` | Arbre fruitier   | Pommier, Poirier, Amandier       |
 | `petit_fruit`    | Petit fruit      | Cassissier, Argousier, Groseille |
 | `liane`          | Liane fruitière  | Kiwi, Vigne, Kiwaï               |
@@ -34,7 +35,10 @@ libellés recopiée) :
 2. aucun écran ne réénumère ces libellés : ils passent par `libelleTypeEspece()`,
    qui tolère une valeur héritée hors canon en l'affichant sous son slug ;
 3. décider si le type se conduit sur planche, c'est-à-dire s'il rejoint
-   `ESPECE_TYPES_MARAICHAGE` (stocks de semences, plants et récoltes).
+   `ESPECE_TYPES_MARAICHAGE` (stocks de semences, plants et récoltes). `champignon`
+   la rejoint pour ses récoltes et son stock, mais se cultive sans planche : la
+   quantité de sa culture compte des supports (sacs, ballots, bûches), et l'écran
+   Semences l'ignore.
 
 Le registre d'affichage diffère sur un point : une colonne ou une option nomme la
 PLANTE (`legume` → « Légume »), là où le référentiel nomme le MODULE

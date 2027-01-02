@@ -86,6 +86,24 @@ describe("Fiche espèce : une fiche partagée se consulte, une fiche personnelle
     expect((bouton("Enregistrer mes valeurs") as HTMLButtonElement).matches(":disabled")).toBe(false)
   })
 
+  // Fiche du 2027-01-01 et sa contre-relecture : 7 tiges tapées, rendement passé en bottes, un appui enregistrait 7 bottes.
+  it("le nombre tapé reste tant que l'unité est la même ; l'espèce comptée autrement, il laisse place au stock relu", async () => {
+    const stock = (unite: string, stockNet: number) => ({ unite, stockNet, inventaire: null, dateInventaire: null, detail: { lots: 1 } })
+    fiche = espece({ uniteRendement: "tiges_m2", monStock: stock("tige", 12) })
+    window.history.replaceState(null, "", "/maraichage/especes/menthe-perso?tab=recolte")
+    render(React.createElement(EditEspecePage))
+    const champ = (unite: RegExp) => screen.findByLabelText(unite) as Promise<HTMLInputElement>
+    fireEvent.change(await champ(/Mon stock actuel \(tiges\)/), { target: { value: "7" } })
+    fiche = espece({ uniteRendement: "tiges_m2", monStock: stock("tige", 10) })
+    fireEvent.click(bouton("Enregistrer mes valeurs")!)
+    await waitFor(() => expect(ecritures).toHaveLength(1))
+    await waitFor(() => expect((bouton("Enregistrer mes valeurs") as HTMLButtonElement).disabled).toBe(false))
+    expect((await champ(/Mon stock actuel \(tiges\)/)).value).toBe("7")
+    fiche = espece({ uniteRendement: "bottes_m2", monStock: stock("botte", 3) })
+    fireEvent.click(bouton("Enregistrer mes valeurs")!)
+    expect((await champ(/Mon stock actuel \(bottes\)/)).value).toBe("3")
+  })
+
   it("espèce personnelle : une faute dans le nom se corrige", async () => {
     render(React.createElement(EditEspecePage))
     const nom = (await screen.findByLabelText("Nom de l'espèce *")) as HTMLInputElement

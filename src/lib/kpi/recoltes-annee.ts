@@ -31,11 +31,13 @@ import { projectionRecolte, type UniteQuantite } from '@/lib/recolte/projection'
 import {
   ajouterQuantite,
   arrondirQuantites,
+  arrondirQuantitesPesees,
   fusionnerQuantites,
   partKg,
   type QuantiteParUnite,
 } from '@/lib/recolte/quantites'
 import { chargerSurchargesRendement, rendementEffectif } from '@/lib/recolte/rendement-effectif'
+import { lundiDeSemaineIso } from '@/lib/commandes/couverture'
 
 export interface RecoltesParEspece {
   especeId: string
@@ -64,6 +66,25 @@ export interface RecoltesAnneeAggregat {
     projectionParUnite: QuantiteParUnite
   }[]
   parEspece: RecoltesParEspece[]
+}
+
+/**
+ * Récolté de l'année ISO `annee`, de sa semaine 1 à sa dernière semaine, même population que le réalisé de
+ * l'agrégat. À composer avec une projection rangée par semaines : pesés le 1er janvier 2027 (semaine 53 de
+ * 2026), les 15 kg prévus quittaient le total 2026 et gonflaient celui de 2027 (fiche du 2027-01-01).
+ */
+export async function getRecoltesRealiseesAnneeIso(userId: string, annee: number): Promise<{ realiseesKg: number; realiseesParUnite: QuantiteParUnite }> {
+  // Minuit du lieu, comme les bornes de l'année civile ci-dessous.
+  const lundi = (a: number) => { const [y, m, j] = lundiDeSemaineIso(a, 1).split('-').map(Number); return new Date(y, m - 1, j) }
+  const parUnite = await prisma.recolte.groupBy({
+    by: ['unite'],
+    where: { userId, date: { gte: lundi(annee), lt: lundi(annee + 1) }, cultureId: { not: null } },
+    _sum: { quantite: true },
+  })
+  const total: QuantiteParUnite = {}
+  for (const ligne of parUnite) ajouterQuantite(total, (ligne.unite ?? 'kg') as UniteQuantite, ligne._sum.quantite ?? 0)
+  const realiseesParUnite = arrondirQuantitesPesees(total)
+  return { realiseesKg: partKg(realiseesParUnite), realiseesParUnite }
 }
 
 export async function getRecoltesAnneeAggregat(
@@ -197,13 +218,13 @@ export async function getRecoltesAnneeAggregat(
     ajouterQuantite(bucketEspece(c.especeId, c.espece?.couleur ?? null).projection, unite, quantite)
   }
 
-  const realiseesParUnite = arrondirQuantites(
+  const realiseesParUnite = arrondirQuantitesPesees(
     fusionnerQuantites(...moisBuckets.map((m) => m.realisees)),
   )
   const projectionParUnite = arrondirQuantites(
     fusionnerQuantites(...moisBuckets.map((m) => m.projection)),
   )
-  const totalAttenduParUnite = arrondirQuantites(
+  const totalAttenduParUnite = arrondirQuantitesPesees(
     fusionnerQuantites(realiseesParUnite, projectionParUnite),
   )
 
@@ -217,7 +238,7 @@ export async function getRecoltesAnneeAggregat(
     totalAttenduParUnite,
     culturesSansRendement,
     parMois: moisBuckets.map((b, i) => {
-      const realisees = arrondirQuantites(b.realisees)
+      const realisees = arrondirQuantitesPesees(b.realisees)
       const projection = arrondirQuantites(b.projection)
       return {
         mois: i + 1,
@@ -229,7 +250,7 @@ export async function getRecoltesAnneeAggregat(
     }),
     parEspece: Array.from(parEspeceMap.values())
       .map((e) => {
-        const realisees = arrondirQuantites(e.realisees)
+        const realisees = arrondirQuantitesPesees(e.realisees)
         const projection = arrondirQuantites(e.projection)
         return {
           especeId: e.especeId,
