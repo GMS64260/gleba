@@ -162,8 +162,8 @@ it("au téléphone, la dose et les graines par gramme restent lisibles sous la v
 
 it("QA-185 : sous le besoin de la saison, l'écran et le fichier disent ce qui reste à semer", async () => {
   const rien = { grammes: 0, graines: 0, unites: 0 }
-  const seme = { ...TOMATE, especeId: "Semée", especeNom: "Semée", aCommander: 0, aCommanderSansMarge: 0, grainesACommander: 0, grainesACommanderSansMarge: 0, statut: "OK", statutSansMarge: "OK", reste: { cultures: 0, avecMarge: rien, sansMarge: rien, pris: { avecMarge: rien, sansMarge: rien } } }
-  const enPartie = { ...PHYSALIS, caieuxACommander: 23, grainesACommander: 23, caieuxACommanderSansMarge: 15, grainesACommanderSansMarge: 15, reste: { cultures: 1, avecMarge: { grammes: 0, graines: 46, unites: 46 }, sansMarge: { grammes: 0, graines: 40, unites: 40 }, pris: { avecMarge: { grammes: 0, graines: 12, unites: 12 }, sansMarge: { grammes: 0, graines: 10, unites: 10 } } } }
+  const seme = { ...TOMATE, especeId: "Semée", especeNom: "Semée", aCommander: 0, aCommanderSansMarge: 0, grainesACommander: 0, grainesACommanderSansMarge: 0, statut: "OK", statutSansMarge: "OK", reste: { cultures: 0, avecMarge: rien, sansMarge: rien } }
+  const enPartie = { ...PHYSALIS, caieuxACommander: 23, grainesACommander: 23, caieuxACommanderSansMarge: 15, grainesACommanderSansMarge: 15, reste: { cultures: 1, avecMarge: { grammes: 0, graines: 46, unites: 46 }, sansMarge: { grammes: 0, graines: 40, unites: 40 } }, stockDejaSeme: { avecMarge: { grammes: 0, graines: 12, unites: 12 }, sansMarge: { grammes: 0, graines: 10, unites: 10 } } }
   servir([seme, enPartie, TOMATE])
   render(createElement(SemencesPage))
   const partielle = await ouvrirPlants()

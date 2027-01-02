@@ -47,12 +47,13 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la
     await db.culture.deleteMany({ where: { userId } }); await db.userStockVariete.deleteMany({ where: { userId } }); await db.planche.deleteMany({ where: { userId } })
   })
 
-  const cultiver = (e: Espece, plus: object) => db.culture.create({ data: { userId, especeId: `${p}-${e}`, varieteId: `${p}-${e}-v`, annee: 2027, ...plus } })
+  const cultiver = (e: Espece, plus: object) => db.culture.create({ data: { userId, especeId: `${p}-${e}`, varieteId: `${p}-${e}-v`, annee: 2027, updatedAt: new Date(), ...plus } })
   const compter = (e: Espece, le: string | null, quantite: object) => {
     const data = { ...quantite, dateStock: le && jour(le) }
     return db.userStockVariete.upsert({ where: { userId_varieteId: { userId, varieteId: `${p}-${e}-v` } }, create: { userId, varieteId: `${p}-${e}-v`, ...data }, update: data })
   }
-  const faire = (id: number, data: { semisFait?: boolean; plantationFaite?: boolean }) => db.culture.update({ where: { id }, data })
+  // L'horloge de la base n'est pas celle de l'essai : la date d'écriture se donne.
+  const faire = (id: number, data: { semisFait?: boolean; plantationFaite?: boolean; recolteFaite?: boolean; terminee?: string; datePlantation?: Date; dateSemis?: Date | null; quantite?: number }) => db.culture.update({ where: { id }, data: { ...data, updatedAt: new Date() } })
   const lire = async (GET: typeof PLANTS, annee: number) => {
     const r = await GET(new NextRequest(`http://localhost/api/planification/x?annee=${annee}`))
     expect(r.status).toBe(200)
@@ -88,13 +89,51 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la
     }
     // Une semaine plus tard, dans la même vue, rien ne change.
     await compter('tomate', '2027-01-01', { stockPlants: 22 })
-    await db.culture.update({ where: { id }, data: { datePlantation: jour('2027-01-05') } })
+    await faire(id, { datePlantation: jour('2027-01-05') })
     expect(await plants()).toEqual([[1, 20, 20, 20, 0], [11, 10, 0, 2, 9]])
     // Cochée en avance sur sa date : faite au plus tard aujourd'hui, et le comptage du jour vient après elle.
-    await db.culture.update({ where: { id }, data: { datePlantation: jour('2027-06-20') } })
+    await faire(id, { datePlantation: jour('2027-06-20') })
     expect(await plants()).toEqual([[11, 10, 0, 2, 9], [24, 20, 20, 20, 0]])
     await compter('tomate', '2027-06-01', { stockPlants: 2 })
     expect(await plants()).toEqual([[11, 10, 0, 2, 9], [24, 20, 20, 0, 0]])
+    // Le lendemain non plus : la case était cochée avant le comptage.
+    vi.setSystemTime(new Date('2027-06-02T10:00:00Z'))
+    expect(await plants()).toEqual([[11, 10, 0, 2, 9], [24, 20, 20, 0, 0]])
+  })
+
+  it('récoltée, terminée ou d’un autre millésime, une culture plantée depuis le comptage ne rend pas ses plants', async () => {
+    const { id } = await cultiver('tomate', { quantite: 20, dateSemis: jour('2027-02-20'), datePlantation: jour('2027-04-10'), semisFait: true, plantationFaite: true })
+    await cultiver('tomate', { quantite: 10, datePlantation: jour('2027-08-16') })
+    await compter('tomate', '2027-02-01', { stockPlants: 22, stockNbGraines: 78 })
+    expect(await plants()).toEqual([[14, 20, 20, 20, 0], [33, 10, 0, 2, 9]])
+    const graines = { grainesACommander: 9, stockDejaSeme: { avecMarge: { graines: 58 }, sansMarge: { graines: 50 } } }
+    expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ ...graines, nbPlants: 30, reste: { cultures: 1 } }])
+    for (const suite of [{ recolteFaite: true }, { terminee: 'x' }]) {
+      await db.culture.update({ where: { id }, data: { recolteFaite: false, terminee: null, ...suite, updatedAt: new Date() } })
+      const { data } = await lire(SEMENCES, 2027)
+      expect(data).toMatchObject([{ ...graines, nbPlants: 10 }])
+      expect(data[0].reste).toBeUndefined()
+      expect((await lire(PLANTS, 2027)).data).toMatchObject([{ semainePlantation: 33, nbPlants: 10, stockActuel: 22, stockPlante: 20, aCommander: 9 }])
+    }
+    // Compté depuis, le stock est ce qui reste.
+    await compter('tomate', '2027-05-01', { stockPlants: 2, stockNbGraines: 20 })
+    const { data } = await lire(SEMENCES, 2027)
+    expect(data).toMatchObject([{ grainesACommander: 9 }])
+    expect(data[0].stockDejaSeme).toBeUndefined()
+    expect(await plants()).toEqual([[33, 10, 0, 2, 9]])
+  })
+
+  it('une plantation de l’automne précédent, faite depuis le comptage, garde ses plants', async () => {
+    await cultiver('tomate', { annee: 2026, quantite: 20, dateSemis: jour('2026-09-20'), datePlantation: jour('2026-11-10'), semisFait: true, plantationFaite: true })
+    await cultiver('tomate', { quantite: 10, datePlantation: jour('2027-03-15') })
+    await compter('tomate', '2026-09-01', { stockPlants: 22, stockNbGraines: 78 })
+    expect((await lire(PLANTS, 2027)).data).toMatchObject([{ semainePlantation: 11, stockActuel: 22, stockPlante: 20, aCommander: 9 }])
+    expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ nbPlants: 10, grainesACommander: 9, stockDejaSeme: { avecMarge: { graines: 58 } } }])
+    await compter('tomate', '2026-11-10', { stockPlants: 2 })
+    expect(await plants()).toEqual([[11, 10, 0, 2, 9]])
+    // Jamais daté, il ne dit pas s'il a servi cette plantation passée : rien ne lui est retiré.
+    await compter('tomate', null, { stockPlants: 22 })
+    expect(await plants()).toEqual([[11, 10, 0, 11, 0]])
   })
 
   it('une semaine plantée en partie ne commande que le reste ; un semis fait laisse ses plants à prévoir', async () => {
@@ -136,15 +175,24 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la
     await faire(id, { semisFait: true }); await compter('tomate', '2026-11-20', { stockNbGraines: 20 })
     await cultiver('tomate', { quantite: 10, dateSemis: jour('2027-02-20'), datePlantation: jour('2027-04-14') })
     const suite = { nbPlants: 30, besoinGraines: 87, grainesACommander: 9, statut: 'LOW', reste: { cultures: 1, avecMarge: { graines: 29 }, sansMarge: { graines: 25 } } }
-    expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ ...suite, grainesACommanderSansMarge: 5, reste: { ...suite.reste, pris: { avecMarge: { graines: 0 } } } }])
+    expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ ...suite, grainesACommanderSansMarge: 5 }])
     // … ou avant lui : les 58 graines semées n'y sont plus (50 sans la marge).
     await compter('tomate', '2026-11-01', { stockNbGraines: 78 })
-    expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ ...suite, stockNbGraines: 78, grainesACommanderSansMarge: 0, statutSansMarge: 'OK', reste: { ...suite.reste, pris: { avecMarge: { graines: 58 }, sansMarge: { graines: 50 } } } }])
+    expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ ...suite, stockNbGraines: 78, grainesACommanderSansMarge: 0, statutSansMarge: 'OK', stockDejaSeme: { avecMarge: { graines: 58 }, sansMarge: { graines: 50 } } }])
     // En poids mesuré, la même chose ; des plants achetés, sans semis coché, n'ont pris aucune graine.
     await compter('tomate', '2026-11-01', { stockNbGraines: null, stockGraines: 0.312 })
-    expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ grainesACommander: 9, aCommander: 0.036, statut: 'LOW', reste: { pris: { avecMarge: { grammes: 0.232, graines: null } } } }])
+    expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ grainesACommander: 9, aCommander: 0.036, statut: 'LOW', stockDejaSeme: { avecMarge: { grammes: 0.232, graines: null } } }])
     await faire(id, { semisFait: false, plantationFaite: true })
-    expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ grainesACommander: 0, statut: 'OK', reste: { cultures: 1, pris: { avecMarge: { grammes: 0 } } } }])
+    const achetes = (await lire(SEMENCES, 2027)).data
+    expect(achetes).toMatchObject([{ grainesACommander: 0, statut: 'OK', reste: { cultures: 1 } }])
+    expect(achetes[0].stockDejaSeme).toBeUndefined()
+    // Un lot compté en graines et tout semé est vide, quel que soit l'arrondi de son poids.
+    await db.variete.update({ where: { id: `${p}-tomate-v` }, data: { nbGrainesG: 800 } })
+    await faire(id, { semisFait: true, quantite: 1002 })
+    await compter('tomate', '2026-11-01', { stockNbGraines: 2906, stockGraines: null })
+    const epuise = (await lire(SEMENCES, 2027)).data
+    expect(epuise).toMatchObject([{ grainesACommander: 29, statut: 'MISSING', stockDejaSeme: { avecMarge: { graines: 2906 } } }])
+    await db.variete.update({ where: { id: `${p}-tomate-v` }, data: { nbGrainesG: 250 } })
   })
 
   it('semis direct et caïeux suivent la même règle, y compris à la surface', async () => {
@@ -163,11 +211,16 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la
     expect(await de('ail')).toMatchObject({ besoinCaieux: 140, caieuxACommander: 45, statut: 'LOW', reste: { cultures: 1, avecMarge: { unites: 60 } } })
     // Comptés avant, les stocks ont perdu 20 g et 80 caïeux : la commande est la même.
     await compter('radis', '2027-02-01', { stockGraines: 24 }); await compter('ail', '2027-01-20', { stockPlants: 95 })
-    expect(await de('radis')).toMatchObject({ stockActuel: 24, aCommander: 6, statut: 'LOW', reste: { pris: { avecMarge: { grammes: 20 } } } })
-    expect(await de('ail')).toMatchObject({ stockUnites: 95, caieuxACommander: 45, statut: 'LOW', reste: { pris: { avecMarge: { unites: 80 } } } })
+    expect(await de('radis')).toMatchObject({ stockActuel: 24, aCommander: 6, statut: 'LOW', stockDejaSeme: { avecMarge: { grammes: 20 } } })
+    expect(await de('ail')).toMatchObject({ stockUnites: 95, caieuxACommander: 45, statut: 'LOW', stockDejaSeme: { avecMarge: { unites: 80 } } })
+    // La marge est une réserve : les 80 caïeux en terre en laissent 8 sur 88, avec ou sans elle.
+    await db.espece.update({ where: { id: `${p}-ail` }, data: { margeSecuritePct: 10 } })
+    await compter('ail', '2027-01-20', { stockPlants: 88 })
+    expect(await de('ail')).toMatchObject({ caieuxACommander: 58, caieuxACommanderSansMarge: 52, stockDejaSeme: { avecMarge: { unites: 80 }, sansMarge: { unites: 80 } } })
+    await db.espece.update({ where: { id: `${p}-ail` }, data: { margeSecuritePct: 0 } })
     // Compté trop court, il est vide, pas négatif.
     await compter('radis', '2027-02-01', { stockGraines: 12 })
-    expect(await de('radis')).toMatchObject({ aCommander: 10, statut: 'MISSING', reste: { pris: { avecMarge: { grammes: 12 } } } })
+    expect(await de('radis')).toMatchObject({ aCommander: 10, statut: 'MISSING', stockDejaSeme: { avecMarge: { grammes: 12 } } })
   })
 
   it('une culture sans planche encore à semer reste signalée, même à côté d’une planche semée', async () => {
@@ -176,7 +229,7 @@ describe.runIf(!!process.env.TEST_DATABASE_URL)('besoins une fois le semis ou la
     await cultiver('radis', { dateSemis: jour('2027-05-01') })
     expect((await lire(SEMENCES, 2027)).data).toMatchObject([{ grainesNecessaires: 20, aCommander: 0, statut: 'SURFACE_MANQUANTE', reste: { cultures: 1 } }])
     // Tout semé : plus rien à compléter pour commander.
-    await db.culture.updateMany({ where: { userId }, data: { semisFait: true } })
+    await db.culture.updateMany({ where: { userId }, data: { semisFait: true, updatedAt: new Date() } })
     const fini = await lire(SEMENCES, 2027)
     expect(fini.data).toMatchObject([{ statut: 'OK', aCommander: 0, reste: { cultures: 0 } }])
     expect(fini.stats).toMatchObject({ nbSurfaceManquante: 0, nbMissing: 0 })

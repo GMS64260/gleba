@@ -8,7 +8,7 @@
  * Le calcul rend alors 0 g et un nombre d'unités. Ces onglets n'affichaient que
  * les grammes : « 0 g » nécessaire, « — » à commander, statut « Manquant ».
  */
-import type { ResteASemer } from "@/lib/planification"
+import type { BesoinSemence, ResteASemer } from "@/lib/planification"
 import { formatGrammes } from "@/lib/semences/grammes"
 
 export interface BesoinEnUnites {
@@ -63,6 +63,8 @@ export interface QuantitesSemences<Statut extends string = string> {
   statutSansMarge: Statut
   /** Une partie des cultures est semée ou plantée : ce qui reste à faire, seul opposé au stock. */
   reste?: ResteASemer
+  /** Part du stock affiché déjà semée ou plantée depuis son comptage. */
+  stockDejaSeme?: BesoinSemence["stockDejaSeme"]
 }
 
 /**
@@ -71,9 +73,11 @@ export interface QuantitesSemences<Statut extends string = string> {
  * seulement : un besoin compté en graines gardait ses 15 %.
  */
 export function selonMarge<S extends string>(b: QuantitesSemences<S>, appliquerMarge: boolean) {
-  const pris = b.reste && (appliquerMarge ? b.reste.pris.avecMarge : b.reste.pris.sansMarge)
-  return { ...quantitesSelonMarge(b, appliquerMarge), reste: resteSelonMarge(b, appliquerMarge), pris: pris ?? { grammes: 0, graines: 0, unites: 0 } }
+  return { ...quantitesSelonMarge(b, appliquerMarge), reste: resteSelonMarge(b, appliquerMarge), pris: prisSelonMarge(b, appliquerMarge) ?? { grammes: 0, graines: 0, unites: 0 } }
 }
+
+const prisSelonMarge = (b: QuantitesSemences, appliquerMarge: boolean) =>
+  appliquerMarge ? b.stockDejaSeme?.avecMarge : b.stockDejaSeme?.sansMarge
 
 /** Ce qui reste à semer : le besoin entier tant que rien n'est fait. */
 function resteSelonMarge(b: QuantitesSemences, appliquerMarge: boolean) {
@@ -98,7 +102,7 @@ export function mentionReste(b: QuantitesSemences & { mode: string }, appliquerM
 
 /** « dont 58 graines déjà semées » : part du stock affiché que les semis faits depuis son comptage ont prise. */
 export function mentionStockPris(b: QuantitesSemences & { mode: string }, appliquerMarge: boolean): string | null {
-  const pris = b.reste && (appliquerMarge ? b.reste.pris.avecMarge : b.reste.pris.sansMarge)
+  const pris = prisSelonMarge(b, appliquerMarge)
   if (!pris) return null
   const unites = besoinEnUnites(b, appliquerMarge)
   if (b.mode === "bulbe_caieu") return pris.unites > 0 ? `dont ${pris.unites.toLocaleString("fr-FR")} déjà ${pris.unites < 2 ? "planté" : "plantés"}` : null
