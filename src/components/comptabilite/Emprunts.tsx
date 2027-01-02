@@ -20,6 +20,8 @@ import { lireJson, useChargement } from "@/hooks/use-chargement"
 import { useToast } from "@/hooks/use-toast"
 import { lireEcheancierColle, PERIODICITES, plusMois, proposerEcheancier, totalEcheance, type Echeance, type Periodicite } from "@/lib/comptabilite/emprunts"
 import type { FicheEmprunt, LigneEcheance } from "@/lib/comptabilite/emprunts.server"
+import { CODE_FICHE_CHANGEE } from "@/lib/api/etat-vu"
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE } from "@/lib/creation-cliente"
 import { formatNombre, todayLocalISO } from "@/lib/format-utils"
 import { confirmDialog } from "@/lib/global-dialog"
 import { jourAffiche } from "@/lib/jour-civil"
@@ -147,8 +149,10 @@ function Paiement({ emprunt, echeance, onFait }: { emprunt: FicheEmprunt; echean
       try {
         await envoyerSaisie(`/api/comptabilite/emprunts/echeances/${echeance.id}/paiement`, "POST", { date: jour, modeReglement: mode, reference: reference.trim() || undefined, cleIdempotence: cle, vu: echeance.vu })
       } catch (x) {
-        if ((x as { code?: string } | null)?.code !== "FICHE_CHANGEE") throw x
-        toast({ variant: "destructive", title: "Paiement non noté", description: x instanceof Error ? x.message : undefined })
+        // Changée ailleurs, ou déjà réglée par un premier envoi resté sans réponse : la liste relue dit ce qui est.
+        const code = (x as { code?: string } | null)?.code
+        if (![CODE_FICHE_CHANGEE, DEJA_ENREGISTRE, CODE_ENVOI_ANNULE].includes(code ?? "")) throw x
+        toast({ variant: "destructive", title: code === DEJA_ENREGISTRE ? "Paiement déjà noté" : "Paiement non noté", description: x instanceof Error ? x.message : undefined })
         return onFait()
       }
       toast({ title: "Paiement noté", description: `${emprunt.libelle}, échéance du ${jourAffiche(echeance.date)}` })

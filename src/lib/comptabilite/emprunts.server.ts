@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { Prisma, type EcheanceEmprunt, type Emprunt } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { FicheModifieeAilleurs, INCREMENT_VERSION } from '@/lib/api/version-fiche'
+import { formatJourPiece } from '@/lib/facture-regles'
 import { jourCivilStocke } from '@/lib/jour-civil'
 import { invalidateKpi } from '@/lib/kpi'
 import { lirePartsAteliers, type PartsAteliers } from './amortissements'
@@ -19,6 +20,7 @@ import { detacherVersementsAnnules, refusSansJustification } from './suivi-regle
 import { deviseCouranteExploitation } from './devise-reglement'
 import { totalEcheance, type EmpruntDemande } from './emprunts'
 import { chargerSoldesReglements } from './lecture-reglements'
+import { refusDejaEnregistre, refuserEnvoiAnnule } from './envoi-repris'
 import { enCentimes, entierCentimes, ErreurReglement } from './monnaie'
 import { ajouterReglementTx, annulerReglementTx, verifierAllocationBancaire, type LienBancaire } from './reglements'
 import { ATELIERS_REPARTIS } from './repartition-charges'
@@ -327,8 +329,15 @@ export async function payerEcheanceTx(db: Tx, userId: string, acteurId: string, 
   await db.$queryRaw`SELECT id FROM echeances_emprunt WHERE id = ${echeanceId} AND user_id = ${userId} FOR UPDATE`
   const e = await db.echeanceEmprunt.findFirst({ where: { id: echeanceId, userId }, include: { emprunt: true } })
   if (!e) throw new ErreurReglement('Cette échéance n’existe plus. Rechargez la page.', 404)
-  const deja = await db.reglement.findFirst({ where: { userId, cleIdempotence: { in: PARTS.map((x) => `${p.cleIdempotence}:${x}`) }, annuleLe: null } })
-  if (deja) return deja
+  const cles = PARTS.map((x) => `${p.cleIdempotence}:${x}`)
+  const deja = await db.reglement.findFirst({ where: { userId, cleIdempotence: { in: cles }, annuleLe: null } })
+  if (deja) {
+    // Renvoyé avec un autre jour ou un autre mode, le paiement se disait noté alors que le premier restait.
+    if (deja.date.getTime() !== p.date.getTime() || deja.modeReglement !== p.modeReglement || deja.reference !== (p.reference || null) || (lien && deja.operationBancaireId !== lien.operationId))
+      throw refusDejaEnregistre(`échéance payée le ${formatJourPiece(deja.date)}, par ${deja.modeReglement.toLowerCase()}`)
+    return deja
+  }
+  await refuserEnvoiAnnule(db, userId, cles)
   await synchroniserCharges(db, userId, [e], new Set([e.id]))
   const etat = (await lireEtats(db, userId, [e])).get(e.id)!, reste = totalEcheance(etat.reste)
   if (p.vu !== undefined && p.vu !== vueEcheance(e, etat)) throw refusEcheanceChangee(e)

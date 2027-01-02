@@ -276,6 +276,8 @@ async function traiter(request: NextRequest) {
           e instanceof ErreurReglement
             ? e.message
             : 'L’opération bancaire n’a pas pu être terminée.',
+        // Un rapprochement renvoyé après une réponse perdue : l'écran ferme sa fenêtre sur la liste relue.
+        ...(e instanceof ErreurReglement && e.code ? { code: e.code } : {}),
       },
       { status: e instanceof ErreurReglement ? e.status : 500 },
     )

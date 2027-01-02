@@ -106,6 +106,80 @@ describe('Versement interrompu', () => {
     expect(screen.queryByRole('button', { name: nom })).not.toBeNull()
   })
 
+  // QA-186 : coupé avant le serveur puis refusé, le virement était annoncé « bien enregistré lors du premier envoi ».
+  it('refusé après une coupure : le vrai motif, le solde relu, et la saisie à corriger avec la même clé', async () => {
+    const envois: Array<{ cleIdempotence: string; montant: string }> = []
+    let lectures = 0
+    await saisir(async (_, init) => {
+      if (init?.method !== 'POST') { lectures++; return suivi(envois.length > 2 ? 4 : 0) }
+      envois.push(JSON.parse(String(init.body)))
+      if (envois.length === 1) throw new TypeError('Failed to fetch')
+      return envois.length === 2 ? Response.json({ error: 'Le règlement dépasse le reste à payer, qui est de 4,00 €.' }, { status: 409 }) : accepte()
+    })
+    envoyer()
+    await screen.findByText(/Confirmation du règlement non reçue/)
+    envoyer()
+    const alerte = await screen.findByText(/dépasse le reste à payer/)
+    expect(alerte.textContent).toBe('Le règlement dépasse le reste à payer, qui est de 4,00 €. L’historique vient d’être relu.')
+    expect(lectures).toBe(2)
+    expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('5')
+    expect((screen.getByLabelText('Référence du règlement') as HTMLInputElement).value).toBe('ACOMPTE')
+    fireEvent.change(screen.getByLabelText(montant), { target: { value: '4' } })
+    envoyer()
+    await waitFor(() => expect((screen.getByLabelText(montant) as HTMLInputElement).value).toBe('8'))
+    expect(envois.map((e) => e.montant)).toEqual(['5', '5', '4'])
+    expect(new Set(envois.map((e) => e.cleIdempotence)).size).toBe(1)
+  })
+
+  it('refusé après une coupure sans pouvoir relire : le motif seul, sans formulaire sur un solde inconnu', async () => {
+    let envois = 0, lectures = 0
+    await saisir(async (_, init) => {
+      if (init?.method !== 'POST') return ++lectures > 1 ? indisponible() : suivi()
+      if (++envois === 1) throw new TypeError('Failed to fetch')
+      return Response.json({ error: 'Cet exercice est clos.' }, { status: 409 })
+    })
+    envoyer()
+    await screen.findByText(/Confirmation du règlement non reçue/)
+    envoyer()
+    expect((await screen.findByText(/exercice est clos/)).textContent).toBe('Cet exercice est clos.')
+    expect(screen.queryByRole('button', { name: nom })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Actualiser le solde' })).not.toBeNull()
+  })
+
+  it.each([
+    ['DEJA_ENREGISTRE', 'Le premier envoi avait bien été enregistré : 5,00 €', 5, ''],
+    ['ENVOI_ANNULE', 'Ce versement avait bien été enregistré, puis il a été annulé', 0, 'ACOMPTE'],
+  ])('le serveur dit %s : il est cru, la clé change et le mode se choisit de nouveau', async (code, error, regle, reference) => {
+    const envois: Array<{ cleIdempotence: string }> = [], onChange = vi.fn()
+    vi.stubGlobal('fetch', async (_: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return suivi(envois.length ? regle : 0)
+      envois.push(JSON.parse(String(init.body)))
+      if (envois.length === 1) throw new TypeError('Failed to fetch')
+      return envois.length === 2 ? Response.json({ error, code }, { status: 409 }) : accepte()
+    })
+    render(createElement(ReglementsDialog, { type: 'Facture', id: 12, ouvert: true, onChange }))
+    const remplir = (valeur: string) => {
+      fireEvent.change(screen.getByLabelText(montant), { target: { value: valeur } })
+      fireEvent.change(screen.getByLabelText('Mode de règlement'), { target: { value: 'Virement' } })
+    }
+    await screen.findByLabelText(montant)
+    remplir('5')
+    fireEvent.change(screen.getByLabelText('Référence du règlement'), { target: { value: 'ACOMPTE' } })
+    envoyer()
+    await screen.findByText(/Confirmation du règlement non reçue/)
+    fireEvent.change(screen.getByLabelText(montant), { target: { value: '6' } })
+    envoyer()
+    expect((await screen.findByRole('alert')).textContent).toBe(error)
+    expect((screen.getByLabelText('Mode de règlement') as HTMLSelectElement).value).toBe('')
+    expect((screen.getByLabelText('Référence du règlement') as HTMLInputElement).value).toBe(reference)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    remplir('3')
+    envoyer()
+    await waitFor(() => expect(envois).toHaveLength(3))
+    expect(envois[1].cleIdempotence).toBe(envois[0].cleIdempotence)
+    expect(envois[2].cleIdempotence).not.toBe(envois[0].cleIdempotence)
+  })
+
   // Fiche du 2027-01-02 : 26,85 € préparés sur une pièce déclarée payée partaient en virement sur la même
   // ligne, corrigée ailleurs en 36,85 € à payer sous une autre référence.
   it('pièce corrigée ailleurs : rien ne part, la pièce est relue et le mode se choisit de nouveau', async () => {

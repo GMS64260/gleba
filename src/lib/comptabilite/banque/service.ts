@@ -10,6 +10,7 @@ import {
   reglementDTO,
 } from '../reglements'
 import { payerEcheanceTx } from '../emprunts.server'
+import { refuserEnvoiAnnule } from '../envoi-repris'
 import { entierCentimes, ErreurReglement, lireMontant } from '../monnaie'
 import { lireReleveCsv, verifierDeviseReleve } from './releve'
 import { estFamilleVirement, FAMILLE_ESPECES } from './familles-virement'
@@ -264,6 +265,7 @@ async function rapprocherTx(db: Prisma.TransactionClient, userId: string, acteur
   if (!op || !entree.cible || entree.montant === undefined || !entree.modeReglement)
     throw new ErreurReglement('Opération, pièce ou montant manquant.', 400)
   refuserEspeces(entree.modeReglement)
+  await refuserEnvoiAnnule(db, userId, [entree.cleIdempotence])
   // Un seul prélèvement paie le capital, les intérêts et l'assurance.
   if (entree.cible.type === 'EcheanceEmprunt') {
     if (entree.remboursement || entree.partie === 'frais') throw new ErreurReglement('Une échéance de prêt se règle avec le montant prélevé.')

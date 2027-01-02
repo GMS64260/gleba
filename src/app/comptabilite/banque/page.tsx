@@ -20,6 +20,7 @@ import { MODES_REGLEMENT } from '@/lib/validations/reglement'
 import { ReglementsDialog } from '@/components/comptabilite/ReglementsDialog'
 import { useCandidatsBancaires } from '@/components/comptabilite/use-candidats-bancaires'
 import type { TypeCibleReglement } from '@/lib/comptabilite/cle-reglement'
+import { CODE_ENVOI_ANNULE, DEJA_ENREGISTRE } from '@/lib/creation-cliente'
 import { confirmDialog } from "@/lib/global-dialog"
 import { usePeutEcrire } from "@/components/exploitation/ZoneSaisie"
 interface Compte {
@@ -257,7 +258,7 @@ export default function BanquePage() {
       body: JSON.stringify(body),
     })
     const d = await r.json()
-    if (!r.ok) throw new Error(d.error || 'Opération impossible.')
+    if (!r.ok) throw Object.assign(new Error(d.error || 'Opération impossible.'), { code: d.code as string | undefined })
     return d
   }
   const executer = async (fn: () => Promise<void>) => {
@@ -380,6 +381,10 @@ export default function BanquePage() {
           remboursement,
           cleIdempotence: cleRapprochement,
         },
+      }).catch((e) => {
+        // Un premier envoi sans réponse avait abouti : la fenêtre se ferme sur la liste relue, sa clé est usée.
+        if (e.code === DEJA_ENREGISTRE || e.code === CODE_ENVOI_ANNULE) setOperation(null)
+        throw e
       })
       setOperation(null)
       setMessage('Rapprochement enregistré, reste à payer actualisé.')

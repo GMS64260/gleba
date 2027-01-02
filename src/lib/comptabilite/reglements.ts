@@ -17,6 +17,8 @@ import {
 import { nomDevise } from './devise-reglement'
 import { CODE_FICHE_CHANGEE, empreinteVue } from '@/lib/api/etat-vu'
 import { entierCentimes, ErreurReglement, lireMontant, soldeReglement } from './monnaie'
+import { refusDejaEnregistre, refuserEnvoiAnnule } from './envoi-repris'
+import { formatMontantDevise } from '@/lib/format-utils'
 import { controlerAnnulationDemandee, type DemandeAnnulation } from './annulation-reglement'
 
 type EntreeReglement = z.infer<typeof nouveauReglementSchema>
@@ -26,6 +28,9 @@ import { jourDecouvert } from './couverture-remboursement'
 import { lireVersementsActifs } from './versement-qui-solde'
 import { formatJourPiece } from '@/lib/facture-regles'
 export { verrouillerReglements } from './verrou-reglements'
+
+const enDevise = (centimes: number, devise: string) =>
+  devise === 'EUR' || devise === 'XPF' ? formatMontantDevise(centimes / 100, devise) : `${(centimes / 100).toFixed(2).replace('.', ',')} ${devise}`
 
 function metadataDossier(cible: CibleResolue) {
   return {
@@ -216,19 +221,21 @@ export async function ajouterReglementTx(
     )
   const precedent = await db.reglement.findUnique({
     where: { userId_cleIdempotence: { userId, cleIdempotence: entree.cleIdempotence } },
+    include: { dossier: { select: { libelle: true, devise: true } } },
   })
   if (precedent) {
+    const centimes = entierCentimes(precedent.montantCentimes)
     if (
       precedent.dossierId !== dossier.id ||
-      entierCentimes(precedent.montantCentimes) !== montant ||
+      centimes !== montant ||
       precedent.modeReglement !== entree.modeReglement ||
       precedent.date.getTime() !== entree.date.getTime() ||
-      precedent.operationBancaireId !== (lien?.operationId ?? null) ||
-      precedent.partieBancaire !== (lien?.partie ?? 'principal') ||
+      // Saisi à la main puis rapproché depuis, c'est toujours le même versement.
+      (lien && (precedent.operationBancaireId !== lien.operationId || precedent.partieBancaire !== lien.partie)) ||
       precedent.reference !== (entree.reference || null) ||
       precedent.notes !== (entree.notes || null)
     )
-      throw new ErreurReglement('Cette clé a déjà été utilisée pour un autre règlement.')
+      throw refusDejaEnregistre(`${centimes < 0 ? 'remboursement de ' : ''}${enDevise(Math.abs(centimes), precedent.dossier.devise)} le ${formatJourPiece(precedent.date)}, par ${precedent.modeReglement.toLowerCase()}, sur « ${precedent.dossier.libelle} »`)
     return precedent
   }
   const dejaRegle = await montantRegleDossier(db, userId, dossier.id)
@@ -239,7 +246,7 @@ export async function ajouterReglementTx(
     entree.regularisationHistorique && dossier.historiqueDeclarePaye ? cible.brut : cible.total
   if (montant > 0 && cible.pasAvant && jourCivilStocke(entree.date)! < cible.pasAvant.jour) throw new ErreurReglement(cible.pasAvant.refus, 422)
   if (montant > 0 && dejaRegle + montant > plafond)
-    throw new ErreurReglement('Le règlement dépasse le reste à payer. Actualisez la pièce.')
+    throw new ErreurReglement(`Le règlement dépasse le reste à payer, qui est de ${enDevise(Math.max(0, plafond - dejaRegle), cible.devise)}.`)
   if (montant < 0 && dejaRegle + montant < 0)
     throw new ErreurReglement('Le remboursement dépasse les règlements enregistrés.')
   // Le franc Pacifique n'a pas de centimes : 0,50 F s'enregistrait et s'affichait 1 F (FB-GVJI13).
@@ -278,6 +285,7 @@ export async function enregistrerReglement(
   if (entree.type === 'EcheanceEmprunt') throw new ErreurReglement('Une échéance se paie en une fois, capital et intérêts, depuis Comptabilité > Emprunts.')
   const r = await prisma.$transaction(async (db) => {
     await verrouillerReglements(db, userId)
+    await refuserEnvoiAnnule(db, userId, [entree.cleIdempotence])
     return ajouterReglementTx(db, userId, acteurId, entree)
   })
   invalidateKpi(userId)

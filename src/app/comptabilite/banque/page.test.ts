@@ -174,3 +174,22 @@ it('réponse perdue, mouvement entamé à la relecture : le dialogue montre ce q
   expect(envois[1].montant).toBe('10.25')
   expect(envois[1].cleIdempotence).not.toBe(envois[0].cleIdempotence)
 })
+
+// QA-186 : la clé de cette fenêtre a déjà servi. Elle se ferme sur la liste relue au lieu de refuser sans fin.
+it.each([
+  ['DEJA_ENREGISTRE', 'Le premier envoi avait bien été enregistré : 80,00 €'],
+  ['ENVOI_ANNULE', 'Ce versement avait bien été enregistré, puis il a été annulé'],
+])('le serveur dit %s : la fenêtre se ferme et le message reste à l’écran', async (code, error) => {
+  const habituel = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, init) => init?.method === 'POST'
+    ? Response.json({ error, code }, { status: 409 }) : habituel(url, init))
+  render(createElement(BanquePage))
+  fireEvent.click(await screen.findByRole('button', { name: /^Rapprocher\s240/ }))
+  await waitFor(() => expect(screen.getByRole('option', { name: /Semences/ })).toBeTruthy())
+  fireEvent.change(screen.getByLabelText('Pièce à régler ou règlement existant'), { target: { value: 'DepenseManuelle:3' } })
+  fireEvent.change(await screen.findByLabelText('Mode réellement utilisé'), { target: { value: 'Virement' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmer le rapprochement' }))
+  expect(await screen.findByText(error)).toBeTruthy()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByText(error)).toBeTruthy()
+})
